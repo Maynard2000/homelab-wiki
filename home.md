@@ -1,28 +1,31 @@
-## Welcome to your wiki!
+# Homelab Overview
 
-Your Otter Wiki is up and running.
+## Cluster Inventory (Updated 2026-12-01T01:05:29Z)
 
-This is your [[Home]] Page, the first page you see when you access your
-wiki.
+| Hostname | IP | OS | Init | Hardware | RAM (GB) | GPU | Docker |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| pihole | 192.168.1.2 | Debian GNU/Linux 13 (trixie) | systemd | Raspberry Pi 4 Model B Rev 1.1 (aarch64) | 3.7 | none | yes |
+| sandbox | 192.168.1.99 | Debian GNU/Linux 13 (trixie) | systemd | Raspberry Pi 4 Model B Rev 1.5 (aarch64) | 3.7 | none | yes |
+| ai-master | 192.168.1.102 | Ubuntu 26.04.1 LTS | systemd | Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz (x86_64) | 15.0 | none | yes |
+| maynard-Z170N-Gaming-5 | 192.168.1.103 | Ubuntu 26.04.1 LTS | systemd | Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz (x86_64) | 15.1 | NVIDIA GeForce GTX 1080 Ti | no |
+| appliance | 192.168.1.167 | Alpine Linux v3.24 | openrc | Raspberry Pi 4 Model B Rev 1.5 (aarch64) | 7.6 | none | no |
 
-The first steps you might want to do:
+## Control Plane
+- **ai-master**: Stateless control plane, runs Alpine Linux with OpenRC, no Docker.
 
-1. [Register an account](/-/register). The very first account is an
-   admin account which is able to configure the wiki.
-2. Check the [configuration](/-/admin#application_preferences) of your wiki.
-   You can change its name, configure the permissions necessary to
-   view and edit pages or upload attachments.
-3. If you require users to confirm their email address (recommended),
-   make sure that you will configure and test your [Email Preferences](/-/admin#mail_preferences).
-4. [Edit your Home](/Home/edit)! Do not like the change? Visit the
-   page [history](/Home/history) and revert any change ever made.
-5. You can [attach](/Home/attachments) images and other files to any page
-   and then display them and link to them inside the page.
-6. [Create new pages](/-/create)! If you need help with the Markdown syntax,
-   check out the [Markdown guide](/-/help/syntax).
-7. Read the [user guide](/-/help) and learn about An Otter Wikis features.
+## Compute Node
+- **maynard-Z170N-Gaming-5**: Dedicated compute node with NVIDIA GeForce GTX 1080 Ti for GPU inference.
 
-We hope that An Otter Wiki is just what you are looking for.
-If you have any suggestions, feature requests or run into any
-issues, please reach out and report them
-via [github](https://github.com/redimp/otterwiki/issues).
+## Infra Node
+- **pihole**: Infra node running Pi-hole v6 DNS, Caddy reverse proxy, PXE TFTP/HTTP on :8081, and Tailscale.
+
+## Infrastructure-as-Code
+- **Repository**: ~/homelab-iac, Ansible playbooks verified with `--check --diff`.
+
+## Wiki
+- **Location**: http://wiki.home (OtterWiki on sandbox 192.168.1.99, Markdown Git repo at /opt/otterwiki/app-data/repository).
+
+## Notes
+- Ensure all nodes are regularly updated and monitored for security and performance.
+- Use Infrastructure-as-Code for reproducible and idempotent configurations.
+- Keep the control plane lightweight and stateless.
