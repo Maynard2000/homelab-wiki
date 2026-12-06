@@ -55,22 +55,19 @@ The Ansible playbook performs the following on first provisioning:
 | Unit | Purpose |
 |------|---------|
 | **`jetson-clocks.service`** | A `oneshot` unit that runs `/usr/bin/jetson_clocks` at boot to lock CPU/GPU clocks at maximum frequency. `RemainAfterExit=yes` keeps it in an "active" state. Triggered by `multi-user.target`. |
-| **`llama-server.service`** | The llama.cpp CUDA inference server running the Qwen4-35B model. Ordered `After=network-online.target jetson-clocks.service` and `Wants=network-online.target`, ensuring clocks are locked and network is up before inference begins. |
+| **`llama-server.service`** | The llama.cpp CUDA inference server running the Qwen4-35B model. Configured with `After=network-online.target jetson-clocks.service` and `Wants=network-online.target` to ensure clocks are locked and network is up before inference starts. |
 | **`docker.service`** | Standard Docker daemon, enabled at boot. |
 
-### 3. LLM Inference Service (`deploy-agx-llamacpp-qwen4.yml`)
+### 3. LLM Inference Service
 
-The dedicated deployment playbook installs and configures the primary workload:
-
-| Attribute | Value |
-|-----------|-------|
+| Property | Value |
+|----------|-------|
 | **Service name** | `llama-server` |
+| **Unit file** | `/etc/systemd/system/llama-server.service` |
 | **Port** | 8080 |
 | **Model** | `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| **Binary location** | `/opt/llama.cpp/build/bin` |
-| **State** | Enabled and running |
-
-The service unit file is written to `/etc/systemd/system/llama-server.service` with mode `0644`.
+| **State** | Running (detected) / Enabled (defined) |
+| **Binary path** | `/opt/llama.cpp/build/bin` |
 
 ---
 
@@ -81,51 +78,50 @@ The service unit file is written to `/etc/systemd/system/llama-server.service` w
 ```
 Control Plane (Ansible)
   │
-  ├─► setup-agx-orin.yml          ← baseline provisioning
-  │     • sudo, network, packages, CUDA, power mode, Docker
-  │     • creates jetson-clocks.service
+  ├─ setup-agx-orin.yml ──────────► Baseline: sudo, network, packages, CUDA, power, Docker
   │
-  ├─► deploy-agx-llamacpp-qwen4.yml  ← workload deployment
-  │     • creates llama-server.service
-  │     • depends on jetson-clocks.service + network-online.target
+  ├─ deploy-agx-llamacpp-qwen4.yml ► Writes llama-server.service, deploys model + binaries
   │
-  └─► deploy_tier0_router.yml     ← artifact distribution
-        • archives /opt/llama.cpp/build/bin → /tmp/llama-bin-orin.tar.gz
-        • fetches archive to control plane for other ARM64 nodes
+  └─ deploy_tier0_router.yml ─────► Archives /opt/llama.cpp/build/bin → fetches to control plane
 ```
 
-### Boot Sequence & Dependencies
+### Network & Port Map
 
-1. **`multi-user.target`** triggers `jetson-clocks.service` (oneshot) — locks all CPU/GPU clocks to max.
-2. **`network-online.target`** confirms network connectivity.
-3. **`llama-server.service`** starts only after both above units are satisfied, serving the Qwen4-35B model on port **8080**.
+| Interface | IP | Role |
+|-----------|----|------|
+| `eno1` | 192.168.1.128/24 | Primary Ethernet — SSH, API, Ansible management |
+| `llama-server` | `:8080` | LLM inference API endpoint (OpenAI-compatible) |
 
-### Network & Data Flow
+### Data Flow: Inference Request
 
-| Path | Detail |
-|------|--------|
-| **Inbound** | Clients reach the inference API at `192.168.1.128:8080` |
-| **Outbound** | Node uses gateway `192.168.1.1`, DNS via `192.168.1.2` and `1.1.1.1` |
-| **Artifact export** | `deploy_tier0_router.yml` archives compiled binaries from `/opt/llama.cpp/build/bin` and fetches them to the control plane for redistribution to other ARM64 nodes (e.g., `orin-nano`) |
+1. Client sends request to `192.168.1.128:8080`
+2. `llama-server.service` (systemd-managed) receives it
+3. Inference runs on the Orin GPU via CUDA (driver 540.4.0)
+4. Response returned over the same port
 
-### Service State Summary
+### Data Flow: Binary Distribution
 
-| Service | Port | State | Model |
-|---------|------|-------|-------|
-| `llama-server` | 8080 | Running | Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf |
+The `deploy_tier0_router.yml` playbook can archive the compiled ARM64 llama-server binaries from `/opt/llama.cpp/build/bin` on agx-orin and fetch them back to the control plane (`/tmp/llama-bin-orin.tar.gz`). This enables cross-node binary reuse for other ARM64 targets.
+
+### Service Dependency Chain
+
+```
+multi-user.target
+  └─ jetson-clocks.service (oneshot: lock clocks)
+       └─ llama-server.service (After=jetson-clocks.service, network-online.target)
+```
+
+The `llama-server` explicitly waits for both network connectivity and clock-locking before starting, ensuring maximum inference throughput from the first request.
 
 ### Drift Status
 
-**Drift: None.** The node's defined state (active, llama-server on 8080) matches detected reality exactly. Future services (`vision-model`, `ml-offload`) are planned but excluded from drift calculations.
+| Dimension | Defined | Detected | Drift |
+|-----------|---------|----------|-------|
+| Roles | tier-2-deep-strategist, edge-ai-worker | tier-2-deep-strategist, edge-ai-worker | **None** |
+| Services | llama-server :8080 enabled | llama-server :8080 running | **None** |
+| Overall | active | active | **None** |
+
+The node is fully aligned with its declared intent. No remediation is required.
 
 ---
-
-## Key Takeaways
-
-- The AGX Orin is a **fully declarative node** — every aspect from network config to model serving is codified in Ansible playbooks.
-- The **clock-locking service** ensures deterministic GPU/CPU performance for inference workloads, critical on a power-manageable Jetson platform.
-- The node also acts as a **build source** for other ARM64 nodes, with compiled llama.cpp binaries packaged and distributed via the control plane.
-- With MAXN power mode and locked clocks, the node delivers maximum sustained throughput for the Qwen4-35B model on its integrated Orin GPU.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:30 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:37 UTC.*
