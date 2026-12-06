@@ -39,54 +39,57 @@ URLs are stored as base64-encoded strings in the playbook variables and decoded 
 
 ### `harvest_dataset.py` — The Batch Harvester & Slicer
 
-This Python script is the workhorse. It performs three jobs in sequence:
+This Python 3 script is the engine of the pipeline. It performs three jobs in sequence:
 
-1. **Parse sources** — Reads `sources.txt`, skipping comment lines (`#`) and blank lines, splitting each entry on the `|` delimiter into a URL and a list of time ranges.
-2. **Download & slice** — For each time range, it downloads the relevant audio segment and uses `ffmpeg` silence detection to cut the raw audio into individual WAV clips. Each clip is named sequentially (`raphael_001.wav`, `raphael_002.wav`, …) by scanning the `wavs/` directory for the highest existing index.
-3. **Track progress** — Writes completed raw segments to `.sliced_raw.log` so that subsequent runs skip already-processed entries, making the pipeline **incremental**.
+1. **Parse sources** — Reads `sources.txt`, skipping comment lines (`#`) and blank lines, splitting each entry on the `|` delimiter to extract the URL and its list of time ranges.
+2. **Download & slice** — For each time range, it downloads the relevant audio segment (via `yt-dlp` or similar, invoked through `subprocess`) into the `raw/` directory, then uses `ffmpeg` silence detection to chop the raw audio into individual WAV clips. Each clip is written to `wavs/` with a sequential name like `raphael_001.wav`, `raphael_002.wav`, etc.
+3. **Incremental tracking** — After processing a segment, it records the entry in `.sliced_raw.log`. On subsequent runs, already-processed segments are skipped, making the pipeline idempotent and safe to re-run.
 
-The script uses only Python stdlib modules (`argparse`, `re`, `subprocess`, `pathlib`) plus `ffmpeg` as an external dependency—no pip packages required.
+The script uses `argparse` for CLI arguments, `re` for extracting clip indices from existing filenames (so numbering continues correctly across runs), and `subprocess` to shell out to external tools.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Ansible Playbook Flow
+### Deployment Flow
 
-The playbook `deploy_raphael_harvester.yml` targets `pi4-worker-01` (overridable via `target_worker`) and runs with `become: true` (root privileges). It executes three tasks in order:
+The entire service is provisioned by a single Ansible playbook:
 
-| Task | Module | What It Does |
+```
+deploy_raphael_harvester.yml
+```
+
+**Target host:** `pi4-worker-01` (configurable via `target_worker` variable). The playbook runs with `become: true` (root privileges).
+
+**Task sequence:**
+
+| # | Task | What It Does |
 |---|---|---|
-| **Create directories** | `ansible.builtin.file` | Creates `dataset/`, `dataset/raw/`, and `dataset/wavs/` with a loop, setting owner/group to `raphael_user` and mode `0755`. |
-| **Populate sources.txt** | `ansible.builtin.shell` | Decodes each base64 URL variable, writes the manifest via a heredoc (`INNER_EOF`), then `chown`s the file to `raphael_user`. |
-| **Deploy harvester script** | `ansible.builtin.copy` | Writes `harvest_dataset.py` inline (heredoc-style `content:` block) to `/opt/raphael-tts/scripts/`, mode `0755`. |
+| 1 | **Create dataset staging directories** | Uses `ansible.builtin.file` in a loop to create `/opt/raphael-tts/dataset/`, `raw/`, and `wavs/` with correct ownership and `0755` permissions. |
+| 2 | **Populate `sources.txt`** | Decodes each base64 URL variable via `base64 -d` (with `sed 's/=$//'` to strip trailing padding), then writes a heredoc-formatted `sources.txt` with all four URL-to-timerange mappings. Sets ownership to `raphael_user`. |
+| 3 | **Deploy `harvest_dataset.py`** | Uses `ansible.builtin.copy` to write the full Python script inline to `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` permissions. Jinja2 variables (`{{ dataset_dir }}`) are resolved at playbook runtime, so the script's path constants are baked in at deploy time. |
 
 ### Data Flow
 
 ```
-sources.txt ──▶ harvest_dataset.py ──▶ raw/ (intermediate)
-                                           │
-                                           ▼
-                                    ffmpeg silence detection
-                                           │
-                                           ▼
-                                    wavs/raphael_NNN.wav
-                                           │
-                                           ▼
-                                    .sliced_raw.log (done marker)
+sources.txt
+    │
+    ▼
+harvest_dataset.py
+    │
+    ├──► raw/          (downloaded audio segments)
+    │
+    ├──► wavs/         (silence-sliced WAV clips: raphael_001.wav, ...)
+    │
+    └──► .sliced_raw.log  (incremental progress tracker)
 ```
-
-1. The script reads `sources.txt` to get URLs and time ranges.
-2. Raw audio segments land in `raw/`.
-3. `ffmpeg` slices each segment at silence boundaries, producing numbered WAV files in `wavs/`.
-4. Each processed segment is logged in `.sliced_raw.log` to prevent re-processing.
 
 ### Key Design Decisions
 
-- **No systemd unit or cron job** — The harvester is run manually or on-demand; it is not a persistent service.
-- **No network ports** — This is a batch script, not a network-facing service.
-- **Base64 URL encoding** — Keeps YouTube URLs out of plaintext in the playbook, avoiding accidental exposure in logs or diffs.
-- **Incremental by design** — The `.sliced_raw.log` and sequential clip indexing mean you can re-run the playbook or script safely without duplicating work.
+- **No systemd unit or cron job** — The harvester is a manual/batch tool, not a persistent service. It is invoked on demand by the operator.
+- **Base64-encoded URLs** — Keeps the playbook self-contained and avoids storing raw URLs in plaintext in version control.
+- **Inline script deployment** — The Python script is embedded directly in the playbook via `ansible.builtin.copy` with `content:`, eliminating the need for a separate file in the repo.
+- **Incremental by design** — The `.sliced_raw.log` and the `next_clip_index()` function ensure that re-running the harvester never duplicates work or overwrites existing clips.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:27 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:26 UTC.*
