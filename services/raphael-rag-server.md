@@ -44,7 +44,7 @@ Documents are split intelligently:
 
 ### Deduplication (`/search`)
 
-Raw Qdrant results are fetched at `limit × 2`, then deduplicated by content hash (SHA-256 of whitespace-normalized text, truncated to 16 hex chars). This prevents near-duplicate passages from crowding results.
+Raw Qdrant results are fetched at `limit × 2`, then deduplicated by content hash (SHA-256 of whitespace-normalized text, truncated to 16 characters). This prevents near-duplicate passages from crowding out distinct results.
 
 ---
 
@@ -52,55 +52,49 @@ Raw Qdrant results are fetched at `limit × 2`, then deduplicated by content has
 
 ### Deployment via Ansible
 
-The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It sets the environment variable `FASTEMBED_CACHE_PATH=/opt/raphael-rag/cache`, configures the collection name (`homelab_knowledge`) and model (`BAAI/bge-small-en-v1.5`), and ensures the FastAPI app initializes the Qdrant collection on startup via `ensure_collection()`.
+The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It writes the `server.py` application file, sets the `FASTEMBED_CACHE_PATH` environment variable to `/opt/raphael-rag/cache`, and ensures the Qdrant collection is created at startup via the `ensure_collection()` function.
 
 ### Data Flow
 
 ```
-┌─────────────────┐       POST /index        ┌──────────────────┐
-│  sync_rag.py    │ ──────────────────────▶  │  RAG Server      │
-│  (lab-runner)   │   docs: [{source,        │  (FastAPI)       │
-└─────────────────┘    path, text}]          │  Port 8002*      │
-                                             └────────┬─────────┘
-                                                      │ embed + upsert
-                                                      ▼
-                                             ┌──────────────────┐
-                                             │  Qdrant          │
-                                             │  localhost:6333  │
-                                             │  Collection:     │
-                                             │  homelab_knowledge│
-                                             └──────────────────┘
-                                                      ▲
-┌─────────────────┐       POST /search       │        │ query_points
-│  Wiki Planner   │ ──────────────────────▶  │        │
-│  (_wiki_planner)│   query: "..."          └────────┘
-└─────────────────┘   limit: 5
+Document Source (homelab-iac, wiki pages)
+        │
+        ▼
+  POST /index  ──►  chunk_markdown()  ──►  FastEmbed (BGE)  ──►  Qdrant upsert
+        │                                                              │
+        │  reset=true: delete_collection + recreate                   │
+        │  reset=false: _delete_doc_points (per source+path filter)   │
+        ▼                                                              ▼
+  POST /search  ◄──  embed query with BGE prefix  ◄──  Qdrant query_points
+        │
+        ▼
+  Deduplicated ranked results (score, source, path, text)
 ```
 
-### Key Integration Points
+### Point Identity & Idempotency
 
-| Consumer | How It Connects |
-|----------|----------------|
-| **`sync_rag.py`** (lab-runner tool) | Pushes indexed documents via `POST /index` |
-| **`_wiki_planner.py`** | References RAG queries for wiki page generation (e.g., `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"`) |
-| **Monitoring** | `GET /health` returns point count for observability |
+Each chunk's Qdrant point ID is an MD5 hash of `"{source}:{path}:{chunk_index}"`. This means re-indexing the same document at the same path produces deterministic IDs, enabling clean upserts. Before inserting new chunks for a document (when `reset=false`), the server calls `_delete_doc_points()` which filters Qdrant by matching both `source` and `path` fields, removing stale chunks before fresh ones are written.
 
-### Point Structure in Qdrant
+### Port & Network Topology
 
-Each indexed chunk is stored as a `PointStruct` with:
-- **ID**: MD5 hash of `"{source}:{path}:{chunk_index}"`
-- **Vector**: 384-dim embedding from FastEmbed
-- **Payload**: `source`, `path`, `chunk` (index), `hash` (normalized content hash), `text` (raw chunk)
+| Service | Port | Protocol |
+|---------|------|----------|
+| RAG Server (FastAPI) | `8002` | HTTP |
+| Qdrant | `6333` | HTTP (localhost only) |
 
-### Incremental Updates
+The RAG server connects to Qdrant via `http://localhost:6333` — both run on the same Orin Nano node. External consumers (wiki planner, lab-runner) reach the RAG server on port `8002`.
 
-When indexing without `reset`, the server calls `_delete_doc_points(source, path)` to remove existing points for that document before upserting new chunks. This ensures idempotent re-indexing without duplicates.
+### Consumer Integration
+
+The `_wiki_planner.py` tool references the RAG service with the query pattern `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"` and watches for changes in `sync_rag.py` and related playbooks. The `sync_rag.py` tool (referenced in lab-runner) is responsible for pushing document content to the `/index` endpoint, keeping the knowledge base current as the homelab evolves.
+
+### Startup Sequence
+
+1. Ansible playbook deploys `server.py` and sets environment variables.
+2. On process start, `ensure_collection()` checks if `homelab_knowledge` exists in Qdrant; if not, it creates it with 384-dim cosine vector config.
+3. FastEmbed loads (or retrieves from cache) the BGE model.
+4. The FastAPI app begins serving on port `8002`.
+5. External tools call `POST /index` to populate the collection, then `POST /search` for retrieval.
 
 ---
-
-## Summary
-
-The Raphael RAG Server is a lightweight, self-contained semantic search service. It takes markdown documentation, chunks it intelligently, embeds it locally with a small BGE model, and stores vectors in Qdrant. Other Raphael components query it for context-aware retrieval, enabling the wiki planner and lab tools to surface relevant documentation passages without needing their own embedding infrastructure.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 13:12 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:01 UTC.*
