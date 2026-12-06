@@ -62,28 +62,29 @@ Pi-hole v6 uses `pihole-FTL` which embeds dnsmasq. The playbook enables loading 
 
 **`02-pxe.conf`** — PXE network boot support:
 - Matches client architectures (BIOS, EFI x86_64) via DHCP option 93
-- Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32:`, `e4:5f:01:`, `d8:3a:dd:`, `2c:cf:67:`)
+- Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`)
 - Enables TFTP serving from `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients
 - Raspberry Pis are excluded from netboot.xyz and get their own boot path via `pxe-service=0`
 
 **`05-raphael-dns.conf`** — Local DNS override:
-- Maps `raphael.home` → `192.168.1.2` at the dnsmasq level
+- Maps `raphael.home` to `192.168.1.2` at the dnsmasq level
 
 ### 3. autossh — Persistent SSH Tunnel
 
-An autossh tunnel named `raphael-tunnel` connects back to `ai-master` (192.168.1.102) on port **8090**, exposing the Raphael Web Runner service. The tunnel runs as user `maynard`.
+An autossh tunnel named **`raphael-tunnel`** forwards port **8090** to the Raphael Web Runner on `ai-master` (192.168.1.102), connecting as user `maynard`. This makes the Raphael service accessible through the Pi-hole node.
 
 ### 4. Directory Structure
 
-The playbook creates `/opt/infra/` owned by `maynard` with subdirectories:
+The playbook creates the following layout under `/opt/infra/`, owned by user `maynard`:
 
 | Path | Purpose |
 |------|---------|
-| `/opt/infra/caddy` | Caddy reverse proxy root |
-| `/opt/infra/caddy/data` | Caddy persistent data |
-| `/opt/infra/caddy/config` | Caddy configuration |
-| `/opt/infra/pxe` | TFTP boot file root |
+| `/opt/infra/` | Root infrastructure directory |
+| `/opt/infra/caddy/` | Caddy reverse proxy root |
+| `/opt/infra/caddy/data/` | Caddy certificate/data storage |
+| `/opt/infra/caddy/config/` | Caddy configuration |
+| `/opt/infra/pxe/` | TFTP boot file root |
 
 ---
 
@@ -91,57 +92,48 @@ The playbook creates `/opt/infra/` owned by `maynard` with subdirectories:
 
 ### Deployment Method
 
-Everything is managed by a single Ansible playbook:
-
-```
-homelab-iac/playbooks/pihole.yml
-```
-
-The playbook targets `hosts: pihole`, runs with `become: true` (root), and pulls secrets from `../vars/secrets.yml`.
+Everything is managed by the Ansible playbook `homelab-iac/playbooks/pihole.yml`, which targets `hosts: pihole` with `become: true` (root privileges). It pulls secrets from `../vars/secrets.yml`.
 
 ### Task Flow
 
-| Step | Action | Mechanism |
-|------|--------|-----------|
-| 1 | Install packages | `apt`: autossh, docker.io, docker-compose, tailscale |
-| 2 | Enable dnsmasq.d loading | `pihole-FTL --config misc.etc_dnsmasq_d true` |
-| 3 | Set upstream DNS | `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'` |
-| 4 | Set local DNS hosts | `pihole-FTL --config dns.hosts '[...]'` |
-| 5 | Deploy dnsmasq drop-ins | `ansible.builtin.copy` → `/etc/dnsmasq.d/` |
-| 6 | Create directory tree | `ansible.builtin.file` → `/opt/infra/*` |
-| 7 | Download Alpine Linux | Boot media for PXE provisioning |
-
-A handler restarts `pihole-FTL` whenever dnsmasq configs change.
+| Step | What It Does |
+|------|-------------|
+| Install packages | `apt` installs `autossh`, `docker.io`, `docker-compose`, `tailscale` |
+| Enable dnsmasq.d | `pihole-FTL --config misc.etc_dnsmasq_d true` |
+| Set upstreams | `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'` |
+| Set local hosts | `pihole-FTL --config dns.hosts '[...]'` |
+| Deploy drop-ins | Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/` |
+| Create directories | Ensures `/opt/infra/{caddy,pxe}` tree exists |
+| Notify handler | Restarts `pihole-FTL` after config changes |
 
 ### Network Data Flow
 
 ```
-LAN Device ──DNS query──▶ Pi-hole (192.168.1.2:53)
+LAN Device → DNS query → Pi-hole (192.168.1.2:53)
                               │
-                              ├─ Blocked (ad domain) → NXDOMAIN
-                              ├─ Local host → 192.168.1.2 (reverse proxy)
-                              └─ External → 1.1.1.1 / 1.0.0.1
+                              ├─ Blocked (ad/tracker domain)
+                              └─ Forwarded → 1.1.1.1 / 1.0.0.1
                               
-LAN Device ──DHCP──▶ pihole-FTL (192.168.1.2:67)
+LAN Device → DHCP request → Pi-hole FTL (dnsmasq)
                               │
-                              ├─ x86 BIOS/EFI → netboot.xyz via TFTP
-                              └─ Raspberry Pi → Alpine netboot profile
+                              ├─ RPi MAC → PXE boot path (TFTP /opt/infra/pxe)
+                              └─ x86 BIOS/EFI → netboot.xyz via TFTP
 
-ai-master (192.168.1.102) ◀──autossh tunnel──▶ pihole (port 8090)
+External → :8090 → autossh tunnel → ai-master:8090 (Raphael)
 ```
 
 ### Key Ports
 
-| Port | Service | Protocol |
-|------|---------|----------|
-| 53 | Pi-hole DNS | UDP/TCP |
-| 67 | DHCP | UDP |
-| 69 | TFTP (PXE boot) | UDP |
-| 8090 | Raphael tunnel | TCP |
+| Port | Service | Notes |
+|------|---------|-------|
+| 53 | DNS (Pi-hole FTL) | All LAN DNS traffic |
+| 67/68 | DHCP | Served by embedded dnsmasq |
+| 69 | TFTP | PXE boot files from `/opt/infra/pxe` |
+| 8090 | SSH tunnel | Forwarded to `ai-master` for Raphael |
 
 ### PXE Boot Integration
 
-The `stage_netboot.py` tool in `lab-runner/tools/` works with this node to provision Raspberry Pi workers. It stages Alpine 3.24.4 diskless RAM netboot profiles served via TFTP from `/opt/infra/pxe` (config.txt, cmdline.txt) and HTTP overlay (`autoinstall/<host>.apkovl.tar.gz`). New Pis boot in ~60 seconds, receive SSH key injection, and gain passwordless sudo — ready for automated discovery.
+The `stage_netboot.py` tool in `lab-runner/tools/` stages Alpine Linux 3.24.4 diskless RAM netboot profiles for Raspberry Pi 4/5 nodes. It places `config.txt` and `cmdline.txt` in `/opt/infra/pxe/` and serves an `apkovl.tar.gz` overlay via HTTP. After boot, the node gets SSH access with passwordless sudo, ready for automated discovery by Raphael.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:28 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:33 UTC.*
