@@ -38,7 +38,19 @@ The HTTP inference server from the llama.cpp project. It loads the GGUF model fi
 
 ### Precompiled Binary Pipeline
 
-Rather than compiling llama.cpp on the Orin Nano (slow, error-prone), the playbook builds binaries on the more powerful **AGX Orin**, archives them into `/tmp/llama-bin-orin.tar.gz`, fetches the archive to the Ansible control plane, then pushes and unpacks it on the Orin Nano. This guarantees the ARM64 SM87 instruction set is correctly targeted.
+Rather than compiling llama.cpp on the Orin Nano (slow, error-prone), the playbook builds binaries on the more powerful **AGX Orin**, archives them into `/tmp/llama-bin-orin.tar.gz`, fetches the archive to the Ansible control plane, then pushes and unpacks it on the Orin Nano. This guarantees the ARM64 SM87 instruction set is correctly targeted without requiring a native build on the constrained device.
+
+### Co-located Tier-0 Sidecars
+
+The same Orin Nano also hosts three companion services deployed by `migrate-tier0-to-orin-nano.yml`:
+
+| Service | Port | Purpose |
+|---------|------|---------|
+| `raphael-stt` | 8001 | Speech-to-text (faster-whisper `small.en`, int8) |
+| `raphael-tts` | 8880 | Text-to-speech (Kokoro-82M ONNX) |
+| `raphael-rag` | 8002 | Retrieval-augmented generation (Qdrant on port 6333) |
+
+These were migrated off the AGX Orin and decommissioned there after health verification on the Orin Nano.
 
 ---
 
@@ -47,28 +59,31 @@ Rather than compiling llama.cpp on the Orin Nano (slow, error-prone), the playbo
 ### Deployment Flow (Ansible Playbook: `deploy_tier0_router.yml`)
 
 ```
-agx-orin ──archive──▶ /tmp/llama-bin-orin.tar.gz
-         ──fetch───▶ control plane /tmp/llama-bin-orin.tar.gz
-                          │
-                          ▼
-orin-nano ◀──unarchive── /opt/llama.cpp/build/
-          ◀──get_url──── /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf
-          ◀──copy─────── /etc/systemd/system/raphael-router.service
-                          │
-                          ▼
-                   systemd enable + start
+┌─────────────┐   archive    ┌──────────────┐   fetch     ┌───────────────┐
+│  agx-orin   │ ──────────► │ /tmp/llama-  │ ──────────► │ Control Plane │
+│ build/bin   │  tar.gz     │ bin-orin.tar │  flat copy  │ /tmp/llama-   │
+└─────────────┘             └──────────────┘             │ bin-orin.tar  │
+                                                         └───────┬───────┘
+                                                                 │ unarchive
+                                                                 ▼
+                                                         ┌───────────────┐
+                                                         │   orin-nano   │
+                                                         │ /opt/llama.cpp│
+                                                         │   /build/bin  │
+                                                         └───────────────┘
 ```
 
 **Step-by-step:**
 
-1. **Package on AGX Orin** — The playbook first targets `agx-orin`, archiving `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`, then fetches it flat to the control plane.
-2. **Create directories on Orin Nano** — Ensures `/opt/llama.cpp/build` and `/opt/models` exist, owned by `maynard`.
-3. **Unarchive binaries** — Extracts the tarball into `/opt/llama.cpp/build/`.
-4. **Download model** — Pulls the Q4_K_M GGUF from Hugging Face with a 300-second timeout.
-5. **Install systemd unit** — Writes `raphael-router.service` to `/etc/systemd/system/`.
-6. **Enable and start** — Reloads daemon, enables at boot, starts immediately. A handler restarts the service if the unit file changes.
+1. **Archive on AGX Orin** — `ansible.builtin.archive` compresses `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`.
+2. **Fetch to control plane** — `ansible.builtin.fetch` pulls the archive locally.
+3. **Create directories on Orin Nano** — `/opt/llama.cpp/build` and `/opt/models` (owned by `maynard`, mode `0755`).
+4. **Unarchive binaries** — `ansible.builtin.unarchive` extracts to `/opt/llama.cpp/build/`.
+5. **Download model** — `ansible.builtin.get_url` pulls `qwen2.5-3b-instruct-q4_k_m.gguf` from Hugging Face to `/opt/models/` (300 s timeout).
+6. **Install systemd unit** — Writes `/etc/systemd/system/raphael-router.service` with the full `ExecStart` command.
+7. **Enable and start** — `daemon_reload: true`, `enabled: true`, `state: started`. A handler restarts the service if the unit file changes.
 
-### Systemd Unit Detail
+### Systemd Unit Breakdown
 
 ```ini
 [Unit]
@@ -91,35 +106,25 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Key flags: `--host 0.0.0.0` binds all interfaces; `--n-gpu-layers 99` forces full GPU offload; `--ctx-size 8192` sets the context window.
+Key flags: `--n-gpu-layers 99` forces all layers onto the Jetson GPU; `--ctx-size 8192` sets the context window; `Restart=always` with a 5-second delay ensures resilience.
 
-### Relationship to Other Tier-0 Services on Orin Nano
-
-The Orin Nano also hosts three companion sidecars deployed via `migrate-tier0-to-orin-nano.yml`:
-
-| Service | Port | Systemd Unit | Function |
-|---------|------|--------------|----------|
-| **Router (this page)** | 8085 | `raphael-router` | Fast LLM triage |
-| **STT** | 8001 | `raphael-stt` | Speech-to-text (faster-whisper `small.en`) |
-| **TTS** | 8880 | `raphael-tts` | Text-to-speech (Kokoro-82M ONNX) |
-| **RAG** | 8002 | `raphael-rag` | Retrieval-augmented generation (Qdrant on port 6333) |
-
-All four services run as `maynard` on the Orin Nano. The migration playbook also decommissions the STT, TTS, and RAG sidecars from `agx-orin` after confirming health on the Orin Nano, consolidating Tier-0 workloads onto a single edge node.
-
-### Data Flow Summary
+### Data Flow at Runtime
 
 ```
-User Request
-    │
-    ▼
-raphael-router (:8085)  ─── triage decision ───▶  raphael-stt (:8001)
-    │                                              raphael-tts (:8880)
-    │                                              raphael-rag (:8002)
-    ▼                                              (Qdrant :6333)
-Response / Escalation
+Client Request ──► :8085 (llama-server / Qwen2.5-3B)
+                         │
+                         ▼  (triage decision)
+              ┌──────────┼──────────┐
+              ▼          ▼          ▼
+         :8001 STT   :8880 TTS   :8002 RAG
+         (Whisper)   (Kokoro)   (Qdrant :6333)
 ```
 
-The router receives all incoming requests first, determines the appropriate handler, and either responds directly or delegates to the correct sidecar based on request type.
+All four services bind to `0.0.0.0` on the Orin Nano, making them reachable across the Tailscale mesh. The router at port 8085 is the entry point; downstream sidecars are called by the router's orchestration logic.
+
+### Health Verification
+
+The migration playbook confirms each sidecar is alive by hitting `http://localhost:<port>/health` with up to 10 retries at 2-second intervals. The router itself is verified implicitly by the systemd `state: started` succeeding.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:13 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:09 UTC.*
