@@ -46,10 +46,9 @@ Git commits (homelab-iac / lab-runner)
 
 Per the documented runbook, migrating OtterWiki between nodes requires:
 
-1. Stop the container on the source node (`docker-compose -f /opt/otterwiki/docker-compose.yml down`) to prevent SQLite/Git corruption.
+1. Stop the container on the source (`docker-compose -f /opt/otterwiki/docker-compose.yml down`) to prevent SQLite/Git corruption.
 2. Sync `/opt/otterwiki/app-data/` with `rsync -aHAX --numeric-ids` preserving container UIDs and group permissions (`2775`).
 3. Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`, then verify with `ansible-playbook ... --check --diff` before applying.
-4. Start the container on the target node.
 
 ---
 
@@ -70,60 +69,37 @@ Per the documented runbook, migrating OtterWiki between nodes requires:
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 
-### Supported Parsers
+### Supported Parsers & Contract Checks
 
-The mapper includes at least a Python parser (`parsers/py_parser.py` via stdlib `ast`) that extracts structural information from source files. The service produces three output maps:
-
-| Output Map | Purpose |
-| :--- | :--- |
-| **AST Map** | Structural code graph — functions, classes, imports, call relationships |
-| **Web Contract Map** | HTTP route definitions, middleware chains, and API surface |
-| **Config Key Map** | Environment variables, config file keys, and their usage sites |
-
-### How It Fits the Pipeline
-
-When Raphael needs to understand or edit code, the Scout & Surgeon pipeline calls `raphael-mapper` at `http://192.168.1.116:8003` to get a compressed structural view of the target repository. This replaces the need to read entire files into context, reducing token consumption from tens of thousands down to ~1.5k–3k tokens per inspection.
+The mapper includes at least a **Python parser** (`parsers/py_parser.py` via stdlib `ast`) that extracts structural information from Python source files. It produces compact representations of classes, functions, imports, and decorators — the kind of information Raphael needs to plan surgical edits without ingesting full file contents.
 
 ---
 
 ## How They Wire Together
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  orin-nano (192.168.1.116)                              │
-│                                                         │
-│  ┌──────────────────┐     ┌──────────────────────────┐  │
-│  │ raphael-mapper   │     │ raphael-rag              │  │
-│  │ :8003 (FastAPI)  │     │ :8002 (FastAPI)          │  │
-│  │ systemd unit     │     │ + Qdrant :6333           │  │
-│  └────────┬─────────┘     └────────────┬─────────────┘  │
-│           │                            │                 │
-└───────────┼────────────────────────────┼─────────────────┘
-            │                            │
-            │  AST/Contract maps        │  RAG search results
-            ▼                            ▼
-┌───────────────────────────────────────────────────────────┐
-│  lab-runner (Raphael agent)                               │
-│                                                           │
-│  Scout & Surgeon pipeline ◄── _wiki_planner.py            │
-│         │                              │                   │
-│         │ code edits                  │ wiki curation     │
-│         ▼                              ▼                   │
-│  wiki_write.py ──── SSH ────► OtterWiki host              │
-│                               /opt/otterwiki/app-data/    │
-│                               repository/*.md             │
-│                                    │                       │
-│                                    ▼                       │
-│                          http://wiki.home                 │
-└───────────────────────────────────────────────────────────┘
-```
+Both services coexist on `orin-nano` and are orchestrated through the same Ansible IaC repository:
 
-**Key integration points:**
+| Component | Port | Role |
+| :--- | :--- | :--- |
+| **OtterWiki** | 80 (via Caddy reverse proxy) | Human-readable wiki at `wiki.home` |
+| **raphael-mapper** | `8003` | AST/code-inspection API for Raphael's editing pipeline |
+| **raphael-rag** | `8002` (FastAPI) + Qdrant on `6333` | Vector search sidecar feeding context to both wiki curation and code inspection |
 
-- **`_wiki_planner.py`** queries `RAG_URL` (raphael-rag on orin-nano) for context when deciding what wiki pages need updating. It uses `git_changed_files()` to diff the last 15 commits since the stored SHA in both `homelab-iac` and `lab-runner`.
-- **`wiki_write.py`** SSHes into the wiki host using `SSH_KEY_PATH` and `SSH_USER` from config, base64-encodes the Markdown content, writes it into the Git repo, and commits with author metadata.
-- **`curate_wiki.py`** orchestrates the full loop: it loads state, refreshes pending commits, queries RAG for context, synthesizes via `ORIN_LLM_URL`, and publishes through `wiki_write`. It uses a threading lock (`_WORK_LOCK`) and a user-busy gate to avoid interfering with active tasks.
-- **`raphael-mapper`** at port `8003` is called independently by the Scout & Surgeon pipeline for code inspection — it does not directly interact with OtterWiki but complements it by providing the structural code understanding that informs what gets documented.
+The `_wiki_planner` module ties them together during curation: it queries `RAG_URL` (raphael-rag) for relevant context, synthesizes content via `ORIN_LLM_URL`, and publishes results through `wiki_write` to OtterWiki. Meanwhile, raphael-mapper operates independently as a low-latency code-structure API consumed by Raphael's tool-calling layer during active editing sessions.
+
+### State & Persistence
+
+| Service | State Location | Type |
+| :--- | :--- | :--- |
+| OtterWiki | `/opt/otterwiki/app-data/repository` (Git) + SQLite | Persistent, bind-mounted |
+| curate_wiki | `~/.cache/raphael_wiki_state.json` | JSON state file (SHAs, pending queue, tracks) |
+| raphael-mapper | None (stateless) | Parses on-the-fly, no persistence |
+
+### Key Configuration References
+
+- `config.py` in `lab-runner` exports `SSH_KEY_PATH`, `SSH_USER`, `WIKI_HOST`, `ORIN_LLM_URL`, and `RAG_URL` — the connection strings that bind the curation pipeline together.
+- `inventory.json` at `~/lab-runner/inventory.json` maps node hostnames (e.g., `"sandbox"`) to IPs for dynamic SSH targeting.
+- The `_wiki_planner` watches `IAC_DIR` (`~/homelab-iac`) and `RUNNER_DIR` (`~/lab-runner`) for changed files, using `git log --name-only` between stored SHAs and HEAD to build its pending queue.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:13 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 12:39 UTC.*
