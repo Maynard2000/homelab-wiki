@@ -37,18 +37,18 @@ Each tool module lives in the `tools/` directory of the `lab-runner` repo. The d
 | `cluster_health.py` | `cluster_health` | `run()` | Fast, role-aware health check across all nodes listed in `inventory.json`. |
 | `cluster_temps.py` | `cluster_temps` | `run()` | CPU and GPU temperatures (°C) across all discovered nodes. |
 | `cluster_uptime.py` | `cluster_uptime` | `run()` | Uptime and 1-minute load average across all nodes. |
-| `discover_nodes.py` | `discover_nodes` | `run()` | LAN scan to discover SSH-accessible nodes; detects OS, init system, hardware, RAM, GPU, Docker; updates `inventory.json` and `inventory.md`. |
-| `read_inventory.py` | `read_inventory` | `run()` | Lists all known cluster machines, IPs, OS, hardware, RAM, and GPUs from `inventory.json`. |
+| `discover_nodes.py` | `discover_nodes` | `run()` | LAN scan to discover SSH-accessible nodes, detect OS/init/hardware/RAM/GPU/Docker, and update `inventory.json` and `inventory.md`. |
+| `read_inventory.py` | `read_inventory` | `run()` | List all known cluster machines with IPs, OS, hardware, RAM, and GPUs from `inventory.json`. |
 
 ### Code & Repository Operations
 
 | Tool | `TOOL_NAME` | Signature | What It Does |
 |:-----|:------------|:----------|:-------------|
-| `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in `raphael` or `homelab-iac`. |
+| `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in the `raphael` or `homelab-iac` repo. |
 | `read_file.py` | `read_file` | `run(path)` | Read a local text/Markdown/YAML/Python file inside `~/lab-runner` or `~/homelab-iac`. |
 | `repo_map.py` | `repo_map` | `run(repo)` | Inspect full file list, Python AST functions/routes, web contracts, and YAML/JSON config keys of a local repo. |
-| `scout_and_surgery.py` | `scout_and_surgery` | `run(repo, task)` | Multi-step code surgery: map repo via orin-nano AST mapper, scout target lines on z170n (14B), draft patches on agx-orin (32B), stage unified diff for approval. |
-| `restart_service.py` | `restart_service` | `run(service, confirmed)` | Restart an allowlisted service (e.g., `raphael-web`) after patches. Requires operator confirmation. |
+| `scout_and_surgery.py` | `scout_and_surgery` | `run(repo, task)` | Multi-step code surgery: map repo via orin-nano AST mapper, scout targets on z170n (14B), draft patches on agx-orin (32B), stage unified diff for approval. |
+| `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Draft a new read-only tool and stage it for operator approval. Only invoked on explicit user request. |
 
 ### Knowledge & RAG
 
@@ -56,43 +56,43 @@ Each tool module lives in the `tools/` directory of the `lab-runner` repo. The d
 |:-----|:------------|:----------|:-------------|
 | `rag_search.py` | `rag_search` | `run(query)` | Semantic vector search across homelab-iac playbooks/docs and OtterWiki stored in Qdrant on orin-nano. |
 | `sync_rag.py` | `sync_rag` | `run(reset)` | Rebuild or incrementally update the Qdrant RAG index on orin-nano from canonical Git files, skipping unchanged files. |
-| `wiki_read.py` | `wiki_read` | `run(page)` | List or read Markdown pages in `wiki.home`. |
-| `wiki_search.py` | `wiki_search` | `run(keyword)` | Read-only keyword search across all `.md` pages in the OtterWiki repo on sandbox. |
-| `wiki_write.py` | `wiki_write` | `run(page, content)` | Create or update a Markdown page in `wiki.home` and commit to Git. |
-| `wiki_manage.py` | `wiki_manage` | `run(action, src, dst)` | Move/rename/delete pages or trigger a Qdrant RAG re-index. |
-| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Wiki curation and organization tasks. |
+| `wiki_read.py` | `wiki_read` | `run(page)` | List or read Markdown pages in the OtterWiki (`wiki.home`). |
+| `wiki_search.py` | `wiki_search` | `run(keyword)` | Keyword search across all `.md` pages in the OtterWiki repo on sandbox. |
+| `wiki_write.py` | `wiki_write` | `run(page, content)` | Create or update a Markdown page and commit to Git. |
+| `wiki_manage.py` | `wiki_manage` | `run(action, src, dst)` | Move/rename/delete wiki pages or trigger a Qdrant re-index after refactoring. |
+| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Automated wiki curation and page maintenance. |
+| `save_skill.py` | `save_skill` | `run(title, steps)` | Append a validated runbook or workflow to `SKILLS.md` for future reuse. |
 
-### Web & External
+### External & Media
 
 | Tool | `TOOL_NAME` | Signature | What It Does |
 |:-----|:------------|:----------|:-------------|
 | `fetch_url.py` | `fetch_url` | `run(url)` | Fetch and extract readable plain text from an HTTP/HTTPS URL. |
 | `web_search.py` | `web_search` | `run(query)` | Search the public web for documentation, releases, or troubleshooting info. |
-| `vision_analyze.py` | `vision_analyze` | `run(image_path, question)` | Analyze images/screenshots/diagrams using Qwen2.5-VL-7B on agx-orin. |
+| `vision_analyze.py` | `vision_analyze` | `run(image_path, question)` | Analyze images or screenshots using Qwen2.5-VL-7B on agx-orin. |
 
-### Tooling & Self-Improvement
+### User Profile & System
 
 | Tool | `TOOL_NAME` | Signature | What It Does |
 |:-----|:------------|:----------|:-------------|
-| `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Draft a new read-only tool and stage it for operator approval. |
-| `remember_fact.py` | `remember_fact` | `run(fact, confidence, evidence)` | Stage a learned behavioral inference into `profile_user.yaml` for approval. |
-| `save_skill.py` | `save_skill` | `run(title, steps)` | Append a validated runbook/workflow to `SKILLS.md`. |
-| `stage_netboot.py` | `stage_netboot` | `run(**kwargs)` | Stage netboot provisioning tasks. |
+| `remember_fact.py` | `remember_fact` | `run(fact, confidence, evidence)` | Stage a learned behavioral inference into `profile_user.yaml` for operator approval. |
+| `restart_service.py` | `restart_service` | `run(service, confirmed)` | Restart an allowlisted service (e.g., `raphael-web`) after patches. Requires operator confirmation. |
+| `stage_netboot.py` | `stage_netboot` | `run(**kwargs)` | Stage network boot configurations. |
 
 ---
 
 ## Deployment & Infrastructure
 
-Several tools depend on services deployed via Ansible playbooks in `homelab-iac`:
+Several tools depend on services deployed across the cluster via Ansible playbooks in `homelab-iac`:
 
 | Service | Node | Port | Playbook | Purpose |
 |:--------|:-----|:-----|:---------|:--------|
-| `raphael-mapper` | orin-nano | 8003 | `deploy_mapper.yml` | AST repo & web contract mapper used by `repo_map` and `scout_and_surgery`. |
-| `raphael-tts` | orin-nano | — | `deploy_raphael_tts_ubuntu.yml` | Piper-based TTS server (`/opt/piper/server.py`) using ONNX Runtime GPU. |
-| `raphael-vision` | orin-nano | — | `deploy-orin-multimodal.yml` | Vision model socket service for `vision_analyze`. |
-| Qdrant | orin-nano | — | (RAG index) | Vector store powering `rag_search` and `sync_rag`. |
+| **Raphael AST Mapper** | orin-nano | 8003 | `deploy_mapper.yml` | Parses Python ASTs and web contracts for `scout_and_surgery` and `repo_map`. Runs as a systemd service (`raphael-mapper`) under the `raphael` system user at `/opt/raphael-mapper`. |
+| **Raphael TTS** | orin-nano | — | `deploy_raphael_tts_ubuntu.yml` | Text-to-speech via Piper (`en_US-amy-medium.onnx`). Installs `ffmpeg`, `yt-dlp`, `espeak-ng`, and `onnxruntime-gpu` into `/opt/piper`. Exposed as `raphael-tts` systemd service. |
+| **Raphael Vision** | orin-nano | — | `deploy-orin-multimodal.yml` | Socket-activated vision service (`raphael-vision.socket`) powering `vision_analyze`. |
+| **Qdrant RAG** | orin-nano | — | (via `sync_rag.py`) | Vector database indexing homelab-iac and lab-runner files for semantic search. |
 
-The TTS service installs system dependencies (`ffmpeg`, `yt-dlp`, `espeak-ng`), creates a Python venv with `numpy` and `onnxruntime-gpu`, deploys `server.py` using the `en_US-amy-medium` ONNX voice model, and is managed as a systemd unit (`raphael-tts.service`, `raphael-vision.socket`).
+All services run under the `raphael` system user (nologin shell, no home directory), installed into `/opt/` paths, and managed via systemd units enabled at boot.
 
 ---
 
@@ -102,14 +102,23 @@ The TTS service installs system dependencies (`ffmpeg`, `yt-dlp`, `espeak-ng`), 
 User Prompt
     │
     ▼
-router_triage.py ──► CHAT ──► 3B model (direct reply)
-    │
-    ├──► CODE ──► 14B on z170n ──► single tool dispatch ──► result
-    │
-    └──► STRATEGY ──► 32B on agx-orin ──► multi-tool orchestration ──► result
+router_triage.py ──► CHAT / CODE / STRATEGY
+    │                      │              │
+    ▼                      ▼              ▼
+ 3B model           14B (z170n)    32B (agx-orin)
+ (no tool)          single tool    multi-tool plan
+                        │              │
+                        ▼              ▼
+                   tools/*.py    tools/*.py (chained)
+                        │              │
+                        ▼              ▼
+              Cluster nodes, Qdrant,    │
+              Git repos, web, wiki      │
+                                        ▼
+                              Staged diffs / approvals
 ```
 
-All tool state (inventory, profiles, skills, wiki) is committed to Git repos (`lab-runner`, `homelab-iac`) and indexed into Qdrant for semantic retrieval.
+The registry is the single source of truth for what Raphael can *do*. Adding a new capability means writing a `tools/<name>.py` module with a `run()` function, registering its `TOOL_NAME`, and — if it needs cluster access — ensuring the target node runs the required systemd service deployed by the corresponding Ansible playbook.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:35 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:42 UTC.*
