@@ -45,13 +45,13 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 - Switched the sandbox staging port to `8088:80`.
 - Replaced the module with `community.docker.docker_container`.
-- Delegated the `ansible.builtin.uri` HTTP check to `localhost` (`ai-master`) to verify end-to-end LAN reachability after container deployment.
+- Delegated the `ansible.builtin.uri` HTTP check to `localhost` (`ai-master`) to verify end-to-end LAN reachability.
 
-**Verified pattern:** Avoid port `8080` on `192.168.1.99`. Always check `ss -tulpn` before assigning sandbox ports. Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
+**Verified pattern:** Avoid port `8080` on `192.168.1.99`. Run `ss -tulpn` before assigning sandbox ports. Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
 
 ### 3. SSH Key & `host_vars` Precedence (2026-11-30)
 
-**Problem:** Even after fixing `hosts.yml`, a leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` silently overrode the inventory and caused playbooks to execute on `ai-master` (`192.168.1.102`) instead of the intended target.
+**Problem:** Even after fixing `hosts.yml`, a leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` silently overrode the inventory and caused playbooks to execute on `ai-master` (`192.168.1.102`) instead of `sandbox-pi`.
 
 **Fix:** Removed the stale `host_vars` override and installed the public key `/home/maynard/.ssh/id_ed25519_homelab.pub` onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker access are now active on `sandbox-pi`.
 
@@ -61,43 +61,29 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ## Quick Reference Rules
 
-These are the distilled rules extracted from the lessons log, maintained at the top of `LESSONS.md`:
-
 | Rule | Detail |
 |:---|:---|
-| ARM64 check | `sandbox-pi` is ARM64 — always verify container images support `linux/arm64` |
-| Alpine userland | `appliance-pi` uses `apk` + OpenRC (no `systemd`, busybox) — use `community.general.apk` and `ansible.builtin.service` |
-| SSH connection | Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99` |
-| Port 8080 | Reserved on `sandbox-pi` by a `python3` service — use `8088` or another free port |
+| ARM64 check | Always verify container images support `linux/arm64` before deploying to `sandbox-pi` |
+| Alpine packages | Use `community.general.apk` (not `apt` or `yum`) on `appliance-pi` |
+| Service control | Use `ansible.builtin.service` on `appliance-pi` (OpenRC, no `systemd`) |
+| Inventory connection | Verify `ansible_connection` is SSH — never `local` — before running playbooks |
+| Port 8080 | Reserved on `sandbox-pi` by a `python3` service; use `8088` or check with `ss -tulpn` |
 | Docker module | Use `community.docker.docker_container`, not `ansible.builtin.docker_container` |
-| Port mapping syntax | Docker port mappings must be `HOST:CONTAINER` |
-| Pre-flight ping | Run `ansible -i .../hosts.yml sandbox -m ping` before any new playbook |
-| Port audit | Run `ss -tulpn` on the target before assigning ports |
-| HTTP verification | Delegate `uri` checks to `localhost` (`ai-master`) for LAN reachability |
+| Port mapping syntax | Docker port mappings follow `HOST:CONTAINER` order |
+| Pre-flight ping | Run `ansible -i ... sandbox -m ping` before any new staging playbook |
+| `host_vars` audit | Check for stale `host_vars/*.yml` files that can override inventory connection settings |
 
 ---
 
 ## Future Projects
 
-The file `future-projects.md` in the `homelab-iac` repository currently contains only a placeholder heading:
-
-```markdown
-# Future projects
-```
-
-No concrete project entries have been added yet. This file is reserved for documenting upcoming infrastructure initiatives, new service deployments, or architectural expansions as they are planned.
+The file `homelab-iac/docs/future-projects.md` currently exists as a placeholder with no content. It is reserved for documenting planned expansions and new services. As of the latest periodic review, no future project entries have been added.
 
 ---
 
-## How the Pieces Wire Together
+## How It All Fits Together
 
-The deployment pipeline follows a clear flow from control plane to edge:
-
-1. **Authoring:** Playbooks and inventory files live in `~/homelab-iac` on `ai-master` (the control plane). All changes are committed to Git before execution.
-2. **Inventory:** The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` defines two child groups — `sandbox` and `appliance` — each pointing to their respective Pi nodes via SSH with the `id_ed25519_homelab` key.
-3. **Staging on `sandbox-pi`:** Containers are first prototyped on `sandbox-pi` (`192.168.1.99`). ARM64 compatibility is verified, ports are audited with `ss -tulpn`, and HTTP endpoints are checked from `ai-master` using delegated `uri` tasks.
-4. **Deployment to `appliance-pi`:** Once validated, services are deployed to `appliance-pi` (`192.168.1.167`), which runs Alpine Linux with OpenRC. Package management uses `community.general.apk`, and service control uses `ansible.builtin.service` (no `systemd` units exist on this node).
-5. **Logging:** Every mistake, root cause, and verified fix is recorded in `LESSONS.md` as a dated log entry, creating a persistent engineering knowledge base that prevents regression.
+The lessons in `LESSONS.md` are maintained directly in the `homelab-iac` Git repository on `ai-master`. The Ansible inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` defines the `sandbox` and `appliance` child groups, each pointing to their respective Raspberry Pi nodes over SSH. Playbooks authored on `ai-master` are executed against these nodes using the `id_ed25519_homelab` key. The workflow is: prototype containers on `sandbox-pi`, validate them, then deploy to `appliance-pi` using Alpine-compatible Ansible tasks. Every lesson captured here prevents repeating the same misconfiguration — from inventory syntax errors to port collisions to stale variable overrides.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:44 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:42 UTC.*
