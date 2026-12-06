@@ -29,7 +29,7 @@ Container runtime on the Pi-hole node. Hosts the `/opt/infra/docker-compose.yml`
 Zero-config WireGuard VPN mesh. Enables secure, private networking between all lab nodes regardless of physical location. IPv4 forwarding is enabled (`net.ipv4.ip_forward=1` via `/etc/sysctl.d/99-tailscale.conf`) to allow subnet routing through the Pi-hole node.
 
 ### raphael-tunnel
-A systemd-managed reverse tunnel service (likely via autossh) that exposes lab services to external access or centralises connectivity.
+A systemd-managed reverse tunnel service (via autossh) that exposes lab services to external access or centralises connectivity.
 
 ### Raphael Tier-0 Router
 A fast local LLM (Qwen2.5-3B-Instruct, Q4_K_M GGUF) running as `raphael-router.service`. It performs initial request triage—routing incoming tasks to the appropriate tier or tool—before heavier processing begins.
@@ -37,60 +37,90 @@ A fast local LLM (Qwen2.5-3B-Instruct, Q4_K_M GGUF) running as `raphael-router.s
 ### Piper Voice Training Pipeline (z170n)
 A full ML training environment on the GTX 1080 Ti. It clones the Piper repo, builds a Cython extension (`monotonic_align`), downloads a base `en_US-amy-medium` checkpoint, and runs transfer learning on a custom dataset. A wrapper script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM.
 
-### OtterWiki
-A self-hosted wiki (containerised) serving `http://wiki.home`. Data lives in `/opt/otterwiki/app-data/` and is managed via Docker Compose. Migration between hosts uses `rsync -aHAX --numeric-ids`.
+### Alpine Appliance
+A minimal edge node running `dnsmasq` for local DNS and `iptables` for firewall rules. Managed via OpenRC services (`sshd`, `acpid`, `syslog`). The `maynard` user and `wheel` group have passwordless sudo for automation.
+
+### Cluster Health
+A lightweight playbook (`cluster-health.yml`) that runs against all hosts, collecting uptime, disk usage (`df -h`), and memory usage (`free -h`) for baseline observability.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Playbook Structure & Execution
+
+All playbooks live under `~/homelab-iac/playbooks/`. They are invoked with:
+
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/<playbook>.yml
+```
+
+Dry-run validation uses `--check --diff` before any live apply.
+
+### Pi-hole Node (`pihole.yml`)
+
+| Step | Mechanism | Detail |
+|---|---|---|
+| Install packages | `apt` | `autossh`, `docker.io`, `docker-compose`, `tailscale` |
+| Enable dnsmasq.d loading | `pihole-FTL --config misc.etc_dnsmasq_d true` | Allows drop-in DNS configs |
+| Set upstream DNS | `pihole-FTL --config dns.upstreams` | JSON list of upstream resolvers |
+| Enable systemd services | `systemd` module | `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` |
+| Start Docker Compose stack | `docker-compose up -d --remove-orphans` | Deploys `/opt/infra/docker-compose.yml` |
+| Enable IP forwarding | `sysctl` → `/etc/sysctl.d/99-tailscale.conf` | `net.ipv4.ip_forward=1` for Tailscale subnet routing |
+
+### Tier-0 Router (`deploy_tier0_router.yml`)
+
+1. **Download model**: Fetches Qwen2.5-3B-Instruct Q4_K_M GGUF from Hugging Face to `{{ model_dir }}`.
+2. **Install systemd unit**: Writes `/etc/systemd/system/raphael-router.service` (starts after `network.target`).
+3. **Start service**: The router listens locally and performs fast triage on incoming requests.
+
+### Piper Training Pipeline (`deploy_raphael_train_z170n.yml`)
+
+| Step | Detail |
+|---|---|
+| System deps | `ffmpeg`, `espeak-ng`, `libsndfile1`, `python3-venv`, `build-essential`, `git` |
+| Directory structure | `/opt/raphael-train/` with `work/` and `base_ckpt/` subdirs |
+| Dataset | Copies `raw_dataset.zip` from control node to z170n |
+| Clone Piper | `git clone https://github.com/rhasspy/piper.git` → `/opt/raphael-train/piper` |
+| Python venv | Installs `numpy`, `scipy`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime` |
+| Build extension | `pip install --no-deps -e .` + `build_monotonic_align.sh` → produces `core.so` |
+| Base checkpoint | Downloads `en_US-amy-medium` (epoch=1999, step=164000) via base64-encoded URL |
+| Training wrapper | `run_training.sh` pauses `llama-server`, runs training, then resumes inference |
+
+### Alpine Appliance (`appliance.yml`)
+
+- **Package manager**: `community.general.apk` (Alpine's `apk`).
+- **Sudoers**: Writes `/etc/sudoers.d/wheel` granting `NOPASSWD: ALL` to `maynard` and `%wheel`.
+- **Services**: Enables and starts `sshd`, `acpid`, `syslog` via OpenRC.
+
+### OtterWiki Migration Workflow
+
+When migrating OtterWiki between nodes:
+
+1. Stop container on source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. Update `hosts:` in `playbooks/otterwiki.yml` and upstream IP in `playbooks/pihole.yml`
+4. Verify with `--check --diff`, then apply live
+5. Confirm `http://wiki.home` loads correctly before decommissioning old host
+
+### Data Flow Summary
 
 ```
-Git commit → ansible-playbook (check --diff) → ansible-playbook (live)
+Internet → Pi-hole (DNS filtering) → Local network
+                                      ↓
+                              Tailscale mesh (WireGuard)
+                                      ↓
+        ┌─────────────────────────────┼─────────────────────────────┐
+        ↓                             ↓                             ↓
+  Alpine Appliance              z170n (GPU)                  Pi-hole Node
+  (dnsmasq, iptables)          (llama-server,               (Docker stack,
+                                Piper training)              OtterWiki, etc.)
+        ↓                             ↓                             ↓
+  Edge routing              Tier-0 Router triage          wiki.home / services
+                            → Tier-1/2 execution
 ```
 
-All playbooks live in `~/homelab-iac/playbooks/`. Before any live apply, changes are validated with `--check --diff` to preview idempotent changes.
-
-### Key Playbooks & Their Wiring
-
-| Playbook | Target | What It Does |
-|---|---|---|
-| `pihole.yml` | Pi-hole node | Installs packages, enables `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` via systemd; runs Docker Compose; sets sysctl for IP forwarding; configures Pi-hole upstreams |
-| `deploy_tier0_router.yml` | Worker node | Downloads Qwen2.5-3B GGUF model; installs `raphael-router.service` systemd unit |
-| `deploy_raphael_train_z170n.yml` | z170n | Installs build deps, clones Piper, creates venv, installs ML stack, downloads base checkpoint, deploys training wrapper |
-| `appliance.yml` | Alpine appliance | Installs baseline packages via `apk`, configures passwordless sudo, enables `sshd`/`acpid`/`syslog` via OpenRC |
-| `cluster-health.yml` | All hosts | Gathers uptime, disk, and memory stats for monitoring |
-
-### Ports & Network Data Flows
-
-- **DNS (port 53):** Pi-hole FTL listens on the Pi-hole node; clients point here as their resolver.
-- **VPN (Tailscale):** All nodes join the tailnet; subnet routing through the Pi-hole node allows access to non-Tailscale devices.
-- **Reverse tunnel (autossh):** `raphael-tunnel` maintains an outbound SSH tunnel for external reachability.
-- **Wiki (port 80):** OtterWiki container serves `http://wiki.home` (resolved via Pi-hole DNS or Tailscale).
-- **LLM inference:** `llama-server` on z170n serves the model locally; `raphael-router` on the same or adjacent node handles fast triage.
-
-### Systemd Units Managed
-
-| Unit | Host | Role |
-|---|---|---|
-| `pihole-FTL` | Pi-hole | DNS engine |
-| `docker` | Pi-hole | Container runtime |
-| `tailscaled` | Pi-hole | VPN mesh daemon |
-| `raphael-tunnel` | Pi-hole | Reverse SSH tunnel |
-| `raphael-router.service` | Worker | Tier-0 LLM triage router |
-
-### Data Persistence
-
-- **OtterWiki:** `/opt/otterwiki/app-data/` (rsync'd between hosts during migration).
-- **Piper training:** `/opt/raphael-train/` with subdirs `work/`, `base_ckpt/`, and a Python venv at `.venv/`.
-- **Pi-hole config:** Managed via `pihole-FTL --config` CLI commands (upstreams, dnsmasq.d loading).
+All configuration is declarative, idempotent, and version-controlled. Changes flow through Git commits → `ansible-playbook --check` → live apply, ensuring the lab state always matches the repository.
 
 ---
-
-## Summary
-
-The entire lab is declaratively managed: hardware profiles in YAML, service configuration in Ansible playbooks, and runtime state enforced through systemd and Docker Compose. Git is the single source of truth—every change flows through commit → check → apply, with Tailscale providing the secure transport layer and Pi-hole anchoring DNS for the whole network.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:51 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:03 UTC.*
