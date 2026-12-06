@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that serves as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
+`raphael-mapper` is a stateless FastAPI microservice that acts as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
 
 ## Deployment & Service Specs
 
@@ -52,40 +52,51 @@ Handles three languages via specialized libraries:
 | **CSS** | `tinycss2` | `--custom-properties` (`:root` variables), `.class` selectors, `#id` selectors |
 | **JavaScript** | `tree-sitter-javascript` | Function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, `EventSource` endpoints |
 
+The JS parser uses `tree-sitter` to build a concrete syntax tree, then walks nodes to find DOM queries and network calls — capturing the referenced ID or URL and the source line.
+
 ### Config Parser (`parsers/config_parser.py`)
 
-Indexes top-level keys from `.json` and YAML-like config files. For JSON, it parses the document and lists dictionary keys. For other formats, it scans for `key: value` patterns at the top indentation level, recording the key name and line number (capped at 40 entries).
+A lightweight indexer for configuration and data files. For `.json` files, it extracts top-level keys via `json.loads`. For all other files (YAML, TOML, `.env`, etc.), it scans line-by-line for `key: value` patterns, recording the key name and line number. Output is capped at 40 top-level keys per file.
 
 ### Contract Builder (`contract.py`)
 
-Cross-references parsed results to detect mismatches:
+This module cross-references all parsed results to detect mismatches:
 
-- **`MISSING_HTML_ID`** — JavaScript queries a `#id` that doesn't exist in any HTML template.
-- **`MISSING_API_ROUTE`** — JavaScript `fetch()` or `EventSource` calls a URL with no matching FastAPI route (parameterized routes like `/items/{item_id}` are matched via regex).
-- **`PYTHON_SYNTAX_ERROR`** — Any Python file failed AST compilation.
+1. **HTML ID ↔ JS DOM queries** — If JavaScript calls `getElementById("foo")` but no HTML element has `id="foo"`, a `MISSING_HTML_ID` warning is emitted.
+2. **JS fetch/EventSource ↔ FastAPI routes** — If JavaScript calls `fetch("/api/items")` but no Python route defines that path, a `MISSING_API_ROUTE` warning is emitted. Parameterized routes (e.g., `/items/{item_id}`) are matched via regex.
+3. **Python syntax errors** — Any file that fails AST compilation produces a `PYTHON_SYNTAX_ERROR` warning.
 
-The `render_markdown` function produces a compact symbol map with line ranges, class hierarchies, route definitions, and contract warnings — optimized for LLM context windows.
+The `render_markdown` function then formats everything into a compact Markdown document with sections for contract warnings, Python modules (routes, classes, functions with line ranges), HTML elements, CSS selectors, JavaScript symbols, and config keys — ready for direct injection into an LLM context window.
 
 ## Data Flow
 
 ```
 Tarball Upload → main.py (extract, skip ignored dirs)
-  ├─ .py files → py_parser.py → classes, functions, routes, syntax errors
-  ├─ .html files → web_parser.py (parse_html) → ids, classes, scripts, stylesheets
-  ├─ .css files → web_parser.py (parse_css) → vars, selectors
-  ├─ .js files → web_parser.py (parse_js) → functions, DOM refs, fetch calls
-  ├─ .json/.yaml files → config_parser.py → top-level keys
-  └─ All results → contract.py → build_contract_report() + render_markdown()
-       └─ JSON response: { contract, parsed, markdown }
+    ├── .py files      → py_parser.parse_python()
+    ├── .html files    → web_parser.parse_html()
+    ├── .css files     → web_parser.parse_css()
+    ├── .js files      → web_parser.parse_js()
+    └── other files    → config_parser.parse_config()
+            ↓
+    contract.build_contract_report(parsed)
+            ↓
+    contract.render_markdown(parsed, contract)
+            ↓
+    JSON Response { contract, parsed, markdown }
 ```
 
 ## Key Dependencies
 
-- **FastAPI** — ASGI framework for the HTTP endpoint
-- **BeautifulSoup4** — HTML parsing
-- **tinycss2** — CSS parsing
-- **tree-sitter + tree-sitter-javascript** — Incremental JS parsing
-- **Python stdlib `ast`** — Python source introspection
+| Package | Role |
+|---|---|
+| `fastapi` / `uvicorn` | HTTP framework and ASGI server |
+| `beautifulsoup4` | HTML parsing |
+| `tinycss2` | CSS parsing |
+| `tree-sitter` + `tree-sitter-javascript` | JavaScript AST parsing |
+| Python stdlib `ast` | Python source parsing |
+| Python stdlib `tarfile` | In-memory tarball extraction |
+
+The service is entirely self-contained within its `/opt/raphael-mapper` virtual environment, has no database or persistent state, and scales horizontally by spinning up additional instances behind a load balancer if needed.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:43 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:41 UTC.*
