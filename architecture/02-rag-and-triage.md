@@ -31,9 +31,9 @@ The `classify_tier()` function uses a cascading decision chain:
 
 ### Deployment
 
-- **Service**: `raphael-router.service` on port **8085** (defined in the lab-runner stack)
-- **Config dependency**: `ROUTER_URL` imported from `config.py`
-- **No external dependencies**: uses only `urllib.request` and `json` from the standard library
+- **Service**: `raphael-router.service` on port **8085**
+- **Config dependency**: imports `ROUTER_URL` from `config.py`
+- **Network**: communicates with the local Qwen 2.5-3B inference endpoint via standard `urllib.request` (no external dependencies)
 
 ---
 
@@ -41,7 +41,7 @@ The `classify_tier()` function uses a cascading decision chain:
 
 ### What It Does
 
-Once a tier is assigned, the request enters the tool loop. Tools are Python modules under `lab-runner/tools/` that expose a `run()` function. The loop selects, invokes, and returns results from the appropriate tool based on the classified tier and the user's intent.
+Once a tier is assigned, the request is handed to the appropriate model tier, which may invoke **tools** to gather live system data or perform actions. Tools are Python modules under `lab-runner/tools/`, each exposing a `run()` function and metadata (`TOOL_NAME`, `TOOL_DESC`).
 
 ### Key Tools in the Pipeline
 
@@ -49,27 +49,14 @@ Once a tier is assigned, the request enters the tool loop. Tools are Python modu
 |------|------|---------|
 | `sync_rag` | `tools/sync_rag.py` | Rebuild or incrementally update the Qdrant RAG index |
 | `git_sync` | `tools/git_sync.py` | Stage, commit, push changes in allowed repos, then trigger RAG sync |
-| `_wiki_context` | `tools/_wiki_context.py` | Generate wiki page context from source files and triage logic |
+| `_wiki_context` | `tools/_wiki_context.py` | Assemble wiki page context from source files and triage logic |
 | `_wiki_planner` | `tools/_wiki_planner.py` | Plan incremental wiki page generation with file watchers |
 
-### Tool Interface Contract
+### Tool Wiring
 
-Every tool module defines:
-
-- `TOOL_NAME` — unique string identifier
-- `TOOL_DESC` — human-readable description for the LLM's function-calling schema
-- `run(**kwargs) -> str` — the entry point, always returning a string result
-
-### `git_sync` — Commit & Push with RAG Cascade
-
-The `git_sync` tool is notable because it chains into `sync_rag` automatically:
-
-1. Validates the target repo against `ALLOWED_REPOS` (only `raphael` → `~/lab-runner` and `homelab-iac` → `~/homelab-iac`)
-2. Runs `git add .`, checks for staged changes via `git diff --cached --quiet`
-3. Commits with the provided message, pushes with a 15-second timeout
-4. **Automatically calls `sync_rag_run(reset=False)`** to update the vector index with any changed files
-
-This means every git push immediately propagates to the RAG knowledge base—no manual reindex step needed.
+- Each tool module defines `TOOL_NAME` and `TOOL_DESC` as module-level constants.
+- The `run()` function is the entry point, accepting keyword arguments and returning a status string.
+- `git_sync` internally calls `sync_rag.run(reset=False)` after a successful push—this is the **automatic re-index trigger** that keeps the knowledge base fresh after every commit.
 
 ---
 
@@ -77,75 +64,72 @@ This means every git push immediately propagates to the RAG knowledge base—no 
 
 ### What It Does
 
-The RAG sync tool keeps a Qdrant vector database on `orin-nano` up to date with the latest content from two canonical Git repositories: **homelab-iac** and **lab-runner**. It uses content hashing to skip unchanged files, making periodic syncs fast and cheap.
+The RAG sync tool performs **content-hash-based incremental indexing** into a Qdrant vector database running on `orin-nano`. It avoids re-embedding unchanged files, making periodic syncs fast and resource-efficient.
 
-### How It Works
+### How It Works (Step by Step)
 
-| Step | Detail |
-|------|--------|
-| **Source collection** | Recursively scans `~/homelab-iac` and `~/lab-runner` for files with extensions `.md`, `.yaml`, `.yml`, `.py` |
-| **Exclusions** | Skips `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`, plus specific files like `inventory.json` and `static/sw.js` |
-| **Hash cache** | Stores SHA-256 digests (first 16 hex chars) in `~/.cache/raphael_rag_hashes.json` |
-| **Change detection** | Compares current file hashes against cached hashes; only changed or new files are queued |
-| **Batch upload** | Sends changed docs in batches of 15 to `http://{ORIN_NANO_HOST}:8002/index` via POST |
-| **Reset mode** | When `reset=True`, the first batch includes `"reset": true` to wipe the existing index before re-uploading |
-| **Cache update** | After successful upload, writes the new hash map to disk |
+1. **Document collection** — Walks two repositories (`~/homelab-iac` and `~/lab-runner`), collecting all `.md`, `.yaml`, `.yml`, and `.py` files. Skips directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`. Also skips specific files: `inventory.json`, `static/sw.js`.
 
-### Data Flow
+2. **Hash comparison** — Each file's text is SHA-256 hashed (first 16 hex chars). The hash cache lives at `~/.cache/raphael_rag_hashes.json`. Only files whose digest changed (or all files on `reset=True`) are queued for indexing.
+
+3. **Batch upsert** — Changed documents are sent in batches of **15** to the Qdrant indexing endpoint at `http://{ORIN_NANO_HOST}:8002/index` via HTTP POST. The payload is `{"docs": [...], "reset": bool}`. Each doc carries `source`, `path`, and `text` fields.
+
+4. **Cache update** — After successful upsert, the new hash map is written to disk. The return message reports counts: changed docs indexed, chunks upserted, and unchanged files skipped.
+
+### Data Flow Diagram
 
 ```
-┌─────────────────┐       ┌──────────────────┐       ┌─────────────────┐
-│  Git Repos      │       │  sync_rag.py     │       │  Qdrant on      │
-│  ~/lab-runner   │──────▶│  hash & diff     │──────▶│  orin-nano:8002 │
-│  ~/homelab-iac  │       │  batch upload    │       │  vector index   │
-└─────────────────┘       └──────────────────┘       └─────────────────┘
-        │                          │
-        │   git_sync triggers     │   hash cache
-        │   sync_rag automatically│   ~/.cache/raphael_rag_hashes.json
-        ▼                          ▼
+┌─────────────────┐     ┌──────────────────────┐     ┌─────────────────┐
+│  ~/homelab-iac  │────▶│                      │────▶│  Qdrant on      │
+│  ~/lab-runner   │     │  sync_rag.py         │     │  orin-nano:8002 │
+└─────────────────┘     │  (hash + batch)      │     └─────────────────┘
+                        └──────────────────────┘
+                                │
+                                ▼
+                        ~/.cache/raphael_rag_hashes.json
 ```
 
-### Deployment Details
+### Ports & Endpoints
 
-- **Target**: Qdrant instance on `orin-nano` at port **8002**
-- **Endpoint**: `POST /index` with JSON body `{"docs": [...], "reset": bool}`
-- **Timeout**: 30 seconds per batch
-- **Trigger**: Called manually or automatically after `git_sync` completes a push
-- **Idempotent**: Running with no changes returns "RAG up-to-date: 0 changed files"
-
----
-
-## 4. Wiki Planner & Context Generation
-
-### What It Does
-
-The `_wiki_planner.py` module defines a set of wiki page generation tasks. Each task specifies:
-
-- A **slug** (output page path)
-- A **RAG query** to retrieve relevant context
-- **Source files** to read directly
-- **Watch paths** for incremental regeneration
-
-This enables automated wiki maintenance: when watched files change, the corresponding wiki pages are regenerated using both direct file reads and RAG-retrieved context.
-
-### Example Task Structure
-
-| Slug | RAG Query | Watches |
-|------|-----------|---------|
-| `tools/03-tool-registry.md` | "Raphael tools registry capabilities SSH Ansible Docker wiki" | `tools/` |
-| `runbooks/04-operations-and-roadmap.md` | "runbook service bringup scout surgeon future projects roadmap" | `docs/` |
+| Component | Host | Port | Protocol |
+|-----------|------|------|----------|
+| Raphael Router | localhost | 8085 | HTTP (OpenAI-compat) |
+| Qdrant Index API | orin-nano | 8002 | HTTP POST |
+| Qwen 2.5-3B (triage LLM) | via ROUTER_URL | (router-managed) | HTTP |
 
 ---
 
-## 5. How It All Wires Together
+## 4. Wiki Planner & Incremental Page Generation (`_wiki_planner.py`)
 
-1. **User prompt arrives** → `classify_tier()` in `router_triage.py` assigns CHAT/CODE/STRATEGY
-2. **Tier routes to model** → the appropriate LLM tier handles the request
-3. **Tool invocation** → if the model calls a tool (e.g., `git_sync`, `sync_rag`), the tool loop executes it
-4. **RAG stays fresh** → `git_sync` auto-triggers `sync_rag`, which hashes and uploads changed files to Qdrant
-5. **Wiki stays current** → `_wiki_planner` detects file changes in watch paths and regenerates documentation pages using both direct reads and RAG context
+The wiki planner defines **page specs** with:
 
-The entire pipeline is designed for **zero manual intervention**: push code, and the knowledge base, wiki, and vector index update automatically.
+- **`slug`** — the output page path
+- **`rag_query`** — semantic search query against the Qdrant index
+- **`files`** — canonical source files to include as grounding context
+- **`watch`** — file paths whose changes trigger regeneration
+
+This means wiki pages are **incrementally regenerated** when watched files change, using both RAG retrieval and direct file inclusion to stay grounded.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:13 UTC.*
+
+## 5. End-to-End Request Flow
+
+```
+User Prompt
+    │
+    ▼
+classify_tier() ──▶ CHAT / CODE / STRATEGY
+    │
+    ▼
+Tier Model (3B / 14B / 32B)
+    │
+    ├── invokes tools (sync_rag, git_sync, etc.)
+    │
+    ▼
+Response to User
+```
+
+After any `git_sync` commit, `sync_rag` fires automatically, ensuring the next RAG query sees the latest knowledge. The wiki planner watches key files and regenerates documentation pages on change—closing the loop between live infrastructure and self-documenting knowledge.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:11 UTC.*
