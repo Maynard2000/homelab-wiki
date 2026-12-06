@@ -62,99 +62,93 @@ Pi-hole v6 uses `pihole-FTL` which embeds dnsmasq. The playbook enables loading 
 
 **`02-pxe.conf`** — PXE network boot support:
 - Matches client architectures (BIOS, EFI x86_64) via DHCP option 93
-- Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`)
+- Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32:`, `e4:5f:01:`, `d8:3a:dd:`, `2c:cf:67:`)
 - Enables TFTP serving from `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-RPi clients
-- Logs all DHCP activity
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-Pi clients
+- Raspberry Pis get a separate boot prompt ("Raspberry Pi Boot")
 
-**`05-raphael-dns.conf`** — Additional DNS routing:
-- Maps `raphael.home` to `192.168.1.2`
+**`05-raphael-dns.conf`** — Additional DNS entry:
+- Resolves `raphael.home` to `192.168.1.2`
 
-### 3. PXE/TFTP Boot Server
+### 3. autossh — Persistent SSH Tunnel
 
-The node serves as a PXE boot server for provisioning new machines. The TFTP root is `/opt/infra/pxe`. A companion tool (`stage_netboot.py`) stages Alpine Linux 3.24.4 diskless RAM-boot profiles for Raspberry Pi nodes, delivering:
+An autossh tunnel named `raphael-tunnel` connects to `ai-master` (192.168.1.102) as user `maynard`, forwarding port **8090**. This provides access to the Raphael Web Runner service running on the AI master node.
 
-- TFTP root config files (`config.txt`, `cmdline.txt`)
-- HTTP overlay at `http://<pihole>:<port>/autoinstall/<host>/<host>.apkovl.tar.gz`
-- SSH key injection for passwordless access
+### 4. Directory Structure
 
-### 4. Autossh Tunnel — Raphael Web Runner
+The playbook creates the following layout under `/opt/infra/`, owned by user `maynard`:
 
-A persistent SSH tunnel named `raphael-tunnel` forwards **port 8090** to the Raphael Web Runner on `ai-master` (192.168.1.102). The tunnel runs under the `maynard` user account and is maintained by `autossh`, which automatically reconnects on failure.
-
-### 5. Caddy Reverse Proxy (Prepared)
-
-Directory structure for a Caddy reverse proxy is created at `/opt/infra/caddy/` with separate `data` and `config` subdirectories, owned by `maynard`. This likely fronts the services listed in the DNS host entries.
+| Path | Purpose |
+|------|---------|
+| `/opt/infra/` | Root infrastructure directory |
+| `/opt/infra/caddy/` | Caddy reverse proxy root |
+| `/opt/infra/caddy/data/` | Caddy data storage |
+| `/opt/infra/caddy/config/` | Caddy configuration |
+| `/opt/infra/pxe/` | TFTP boot file root |
 
 ---
 
-## How It's Deployed & Wired Together
+## How It Is Deployed & Wired Together
 
 ### Deployment Method
 
-Everything is provisioned via **Ansible** using the playbook `homelab-iac/playbooks/pihole.yml`:
+Everything is managed by a single Ansible playbook:
 
 ```
-hosts: pihole
-become: true
-vars_files: ../vars/secrets.yml
+homelab-iac/playbooks/pihole.yml
 ```
 
-The playbook runs with root privileges and pulls secrets from a shared vars file.
+The playbook targets `hosts: pihole`, runs with `become: true` (root), and pulls secrets from `../vars/secrets.yml`. Key variables defined inline include the node IP, upstream DNS servers, local host entries, dnsmasq config content, and autossh tunnel parameters.
 
-### Data Flow Architecture
+### Task Flow (Ansible)
+
+| Step | Task | Mechanism |
+|------|------|-----------|
+| 1 | Install packages (`autossh`, `docker.io`, `docker-compose`, `tailscale`) | `apt` module |
+| 2 | Enable Pi-hole FTL to load `/etc/dnsmasq.d` | `pihole-FTL --config misc.etc_dnsmasq_d true` |
+| 3 | Set upstream DNS servers | `pihole-FTL --config dns.upstreams` |
+| 4 | Set local DNS host entries | `pihole-FTL --config dns.hosts` |
+| 5 | Deploy dnsmasq drop-in files | `copy` module → `/etc/dnsmasq.d/` |
+| 6 | Create `/opt/infra` directory tree | `file` module (state: directory) |
+| 7 | Download Alpine Linux netboot assets | (truncated in playbook) |
+
+A handler restarts `pihole-FTL` whenever dnsmasq configs change.
+
+### Network Data Flow
 
 ```
-[LAN Devices]
-     │
-     ├── DNS queries ──► Pi-hole (192.168.1.2:53)
-     │                         │
-     │                         ├── Blocked (ads/trackers)
-     │                         └── Forwarded ──► 1.1.1.1 / 1.0.0.1
-     │
-     ├── DHCP requests ──► dnsmasq (Pi-hole FTL)
-     │                         │
-     │                         └── PXE boot ──► TFTP /opt/infra/pxe
-     │
-     └── HTTP/HTTPS ──► Caddy reverse proxy (port 80/443)
+LAN Device → DNS query → Pi-hole (192.168.1.2:53)
                               │
-                              ├── jellyfin.home ──► local service
-                              ├── immich.home ──► local service
-                              ├── raphael.home ──► tunnel :8090 ──► ai-master
-                              └── wiki.home ──► local service
+                              ├─ Blocked domain → NXDOMAIN
+                              ├─ Local .home entry → 192.168.1.2
+                              └─ External domain → 1.1.1.1 / 1.0.0.1
+                              
+LAN Device → DHCP request → pihole-FTL (dnsmasq)
+                              │
+                              ├─ x86 BIOS/UEFI → netboot.xyz via TFTP
+                              └─ Raspberry Pi → "Raspberry Pi Boot" prompt
 
-[Pi-hole Node] ──autossh──► ai-master (192.168.1.102:8090)
-[Pi-hole Node] ──tailscale──► Tailnet (mesh VPN)
+ai-master (192.168.1.102) ←── autossh tunnel (port 8090) ←── pihole
 ```
 
-### Key Ports & Paths
+### PXE Boot Integration
 
-| Service | Port/Path | Notes |
-|---------|-----------|-------|
-| DNS (Pi-hole) | 53/udp, 53/tcp | Primary DNS for the network |
-| DHCP | 67/udp | Served by dnsmasq within FTL |
-| TFTP | 69/udp | PXE boot files from `/opt/infra/pxe` |
-| SSH Tunnel | 8090 | Forwarded to ai-master Raphael runner |
-| dnsmasq configs | `/etc/dnsmasq.d/` | Drop-in files, mode 0644 |
-| Infra root | `/opt/infra/` | Owned by `maynard` |
-| Caddy | `/opt/infra/caddy/` | Reverse proxy config & data |
+The PXE infrastructure on this node supports the broader homelab netboot workflow. The `stage_netboot.py` tool (in `lab-runner/tools/`) stages Alpine Linux 3.24.4 diskless RAM netboot profiles for Raspberry Pi workers. It places `config.txt` and `cmdline.txt` into `/opt/infra/pxe/` and serves an HTTP overlay (`autoinstall` APK overlay archives) via a dedicated HTTP port. The Pi-hole node's TFTP root at `/opt/infra/pxe` is the shared boot file location for both x86 netboot.xyz clients and ARM Raspberry Pi workers like `pi4-worker-01` (192.168.1.196).
 
-### Notification & Restart Flow
+### Key Ports & Services
 
-When dnsmasq drop-in files are updated, the playbook triggers a handler: **Restart pihole-FTL**. This ensures DNS/DHCP/PXE config changes take effect immediately without manual intervention.
-
-### Installed Packages
-
-The playbook installs via `apt`:
-- `autossh` — tunnel maintenance
-- `docker.io` + `docker-compose` — container workloads
-- `tailscale` — VPN mesh membership
+| Port | Service | Notes |
+|------|---------|-------|
+| 53 (UDP/TCP) | Pi-hole FTL DNS | Primary DNS for the network |
+| 67 (UDP) | DHCP | Served by embedded dnsmasq |
+| 69 (UDP) | TFTP | PXE boot file serving |
+| 8090 | autossh forward | Tunnel to Raphael on ai-master |
 
 ---
 
 ## Summary
 
-The Pi-hole node is the homelab's network brain: it resolves all DNS, assigns IPs via DHCP, serves PXE boot images for new node provisioning, tunnels traffic to the AI master, and hosts reverse-proxy infrastructure for internal `.home` services — all on a single Raspberry Pi 4 at 192.168.1.2.
+The Pi-hole Node is the homelab's network brain — it resolves all DNS, hands out IP addresses, serves PXE boot images for bare-metal provisioning, and maintains a persistent tunnel to the AI master for web runner access. All configuration is declarative via Ansible, making the node fully reproducible and version-controlled.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:53 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 12:01 UTC.*
