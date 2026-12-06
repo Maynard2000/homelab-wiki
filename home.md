@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 16:39 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 16:41 UTC · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and the overall philosophy behind the homelab.*
@@ -11,7 +11,7 @@
 | Triage, Tool Loop & Incremental RAG Pipeline | [`architecture/02-rag-and-triage`](/architecture/02-rag-and-triage) | 2026-12-06 16:11 UTC |
 | Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | 2026-12-06 16:13 UTC |
 | Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | 2026-12-06 16:15 UTC |
-| Lessons Learned & Future Roadmap | [`docs/07-lessons-and-future-projects`](/docs/07-lessons-and-future-projects) | 2026-12-06 14:43 UTC |
+| Lessons Learned & Future Roadmap | [`docs/07-lessons-and-future-projects`](/docs/07-lessons-and-future-projects) | 2026-12-06 16:41 UTC |
 | Service Bring-Up Standard Operating Procedure | [`docs/08-service-bringup-sop`](/docs/08-service-bringup-sop) | 2026-12-06 14:45 UTC |
 | Scout & Surgeon AST Code-Editing Workflow | [`docs/09-scout-and-surgeon-workflow`](/docs/09-scout-and-surgeon-workflow) | 2026-12-06 14:48 UTC |
 | OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-06 14:50 UTC |
