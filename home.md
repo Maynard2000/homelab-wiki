@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 08:46 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 08:48 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *Understand the overall system design, RAG pipeline, and operational roadmap before touching anything.*
@@ -36,7 +36,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| AI & Model Deployment Playbooks | [`playbooks/05-ai-deployment-playbooks`](/playbooks/05-ai-deployment-playbooks) | Queued |
+| AI & Model Deployment Playbooks | [`playbooks/05-ai-deployment-playbooks`](/playbooks/05-ai-deployment-playbooks) | 2026-12-06 08:48 UTC |
 | Infrastructure & Service Playbooks | [`playbooks/06-infrastructure-playbooks`](/playbooks/06-infrastructure-playbooks) | Queued |
 
 ## Tools, Workflows & Knowledge
