@@ -60,26 +60,19 @@ Use the homelab's Infrastructure-as-Code repository to deploy. The playbook live
 ~/homelab-iac/playbooks/<service>.yml
 ```
 
-**Key principles:**
-
-- **Idempotent playbooks** — every playbook must be safe to re-run without side effects.
-- **Dry-run first** — always verify with `--check --diff` before executing for real. This catches unintended changes before they touch live node state.
-- **No manual edits** — prefer reproducible Ansible over one-off shell commands. If source code or web UI edits are needed (Python, HTML, CSS, JS, or Ansible source in `lab-runner` or `homelab-iac`), those go through a staged diff workflow with human approval.
+Run the playbook with `--check --diff` first to preview changes without mutating node state. This dry-run step is mandatory — it catches port conflicts, missing dependencies, and idempotency violations before they hit production.
 
 ### 4. Start Service
 
-Ensure the service is started and enabled using the appropriate init system:
+Ensure the service is started and enabled using the appropriate init system on the target node:
 
-- **systemd** — for most nodes running standard Linux distributions.
-- **OpenRC** — for Alpine-based or lightweight distributions.
+- **systemd** — the default on most nodes (`maynard-ThinkPad-P53`, `sandbox`, `ai-master`, `maynard-Z170N-Gaming-5`, `appliance`).
+- **OpenRC** — used on lighter or Alpine-based nodes where applicable.
+
+Enable the unit so it survives reboots:
 
 ```bash
-# systemd example
-sudo systemctl enable --now <service>
-
-# OpenRC example
-sudo rc-service <service> start
-sudo rc-update add <service> default
+systemctl enable --now <service>
 ```
 
 ### 5. Verify Service
@@ -87,34 +80,29 @@ sudo rc-update add <service> default
 Check the service status and logs to confirm it is running correctly:
 
 ```bash
-# Check service status
 systemctl status <service>
-
-# Review recent logs
-journalctl -u <service> --no-pager -n 50
+journalctl -u <service> -n 50 --no-pager
 ```
 
 ---
 
 ## Verification & Rollback
 
-| Step | Action |
+| Phase | Action |
 |---|---|
-| **Health Check** | Run a service-specific health check command (e.g., `curl localhost:<port>/health`) to verify the service is responding. |
-| **Logs** | Review service logs for any errors, warnings, or unexpected behavior. |
-| **Rollback** | If issues are found, roll back the deployment. This means reverting the Ansible playbook changes, re-running the playbook to restore prior state, and troubleshooting from there. |
+| **Health Check** | Run a service-specific health check command (e.g., `curl` against a health endpoint, `ping`, or a custom probe) to verify the service is functioning. |
+| **Logs** | Review service logs for errors or warnings. Look for bind failures, permission denials, or missing config keys. |
+| **Rollback** | If issues are found, revert the deployment. Re-run the Ansible playbook with a previous commit or manually stop and disable the service, then troubleshoot before retrying. |
 
 ---
 
 ## Post-Deployment Hygiene
 
-Once the service is live and verified, complete the documentation loop:
+Once the service is live and verified, close the loop:
 
-| Task | Detail |
-|---|---|
-| **Git Commit** | Commit all playbook and configuration changes to the `homelab-iac` repository. |
-| **Update Wiki** | Link the runbook in `home.md` and update the `services/` section with the new service entry. |
-| **Reindex** | Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index so the new service is discoverable via search. |
+1. **Git Commit** — Commit all playbook changes, config templates, and inventory updates to the `homelab-iac` repository. This keeps the IaC source of truth in sync with reality.
+2. **Update Wiki** — Link the new service's runbook in `home.md` and update the `services/` section so the wiki reflects the current cluster state.
+3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index, ensuring the new documentation is searchable and available for future reference.
 
 ---
 
@@ -123,29 +111,15 @@ Once the service is live and verified, complete the documentation loop:
 The deployment pipeline follows a strict flow:
 
 ```
-Pre-Flight Checks
-       │
-       ▼
-  Node Selection ──► /opt/<service> directory created
-       │
-       ▼
-  Ansible Playbook (~/homelab-iac/playbooks/<service>.yml)
-       │  dry-run: --check --diff
-       │  live run: idempotent execution
-       ▼
-  Init System (systemd / OpenRC)
-       │  enable + start
-       ▼
-  Verification (health check + logs)
-       │
-       ├── Pass ──► Git commit ──► Wiki update ──► RAG reindex
-       │
-       └── Fail ──► Rollback ──► Troubleshoot
+Pre-Flight Checks → Node Selection → /opt/<service> Directory
+        → Ansible Playbook (~/homelab-iac/playbooks/<service>.yml)
+        → Dry Run (--check --diff) → Apply
+        → systemd/OpenRC enable --now
+        → Health Check + Log Review
+        → Git Commit → Wiki Update → RAG Reindex
 ```
 
-**Safe by default**: the homelab enforces a read-only-first policy. Diagnostics run before any state changes. Remote node state is never modified without staging and explicit human approval. Every Ansible playbook is verified with `--check --diff` before live execution, ensuring no surprise mutations reach production nodes.
-
-This SOP, combined with the Ansible-driven deployment model and the post-deployment documentation loop, ensures every service lands correctly, is tracked in Git, and remains discoverable across the homelab's knowledge base.
+Every service on the cluster is governed by this same lifecycle. The Ansible playbooks in `~/homelab-iac` are the single source of truth for what is installed and how it is configured. The `/opt/<service>` convention ensures predictable file layouts across all eight nodes. The init system (systemd or OpenRC) manages process lifecycle and boot persistence. And the post-deployment hygiene steps — Git, wiki, and RAG reindex — ensure that documentation never drifts from the actual infrastructure state.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:31 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 12:56 UTC.*
