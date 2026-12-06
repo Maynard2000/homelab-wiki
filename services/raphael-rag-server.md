@@ -45,25 +45,13 @@ This prefix is a requirement of the BGE model family to improve retrieval qualit
 
 Documents are split intelligently rather than naively by character count:
 
-- **Block-aware merging**: Headings (lines starting with `#`), horizontal rules (`---`), and short blocks (< 90 chars) are merged with the following paragraph to preserve context.
-- **Size target**: ~900 characters per chunk with 140-character overlap to avoid losing information at boundaries.
-- **Oversized blocks**: If a single block exceeds the size target, a sliding-window split is applied with a step size of `size - overlap` (760 characters).
+- **Block-aware merging**: Headings (lines starting with `#`), horizontal rules (`---`), and short blocks (< 90 chars) are merged with the following block so they never become orphaned chunks.
+- **Size target**: ~900 characters per chunk with ~140 characters of overlap between consecutive chunks.
+- **Oversized blocks**: If a single block exceeds the size limit, it is split using a sliding window (`size - overlap` step), ensuring no content is lost.
 
-### Deduplication (`/search`)
+### Deduplication at Search Time
 
-Raw Qdrant results are fetched at `limit × 2`, then deduplicated by a **16-character SHA-256 hash** of the chunk text (with whitespace normalized). This prevents near-duplicate passages from crowding the results. The loop stops as soon as `limit` unique results are collected.
-
-### Point ID & Payload Strategy (`/index`)
-
-Each chunk is stored as a Qdrant `PointStruct` with:
-
-| Field | Value |
-|-------|-------|
-| **ID** | MD5 hash of `{source}:{path}:{chunk_index}` — deterministic, so re-indexing the same document overwrites rather than duplicates |
-| **Vector** | 384-dim embedding from FastEmbed |
-| **Payload** | `source`, `path`, `chunk` index, `hash` (normalized SHA-256), `text` (raw chunk) |
-
-Before upserting, the server calls `_delete_doc_points(source, path)` to remove any existing points for that document (unless `reset=True`, which drops the entire collection). This ensures clean incremental updates.
+The `/search` endpoint fetches `limit * 2` raw hits from Qdrant, then deduplicates by a 16-character SHA-256 hash of each chunk's text. This prevents near-identical passages (e.g., from overlapping chunks or re-indexed documents) from crowding the result set.
 
 ---
 
@@ -71,53 +59,65 @@ Before upserting, the server calls `_delete_doc_points(source, path)` to remove 
 
 ### Deployment via Ansible
 
-The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It sets the environment variable `FASTEMBED_CACHE_PATH=/opt/raphael-rag/cache` so the embedding model is cached locally and doesn't re-download on every restart. The playbook ensures the Qdrant client connects to `http://localhost:6333`.
+The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It writes the `server.py` application file, sets the `FASTEMBED_CACHE_PATH` environment variable to `/opt/raphael-rag/cache`, and ensures the FastEmbed model is cached locally so the service can start without downloading weights at runtime.
 
-### Collection Bootstrap
+### Port & Network Layout
 
-On startup, `ensure_collection()` runs immediately (called at module level, not in a startup event). It checks whether `homelab_knowledge` exists in Qdrant; if not, it creates the collection with:
+| Service | Port | Role |
+|---------|------|------|
+| **Raphael RAG** | `8002` | FastAPI sidecar (inferred from wiki planner config) |
+| **Qdrant** | `6333` | Vector database, localhost only |
 
-- **Vector size**: 384
-- **Distance metric**: Cosine
-
-This means the server is self-healing — if Qdrant is restarted or the collection is dropped, the next server start recreates it.
+The RAG server connects to Qdrant via `http://localhost:6333` — both run on the same Orin Nano node, so no cross-network latency is introduced.
 
 ### Data Flow
 
 ```
-┌──────────────────┐     POST /index      ┌──────────────────┐
-│  sync_rag.py     │ ──────────────────▶  │  RAG Server      │
-│  (lab-runner)    │  {docs: [...]}       │  (FastAPI)       │
-└──────────────────┘                      │                  │
-                                          │  chunk_markdown  │
-                                          │  FastEmbed       │
-                                          │  Qdrant upsert   │
-                                          └───────┬──────────┘
-                                                  │
-                                                  ▼
-                                          ┌──────────────────┐
-                                          │  Qdrant :6333    │
-                                          │  homelab_knowledge│
-                                          └───────┬──────────┘
-                                                  │
-┌──────────────────┐     POST /search     │       │
-│  Wiki Planner    │ ──────────────────▶  │  query_points     │
-│  (_wiki_planner) │  {query, limit}      │  dedup + rank     │
-└──────────────────┘                      └──────────────────┘
+┌──────────────────┐   POST /index    ┌──────────────────┐
+│  sync_rag.py     │ ──────────────►  │  RAG server.py   │
+│  (lab-runner)    │                  │  port 8002       │
+└──────────────────┘                  └────────┬─────────┘
+                                              │ upsert vectors
+                                              ▼
+                                     ┌──────────────────┐
+                                     │  Qdrant :6333    │
+                                     │  homelab_knowledge│
+                                     └──────────────────┘
+                                              ▲
+                                              │ query_points
+                                     ┌────────┴─────────┐
+                                     │  RAG server.py   │
+                                     │  POST /search    │
+                                     └──────────────────┘
+                                              ▲
+                                              │
+                                     ┌────────┴─────────┐
+                                     │  Wiki Planner /  │
+                                     │  Lab-Runner      │
+                                     └──────────────────┘
 ```
 
-The **wiki planner** (`_wiki_planner.py`) references the RAG service with a configured query like `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"`, indicating the RAG server listens on **port 8002** and Qdrant on **port 6333**. The planner also watches for changes in `sync_rag.py` and RAG-related playbooks, triggering re-indexing when documentation changes.
+1. **Indexing**: The lab-runner tool `sync_rag.py` sends documents to `POST /index`. Each document is chunked, embedded with FastEmbed, and upserted into Qdrant with a deterministic MD5-based point ID derived from `source:path:chunk_index`.
+2. **Querying**: The wiki planner (`_wiki_planner.py`) issues `POST /search` with a natural-language query. The server embeds it with the BGE prefix, retrieves the top hits from Qdrant, deduplicates, and returns ranked passages.
+3. **Reset/Rebuild**: Passing `"reset": true` to `/index` deletes the entire `homelab_knowledge` collection and recreates it — useful for full re-indexing after schema or model changes.
 
-### Key Ports
+### Point Structure in Qdrant
 
-| Service | Port | Protocol |
-|---------|------|----------|
-| RAG Server (FastAPI) | `8002` | HTTP |
-| Qdrant | `6333` | HTTP |
+Each indexed chunk is stored as a `PointStruct` with:
+
+| Field | Value |
+|-------|-------|
+| `id` | MD5 hex of `"{source}:{path}:{chunk_index}"` |
+| `vector` | 384-dim float list from FastEmbed |
+| `payload.source` | Document source identifier |
+| `payload.path` | File path within the source |
+| `payload.chunk` | Chunk ordinal index |
+| `payload.hash` | 16-char SHA-256 of normalized text (for dedup) |
+| `payload.text` | Raw chunk text |
 
 ### Relationship to Other Orin Nano Services
 
-The RAG server runs alongside the **TTS adapter** (`tts_adapter_server.py`) on the same Orin Nano node. Both are FastAPI sidecars with `/health` endpoints and are deployed via Ansible playbooks. The TTS adapter uses GPT-SoVITS on port `9880`, while the RAG server uses Qdrant on port `6333` — they are independent services with no direct dependency on each other, sharing only the node's resources.
+The Orin Nano also hosts the **TTS adapter** (`tts_adapter_server.py`, titled "Raphael GPT-SoVITS Sidecar") on a separate port. Both services follow the same architectural pattern: a lightweight FastAPI sidecar that wraps a heavier backend (Qdrant for RAG, GPT-SoVITS for TTS) and exposes a clean HTTP API for the rest of the homelab to consume.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:59 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:06 UTC.*
