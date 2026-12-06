@@ -32,7 +32,7 @@ The app exposes three HTTP endpoints:
 
 ### Embedding Pipeline
 
-The `BAAI/bge-small-en-v1.5` model produces 384-dimensional vectors. At index time, each chunk is prefixed with its source/path for context. At query time, the BGE query prefix (`"Represent this sentence for searching relevant passages: "`) is prepended to improve retrieval quality — this is a requirement of the BGE model family.
+The `BAAI/bge-small-en-v1.5` model produces 384-dimensional vectors. At index time, each chunk is prefixed with its source/path for context (e.g., `[homelab-iac/server.py]\n<chunk text>`). At query time, the BGE query prefix (`"Represent this sentence for searching relevant passages: "`) is prepended to improve retrieval quality — this is a requirement of the BGE model family.
 
 ### Markdown Chunking (`chunk_markdown`)
 
@@ -44,68 +44,63 @@ Documents are split intelligently:
 
 ### Deduplication (`/search`)
 
-Raw Qdrant results are fetched at `limit × 2`, then deduplicated by a SHA-256 hash of normalized whitespace text. This prevents near-identical chunks from crowding results.
-
-### Qdrant Integration
-
-- Connects to `http://localhost:6333` (same-node Qdrant instance).
-- On startup, `ensure_collection()` creates the collection if it doesn't exist.
-- Point IDs are deterministic MD5 hashes of `source:path:chunk_index`.
-- Payloads store: `source`, `path`, `chunk` index, `hash`, and full `text`.
+Raw Qdrant results are fetched at `limit × 2`, then deduplicated by a SHA-256 hash of normalized whitespace text. This prevents near-duplicate chunks from crowding the result set.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment
+### Deployment via Ansible
 
-The service is deployed via the Ansible playbook **`deploy-orin-rag.yml`**, which:
-
-1. Sets `FASTEMBED_CACHE_PATH` to `/opt/raphael-rag/cache`
-2. Defines the collection name (`homelab_knowledge`) and model (`BAAI/bge-small-en-v1.5`)
-3. Ensures the Qdrant collection exists with 384-dim cosine vectors
-4. Runs the FastAPI app (likely via uvicorn/systemd, though the playbook handles environment setup)
-
-### Port Map
-
-| Service | Port | Role |
-|---------|------|------|
-| Raphael RAG Server | **8002** | API endpoint for indexing & search |
-| Qdrant | **6333** | Vector storage & similarity search |
+The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It sets the FastEmbed cache path to `/opt/raphael-rag/cache`, configures the collection name (`homelab_knowledge`) and model (`BAAI/bge-small-en-v1.5`), and ensures the Qdrant client connects to `http://localhost:6333`.
 
 ### Data Flow
 
 ```
-┌─────────────────┐       POST /index        ┌──────────────────┐
-│  sync_rag.py    │ ──────────────────────▶  │  RAG Server      │
-│  (lab-runner)   │   docs: [{source,        │  (FastAPI:8002)  │
-└─────────────────┘    path, text}]          └────────┬─────────┘
-                                                      │
-                                            chunk → embed → upsert
-                                                      │
-                                                      ▼
-                                             ┌──────────────────┐
-                                             │  Qdrant (:6333)  │
-                                             │  homelab_knowledge│
-                                             └──────────────────┘
-                                                      ▲
-                                                      │ query_points
-┌─────────────────┐       POST /search        ┌──────┴───────────┐
-│  Wiki Planner / │ ──────────────────────▶  │  RAG Server       │
-│  Other callers  │   {query, limit}         │  (embed + search) │
-└─────────────────┘   ◀── {results: [...]}   └──────────────────┘
+┌─────────────────────────────────────────────────────────┐
+│  Orin Nano                                              │
+│                                                         │
+│  ┌──────────────┐    ┌───────────────────────────────┐  │
+│  │  Qdrant      │◄───│  Raphael RAG (FastAPI)        │  │
+│  │  :6333       │    │  server.py                    │  │
+│  │  localhost   │    │  ┌─────────────────────────┐  │  │
+│  └──────────────┘    │  │ FastEmbed               │  │  │
+│                      │  │ BAAI/bge-small-en-v1.5  │  │  │
+│                      │  │ cache: /opt/raphael-rag │  │  │
+│                      │  └─────────────────────────┘  │  │
+│                      └───────────────────────────────┘  │
+│                                                         │
+│  Consumers: sync_rag.py, _wiki_planner.py              │
+└─────────────────────────────────────────────────────────┘
 ```
 
-### Integration with Lab-Runner
+### Key Integration Points
 
-The **wiki planner** (`_wiki_planner.py`) references the RAG service with the query string `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"` and watches files like `sync_rag.py` for changes. The sync tool (`sync_rag.py`) is responsible for pushing updated documentation to the `/index` endpoint, keeping the vector store current with the latest wiki and config changes.
+| Consumer | How It Uses RAG |
+|----------|----------------|
+| **`sync_rag.py`** | Pushes documentation chunks to `/index` for re-indexing |
+| **`_wiki_planner.py`** | Queries `/search` with RAG queries like `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"` to retrieve relevant context for wiki page generation |
 
-### Key Design Decisions
+### Point Structure in Qdrant
 
-- **Local Qdrant**: Runs on the same Orin Nano node — no network hop, low latency.
-- **Deterministic IDs**: MD5 of source/path/index means re-indexing the same document overwrites cleanly without duplicates.
-- **Per-document delete before upsert**: Unless `reset=True`, existing points for a given source/path are deleted before new ones are inserted — enabling incremental updates.
-- **BGE query prefix**: Ensures the embedding model correctly interprets queries vs. passages, improving retrieval precision.
+Each indexed chunk is stored as a `PointStruct` with:
+
+- **ID**: MD5 hash of `"{source}:{path}:{chunk_index}"`
+- **Vector**: 384-dim embedding from FastEmbed
+- **Payload**: `source`, `path`, `chunk` (index), `hash` (SHA-256 of normalized text), `text` (raw chunk content)
+
+### Idempotent Indexing
+
+The `/index` endpoint deletes existing points for a given `(source, path)` pair before upserting new chunks — unless `reset: true` is passed, which drops and recreates the entire collection. This ensures re-indexing a document doesn't create duplicates.
+
+### Port Summary
+
+| Service | Port | Protocol |
+|---------|------|----------|
+| Raphael RAG (FastAPI) | 8002 | HTTP |
+| Qdrant | 6333 | HTTP (localhost only) |
+
+The RAG server communicates with Qdrant exclusively over localhost, keeping vector traffic off the network. External consumers hit the FastAPI endpoints on port 8002.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:59 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:05 UTC.*
