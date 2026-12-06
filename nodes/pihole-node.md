@@ -64,27 +64,26 @@ Pi-hole v6 uses `pihole-FTL` which embeds dnsmasq. The playbook enables loading 
 - Matches client architectures (BIOS, EFI x86_64) via DHCP option 93
 - Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32:`, `e4:5f:01:`, `d8:3a:dd:`, `2c:cf:67:`)
 - Enables TFTP serving from `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-Pi clients
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients
 - Raspberry Pis get a separate boot prompt ("Raspberry Pi Boot")
 
-**`05-raphael-dns.conf`** — Additional DNS entry:
-- Resolves `raphael.home` to `192.168.1.2`
+**`05-raphael-dns.conf`** — Local DNS override:
+- Maps `raphael.home` to `192.168.1.2`
 
 ### 3. autossh — Persistent SSH Tunnel
 
-An autossh tunnel named `raphael-tunnel` connects to `ai-master` (192.168.1.102) as user `maynard`, forwarding port **8090**. This provides access to the Raphael Web Runner service running on the AI master node.
+An autossh tunnel named `raphael-tunnel` forwards port **8090** to the Raphael Web Runner on `ai-master` (192.168.1.102), connecting as user `maynard`. This makes the Raphael service accessible locally through the Pi-hole node.
 
 ### 4. Directory Structure
 
-The playbook creates the following layout under `/opt/infra/`, owned by user `maynard`:
+The playbook creates the following layout under `/opt/infra/`, all owned by user `maynard`:
 
 | Path | Purpose |
 |------|---------|
-| `/opt/infra/` | Root infrastructure directory |
-| `/opt/infra/caddy/` | Caddy reverse proxy root |
-| `/opt/infra/caddy/data/` | Caddy data storage |
-| `/opt/infra/caddy/config/` | Caddy configuration |
-| `/opt/infra/pxe/` | TFTP boot file root |
+| `/opt/infra/caddy` | Caddy reverse proxy root |
+| `/opt/infra/caddy/data` | Caddy certificate/data storage |
+| `/opt/infra/caddy/config` | Caddy configuration |
+| `/opt/infra/pxe` | TFTP boot file root |
 
 ---
 
@@ -92,63 +91,50 @@ The playbook creates the following layout under `/opt/infra/`, owned by user `ma
 
 ### Deployment Method
 
-Everything is managed by a single Ansible playbook:
+Everything is managed by a single Ansible playbook: **`pihole.yml`**, targeting `hosts: pihole` with `become: true` (root privileges). It pulls secrets from `../vars/secrets.yml`.
 
-```
-homelab-iac/playbooks/pihole.yml
-```
+### Task Flow (Playbook Order)
 
-The playbook targets `hosts: pihole`, runs with `become: true` (root), and pulls secrets from `../vars/secrets.yml`. Key variables defined inline include the node IP, upstream DNS servers, local host entries, dnsmasq config content, and autossh tunnel parameters.
+| # | Task | Mechanism |
+|---|------|-----------|
+| 1 | Install packages | `apt`: autossh, docker.io, docker-compose, tailscale |
+| 2 | Enable dnsmasq.d loading | `pihole-FTL --config misc.etc_dnsmasq_d true` |
+| 3 | Set upstream DNS | `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'` |
+| 4 | Set local DNS hosts | `pihole-FTL --config dns.hosts '[...]'` |
+| 5 | Deploy dnsmasq drop-ins | `ansible.builtin.copy` → `/etc/dnsmasq.d/` |
+| 6 | Create directory tree | `ansible.builtin.file` for `/opt/infra/*` |
+| 7 | Download Alpine Linux | Boot media for PXE provisioning |
 
-### Task Flow (Ansible)
-
-| Step | Task | Mechanism |
-|------|------|-----------|
-| 1 | Install packages (`autossh`, `docker.io`, `docker-compose`, `tailscale`) | `apt` module |
-| 2 | Enable Pi-hole FTL to load `/etc/dnsmasq.d` | `pihole-FTL --config misc.etc_dnsmasq_d true` |
-| 3 | Set upstream DNS servers | `pihole-FTL --config dns.upstreams` |
-| 4 | Set local DNS host entries | `pihole-FTL --config dns.hosts` |
-| 5 | Deploy dnsmasq drop-in files | `copy` module → `/etc/dnsmasq.d/` |
-| 6 | Create `/opt/infra` directory tree | `file` module (state: directory) |
-| 7 | Download Alpine Linux netboot assets | (truncated in playbook) |
-
-A handler restarts `pihole-FTL` whenever dnsmasq configs change.
+A handler **restarts `pihole-FTL`** whenever dnsmasq drop-in files change.
 
 ### Network Data Flow
 
 ```
-LAN Device → DNS query → Pi-hole (192.168.1.2:53)
-                              │
-                              ├─ Blocked domain → NXDOMAIN
-                              ├─ Local .home entry → 192.168.1.2
-                              └─ External domain → 1.1.1.1 / 1.0.0.1
-                              
-LAN Device → DHCP request → pihole-FTL (dnsmasq)
-                              │
-                              ├─ x86 BIOS/UEFI → netboot.xyz via TFTP
-                              └─ Raspberry Pi → "Raspberry Pi Boot" prompt
-
-ai-master (192.168.1.102) ←── autossh tunnel (port 8090) ←── pihole
+LAN Device
+    │
+    ├── DNS query ──► Pi-hole (192.168.1.2:53)
+    │                      │── local hosts resolved directly
+    │                      │── everything else ──► 1.1.1.1 / 1.0.0.1
+    │
+    ├── DHCP request ──► pihole-FTL (embedded dnsmasq)
+    │                      │── assigns IP, serves PXE boot files via TFTP
+    │
+    └── HTTP to *.home ──► 192.168.1.2 (Caddy reverse proxy)
+                               │── /raphael.home:8090 ──► autossh tunnel ──► ai-master:8090
 ```
 
-### PXE Boot Integration
-
-The PXE infrastructure on this node supports the broader homelab netboot workflow. The `stage_netboot.py` tool (in `lab-runner/tools/`) stages Alpine Linux 3.24.4 diskless RAM netboot profiles for Raspberry Pi workers. It places `config.txt` and `cmdline.txt` into `/opt/infra/pxe/` and serves an HTTP overlay (`autoinstall` APK overlay archives) via a dedicated HTTP port. The Pi-hole node's TFTP root at `/opt/infra/pxe` is the shared boot file location for both x86 netboot.xyz clients and ARM Raspberry Pi workers like `pi4-worker-01` (192.168.1.196).
-
-### Key Ports & Services
+### Key Ports
 
 | Port | Service | Notes |
 |------|---------|-------|
-| 53 (UDP/TCP) | Pi-hole FTL DNS | Primary DNS for the network |
-| 67 (UDP) | DHCP | Served by embedded dnsmasq |
-| 69 (UDP) | TFTP | PXE boot file serving |
-| 8090 | autossh forward | Tunnel to Raphael on ai-master |
+| 53 | DNS (Pi-hole FTL) | All LAN DNS traffic |
+| 67/68 | DHCP | Leased via embedded dnsmasq |
+| 69 | TFTP | PXE boot file delivery |
+| 8090 | Raphael tunnel | Forwarded to ai-master via autossh |
+
+### PXE Boot Integration
+
+The `stage_netboot.py` tool (in `lab-runner/tools/`) stages Alpine Linux 3.24.4 diskless RAM netboot profiles for Raspberry Pi workers. It places `config.txt` and `cmdline.txt` at `/opt/infra/pxe/` and serves an APK overlay via HTTP. The Pi-hole node's TFTP root (`/opt/infra/pxe`) is the same directory, making it the single source of truth for all boot infrastructure.
 
 ---
-
-## Summary
-
-The Pi-hole Node is the homelab's network brain — it resolves all DNS, hands out IP addresses, serves PXE boot images for bare-metal provisioning, and maintains a persistent tunnel to the AI master for web runner access. All configuration is declarative via Ansible, making the node fully reproducible and version-controlled.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 12:01 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 13:41 UTC.*
