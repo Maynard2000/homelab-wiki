@@ -33,14 +33,14 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 ## Complete Tool Table
 
 | Tool File | `TOOL_NAME` | Signature | Description |
-|:-----------|:------------|:----------|:------------|
+|:-----------|:-------------|:-----------|:------------|
 | `audit_node.py` | `audit_node` | `run(hostname)` | Runs a safe read-only baseline and disk audit on a target node from inventory.json (checks OS/packages/services on Alpine, or partition layout, top disk consumers, and Docker df on Debian/Ubuntu). |
 | `check_docker.py` | `check_docker` | `run()` | Checks the status of Docker service and lists running containers on all cluster nodes. |
 | `cluster_health.py` | `cluster_health` | `run()` | Run a fast, role-aware health check across all cluster nodes in inventory.json. |
 | `cluster_temps.py` | `cluster_temps` | `run()` | Report CPU and GPU temperatures in Celsius across all discovered cluster nodes. |
 | `cluster_uptime.py` | `cluster_uptime` | `run()` | Reports uptime and 1-minute load average across all nodes. |
 | `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Drafts a read-only homelab tool and stages it for approval. Only call when the user explicitly asks to create a new tool. |
-| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Curate and organize wiki content. |
+| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Wiki curation and organization. |
 | `discover_nodes.py` | `discover_nodes` | `run()` | Scan the local LAN to discover SSH-accessible cluster nodes, detect OS, init system, hardware, RAM, GPU, and Docker status, and update inventory.json and inventory.md. |
 | `fetch_url.py` | `fetch_url` | `run(url)` | Fetch and extract readable plain text from a specific http/https URL. |
 | `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in an allowed local repo ("raphael" or "homelab-iac"). |
@@ -70,30 +70,28 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 | Category | Tools | Purpose |
 |:---------|:------|:--------|
 | **Cluster Monitoring** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only health, temperature, uptime, Docker, and disk audits across all nodes. |
-| **Discovery & Inventory** | `discover_nodes`, `hardware_inventory`, `read_inventory` | LAN scanning, hardware spec collection, and inventory.json management. |
-| **Code & Repo** | `grep_repo`, `repo_map`, `read_file`, `git_sync`, `scout_and_surgery` | Code search, AST mapping, file reading, Git operations, and multi-file surgery. |
-| **Knowledge & Wiki** | `wiki_read`, `wiki_write`, `wiki_search`, `wiki_manage`, `curate_wiki`, `rag_search`, `sync_rag` | OtterWiki CRUD, semantic RAG search via Qdrant, and index synchronization. |
-| **External Info** | `web_search`, `fetch_url` | Public web search and URL content extraction. |
+| **Discovery & Inventory** | `discover_nodes`, `read_inventory`, `hardware_inventory` | LAN scanning, node discovery, and hardware spec retrieval (live or cached). |
+| **Code & Repo** | `grep_repo`, `read_file`, `repo_map`, `scout_and_surgery`, `git_sync` | Repository inspection, regex search, multi-file surgery, and Git commit/push. |
+| **Knowledge & Wiki** | `wiki_read`, `wiki_write`, `wiki_search`, `wiki_manage`, `curate_wiki`, `rag_search`, `sync_rag` | Read/write/search OtterWiki pages, semantic vector search via Qdrant, and RAG index management. |
+| **External Info** | `fetch_url`, `web_search` | Fetch readable text from URLs or search the public web. |
 | **Media & Vision** | `vision_analyze` | Image/diagram analysis via Qwen2.5-VL-7B on agx-orin. |
-| **Self-Improvement** | `create_tool`, `remember_fact`, `save_skill` | Tool creation, user-profile learning, and runbook saving — all staged for approval. |
-| **Operations** | `restart_service`, `stage_netboot` | Service restarts and netboot staging — mutating, require confirmation. |
+| **Mutation & Approval** | `create_tool`, `remember_fact`, `restart_service`, `save_skill`, `stage_netboot` | Staging tools, user-profile facts, service restarts, runbooks, and netboot configs — all require operator confirmation. |
 
 ---
 
-## Deployment & Data Flow
+## Deployment & Supporting Services
 
-### Wiki Page Generation
+### Wiki Planner & RAG Sync
 
-The `_wiki_planner.py` module defines a set of wiki pages with associated RAG queries, source files, and watch paths. For the Tool Registry page specifically (`tools/03-tool-registry.md`), the planner:
+The `_wiki_planner.py` module defines a set of wiki page specs that drive automated documentation generation. Each spec includes a slug, title, RAG query, source files to read, and a watch list of files that trigger regeneration. For example, the Tool Registry page (`tools/03-tool-registry.md`) watches the entire `tools/` directory and pulls context from `router_triage.py` plus a dynamically generated tool table.
 
-- **RAG query**: `"Raphael tools registry capabilities SSH Ansible Docker wiki"`
-- **Source files**: `router_triage.py` (the dispatch logic)
-- **Extra context**: Dynamically injects the complete tool table via `_tool_table()`
-- **Watch path**: `tools/` — any change in the tools directory triggers a wiki regeneration
+### AST Repo & Web Contract Mapper
 
-### RAG Index Pipeline
+Deployed on **orin-nano** via the `deploy_mapper.yml` Ansible playbook, the `raphael-mapper` service runs as a system user (`raphael`) under `/opt/raphael-mapper` on **port 8003**. It provides AST analysis and web contract mapping that `scout_and_surgery.py` and `repo_map.py` depend on for code surgery workflows.
 
-The `sync_rag.py` tool rebuilds or incrementally updates the Qdrant vector index on **orin-nano** from canonical Git files in both `homelab-iac` and `lab-runner`. This index powers `rag_search.py`, enabling semantic queries across playbooks, docs, and wiki pages. The `deploy_mapper.yml` Ansible playbook deploys the AST Repo & Web Contract Mapper service on orin-nano at port **8003**
+### TTS (Text-to-Speech) Service
+
+Deployed via `deploy_raphael_tts_ubuntu.yml`, the TTS stack installs `ffmpeg`, `yt-dlp`, `espeak-ng`, and Python dependencies (`
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:16 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:13 UTC.*
