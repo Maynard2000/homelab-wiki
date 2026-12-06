@@ -59,7 +59,7 @@ The `appliance.yml` playbook installs the following baseline packages via `apk`:
 | `python3` | Python 3 runtime (required by Ansible itself) |
 | `sudo` | Privilege escalation |
 
-All packages are installed with `community.general.apk` using `state: present` and `update_cache: true`, ensuring the `apk` index is refreshed before every run.
+All packages are installed with `state: present` and `update_cache: true`, ensuring the `apk` index is refreshed before every run.
 
 ---
 
@@ -67,7 +67,7 @@ All packages are installed with `community.general.apk` using `state: present` a
 
 The entire node is configured by a single Ansible playbook at `homelab-iac/playbooks/appliance.yml`. It targets `hosts: appliance`, runs with `become: true` (root), and executes four tasks in sequence:
 
-### Task 1 — Baseline Package Installation
+### Task 1 — Package Installation
 
 ```yaml
 community.general.apk:
@@ -76,7 +76,7 @@ community.general.apk:
   update_cache: true
 ```
 
-Installs all 14 packages listed above. The `community.general.apk` module is the Alpine equivalent of `apt` or `dnf` in Ansible.
+Uses the `community.general.apk` module (not `apt` or `yum`) to install all 14 baseline packages. The `community.general` collection is required because Alpine's `apk` is not covered by `ansible.builtin`.
 
 ### Task 2 — Sudoers Include Directory
 
@@ -87,7 +87,7 @@ ansible.builtin.lineinfile:
   validate: "visudo -cf %s"
 ```
 
-Ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive so that drop-in sudoers fragments (like the wheel rule below) are respected. The `validate` flag runs `visudo -cf` to syntax-check before committing, preventing lockouts.
+Ensures `/etc/sudoers` includes the drop-in directory `/etc/sudoers.d`. The `validate` flag runs `visudo -cf` to syntax-check before committing, preventing lockouts from malformed rules.
 
 ### Task 3 — Passwordless Sudo for `maynard` and `wheel`
 
@@ -100,9 +100,9 @@ content: |
   %wheel ALL=(ALL:ALL) NOPASSWD: ALL
 ```
 
-Grants the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` directive disables the TTY requirement, which is essential for non-interactive Ansible runs over SSH. The file is written with mode `0440` (read-only for root and group) and validated with `visudo -cf`.
+Creates a drop-in sudoers file granting the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` directive is essential on Alpine/OpenRC where TTY allocation can be inconsistent over SSH. The file is written with mode `0440` (read-only for root and group), as required by `sudo`.
 
-### Task 4 — Essential OpenRC Services
+### Task 4 — OpenRC Service Enablement
 
 ```yaml
 ansible.builtin.service:
@@ -115,67 +115,58 @@ loop:
   - syslog
 ```
 
-Enables and starts three core services via OpenRC:
+Enables and starts three core OpenRC services:
 
 | Service | Role |
 |---|---|
-| `sshd` | SSH daemon — remote access and Ansible transport |
-| `acpid` | ACPI event daemon — power button and thermal events |
-| `syslog` | System logging (Alpine's built-in syslogd or busybox syslog) |
+| `sshd` | Remote SSH access — the primary management channel |
+| `acpid` | ACPI event daemon (power button, thermal events) |
+| `syslog` | System logging daemon (Alpine's built-in syslogd) |
 
-The `ansible.builtin.service` module auto-detects OpenRC on Alpine, so no systemd-specific syntax is needed.
+The `ansible.builtin.service` module auto-detects OpenRC on Alpine, so no explicit init-system flag is needed.
 
 ---
 
 ## Network & Connectivity
 
-The node has three network interfaces:
+| Interface | State | Role |
+|---|---|---|
+| `eth0` | Up, 1000 Mb/s | Primary wired connection to the LAN |
+| `wlan0` | Down | Onboard WiFi (unused) |
+| `usb0` | Down | USB gadget interface (`configfs-gadget.pi4_appliance`) — reserved for direct-attach or out-of-band management |
 
-| Interface | State | Speed | MAC | Driver | Role |
-|---|---|---|---|---|---|
-| `eth0` | **up** | 1000 Mb/s | `d8:3a:dd:6e:b7:a7` | `bcmgenet` | Primary wired connection |
-| `wlan0` | down | n/a | `d8:3a:dd:6e:b7:a8` | `brcmfmac` | Wi-Fi (unused) |
-| `usb0` | down | n/a | `c6:85:f2:17:b6:df` | `configfs-gadget.pi4_appliance` | USB gadget (unused) |
-
-Ansible connects to the node over SSH on `eth0` at `192.168.1.167` using the key `/home/maynard/.ssh/id_ed25519_homelab`. The inventory structure follows the standard `all → children → appliance` YAML hierarchy.
+The node is reachable at `192.168.1.167` over SSH using the key `/home/maynard/.ssh/id_ed25519_homelab`. The Ansible inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` defines the `appliance` group with `ansible_connection: ssh`.
 
 ---
 
 ## Design Principles & Lessons Learned
 
-Several hard-won lessons from the homelab's engineering log apply directly to this node:
+From the homelab engineering log (`LESSONS.md`):
 
-1. **Never hardcode mutable hardware state.** RAM capacity, block device paths (`/dev/sd*`), and interface names must not appear in playbooks. Use `ansible_facts` and UUIDs instead. The `appliance.yaml` inventory file is the single source of truth for hardware specs.
-
-2. **Use the correct package manager and service module.** Alpine requires `community.general.apk` (not `apt`/`dnf`) and `ansible.builtin.service` with OpenRC conventions (not `systemd` units).
-
-3. **Verify SSH connectivity before running playbooks.** The lessons log documents an incident where `ansible_connection: local` was mistakenly used, risking execution on the control node instead of the target. Always run `ansible -i <inventory> appliance -m ping` first.
-
-4. **Keep `profile_infra.yaml` declarative for roles and intended services only.** Live hardware details belong exclusively in the generated inventory file.
+1. **Never assume `systemd`.** All service management uses `ansible.builtin.service`, which abstracts OpenRC vs. systemd. Service names and enablement commands differ.
+2. **Use `community.general.apk`, not `apt`/`yum`.** Alpine's package manager requires the community collection.
+3. **Hardware-agnostic playbooks.** The `appliance.yaml` inventory file is the sole source of truth for hardware specs. Playbooks use `ansible_facts` and capability checks rather than hardcoded paths.
+4. **Verify connectivity before running playbooks.** The established pattern is to run `ansible -i <inventory> appliance -m ping` before any new playbook execution.
+5. **ARM64 awareness.** The Pi 4 is ARM64; any container images or binaries must support `linux/arm64`.
 
 ---
 
 ## Data Flow Summary
 
 ```
-Control Node (ai-master)
+Ansible Control Node (ai-master)
   │
-  ├── SSH (ed25519 key) ──► appliance-pi (192.168.1.167:22)
-  │                           │
-  │                           ├── sshd (OpenRC) ── remote access
-  │                           ├── acpid (OpenRC) ── power/thermal events
-  │                           ├── syslog (OpenRC) ── system logging
-  │                           ├── dnsmasq ── DNS/DHCP (installed, config TBD)
-  │                           └── iptables ── firewall rules (installed, config TBD)
-  │
-  └── Ansible playbook: appliance.yml
-        ├── Task 1: apk install (14 packages)
-        ├── Task 2: sudoers include dir
-        ├── Task 3: passwordless sudo for maynard/wheel
-        └── Task 4: enable + start sshd, acpid, syslog
+  │  SSH (ed25519 key)
+  ▼
+appliance-pi (192.168.1.167)
+  ├── sshd          ← remote management
+  ├── acpid         ← power/thermal events
+  ├── syslog        ← system logging
+  ├── dnsmasq       ← DNS/DHCP (installed, config TBD)
+  └── iptables      ← firewall rules (installed, config TBD)
 ```
 
-The node is fully reproducible: wipe the SD card, flash Alpine, and run `appliance.yml` to return it to a known-good state with no manual intervention.
+The node is currently provisioned with baseline packages and core services. `dnsmasq` and `iptables` are installed but their configuration playbooks are not yet defined in `appliance.yml`, making them available for future network-edge roles.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:50 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:56 UTC.*
