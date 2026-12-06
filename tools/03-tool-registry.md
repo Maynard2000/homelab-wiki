@@ -39,9 +39,9 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 | `cluster_health.py` | `cluster_health` | `run()` | Run a fast, role-aware health check across all cluster nodes in inventory.json. |
 | `cluster_temps.py` | `cluster_temps` | `run()` | Report CPU and GPU temperatures in Celsius across all discovered cluster nodes. |
 | `cluster_uptime.py` | `cluster_uptime` | `run()` | Reports uptime and 1-minute load average across all nodes. |
-| `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Drafts a read-only homelab tool and stages it for approval. Only called when the user explicitly asks to create a new tool. |
-| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Curates and organizes wiki content. |
-| `discover_nodes.py` | `discover_nodes` | `run()` | Scans the local LAN to discover SSH-accessible cluster nodes, detects OS, init system, hardware, RAM, GPU, and Docker status, and updates inventory.json and inventory.md. |
+| `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Drafts a read-only homelab tool and stages it for approval. Only call when the user explicitly asks to create a new tool. |
+| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Curate and organize wiki content. |
+| `discover_nodes.py` | `discover_nodes` | `run()` | Scan the local LAN to discover SSH-accessible cluster nodes, detect OS, init system, hardware, RAM, GPU, and Docker status, and update inventory.json and inventory.md. |
 | `fetch_url.py` | `fetch_url` | `run(url)` | Fetch and extract readable plain text from a specific http/https URL. |
 | `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in an allowed local repo ("raphael" or "homelab-iac"). |
 | `grep_repo.py` | `grep_repo` | `run(repo, pattern, glob, context)` | Regex search across ~/homelab-iac or ~/lab-runner returning only matching lines with context. |
@@ -58,10 +58,10 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 | `sync_rag.py` | `sync_rag` | `run(reset)` | Rebuild or incrementally update the Qdrant RAG index on orin-nano from canonical Git files, skipping unchanged files. |
 | `vision_analyze.py` | `vision_analyze` | `run(image_path, question)` | Analyze a local image, terminal screenshot, or technical diagram using Qwen2.5-VL-7B on agx-orin. |
 | `web_search.py` | `web_search` | `run(query)` | Search the public web for up-to-date documentation, releases, or troubleshooting info. |
-| `wiki_manage.py` | `wiki_manage` | `run(action, src, dst)` | Move/rename or delete Markdown pages in http://wiki.home, or trigger a Qdrant RAG re-index after refactoring. |
-| `wiki_read.py` | `wiki_read` | `run(page)` | List all Markdown pages in http://wiki.home or read a specific page. |
-| `wiki_search.py` | `wiki_search` | `run(keyword)` | Read-only keyword search across all .md pages in the OtterWiki repository. |
-| `wiki_write.py` | `wiki_write` | `run(page, content)` | Create or update a Markdown page in http://wiki.home and commit it to Git. |
+| `wiki_manage.py` | `wiki_manage` | `run(action, src, dst)` | Move/rename or delete Markdown pages in wiki.home, or trigger a Qdrant RAG re-index after refactoring. |
+| `wiki_read.py` | `wiki_read` | `run(page)` | List all Markdown pages in wiki.home or read a specific page. |
+| `wiki_search.py` | `wiki_search` | `run(keyword)` | Read-only keyword search across all .md pages in the OtterWiki repository. Returns matching snippets only. |
+| `wiki_write.py` | `wiki_write` | `run(page, content)` | Create or update a Markdown page in wiki.home and commit it to Git. |
 
 ---
 
@@ -69,29 +69,35 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 
 | Category | Tools | Purpose |
 |:---------|:------|:--------|
-| **Cluster Monitoring** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only health, temperature, uptime, Docker, and disk audits across all nodes. |
-| **Discovery & Inventory** | `discover_nodes`, `read_inventory`, `hardware_inventory` | LAN scanning, node discovery, and hardware spec retrieval. |
-| **Code & Repo Operations** | `grep_repo`, `read_file`, `repo_map`, `git_sync`, `scout_and_surgery` | File reading, regex search, AST mapping, commit/push, and multi-file patch staging. |
-| **Knowledge & Wiki** | `wiki_read`, `wiki_write`, `wiki_search`, `wiki_manage`, `curate_wiki`, `rag_search`, `sync_rag` | Read/write/search OtterWiki pages, semantic vector search via Qdrant, and RAG index management. |
-| **External Info** | `fetch_url`, `web_search` | Fetch web pages and search public documentation. |
+| **Cluster Monitoring** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only health, temperature, uptime, and disk audits across all nodes. |
+| **Discovery & Inventory** | `discover_nodes`, `hardware_inventory`, `read_inventory` | LAN scanning, hardware probing, and inventory.json management. |
+| **Code & Repo** | `grep_repo`, `read_file`, `repo_map`, `scout_and_surgery`, `git_sync` | Code search, AST mapping, multi-file surgery, and Git operations. |
+| **Knowledge & Wiki** | `wiki_read`, `wiki_write`, `wiki_search`, `wiki_manage`, `curate_wiki`, `rag_search`, `sync_rag` | OtterWiki CRUD, semantic search via Qdrant, and RAG index management. |
+| **External Info** | `web_search`, `fetch_url` | Public web search and URL content extraction. |
 | **Media & Vision** | `vision_analyze` | Image/diagram analysis via Qwen2.5-VL-7B on agx-orin. |
-| **Mutation & Approval** | `create_tool`, `remember_fact`, `restart_service`, `save_skill`, `stage_netboot` | Staging tools, user-profile facts, service restarts, runbooks, and netboot configs — all require operator confirmation. |
+| **User Learning** | `remember_fact`, `save_skill` | Stage behavioral inferences and runbooks for operator approval. |
+| **Tool Creation** | `create_tool` | Draft new tools and stage for approval. |
+| **Operations** | `restart_service`, `stage_netboot` | Service restarts and netboot staging (mutating, gated). |
 
 ---
 
 ## Deployment & Data Flow
 
-### How Tools Are Deployed
+### Wiki Generation Pipeline
 
-Tools live in `lab-runner/tools/` and are synced to cluster nodes via the `git_sync` tool or Ansible playbooks in `homelab-iac/`. The `_wiki_planner.py` module watches the `tools/` directory for changes and triggers wiki page regeneration when tool files are modified.
+The `_wiki_planner.py` module defines a declarative wiki build system. Each wiki page is described by a dict containing:
 
-### Key Infrastructure Services
+- **`slug`** — the output path (e.g., `tools/03-tool-registry.md`).
+- **`rag_query`** — a semantic query string used to pull relevant context from Qdrant.
+- **`files`** — canonical source files to include (e.g., `router_triage.py`, `sync_rag.py`, `git_sync.py`).
+- **`watch`** — file/directory paths that trigger regeneration when changed (e.g., `tools/` for the tool registry page).
+- **`extra_context`** — dynamically computed content, such as the live tool table generated by `_tool_table()`.
 
-| Service | Host | Port | Deployed Via |
-|:--------|:-----|:-----|:-------------|
-| **Raphael AST Mapper** | orin-nano | 8003 | `deploy_mapper.yml` — creates system user `raphael`, installs to `/opt/raphael-mapper`, runs in a Python venv. |
-| **Raphael TTS (Piper)** | Ubuntu node | — | `deploy_raphael_tts_ubuntu.yml` — installs ffmpeg, yt-dlp, espeak-ng, onnxruntime-gpu; deploys `server.py` using Piper voices at `/opt/piper/`. |
-| **Qdrant RAG** | orin-nano | — | Indexed
+This means the Tool Registry wiki page is **auto-generated**: whenever any file under `tools/` changes, the planner detects it and rebuilds the page with the current tool table.
+
+### RAG Index Sync
+
+The `sync_rag.py` tool rebuilds
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:20 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:17 UTC.*
