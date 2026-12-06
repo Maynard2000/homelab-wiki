@@ -48,59 +48,55 @@ Output weights land in `/opt/gpt-sovits/custom_weights/`.
 
 ### Autonomous Nightly Optimizer (`autonomous_voice_optimizer.py`)
 
-Deployed to `orin-nano` via the `nightly-tts-train.yml` playbook. Runs as a systemd oneshot service triggered by a daily timer at **03:00 AM**. It autonomously manages the TTS service lifecycle—stopping inference services to free unified memory on the Orin Nano, running training passes, then restarting the backend. A dedicated sudoers rule (`/etc/sudoers.d/raphael-tts-train`) grants the `maynard` user passwordless `systemctl` control over only `gpt-sovits-backend` and `raphael-tts` (start/stop/restart).
+A scheduled script deployed to `orin-nano` that runs daily at **03:00 AM** via a systemd timer (`raphael-tts-nightly-train.timer`). It autonomously retrains and tunes voice quality without manual intervention. The older `nightly_tts_trainer.py` has been explicitly removed and replaced by this optimizer.
+
+### Raphael Voice Migration (`agx-orin`)
+
+A custom-trained `raphael.onnx` model deployed to `agx-orin`, served by a `raphael-tts` systemd service on **port 8880**. The migration playbook copies the model files, restarts the service, and verifies health via `http://localhost:8880/health` with retry logic (5 retries, 1-second delay).
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Playbook-to-Node Mapping
+### Ansible Playbook Map
 
-| Playbook | Target Host | Key Actions |
-|----------|-------------|-------------|
-| `deploy_tts.yml` | `pi4-worker-01` | Writes `/opt/piper/server.py`, sets system clock, deploys Amy ONNX voice |
-| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Installs native Alpine ONNX inference stack under `/opt/raphael-tts`, downloads voice model from HuggingFace (base64-encoded URLs to prevent terminal path stripping) |
-| `migrate-raphael-voice.yml` | `agx-orin` | Copies `raphael.onnx` + `raphael.onnx.json` to voices directory, restarts `raphael-tts` systemd unit, verifies health at `http://localhost:8880/health` |
-| `deploy-gpt-sovits.yml` | `orin-nano` | Installs CUDA 12.6 system libs, clones GPT-SoVITS repo, creates venv with JetPack 6 aarch64 PyTorch 2.8.0 wheels, force-locks cuDSS/cuSPARSELt runtime libs |
-| `finetune-gpt-sovits.yml` | `orin-nano` | Stops inference services, runs `run_sage_finetune.py` (async, 1800s timeout), restarts backend, waits for port 9880 |
-| `nightly-tts-train.yml` | `orin-nano` | Deploys optimizer script, installs sudoers rule, creates `raphael-tts-nightly-train.service` (oneshot), enables 03:00 AM timer |
-| `deploy_raphael_train_z170n.yml` | `z170n` | Sets up `/opt/raphael-train` with venv, downloads Piper checkpoint (epoch 1999, step 164000) from HuggingFace |
+| Playbook | Target Host | What It Does |
+|----------|-------------|--------------|
+| `deploy_tts.yml` | `pi4-worker-01` | Writes the Piper `server.py` with Amy ONNX model, sets system clock, restarts service |
+| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Deploys native Alpine ONNX TTS + audio extractor; downloads voice model from HuggingFace (base64-encoded URLs to prevent terminal path stripping) |
+| `migrate-raphael-voice.yml` | `agx-orin` | Copies `raphael.onnx` + `.json` to voices dir, restarts `raphael-tts` service, verifies health on port 8880 |
+| `deploy-gpt-sovits.yml` | `orin-nano` | Full GPT-SoVITS install: clones repo, creates venv, installs JetPack 6 CUDA 12.6 PyTorch 2.8.0 aarch64 wheels, locks cuDSS/cuSPARSELt runtime libs |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stops inference services to free unified memory, runs `run_sage_finetune.py`, restarts services, waits for port 9880 |
+| `nightly-tts-train.yml` | `orin-nano` | Deploys `autonomous_voice_optimizer.py`, configures sudoers for passwordless systemctl control, installs systemd oneshot service + 03:00 AM timer |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Sets up Piper voice training pipeline with GTX 1080 Ti; downloads checkpoint from HuggingFace |
 
-### Systemd Units & Ports
+### Systemd Units on `orin-nano`
 
-| Unit | Node | Type | Port |
-|------|------|------|------|
-| `raphael-tts` | `agx-orin` | service | **8880** |
-| `gpt-sovits-backend` | `orin-nano` | service | **9880** |
-| `raphael-tts-nightly-train.service` | `orin-nano` | oneshot | — |
-| `raphael-tts-nightly-train.timer` | `orin-nano` | timer | — |
+| Unit | Type | Role |
+|------|------|------|
+| `raphael-tts` | service | TTS inference endpoint (port 8880) |
+| `gpt-sovits-backend` | service | GPT-SoVITS neural synthesis (port 9880) |
+| `raphael-tts-nightly-train.service` | oneshot | Runs `autonomous_voice_optimizer.py` as user `maynard` |
+| `raphael-tts-nightly-train.timer` | timer | Triggers nightly training at 03:00 daily |
 
-### Data Flow
+### Key Data Flows
 
-```
-Source Audio (Raphael dialogue clips)
-    │
-    ▼
-/opt/raphael-tts-dataset/isolated/   ← UVR-MDX-NET vocal separation
-    │
-    ▼
-/opt/raphael-tts-dataset/train_sage/wavs/   ← ffmpeg: highpass 80Hz, 32kHz mono PCM
-    │
-    ▼
-run_sage_finetune.py (BERT → HuBERT → SoVITS stage 2 → GPT)
-    │
-    ▼
-/opt/gpt-sovits/custom_weights/   ← fine-tuned model weights
-    │
-    ▼
-gpt-sovits-backend (port 9880)   ← serves inference with new weights
-```
+1. **Training data** originates from isolated vocal clips in `/opt/raphael-tts-dataset/isolated/` (UVR-MDX-NET separated vocals from Raphael dialogue).
+2. **Preprocessing** resamples to 32 kHz mono PCM with 80 Hz highpass, writing to `/opt/raphael-tts-dataset/train_sage/wavs/`.
+3. **Fine-tuning** uses pretrained GSV-v2final models (`s2G2333k.pth`, `s2D2333k.pth`, `s1bert25hz` checkpoint) with BERT and HuBERT feature extractors. Training runs FP32 on the Orin Nano GPU.
+4. **Output weights** land in `/opt/gpt-sovits/custom_weights/` and are loaded by the backend services on restart.
+5. **Memory management**: The fine-tuning playbook explicitly stops `raphael-tts` and `gpt-sovits-backend` before training to free the Orin Nano's unified memory, then restarts them afterward.
 
-### Critical Environment Details
+### Port Summary
 
-The `LD_LIBRARY_PATH` for all GPU operations on `orin-nano` must include the venv's NVIDIA library paths (`cudss`, `cusparselt`) plus system CUDA 12.6 paths. This is set in both the systemd unit and the finetune playbook's shell task. The nightly optimizer runs as user `maynard` with working directory `/opt/raphael-tts-dataset/train_sage`.
+| Port | Service | Node |
+|------|---------|------|
+| **8880** | `raphael-tts` (ONNX inference) | `agx-orin`, `pi4-worker-01` |
+| **9880** | `gpt-sovits-backend` (neural TTS) | `orin-nano` |
 
-The `finetune-gpt-sovits.yml` playbook uses `async: 1800` with `poll: 15` to allow up to 30 minutes for training while checking progress every 15 seconds. After training completes, it restarts both `gpt-sovits-backend` and `raphael-tts`, then waits up to 120 seconds for port 9880 to become available before declaring success.
+### Sudoers & Security
+
+The nightly optimizer requires passwordless `systemctl` access to only two services (`gpt-sovits-backend` and `raphael-tts`). This is scoped via `/etc/sudoers.d/raphael-tts-train` with validated syntax (`visudo -cf`), ensuring the training script can stop/start services for memory management without granting broad root access.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:22 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:20 UTC.*
