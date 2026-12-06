@@ -47,103 +47,116 @@ The pipeline lives in two Python modules:
 - The tarball is streamed to `POST /map` on `orin-nano`.
 - `orin-nano` parses the codebase and returns:
   - A compact **Markdown AST/Contract map** (Python function signatures, HTML/JS/FastAPI route contracts, JSON/YAML key structures).
-  - Structured **line spans** for precise slicing.
+  - Structured **line spans** for precise slice extraction in later stages.
 
-This map is the single source of truth for downstream stages — it tells the Scout exactly what exists and where.
+### Stage 2 — Scout (`z170n`, `192.168.1.103:8080` — `Qwen2.5-Coder-14B`)
 
-### Stage 2 — Scout (`z170n`, `192.168.1.103:8080` — Qwen2.5-Coder-14B)
+**What it does:** Acts as the Tier-1 Tactician — reads the map and the user's task, then identifies the *minimal* set of files and line ranges that need editing.
 
-**What it does:** Acts as a "Tier-1 Tactician" — identifies the **minimal** set of files and line ranges needed to implement the task.
-
-- Receives the compact map and the user's task description.
+- Receives the compact Markdown map and the task description.
 - Returns strict JSON: `{"slices": [{"file": "relative/path.py", "start_line": 10, "end_line": 45}]}`.
-- `mapper_client.slice_lines()` then extracts numbered code slices from the repo. If a file is ≤ 140 lines, the **full file** is returned to preserve surrounding block context.
+- `mapper_client.slice_lines()` extracts numbered code slices from the repo. When a file is ≤ 140 lines, the **full file** is returned to preserve surrounding block context.
+- The Scout client is configured with `temperature=0.0` and `max_tokens=1024` for deterministic, focused output.
 
-The Scout runs at `temperature=0.0` with a 120-second timeout and a 1024-token max, ensuring deterministic, minimal selections.
+### Stage 3 — Surgeon (`agx-orin`, `192.168.1.128:8080` — `Qwen2.5-32B`)
 
-### Stage 3 — Surgeon (`agx-orin`, `192.168.1.128:8080` — Qwen2.5-32B)
+**What it does:** The heavy-lifting code generator. Receives the Contract Map and exact code slices, then produces verbatim `search` / `replace` hunks.
 
-**What it does:** Generates the actual code edits as verbatim search/replace hunks.
-
-- Receives the full Contract Map and the exact code slices from Stage 2.
-- Produces structured output: `{"summary": "...", "edits": [...]}` where each edit contains a `search` block (exact text to find) and a `replace` block (new text).
-- Includes a **1-shot automatic self-heal retry** — if a search block fails to match on the first pass, the Surgeon gets one chance to correct it.
-
-The larger 32B model handles this stage because it requires the most precise code generation.
+- Output format: `{"summary": "...", "edits": [...]}`.
+- Each edit contains a `search` block (the exact existing code to find) and a `replace` block (the new code).
+- Includes a **1-shot automatic self-heal retry** if a search block fails to match on the first pass — the Surgeon gets a second chance to produce a correct match.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-**What it does:** Applies edits in an isolated sandbox and verifies correctness before anything touches the real repo.
+**What it does:** Applies edits in an isolated sandbox, verifies correctness, and stages the result for human review.
 
 - `verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`).
-- Edits are applied using **whitespace-tolerant span matching** with automatic indentation alignment.
+- Edits are applied using **whitespace-tolerant span matching** and **automatic indentation alignment**.
 - The patched tree is re-POSTed to `orin-nano:8003/map` for re-analysis.
 - **Rejection criteria:**
-  - Any patch introducing a `PYTHON_SYNTAX_ERROR` is rejected outright.
+  - Any patch that introduces a `PYTHON_SYNTAX_ERROR` is rejected outright.
   - Broken HTML/JS/FastAPI contracts are reported.
 - Verified unified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
-**What it does:** Presents the diff to the user and waits for explicit approval.
+**What it does:** Presents the staged diff to the human operator and waits for explicit approval before touching live files.
 
-- Raphael renders the unified diff in the web UI with two buttons: **Approve & Apply Patch** and **Discard**.
-- Approval triggers `POST /api/approve-patch`, which applies changes to the live repository.
-- After applying, `reload_registry()` hot-reloads the affected tools/services automatically.
-
----
-
-## Deployment & Wiring
-
-### Host: `ai-master` (`192.168.1.102`)
-
-The orchestrator runs on `ai-master`, a Lenovo ThinkCentre with an Intel i5-8500T (6 cores, 16 GB DDR4). It hosts:
-
-| Component | Port | Purpose |
-|-----------|------|---------|
-| `raphael.service` (systemd user unit) | `8090` | FastAPI web UI (`web:app` via uvicorn) |
-| `scout_and_surgery.py` | — | Invoked as a tool by the runner |
-
-**Deployment via Ansible (`ai-master.yml`):**
-
-- Installs `openai`, `fastapi`, `uvicorn`, `python-dotenv`, `ddgs` into `~/lab-runner/.venv`.
-- Deploys `raphael.service` as a systemd user unit with `Restart=always` and `RestartSec=3`.
-- Enables systemd linger for user `maynard` so services persist across reboots.
-- Sets `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` as an environment variable.
-
-### Host: `orin-nano` (`192.168.1.116:8003`)
-
-Runs the **mapper service** — a FastAPI endpoint that accepts tarballs and returns AST/contract analysis. Used in both Stage 1 (initial map) and Stage 4 (verification re-map).
-
-### Host: `z170n` (`192.168.1.103:8080`)
-
-Runs **Qwen2.5-Coder-14B** via an OpenAI-compatible API. Used exclusively for the Scout stage. The client connects with `api_key="none"` and `Accept-Encoding: identity` headers.
-
-### Host: `agx-orin` (`192.168.1.128:8080`)
-
-Runs **Qwen2.5-32B** via an OpenAI-compatible API. Used exclusively for the Surgeon stage — the heaviest inference workload.
+- Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons.
+- The approval endpoint is `POST /api/approve-patch`.
+- Live repository files are **only** updated after explicit user approval.
+- After approval, `reload_registry()` performs automatic hot-reloading so changes take effect immediately.
 
 ---
 
-## Data Flow Summary
+## How It Is Deployed and Wired Together
 
-| Step | From | To | Payload |
-|------|------|----|---------|
-| 1 | `ai-master` | `orin-nano:8003` | Repo tarball → Markdown AST map + line spans |
-| 2 | `ai-master` | `z170n:8080` | Map + task → JSON slice selections |
-| 3 | `ai-master` | `agx-orin:8080` | Map + slices → search/replace edit hunks |
-| 4 | `ai-master` | `orin-nano:8003` | Patched tree tarball → syntax/contract verification |
-| 5 | `ai-master` (web UI) | User | Unified diff → approve/discard decision |
+### Host: `ai-master` (Orchestrator)
+
+| Detail | Value |
+|--------|-------|
+| IP | `192.168.1.102` |
+| CPU | Intel i5-8500T (6 cores, 2.10 GHz) |
+| RAM | 16 GB DDR4 (one slot populated) |
+| GPU | None (CPU-only orchestrator) |
+| OS User | `maynard` |
+| Runner directory | `/home/maynard/lab-runner` |
+| Web UI port | `8090` |
+
+### Deployment via Ansible (`ai-master.yml`)
+
+The `ai-master.yml` playbook provisions the orchestrator:
+
+1. **System packages:** Installs `ansible`, `git`, `jq`, `python3-venv`.
+2. **Directory structure:** Creates `~/lab-runner/tools/` and `~/.config/systemd/user/`.
+3. **Python venv:** Creates `~/lab-runner/.venv` and installs `openai`, `fastapi`, `uvicorn`, `python-dotenv`, `ddgs`.
+4. **Shell aliases:** Adds `lab` and `lab-tool` aliases to `.bashrc`.
+5. **Systemd linger:** Enables linger for `maynard` so user services persist across reboots.
+6. **Systemd unit:** Deploys `raphael.service` as a user-level systemd unit:
+
+```ini
+[Unit]
+Description=Raphael Homelab Web Runner
+After=network.target
+
+[Service]
+WorkingDirectory=/home/maynard/lab-runner
+Environment="THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json"
+ExecStart=/home/maynard/lab-runner/.venv/bin/uvicorn web:app --host 127.0.0.1 --port 8090
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+
+### Network & Port Map
+
+| Node | IP | Port | Role |
+|------|----|------|------|
+| `ai-master` | `192.168.1.102` | `8090` | Web UI + pipeline orchestrator |
+| `orin-nano` | `192.168.1.116` | `8003` | AST/Contract mapper (`POST /map`) |
+| `z170n` | `192.168.1.103` | `8080` | Scout LLM (Qwen2.5-Coder-14B) |
+| `agx-orin` | `192.168.1.128` | `8080` | Surgeon LLM (Qwen2.5-32B) |
+
+### Data Flow Summary
+
+1. **Tarball** flows `ai-master` → `orin-nano` (Stage 1).
+2. **Markdown map + spans** flow `orin-nano` → `ai-master` → `z170n` (Stage 2).
+3. **Slices** flow `ai-master` → `agx-orin` (Stage 3).
+4. **Search/replace hunks** flow `agx-orin` → `ai-master` → `orin-nano` for verification (Stage 4).
+5. **Unified diff** is staged to `.pending_tools/` and surfaced in the web UI (Stage 5).
+6. **Approved patch** is applied to live files and hot-reloaded.
 
 ---
 
 ## Key Design Principles
 
-1. **No blind writes** — every edit passes through sandbox verification before staging.
-2. **Minimal context** — the Scout selects only necessary slices, keeping token usage low on the 14B model.
-3. **Self-healing** — the Surgeon gets one automatic retry if its search blocks don't match.
-4. **Human-in-the-loop** — nothing reaches disk without explicit UI approval.
-5. **Contract-aware** — cross-file dependencies (FastAPI routes, HTML/JS bindings, YAML keys) are verified, not just syntax.
+- **No disk writes until approval** — all edits are sandboxed in `/tmp/raphael_surgery_*`.
+- **Deterministic LLM calls** — Scout uses `temperature=0.0` for reproducible slice selection.
+- **Self-healing** — the Surgeon gets one automatic retry if its search block doesn't match.
+- **Contract-aware** — verification checks not just Python syntax but also HTML/JS/FastAPI route contracts and JSON/YAML key structures.
+- **Minimal context** — the Scout selects only the files and line ranges needed, keeping token usage low and edit precision high.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:34 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:43 UTC.*
