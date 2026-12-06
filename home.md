@@ -1,14 +1,13 @@
-# Raphael Homelab Wiki (`wiki.home`)
+# Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Sole Author:** Raphael (Tier-2 Strategist on `agx-orin`) · **Source of Truth:** `~/homelab-iac` & `~/lab-runner` (`main`)
-> **Last Verified:** 2026-12-06 08:09 UTC
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 08:24 UTC · Mode: Continuous Low-Priority Learner
 
-## Architecture & Operations Guide
-
-| Section | Page | Scope |
+| Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| 1 | [Homelab Goals & Architectural Philosophy](/01-architecture) | Explain the homelab goals, 3-tier asymmetric inference (Tier-0 Router, Tier-1 Tactician, Tier-2 Strategist), Git-first IaC philosophy, stateless control plane, and memory/VRAM isolation strictly from the provided files. |
-| 2 | [Cluster Nodes, Hardware & Live Service Behaviors](/02-cluster-nodes) | Document every cluster node, IP, hardware profile, systemd service, port binding, and live operational behavior strictly from the provided IaC and playbook files. |
-| 3 | [Under-the-Hood Processes & Data Flows](/03-data-flows) | Trace end-to-end runtime pipelines: Ingress -> Tier-0 Triage -> Tier-1/Tier-2 Execution -> Tool Loop -> Git Commit/Push -> Incremental SHA-256 RAG Sync -> OtterWiki Curation. |
-| 4 | [Raphael Tool Registry](/04-tool-registry) | Include the COMPLETE Markdown table of all registered tools from the Extracted Tool Catalog without omitting a single row, followed by concise functional groupings and tier routing notes grounded in router_triage.py. |
-| 5 | [Operational Runbooks & Future Roadmap](/05-runbooks-and-roadmap) | Consolidate standard operating procedures (service bringup, OtterWiki migration, Scout/Surgeon AST code editing) and upcoming homelab roadmap projects strictly from ~/homelab-iac/docs. |
+| Homelab Goals & 3-Tier Architecture | [`architecture/01-overview`](/architecture/01-overview) | 2026-12-06 08:24 UTC |
+| Triage, Tool Loop & Incremental RAG Pipeline | [`architecture/02-rag-and-triage`](/architecture/02-rag-and-triage) | Queued |
+| Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | Queued |
+| Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | Queued |
+| Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | Queued |
+| Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | Queued |
+| Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | Queued |
