@@ -1,4 +1,4 @@
-# AI Master Node
+# AI Master Node — Deep Dive
 
 ## Overview
 
@@ -62,24 +62,37 @@ The core workload on this node. Installed under `/home/maynard/lab-runner/` with
 | `fastapi` | Async web framework for the HTTP API |
 | `uvicorn` | ASGI server that runs the FastAPI app |
 | `python-dotenv` | Loads environment variables from `.env` files |
-| `ddgs` | DuckDuckGo search integration for web lookups |
+| `ddgs` | DuckDuckGo search integration for web queries |
 
 ### 3. Shell Aliases
 
-Two convenience aliases are injected into `~maynard/.bashrc` via an Ansible-managed block:
+The playbook injects two aliases into `~maynard/.bashrc` via an Ansible-managed `blockinfile`:
 
-| Alias | Command |
-|-------|---------|
-| `lab` | `~/lab-runner/.venv/bin/python ~/lab-runner/runner.py` |
-| `lab-tool` | `~/lab-runner/.venv/bin/python ~/lab-runner/make_tool.py` |
+| Alias | Command | Purpose |
+|-------|---------|---------|
+| `lab` | `~/lab-runner/.venv/bin/python ~/lab-runner/runner.py` | Invoke the Raphael CLI runner |
+| `lab-tool` | `~/lab-runner/.venv/bin/python ~/lab-runner/make_tool.py` | Scaffold a new tool script |
 
-### 4. Systemd User Service
+### 4. Systemd User Service — `raphael.service`
 
-A **user-scoped** systemd unit (`raphael.service`) is deployed to `~maynard/.config/systemd/user/raphael.service`. Systemd linger is enabled for `maynard` so the service persists across reboots without requiring an interactive login.
+A **user-level** systemd unit is deployed to `~maynard/.config/systemd/user/raphael.service`. Systemd linger is enabled for `maynard` so the service persists across reboots without an active login session.
 
-### 5. Retired Services Cleaned Up
+**Unit configuration:**
 
-The playbook explicitly disables and stops five legacy user services that are no longer needed:
+| Setting | Value |
+|---------|-------|
+| **Description** | Raphael Homelab Web Runner |
+| **WorkingDirectory** | `/home/maynard/lab-runner` |
+| **ExecStart** | `.venv/bin/uvicorn web:app --host 127.0.0.1 --port 8090` |
+| **Environment** | `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` |
+| **Restart** | `always` (3-second delay) |
+| **WantedBy** | `default.target` |
+
+The service binds to **localhost only** (`127.0.0.1:8090`), meaning it is not directly reachable from the network — a reverse proxy or SSH tunnel is expected in front of it.
+
+### 5. Retired Services (Explicitly Disabled)
+
+The playbook also ensures five legacy user services are **stopped and disabled** to prevent conflicts:
 
 - `hermes-dashboard.service`
 - `hermes-gateway.service`
@@ -87,80 +100,61 @@ The playbook explicitly disables and stops five legacy user services that are no
 - `skillclaw-evolve.service`
 - `skillclaw-proxy.service`
 
+These are remnants of earlier homelab architectures (Hermes and SkillClaw) that have been superseded by the Raphael runner.
+
 ---
 
 ## How It Is Deployed & Wired Together
 
 ### Deployment Flow
 
-The entire node is provisioned by running the playbook `ai-master.yml` against the `ai-master` host group with `become: true` (root privileges). The playbook executes these tasks in order:
+The entire node is provisioned by running the Ansible playbook `ai-master.yml` against the `ai-master` host group. The playbook executes with `become: true` (root) but switches to `become_user: maynard` for user-scoped tasks. The sequence is:
 
-1. **Install system packages** — `apt` installs `ansible`, `git`, `jq`, and `python3-venv`.
-2. **Create directories** — Ensures `/home/maynard/lab-runner/`, its `tools/` subdirectory, and `~maynard/.config/systemd/user/` exist with mode `0775`.
-3. **Create virtualenv & install Python deps** — Runs `pip` into `/home/maynard/lab-runner/.venv/` as user `maynard`.
-4. **Inject shell aliases** — Uses `blockinfile` to add `lab` and `lab-tool` aliases to `.bashrc`.
-5. **Enable systemd linger** — Runs `loginctl enable-linger maynard` so user services survive reboots.
-6. **Deploy `raphael.service`** — Copies the systemd unit file into the user's systemd directory.
-7. **Enable & start the service** — Uses `systemd` module with `scope: user` and `XDG_RUNTIME_DIR=/run/user/1000`.
-8. **Disable retired services** — Stops and disables the five legacy Hermes/SkillClaw units.
+1. **`apt` install** — control-plane packages (cached for 1 hour via `cache_valid_time: 3600`).
+2. **Directory creation** — `lab-runner/`, `lab-runner/tools/`, and `~maynard/.config/systemd/user/` are created with mode `0775`, owned by `maynard`.
+3. **Python venv + pip install** — a virtualenv is created at `/home/maynard/lab-runner/.venv` and all five Python packages are installed into it.
+4. **Bashrc aliases** — a `blockinfile` block (marker: `ANSIBLE MANAGED RAPHAEL ALIASES`) is inserted into `.bashrc`.
+5. **Systemd linger** — `loginctl enable-linger maynard` is run (idempotent via `creates` check on `/var/lib/systemd/linger/maynard`).
+6. **Service unit deploy** — `raphael.service` is written to the user systemd directory. A handler (`notify`) triggers a daemon-reload and service restart if the unit file changes.
+7. **Service enable + start** — `raphael.service` is enabled and started in user scope, with `XDG_RUNTIME_DIR=/run/user/1000` set so systemd can locate the user manager.
+8. **Retired service cleanup** — five legacy services are explicitly disabled and stopped.
 
-### Raphael Service — Under the Hood
-
-The `raphael.service` unit is the heart of this node:
-
-```ini
-[Unit]
-Description=Raphael Homelab Web Runner
-After=network.target
-
-[Service]
-WorkingDirectory=/home/maynard/lab-runner
-Environment="THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json"
-ExecStart=/home/maynard/lab-runner/.venv/bin/uvicorn web:app --host 127.0.0.1 --port 8090
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-```
-
-| Aspect | Detail |
-|--------|--------|
-| **Port** | `8090` (bound to `127.0.0.1` — localhost only) |
-| **Server** | `uvicorn` serving the FastAPI app in `web.py` |
-| **State persistence** | Chat threads stored at `/mnt/raphael-state/chat_threads.json` |
-| **Restart policy** | `Restart=always` with 3-second backoff |
-| **Scope** | User-level systemd (runs as `maynard`, not root) |
-
-The service binds to **localhost only**, meaning external access requires a reverse proxy or SSH tunnel — it is not directly exposed on the network.
-
-### Data Flow Summary
+### Data Flow
 
 ```
-User request → 127.0.0.1:8090 (uvicorn)
-                    ↓
-              web.py (FastAPI)
-                    ↓
-         ┌──────────┴──────────┐
-         ↓                     ↓
-   OpenAI API            tools/ scripts
-   (LLM inference)       (local actions)
-         ↓                     ↓
-   Response ←──────────────────┘
-         ↓
-   chat_threads.json (state)
+User (SSH / browser)
+  │
+  ▼
+raphael.service (uvicorn, 127.0.0.1:8090)
+  │
+  ├── web.py (FastAPI app)
+  │     ├── openai client → LLM API calls
+  │     ├── ddgs → web search queries
+  │     └── tools/ → tool scripts invoked by the agent
+  │
+  └── THREADS_STORE_PATH → /mnt/raphael-state/chat_threads.json
+        (persistent chat thread storage on mounted volume)
 ```
 
-The Raphael runner receives HTTP requests, orchestrates LLM calls via the OpenAI client, executes local tool scripts from the `tools/` directory, and persists conversation state to a JSON file on disk.
+The runner reads and writes conversation threads to `/mnt/raphael-state/chat_threads.json`, which lives on a separate mount — likely a shared or persistent volume decoupled from the OS disk.
 
 ### Relationship to Other Nodes
 
 | Node | Role | Relationship to ai-master |
-|------|------|--------------------------|
-| `z170n` | GPU inference (GTX 1080 Ti, `llama-server`) | ai-master routes inference requests here |
-| `orin-nano` | Raphael AST Repo & Web Contract Mapper (port 8003) | Separate service deployed via `deploy_mapper.yml` |
+|------|------|---------------------------|
+| **z170n** | GPU inference node (GTX 1080 Ti, `llama-server`) | ai-master routes inference requests here; z170n runs its own systemd service (`llama-server.service`) deployed by `z170n.yml` |
+| **orin-nano** | RAG / mapper node | Runs `raphael-mapper` on port `8003` (deployed by `deploy_mapper.yml`); ai-master's Raphael agent may query it for wiki/RAG operations |
 
-The `ai-master` node is the **orchestrator** — it doesn't run GPU workloads itself. It coordinates Ansible playbooks across the cluster, hosts the Raphael web interface, and delegates heavy AI inference to GPU-equipped nodes like `z170n`.
+### Key Ports
+
+| Port | Service | Bind | Notes |
+|------|---------|------|-------|
+| **8090** | Raphael web runner | `127.0.0.1` | Localhost only; requires proxy/tunnel for external access |
+| **8003** | Raphael mapper (orin-nano) | — | Separate node, not on ai-master |
+
+### Design Principles
+
+The playbook follows the homelab's **flux-resilient** rules: hardware specs are never hardcoded in playbooks. Instead, live hardware data lives in `~/homelab-iac/hardware/ai-master.yaml` (generated by `hardware_inventory` and `discover_nodes`), and playbooks use `ansible_facts` and capability checks so they survive hardware swaps without edits. The `ai-master` node's role is purely orchestration — it runs no GPU workloads and delegates all inference to capable nodes in the cluster.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:59 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:48 UTC.*
