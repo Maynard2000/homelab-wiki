@@ -48,77 +48,55 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 6. Writes a systemd unit (`/etc/systemd/system/raphael-mapper.service`) that runs `uvicorn main:app --host 0.0.0.0 --port 8003` as user `raphael`, with `Restart=always` and `RestartSec=3`.
 7. Enables and starts the service with `daemon_reload: true`.
 
-**Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file changes, ensuring zero-downtime redeploys.
+**Handlers:** `Reload systemd` (daemon reload) and `Restart raphael-mapper` (service restart) — both triggered by file changes or unit updates.
 
 ---
 
-### 2. `deploy_tts.yml` — Raphael TTS (Tuned Great Sage Voice)
-
-| Property | Detail |
-|---|---|
-| **Target host** | `pi4-worker-01` |
-| **Install directory** | `/opt/piper` |
-| **Model** | `en_US-amy-medium.onnx` (Piper voice model) |
-| **Runtime** | Python `ThreadingHTTPServer` with ONNX Runtime (CPU) |
-| **Privilege escalation** | `doas` or `sudo` (auto-detected) |
-
-**What it does:** Deploys a custom text-to-speech server tuned to produce a "youthful/crystalline" voice profile. The server accepts text input and returns WAV audio. It uses `espeak-ng` for IPA phoneme conversion, an ONNX-based Piper model for neural synthesis, and a custom DSP post-processing chain.
-
-**DSP tuning details:**
-
-| Parameter | Value | Effect |
-|---|---|---|
-| Pitch lift | +4% (resampling) | Youthful tone |
-| Harmonic shimmer | 11ms delay, 18% wet mix | "Voice of the World" character |
-| Noise scale | 0.25 | Deadpan stability |
-| Length scale | 0.88 | Crisp delivery |
-| Noise_w | 0.30 | Even cadence |
-
-**Deployment flow:**
-
-1. Uses `raw` module with privilege escalation to write the server script directly to `/opt/piper/server.py`.
-2. Sets system clock (`date -u -s`) as part of the deployment sequence.
-3. The server exposes a `/health` endpoint and synthesizes speech via a `ThreadingHTTPServer` on the worker node.
-
-**Key dependencies:** `onnxruntime`, `numpy`, `espeak-ng`, Piper ONNX model files.
-
----
-
-### 3. `deploy-orin-llm.yml` — LLM Inference Server (AGX Orin)
+### 2. `deploy-orin-llm.yml` — LLM Inference Server on AGX Orin
 
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
 | **Model** | Qwen2.5-32B-Instruct Q4_K_M GGUF (~19.8 GB) |
-| **Service name** | `llama-server` |
-| **Runtime** | `llama.cpp` CUDA inference server |
-| **Models directory** | Managed via `{{ models_dir }}` variable |
+| **Service unit** | `/etc/systemd/system/llama-server.service` |
+| **Runtime** | llama.cpp CUDA inference server |
 
-**What it does:** Downloads a large quantized LLM model and deploys it as a systemd-managed CUDA inference server on the AGX Orin. The service depends on `network-online.target` and `jetson-clocks.service` (ensuring GPU clocks are configured before inference starts).
+**What it does:** Downloads a large quantized GGUF model file to a shared models directory, then creates a systemd service that runs `llama-server` with CUDA acceleration. The service is ordered after `network-online.target` and `jetson-clocks.service` (ensuring GPU clocks are set before inference begins).
 
 **Deployment flow:**
 
-1. Ensures the models directory exists with `0755` permissions, owned by `maynard`.
-2. Downloads the ~19.8 GB GGUF model file via `ansible.builtin.get_url` with a 3600-second timeout.
-3. Writes `/etc/systemd/system/llama-server.service` with ordering dependencies on network and Jetson clock configuration.
+1. Ensures the models directory exists, owned by `maynard`, mode `0755`.
+2. Downloads the model via `ansible.builtin.get_url` with a 3600-second timeout.
+3. Writes the systemd unit file (`mode: 0644`) with dependencies on network and Jetson clock services.
 
 ---
 
-### 4. `z170n.yml` — Workstation LLM & Chat Template Deployment
+### 3. `z170n.yml` — LLM Inference + Chat Template on GTX 1080 Ti Workstation
 
 | Property | Detail |
 |---|---|
-| **Target host** | `z170n` (GTX 1080 Ti) |
-| **Service name** | `llama-server` |
-| **Runtime** | `llama.cpp` OpenAI-compatible inference server |
+| **Target host** | `z170n` |
+| **Service unit** | `/etc/systemd/system/llama-server.service` |
+| **Runtime** | llama.cpp OpenAI-compatible inference server |
 
-**What it does:** Deploys a second `llama-server` instance on the GTX 1080 Ti workstation, plus a custom Jinja chat template for Qwen2.5-Coder tool-calling. The chat template enables structured function/tool invocation by formatting system prompts, tool definitions, and conversation history into the model's expected input format.
+**What it does:** Deploys a second `llama-server` instance tuned for the GTX 1080 Ti. Also deploys a custom Jinja chat template (`qwen2.5-coder-tools.jinja`) that implements tool-calling support — injecting function signatures into the system prompt so the model can emit structured tool calls. The template is written to the models directory owned by the `ai_user`.
 
-**Chat template highlights:**
+**Key detail:** The Jinja template uses `{% raw %}` blocks to prevent Ansible from interpreting Jinja2 syntax meant for the LLM runtime.
 
-- Injects a `# Tools` section with JSON function signatures when tools are provided.
-- Falls back to a default "You are Qwen" system prompt if no system message is present.
-- Deployed to `{{ models_dir }}/qwen2.5-coder-tools.jinja` with `0664` permissions, owned by `{{ ai_user }}`.
+---
+
+### 4. `deploy_tts.yml` — Text-to-Speech on Raspberry Pi 4 Worker
+
+| Property | Detail |
+|---|---|
+| **Target host** | `pi4-worker-01` |
+| **Install directory** | `/opt/piper` |
+| **Voice model** | `en_US-amy-medium.onnx` (Piper TTS) |
+| **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime (CPU) |
+
+**What it does:** Deploys a custom TTS server that synthesizes speech using the Piper voice engine with ONNX Runtime on CPU. The server applies a custom DSP chain ("Raphael voice tuning"): a +4% pitch lift for a crystalline tone, an 11 ms harmonic shimmer at 18% wet mix, and tuned synthesis scales (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`). Text is phonemized via `espeak-ng` in IPA mode, mapped through the model's phoneme ID map, then run through the ONNX session. Output is raw PCM wrapped in a WAV header.
+
+**Deployment method:** Uses `raw` module with `doas`/`sudo` privilege escalation — this playbook writes the entire `server.py` inline via a heredoc, sets the system clock, and restarts the service. This is a "tuning push" pattern rather than a full install.
 
 ---
 
@@ -128,9 +106,9 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 |---|---|
 | **Target host** | `orin-nano` |
 | **Source directory** | `/opt/raphael-tts-dataset` |
-| **Fetch destination** | `/tmp/orin-tts-inspect` |
+| **Fetch destination** | `/tmp/orin-tts-inspect` (control node) |
 
-**What it does:** A lightweight inspection playbook that fetches two Python scripts (`curate_refs.py` and `filter_pure_sage.py`) from the Orin's TTS dataset directory back to the control node for review. Uses `ansible.builtin.fetch` with `flat: true` to pull files without preserving directory structure.
+**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull two Python scripts (`curate_refs.py`, `filter_pure_sage.py`) from the Orin's TTS dataset directory back to the control node for review. No changes are made on the target — this is a read-only audit operation.
 
 ---
 
@@ -138,9 +116,10 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 Per `lab-runner/SKILLS.md`, all playbooks follow hardware-agnostic conventions:
 
-- **Facts over hardcoding:** Use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) and capability checks (`command -v nvidia-smi`) so playbooks survive hardware upgrades and node migrations.
-- **Filesystem UUIDs/labels:** Reference mounts by `UUID=...` rather than device paths.
-- **Token-efficient investigation:** Search before reading whole files; use `grep_repo` first to extract matching lines rather than sequential `read_file` calls.
+- **Use `ansible_facts`** (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) rather than hardcoded values.
+- **Reference filesystems by UUID/label** (`UUID=...`) so drive swaps don't break mounts.
+- **Capability checks** (e.g., `command -v nvidia-smi`) gate GPU-specific tasks.
+- **Search before reading:** Use `grep_repo` to audit across playbooks rather than reading files sequentially.
 
 ---
 
@@ -149,11 +128,11 @@ Per `lab-runner/SKILLS.md`, all playbooks follow hardware-agnostic conventions:
 | Service | Host | Port | Systemd Unit |
 |---|---|---|---|
 | Raphael AST Mapper | `orin-nano` | `8003` | `raphael-mapper.service` |
-| LLM Inference (Orin) | `orin-nano` | — | `llama-server.service` |
-| LLM Inference (Workstation) | `z170n` | — | `llama-server.service` |
-| Raphael TTS | `pi4-worker-01` | — | Managed via `doas`/`sudo` |
+| llama-server (32B) | `orin-nano` | — | `llama-server.service` |
+| llama-server (1080 Ti) | `z170n` | — | `llama-server.service` |
+| Piper TTS | `pi4-worker-01` | — | managed via raw/doas |
 
-> **Note:** Port `8080` on `sandbox-pi` is reserved — an existing `python3` service already binds `0.0.0.0:8080`, causing `address already in use` conflicts for new containers.
+> **Note:** Port `8080` on `sandbox-pi` is already occupied by an existing `python3` service — avoid binding containers to it (documented in `LESSONS.md`, 2026-11-30).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:58 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:55 UTC.*
