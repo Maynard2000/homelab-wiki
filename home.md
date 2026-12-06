@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 14:43 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 14:45 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *System overview, network topology, hardware nodes, and infrastructure design principles.*
@@ -59,7 +59,7 @@
 | Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | 2026-12-06 13:48 UTC |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-06 13:28 UTC |
 | Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | 2026-12-06 14:18 UTC |
-| Service Bring-Up Standard Operating Procedure | [`docs/08-service-bringup-sop`](/docs/08-service-bringup-sop) | 2026-12-06 12:56 UTC |
+| Service Bring-Up Standard Operating Procedure | [`docs/08-service-bringup-sop`](/docs/08-service-bringup-sop) | 2026-12-06 14:45 UTC |
 
 ## Tools, Wiki & Knowledge Management
 *Tool registry, OtterWiki, mapper service, scout-and-surgeon workflow, and lessons learned.*
