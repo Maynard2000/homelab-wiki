@@ -39,13 +39,13 @@ URLs are stored as base64-encoded strings in the playbook variables and decoded 
 
 ### `harvest_dataset.py` — The Batch Harvester & Slicer
 
-This Python script is the workhorse. It operates in two phases:
+This Python script is the engine of the pipeline. It performs three jobs in sequence:
 
-1. **Parse & Plan:** It reads `sources.txt`, extracts each URL and its time ranges, and checks the `.sliced_raw.log` to determine which segments have already been processed. This makes the script **incremental**—re-running it only harvests new or unprocessed segments.
+1. **Parse sources** — Reads `sources.txt`, skipping comments and blank lines, splitting each line on `|` to extract the URL and its list of time ranges.
+2. **Download & slice** — For each time range, it downloads the relevant audio segment and uses `ffmpeg` silence detection to cut it into individual WAV clips. Each clip is named sequentially (`raphael_001.wav`, `raphael_002.wav`, …) by scanning the `wavs/` directory for the highest existing index.
+3. **Track progress** — After processing a raw segment, it appends an entry to `.sliced_raw.log`. On subsequent runs, any segment already listed in the done log is skipped, making the pipeline **incremental**—you can re-run it safely without re-downloading or re-slicing completed work.
 
-2. **Download & Slice:** For each unprocessed segment, it downloads the relevant portion of the YouTube video into the `raw/` directory, then uses **ffmpeg** (invoked via `subprocess`) to perform silence-based slicing. The output is a series of individually numbered WAV files (`raphael_001.wav`, `raphael_002.wav`, etc.) written to the `wavs/` directory. The `next_clip_index()` function scans existing WAV files to determine the next sequential number, ensuring no naming collisions across runs.
-
-The script accepts command-line arguments via `argparse`, allowing flexible invocation (e.g., dry runs, specific source filtering).
+The script uses only Python stdlib modules (`argparse`, `re`, `subprocess`, `pathlib`) plus `ffmpeg` as an external dependency.
 
 ---
 
@@ -53,44 +53,52 @@ The script accepts command-line arguments via `argparse`, allowing flexible invo
 
 ### Deployment Flow
 
-The entire service is deployed via a single Ansible playbook:
+The entire service is provisioned by a single Ansible playbook:
 
 ```
-deploy_raphael_harvester.yml
+homelab-iac/playbooks/deploy_raphael_harvester.yml
 ```
 
-**Target host:** `pi4-worker-01` (overridable via the `target_worker` variable). The playbook runs with `become: true` (root privileges) to create directories under `/opt/`.
+**Target host:** `pi4-worker-01` (configurable via the `target_worker` variable). The playbook runs with `become: true` (root privileges) to create directories under `/opt/`.
 
-**Task sequence:**
+### Task-by-Task Breakdown
 
-| Step | Task | What Happens |
+| # | Ansible Task | What It Does |
 |---|---|---|
-| 1 | Create dataset staging directories | Creates `dataset/`, `dataset/raw/`, and `dataset/wavs/` with correct ownership |
-| 2 | Populate `sources.txt` | Decodes base64 URLs, writes the manifest with all URL-to-timerange mappings |
-| 3 | Deploy `harvest_dataset.py` | Copies the Python script to `/opt/raphael-tts/scripts/` with executable permissions |
+| 1 | **Create dataset staging directories** | Uses `ansible.builtin.file` in a loop to create `dataset/`, `dataset/raw/`, and `dataset/wavs/` with `0755` permissions owned by `raphael_user`. |
+| 2 | **Populate `sources.txt`** | Decodes each base64 URL variable via `base64 -d` (with `sed 's/=$//'` to strip trailing padding), then writes a heredoc to `sources.txt` containing all URL-to-timerange mappings. Ownership is set with `chown`. |
+| 3 | **Deploy `harvest_dataset.py`** | Uses `ansible.builtin.copy` to write the full Python script inline into `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` permissions. |
 
-### Data Flow
+### Data Flow Diagram
 
 ```
-sources.txt  ──►  harvest_dataset.py  ──►  raw/  ──►  ffmpeg silence-slice  ──►  wavs/
-     │                   │                                                          │
-     │            .sliced_raw.log ◄── marks segments as done                       │
-     │                                                                             ▼
-     └──────────────────────────────────────────────────────►  Piper TTS Training
+sources.txt ──► harvest_dataset.py ──► raw/ (intermediate audio)
+                                            │
+                                            ▼
+                                    ffmpeg silence detection
+                                            │
+                                            ▼
+                                    wavs/raphael_NNN.wav
+                                            │
+                                            ▼
+                                    .sliced_raw.log (done tracking)
 ```
 
-1. The harvester reads `sources.txt` for URLs and time ranges.
-2. It downloads raw audio segments into `raw/`.
-3. ffmpeg slices each segment at silence boundaries, producing individual WAV files in `wavs/`.
-4. Processed segments are logged in `.sliced_raw.log` to prevent re-processing.
-5. The final WAV clips in `wavs/` are consumed downstream by the **Piper TTS** training pipeline (the parent project at `/opt/raphael-tts/`).
+### Key Variables
 
-### Key Design Decisions
+| Variable | Default | Role |
+|---|---|---|
+| `target_worker` | `pi4-worker-01` | Ansible inventory host to deploy to |
+| `raphael_user` | `maynard` (from `ansible_user`) | File ownership on the worker |
+| `raphael_dir` | `/opt/raphael-tts` | Root install prefix |
+| `dataset_dir` | `/opt/raphael-tts/dataset` | Dataset staging root |
 
-- **Incremental by design:** The `.sliced_raw.log` and `next_clip_index()` function ensure the script can be run repeatedly without duplicating work or overwriting existing clips.
-- **Base64-encoded URLs:** Source URLs are base64-encoded in the playbook variables, keeping them out of plain text in the YAML and avoiding potential parsing issues with special characters.
-- **No systemd unit:** Unlike `raphael-mapper` (which runs as a persistent FastAPI service on `orin-nano`), the harvester is a **batch script**—it is invoked manually or via cron, not as a long-running daemon.
-- **Single worker target:** The service runs exclusively on `pi4-worker-01`, the Alpine-based Raspberry Pi 4 worker node, keeping the heavy download and ffmpeg processing off the main control plane.
+### Operational Notes
+
+- **No systemd unit** is defined for the harvester—it is a manually triggered batch job, not a persistent service. You run it by SSH-ing into the worker and executing `python3 /opt/raphael-tts/scripts/harvest_dataset.py`.
+- **No network ports** are opened; the script makes outbound HTTPS requests to YouTube only.
+- **Idempotent by design**: the `.sliced_raw.log` and the sequential clip naming ensure that repeated runs pick up where they left off without duplicating work.
+- **Dependencies**: The worker needs `ffmpeg` installed (typically via `apk add ffmpeg` on Alpine) and `yt-dlp` or equivalent for audio extraction, invoked through `subprocess` calls in the script.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:50 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:59 UTC.*
