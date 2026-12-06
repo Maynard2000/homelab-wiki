@@ -59,88 +59,100 @@ Five local DNS records are registered, all resolving to the Pi-hole host itself 
 
 These names point to Pi-hole because a reverse proxy (Caddy) running on the same host fronts the actual application backends.
 
-Pi-hole is also configured to load custom configuration from `/etc/dnsmasq.d/` (`misc.etc_dnsmasq_d true`) and to listen on **all interfaces**, including the Tailscale interface (`dns.listeningMode ALL`), so VPN-connected devices can also use it as their resolver.
+Pi-hole is also configured to load custom configuration from `/etc/dnsmasq.d/` (`misc.etc_dnsmasq_d true`) and to listen on **all interfaces**, including `tailscale0`, so that VPN-connected devices can also use it as a resolver:
+
+```
+pihole-FTL --config dns.listeningMode ALL
+```
 
 ### 2. Dnsmasq Drop-ins — PXE Boot & Custom DNS
 
-Two drop-in files are deployed into `/etc/dnsmasq.d/` by the playbook:
+Two drop-in files are deployed into `/etc/dnsmasq.d/` (mode `0644`, owned by root):
 
-**`02-pxe.conf`** — PXE network boot support. It classifies DHCP clients by architecture (BIOS, EFI x86-64) and by MAC address prefix (known Raspberry Pi MACs are tagged `rpi`). Non-Pi clients matching BIOS or EFI tags are directed to boot via **netboot.xyz** (`netboot.xyz.kpxe` / `netboot.xyz.efi`). The file also enables a built-in TFTP server rooted at `/opt/infra/pxe` and configures a PXE prompt ("Raspberry Pi Boot") for Pi-specific boot flows. DHCP logging is enabled.
+**`02-pxe.conf`** — PXE network boot support. This file:
 
-**`05-raphael-dns.conf`** — A single-line DNS override mapping `raphael.home` to `192.168.1.2` at the dnsmasq level, reinforcing the FTL host record.
+- Classifies DHCP clients by architecture (BIOS, EFI x86-64) using `dhcp-match` rules.
+- Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them as `rpi`.
+- Enables a built-in TFTP server rooted at `/opt/infra/pxe`.
+- Serves `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (UEFI) to non-RPi clients, pointing them back to `192.168.1.2` for boot files.
+- Logs all DHCP activity (`log-dhcp`).
 
-Any change to these files triggers a `pihole-FTL` restart via an Ansible handler.
+**`05-raphael-dns.conf`** — A single static DNS override:
+
+```
+address=/raphael.home/192.168.1.2
+```
+
+Any change to these drop-in files triggers a `pihole-FTL` restart via an Ansible handler.
 
 ### 3. autossh — Persistent SSH Tunnel
 
-An autossh tunnel named **`raphael-tunnel`** is configured to forward port **8090** to the **Raphael Web Runner** service on `ai-master` (`192.168.1.102`). The tunnel runs under the `maynard` user account. This makes the Raphael application accessible locally on the Pi at `127.0.0.1:8090`.
+An autossh tunnel named `raphael-tunnel` is configured to forward port **8090** to the Raphael Web Runner on `ai-master` (`192.168.1.102`), authenticated as user `maynard`. This makes the Raphael application reachable locally on the Pi at `127.0.0.1:8090`.
 
 ### 4. Tailscale — VPN Mesh & HTTPS Serving
 
 Tailscale is installed and configured with two key settings:
 
-- **Subnet routing**: The playbook advertises the `192.168.1.0/24` route over Tailscale (`tailscale set --advertise-routes=192.168.1.0/24`), allowing remote VPN clients to reach every device on the local network through this Pi.
-- **Tailscale Serve**: HTTPS is enabled on port **8443**, proxying to `http://127.0.0.1:8090` — the local autossh tunnel endpoint. This provides secure, certificate-backed HTTPS access to the Raphael mobile microphone interface from anywhere on the tailnet.
+| Setting | Command | Purpose |
+|---|---|---|
+| Subnet route advertisement | `tailscale set --advertise-routes=192.168.1.0/24` | Lets Tailscale peers reach the entire local network through this Pi |
+| HTTPS serve | `tailscale serve --bg --https=8443 http://127.0.0.1:8090` | Exposes the Raphael tunnel on port **8443** over Tailscale with TLS, enabling mobile microphone access |
 
-### 5. Caddy — Reverse Proxy
+### 5. Docker & Caddy — Reverse Proxy
 
-Docker and Docker Compose are installed, and the directory structure under `/opt/infra/caddy` (with `data` and `config` subdirectories) is prepared for a Caddy reverse proxy deployment. Caddy fronts the `.home` domain names, routing traffic from the Pi-hole IP to the appropriate backend services.
+Docker and Docker Compose are installed. The playbook creates the directory tree under `/opt/infra/caddy` (with `data/` and `config/` subdirectories, owned by `maynard`) to support a Caddy reverse proxy container that fronts the `.home` services.
 
-### 6. TFTP / PXE Boot Infrastructure
+### 6. TFTP / PXE Boot Server
 
-The directory `/opt/infra/pxe` is created and owned by `maynard`. Combined with the dnsmasq PXE configuration, this serves as the TFTP root for network-booting new machines. The playbook also downloads Alpine Linux netboot files into this tree.
+The `/opt/infra/pxe` directory (owned by `maynard`) serves as the TFTP root. The playbook downloads Alpine Linux netboot files into this path to support PXE booting of new machines on the network.
 
 ---
 
-## How It's Deployed & Wired Together
+## How It All Wires Together
 
-### Deployment Mechanism
+### Deployment Flow
 
-Everything is provisioned by the Ansible playbook **`pihole.yml`**, targeting the `pihole` host with `become: true` (root privileges). Secrets are loaded from `../vars/secrets.yml`. The playbook:
+The entire stack is provisioned by a single Ansible playbook (`pihole.yml`) targeting the `pihole` host with `become: true` (root). Secrets are loaded from `../vars/secrets.yml`. The playbook:
 
-1. Installs packages (`autossh`, `docker.io`, `docker-compose`, `tailscale`) via `apt`.
-2. Configures Pi-hole FTL settings via CLI commands (`pihole-FTL --config`).
-3. Copies dnsmasq drop-in files to `/etc/dnsmasq.d/`.
-4. Creates the `/opt/infra` directory tree.
-5. Configures Tailscale routes and serve endpoints.
-6. Sets up autossh tunnel definitions.
+1. **Installs packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt.
+2. **Configures Pi-hole FTL** — sets upstreams, local DNS hosts, listening mode, and enables `/etc/dnsmasq.d` loading.
+3. **Deploys dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` into `/etc/dnsmasq.d/`.
+4. **Creates directory structure** — `/opt/infra/{caddy/{data,config},pxe}`.
+5. **Configures Tailscale** — advertises subnet route, sets up HTTPS serve.
+6. **Notifies handler** — restarts `pihole-FTL` systemd unit if dnsmasq configs changed.
 
-### Data Flow Summary
+### Data Flow Diagram
 
 ```
 Client Device (192.168.1.x)
   │
   ├─ DNS query ──► Pi-hole FTL (:53, all interfaces)
   │                   ├─ Local records (.home → 192.168.1.2)
-  │                   ├─ Ad/block lists
+  │                   ├─ Dnsmasq drop-ins (PXE, raphael.home)
   │                   └─ Upstream ──► 1.1.1.1 / 1.0.0.1
   │
   ├─ DHCP request ──► Pi-hole DHCP
-  │                     └─ PXE boot ──► TFTP (:69, /opt/infra/pxe)
+  │                     └─ PXE boot files via TFTP (:69) from /opt/infra/pxe
   │
   └─ HTTP(S) to .home ──► Caddy reverse proxy (:80/:443)
-                            └─ Backend services
+                            └─ Routes to backend services
 
-Remote VPN Client
+Tailscale Peer (remote)
   │
-  └─ Tailscale ──► Pi-hole (subnet route 192.168.1.0/24)
-                   └─ Tailscale Serve (:8443 HTTPS)
-                        └─ 127.0.0.1:8090 (autossh tunnel)
-                             └─ ai-master:8090 (Raphael Web Runner)
+  ├─ Subnet route ──► 192.168.1.0/24 via Pi-hole
+  └─ HTTPS :8443 ──► autossh tunnel ──► ai-master:8090 (Raphael)
 ```
 
 ### Key Ports
 
-| Port | Service | Notes |
+| Port | Service | Protocol |
 |---|---|---|
-| 53 | Pi-hole FTL DNS | All interfaces, including `tailscale0` |
-| 69 | TFTP | PXE boot files from `/opt/infra/pxe` |
-| 8090 | autossh tunnel | Local forward to `ai-master` Raphael runner |
-| 8443 | Tailscale Serve | HTTPS endpoint proxying to `:8090` |
+| 53 | Pi-hole FTL DNS | UDP/TCP |
+| 69 | TFTP (PXE boot) | UDP |
+| 8090 | Raphael tunnel (local) | TCP |
+| 8443 | Tailscale HTTPS serve | TCP |
 
-### Systemd Unit
-
-The primary service unit is **`pihole-FTL`**, managed by systemd. The Ansible handler restarts it whenever dnsmasq drop-in files change.
+The systemd unit `pihole-FTL` manages the core DNS/DHCP process. All configuration changes flow through the `pihole-FTL --config` CLI or dnsmasq drop-in files, with restarts handled by Ansible's handler mechanism.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:15 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:13 UTC.*
