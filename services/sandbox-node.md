@@ -65,55 +65,48 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ### Playbook: `sandbox_nginx.yml`
 
-The full deployment is codified in a single Ansible playbook. Here is the task flow and what each step does:
+The full deployment is captured in a single Ansible playbook (`sandbox_nginx.yml`) that runs against the `sandbox` host group with `become: true`. Here is the task flow in order:
 
-| # | Task | Module | Purpose |
+| # | Task | Module | What It Does |
 |---|---|---|---|
-| 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` via the system package manager with `update_cache: true` |
-| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to the `docker` group (`append: true`) for passwordless container management |
-| 3 | Start Docker service | `ansible.builtin.service` | Ensures the `docker` systemd unit is `started` and `enabled` on boot |
-| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, sets `restart_policy: unless-stopped` |
-| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | HTTP GET to `http://192.168.1.99:8088`, expects status `200`, retries up to 10 times with 2-second delay |
-| 6 | Report status | `ansible.builtin.debug` | Prints the verified HTTP status code for the run log |
+| 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` via the system package manager, updating the cache first. |
+| 2 | Add user to docker group | `ansible.builtin.user` | Appends `maynard` to the `docker` group so container commands work without `sudo`. |
+| 3 | Start Docker service | `ansible.builtin.service` | Ensures the `docker` systemd unit is `started` and `enabled` on boot. |
+| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, and sets `restart_policy: unless-stopped`. |
+| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | Hits `http://192.168.1.99:8088` from `ai-master` (via `delegate_to: localhost`), retrying up to 10 times with a 2-second delay, expecting HTTP 200. |
+| 6 | Report status | `ansible.builtin.debug` | Prints a confirmation message with the verified port and HTTP status code. |
 
-**Important detail on Task 5:** The HTTP check uses `delegate_to: localhost` with `become: false`. This means the verification request originates from `ai-master` (the control node), not from the sandbox itself. This validates **end-to-end LAN reachability** — confirming that the container is actually accessible over the network, not just listening locally.
+### Key Design Decisions & Lessons Learned
 
-### Key Module Gotchas (Lessons Learned)
-
-Two critical mistakes were caught and documented:
-
-1. **`ansible.builtin.docker_container` does not exist.** The correct fully-qualified collection name is `community.docker.docker_container`. Using the `builtin` namespace would fail at parse time.
-2. **Docker port mappings must be in `HOST:CONTAINER` format.** The playbook uses `"{{ host_port }}:{{ container_port }}"` which resolves to `8088:80`.
-
-### Port Reservation Table
-
-| Port | Status on `sandbox-pi` | Reason |
-|---|---|---|
-| `8080` | **Occupied** | `python3` service binds `0.0.0.0:8080` |
-| `8088` | **Available — in use by `nginx_sandbox`** | Chosen after `8080` conflict |
-
-The documented best practice is to run `ss -tulpn` on the node before assigning any new sandbox port.
+| Decision | Rationale |
+|---|---|
+| **`community.docker.docker_container`** (not `ansible.builtin.docker_container`) | The built-in module does not exist; the community collection is the correct source. |
+| **Port `8088` instead of `8080`** | `8080` is occupied by a `python3` service on the node. Always run `ss -tulpn` before assigning sandbox ports. |
+| **`delegate_to: localhost` for HTTP check** | The verification runs from `ai-master` to confirm end-to-end LAN reachability, not just local container health. |
+| **`pull: true` on the container task** | Forces a fresh image pull, ensuring the latest ARM64-compatible layers are used. |
+| **`host_vars` precedence** | A leftover `host_vars` file once caused variable overrides; always audit `host_vars/` directories when debugging unexpected behavior. |
 
 ### Data Flow Summary
 
 ```
 ai-master (Ansible control node)
   │
-  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │       │
-  │       ├── docker.io (systemd service, enabled)
-  │       │       └── nginx_sandbox container
-  │       │             └── listens on 0.0.0.0:8088 → container:80
-  │       │
-  │       └── python3 service (pre-existing, port 8080)
+  ├─ SSH (key: id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
+  │                                      │
+  │                                      ├─ docker.io (systemd service)
+  │                                      │    └─ nginx_sandbox container
+  │                                      │         └─ 0.0.0.0:8088 → container:80
+  │                                      │
+  │                                      ├─ python3 service (port 8080, pre-existing)
+  │                                      │
+  │                                      └─ eth0 (1000 Mb/s, LAN)
   │
-  └── HTTP check (delegate_to: localhost) ──► http://192.168.1.99:8088
-          └── Verifies LAN reachability, expects HTTP 200
+  └─ HTTP check ──► http://192.168.1.99:8088 (delegate_to: localhost)
 ```
 
-### Hardware-Agnostic Design Principles
+### Hardware Agnosticism
 
-Per the homelab's flux-resilient rules, the sandbox node's hardware specs are stored in `~/homelab-iac/hardware/sandbox.yaml` (generated by `hardware_inventory` and `discover_nodes`), which serves as the **sole source of truth** for live specs. Playbooks avoid hardcoding mutable hardware state — RAM capacity, block device paths, or interface names — and instead use Ansible `ansible_facts` and capability checks so they survive hardware upgrades or node migrations without edits.
+Per the homelab's flux-resilient playbook rules, hardware specs for this node are stored in `~/homelab-iac/hardware/sandbox.yaml` (generated by `hardware_inventory` and `discover_nodes`) and are **never hardcoded** into playbooks. Playbooks use `ansible_facts` and capability checks so they survive hardware swaps or node migrations without edits. The `sandbox.yaml` file is the sole source of truth for live specs like CPU count, block devices, and NIC state.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:58 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:55 UTC.*
