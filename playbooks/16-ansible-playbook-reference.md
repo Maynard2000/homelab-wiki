@@ -38,11 +38,11 @@ On `sandbox-pi`, containers are managed via `ansible.builtin.docker_container`. 
 
 ### GPT-SoVITS Backend
 
-The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS service on `sandbox-pi`. After container launch, it uses `ansible.builtin.wait_for` to confirm the backend is listening on `127.0.0.1:9880` with a 120-second timeout — a readiness gate that prevents downstream tasks from firing before the service is actually up.
+The `deploy-gpt-sovits.yml` playbook deploys the GPT-SoVITS text-to-speech backend as a container. After deployment, it uses `ansible.builtin.wait_for` to confirm the service is listening on `127.0.0.1:9880` with a 120-second timeout, ensuring the backend is ready before any downstream tasks proceed.
 
 ### Appliance-Pi Package & Service Management
 
-Because `appliance-pi` runs Alpine Linux with OpenRC (no `systemd`, busybox userland), playbooks targeting it must use `community.general.apk` for package installation and `ansible.builtin.service` for service management. Standard `apt`/`systemd` modules will not work.
+Because `appliance-pi` runs Alpine Linux with OpenRC (no `systemd`, busybox userland), playbooks targeting it must use `community.general.apk` for package installation and `ansible.builtin.service` for service management — never `systemd` modules.
 
 ---
 
@@ -52,38 +52,44 @@ Because `appliance-pi` runs Alpine Linux with OpenRC (no `systemd`, busybox user
 
 ```
 all
- └── children
-      ├── sandbox        → sandbox-pi (192.168.1.99)
-      └── appliance      → appliance-pi (192.168.1.167)
+├── children
+│   ├── sandbox        → sandbox-pi (192.168.1.99)
+│   └── appliance      → appliance-pi (192.168.1.167)
 ```
 
-Each group carries `ansible_connection: ssh` and `ansible_ssh_private_key_file: /home/maynard/.ssh/id_ed25519_homelab`. No `host_vars` overrides should exist — they were the root cause of a silent misrouting bug where playbooks ran locally on `ai-master` instead of the intended target.
+All playbooks invoke this inventory explicitly:
 
-### Pre-Flight Verification Pattern
+```bash
+ansible-playbook -i /home/maynard/.hermes/inventories/sandbox/hosts.yml <playbook>.yml
+```
 
-Before running any new playbook against a staging node, always verify connectivity:
+### Pre-Flight Connectivity Check
+
+Before running any new playbook, the verified pattern is:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms SSH transport, key authentication, and that the inventory resolves to the correct IP — catching misconfigurations before they waste deployment cycles.
+This confirms SSH transport is working and the target is reachable. If this fails, no playbook will succeed.
 
-### Port Conflict Awareness
+### Port & Service Map
 
-When deploying containers on `sandbox-pi`, audit existing host listeners first. Documented conflict: a `python3` process binds `0.0.0.0:8080`, so any container attempting to bind host port `8080` will fail. Choose an available port or stop the conflicting service before deployment.
+| Service | Host | Port | Notes |
+|---|---|---|---|
+| GPT-SoVITS backend | `sandbox-pi` | `9880` | Wait-for check with 120s timeout |
+| Nginx container (test) | `sandbox-pi` | `8080` (host) | **Blocked** — `python3` already binds `0.0.0.0:8080` |
+| SSH | Both targets | `22` | Key: `id_ed25519_homelab` |
 
-### Hardware-Agnostic Playbook Design
+### Hardware-Agnostic Playbook Patterns
 
-Playbooks are written to survive hardware upgrades and node migrations without edits. They rely on:
+To survive hardware upgrades, drive swaps, and node migrations, playbooks are written to be hardware-agnostic using:
 
-| Technique | Example |
-|---|---|
-| `ansible_facts` | `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices` |
-| Filesystem UUIDs/labels | `UUID=...` in mount references |
-| Capability checks | `command -v nvidia-smi` to detect GPU presence |
+- **Ansible facts** — `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`
+- **Filesystem UUIDs/labels** — `UUID=...` references instead of device paths like `/dev/sda1`
+- **Capability checks** — e.g., `command -v nvidia-smi` to detect GPU availability at runtime
 
-This avoids hardcoding hostnames, drive letters, or hardware-specific paths.
+This approach means a single playbook can target any node without edits, as long as the inventory points to the correct host.
 
 ### Data Flow Summary
 
@@ -91,13 +97,23 @@ This avoids hardcoding hostnames, drive letters, or hardware-specific paths.
 ai-master (control node)
   │
   ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │       └── Docker containers, port 9880 (GPT-SoVITS)
+  │       └── Docker containers (ARM64 images only)
+  │       └── Port conflict awareness (8080 reserved)
   │
   └── SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
-          └── Alpine packages (apk), OpenRC services
+          └── apk packages (community.general.apk)
+          └── OpenRC services (ansible.builtin.service)
 ```
 
-All Ansible execution originates from `ai-master`. The inventory file dictates routing. SSH is the sole transport. Docker and package managers are the deployment mechanisms on each target.
+### Key Lessons Embedded in Workflow
+
+| Lesson | Impact |
+|---|---|
+| Never use `ansible_connection: local` in inventory | Prevents accidental local execution on control node |
+| Remove stale `host_vars/` overrides | They silently override `hosts.yml` group variables |
+| Always verify ARM64 image support for `sandbox-pi` | x86-only images will fail to pull or run |
+| Use `apk` + OpenRC modules on `appliance-pi` | `systemd` modules are incompatible with Alpine |
+| Run ping module before new playbooks | Catches SSH/inventory issues before partial failures |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 13:48 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:36 UTC.*
