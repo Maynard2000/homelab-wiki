@@ -45,13 +45,17 @@ This prefix is a requirement of the BGE model family to improve retrieval qualit
 
 Documents are split intelligently rather than naively by character count:
 
-- **Block-aware merging**: Headings (lines starting with `#`), horizontal rules (`---`), and short blocks (< 90 chars) are merged with the following block so they never become orphaned chunks.
-- **Size target**: ~900 characters per chunk with ~140 characters of overlap between consecutive chunks.
-- **Oversized blocks**: If a single block exceeds the size limit, it is split using a sliding window (`size - overlap` step), ensuring no content is lost.
+- **Block-aware merging**: Headings (lines starting with `#`), horizontal rules (`---`), and short blocks (< 90 chars) are merged with the following block so they never become orphaned fragments.
+- **Size-bounded packing**: Merged blocks are accumulated until they reach the target chunk size (default **900 characters**).
+- **Overlap for oversized blocks**: If a single block exceeds the chunk size, it is split with a sliding window of **140 characters** overlap, preserving context across boundaries.
 
-### Deduplication at Search Time
+### Deduplication
 
-The `/search` endpoint fetches `limit * 2` raw hits from Qdrant, then deduplicates by a 16-character SHA-256 hash of each chunk's text. This prevents near-identical passages (e.g., from overlapping chunks or re-indexed documents) from crowding the result set.
+At index time, each chunk gets a **normalised SHA-256 hash** (whitespace-collapsed, first 16 hex chars) stored in the payload. At search time, results are deduplicated by this hash so near-identical passages don't flood the response. The search endpoint also over-fetches (`limit * 2`) to ensure enough unique results survive dedup.
+
+### Point ID Strategy
+
+Each point's ID is a deterministic MD5 of `"{source}:{path}:{chunk_index}"`, making re-indexing idempotent — the same document always maps to the same point IDs.
 
 ---
 
@@ -59,65 +63,56 @@ The `/search` endpoint fetches `limit * 2` raw hits from Qdrant, then deduplicat
 
 ### Deployment via Ansible
 
-The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It writes the `server.py` application file, sets the `FASTEMBED_CACHE_PATH` environment variable to `/opt/raphael-rag/cache`, and ensures the FastEmbed model is cached locally so the service can start without downloading weights at runtime.
-
-### Port & Network Layout
-
-| Service | Port | Role |
-|---------|------|------|
-| **Raphael RAG** | `8002` | FastAPI sidecar (inferred from wiki planner config) |
-| **Qdrant** | `6333` | Vector database, localhost only |
-
-The RAG server connects to Qdrant via `http://localhost:6333` — both run on the same Orin Nano node, so no cross-network latency is introduced.
+The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It writes the `server.py` application file, ensures the model cache directory exists at `/opt/raphael-rag/cache`, and sets the `FASTEMBED_CACHE_PATH` environment variable so FastEmbed downloads and caches the BGE model locally rather than hitting the network on every start.
 
 ### Data Flow
 
 ```
-┌──────────────────┐   POST /index    ┌──────────────────┐
-│  sync_rag.py     │ ──────────────►  │  RAG server.py   │
-│  (lab-runner)    │                  │  port 8002       │
-└──────────────────┘                  └────────┬─────────┘
-                                              │ upsert vectors
-                                              ▼
-                                     ┌──────────────────┐
-                                     │  Qdrant :6333    │
-                                     │  homelab_knowledge│
-                                     └──────────────────┘
-                                              ▲
-                                              │ query_points
-                                     ┌────────┴─────────┐
-                                     │  RAG server.py   │
-                                     │  POST /search    │
-                                     └──────────────────┘
-                                              ▲
-                                              │
-                                     ┌────────┴─────────┐
-                                     │  Wiki Planner /  │
-                                     │  Lab-Runner      │
-                                     └──────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│  lab-runner / sync_rag.py                                   │
+│  (reads wiki .md files, POSTs to /index)                    │
+└──────────────────────┬──────────────────────────────────────┘
+                       │  POST /index  {docs: [{source, path, text}]}
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│  server.py  (FastAPI, Orin Nano)                            │
+│                                                             │
+│  1. chunk_markdown(text)  → list of ~900-char chunks        │
+│  2. FastEmbed(BAAI/bge-small-en-v1.5) → 384-dim vectors    │
+│  3. upsert → Qdrant collection "homelab_knowledge"          │
+└──────────────────────┬──────────────────────────────────────┘
+                       │  localhost:6333
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Qdrant (vector store)                                      │
+│  Collection: homelab_knowledge                              │
+│  Vectors: 384-dim, cosine distance                          │
+│  Payload: source, path, chunk index, hash, text             │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-1. **Indexing**: The lab-runner tool `sync_rag.py` sends documents to `POST /index`. Each document is chunked, embedded with FastEmbed, and upserted into Qdrant with a deterministic MD5-based point ID derived from `source:path:chunk_index`.
-2. **Querying**: The wiki planner (`_wiki_planner.py`) issues `POST /search` with a natural-language query. The server embeds it with the BGE prefix, retrieves the top hits from Qdrant, deduplicates, and returns ranked passages.
-3. **Reset/Rebuild**: Passing `"reset": true` to `/index` deletes the entire `homelab_knowledge` collection and recreates it — useful for full re-indexing after schema or model changes.
+### Consumer Integration
 
-### Point Structure in Qdrant
+The **wiki planner** (`lab-runner/tools/_wiki_planner.py`) references the RAG service with a query targeting `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"`, indicating the FastAPI app listens on **port 8002** while Qdrant runs on its default **port 6333**. The planner also watches `sync_rag.py` and any playbooks with "rag" or "orin" in the name, triggering wiki regeneration when RAG infrastructure changes.
 
-Each indexed chunk is stored as a `PointStruct` with:
+### Key Ports Summary
 
-| Field | Value |
-|-------|-------|
-| `id` | MD5 hex of `"{source}:{path}:{chunk_index}"` |
-| `vector` | 384-dim float list from FastEmbed |
-| `payload.source` | Document source identifier |
-| `payload.path` | File path within the source |
-| `payload.chunk` | Chunk ordinal index |
-| `payload.hash` | 16-char SHA-256 of normalized text (for dedup) |
-| `payload.text` | Raw chunk text |
+| Service | Port | Protocol |
+|---------|------|----------|
+| Raphael RAG (FastAPI) | `8002` | HTTP |
+| Qdrant | `6333` | HTTP |
 
-### Relationship to Other Orin Nano Services
+### Request/Response Models
 
-The Orin Nano also hosts the **TTS adapter** (`tts_adapter_server.py`, titled "Raphael GPT-SoVITS Sidecar") on a separate port. Both services follow the same architectural pattern: a lightweight FastAPI sidecar that wraps a heavier backend (Qdrant for RAG, GPT-SoVITS for TTS) and exposes a clean HTTP API for the rest of the homelab to consume.
+| Endpoint | Request Body | Response |
+|----------|-------------|----------|
+| `POST /index` | `{docs: [{source, path, text}], reset: bool}` | `{"indexed": N}` |
+| `POST /search` | `{query: str, limit: int}` | `{"results": [{score, source, path, text}]}` |
+| `GET /health` | — | `{status, node, model, points}` |
+
+### Idempotent Re-indexing
+
+When `reset` is `false` (the default), the server deletes existing points for each `(source, path)` pair before inserting new chunks. This means re-running `sync_rag.py` after wiki edits cleanly replaces stale content without accumulating duplicates. When `reset` is `true`, the entire collection is dropped and recreated — useful for model upgrades or schema changes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:06 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:02 UTC.*
