@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 13:48 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 13:50 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *System overview, design principles, tooling registry, and operational roadmap. Start here to understand the homelab-iac ecosystem.*
@@ -75,4 +75,4 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-06 12:20 UTC |
+| Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-06 13:50 UTC |
