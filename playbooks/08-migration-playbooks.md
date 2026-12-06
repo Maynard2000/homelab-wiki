@@ -34,9 +34,9 @@ This playbook deploys three Tier-0 services on the Orin Nano and then decommissi
 4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voice bundle (`voices-v1.0.bin`) from ai-master staging at `/tmp/kokoro-stage/`.
 5. **DSP parameters** — Writes `raphael_dsp.json` with fitted pitch lift (1.08), pre-emphasis (0.085), comb-filter taps/gains, and stereo delay (6.8 ms).
 6. **STT server** — Deploys a FastAPI server (`server.py`) with a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, Great Sage, SeaweedFS, Qdrant, etc.).
-7. **Systemd activation** — Enables and starts all three services (`raphael-stt`, `raphael-tts`, `raphael-rag`) with `daemon_reload: true`.
-8. **Health verification** — Polls `/health` on each service port with up to 10 retries at 2-second intervals.
-9. **Decommission old node** — Stops and disables the same three services on `agx-orin` (with `failed_when: false` for idempotency).
+7. **Systemd enable & start** — Enables and starts `raphael-stt`, `raphael-tts`, and `raphael-rag` as systemd services on Orin Nano.
+8. **Health verification** — Hits `/health` on all three ports with up to 10 retries (2-second delay) to confirm services are live.
+9. **Decommission from AGX Orin** — Stops and disables the same three services on the AGX Orin (`failed_when: false` so it won't break if they were already gone).
 
 ---
 
@@ -44,26 +44,15 @@ This playbook deploys three Tier-0 services on the Orin Nano and then decommissi
 
 ### What It Does
 
-Deploys a fast triage router LLM on the Orin Nano using pre-compiled ARM64 binaries from the AGX Orin.
+Deploys a fast triage router LLM — **Qwen2.5-3B-Instruct Q4_K_M** — on the Orin Nano at port `8085`. This model acts as a lightweight first-pass classifier that routes incoming requests to the appropriate downstream service.
 
-### Architecture
+### Deployment Steps
 
-| Component | Detail |
-|---|---|
-| Model | Qwen2.5-3B-Instruct Q4_K_M GGUF |
-| Inference engine | llama-server (ARM64 SM87 build) |
-| Port | `8085` |
-| Context size | 8192 tokens |
-| GPU layers | 99 (full offload) |
-| Systemd unit | `raphael-router.service` |
-
-### Deployment Flow
-
-1. **Archive binaries on AGX Orin** — Tarballs `/opt/llama.cpp/build/bin` and fetches to control plane at `/tmp/llama-bin-orin.tar.gz`.
-2. **Unarchive on Orin Nano** — Extracts to `/opt/llama.cpp/build/`.
-3. **Download model** — Pulls Qwen2.5-3B GGUF from Hugging Face to `/opt/models/`.
-4. **Write systemd unit** — Creates `raphael-router.service` with `LD_LIBRARY_PATH` pointing to CUDA libs, runs as `maynard`, restarts on failure with 5-second backoff.
-5. **Enable and start** — Activates the service immediately.
+1. **Package ARM64 binaries** — Archives `/opt/llama.cpp/build/bin` on the AGX Orin (which has precompiled ARM64 SM87 binaries), fetches the tarball to the control plane.
+2. **Unarchive on Orin Nano** — Extracts the llama-server binaries into `/opt/llama.cpp/build/`.
+3. **Download model** — Pulls `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face into `/opt/models/` (300-second timeout).
+4. **Systemd unit** — Installs `raphael-router.service` running `llama-server` with `--ctx-size 8192 --n-gpu-layers 99` (full GPU offload), bound to `0.0.0.0:8085`. Sets `LD_LIBRARY_PATH` to include CUDA libs.
+5. **Enable & start** — Daemon-reloads, enables, and starts the service. A handler restarts it if the unit file changes.
 
 ---
 
@@ -71,24 +60,14 @@ Deploys a fast triage router LLM on the Orin Nano using pre-compiled ARM64 binar
 
 ### What It Does
 
-Moves chat thread and history JSON files off ai-master to Orin Nano NVMe via NFS, keeping the control plane stateless.
+Moves chat thread and history JSON files off ai-master onto Orin Nano's NVMe via NFS, keeping the control plane stateless.
 
-### Key Variables
-
-| Variable | Value |
-|---|---|
-| `ctrl_user` | `maynard` |
-| `runner_dir` | `/home/maynard/lab-runner` |
-| `mount_point` | `/mnt/raphael-state` |
-| `remote_export` | `orin-nano:/opt/raphael-state` |
-| `threads_file` | `/mnt/raphael-state/chat_threads.json` |
-
-### Steps
+### Deployment Steps
 
 1. **Install NFS client** — Ensures `nfs-common` is present on ai-master.
-2. **Create mount directory** — `/mnt/raphael-state` owned by `maynard`.
-3. **Persistent NFS mount** — Mounts Orin Nano's `/opt/raphael-state` via NFS with `_netdev,nofail,soft,timeo=30,retrans=3` options written to fstab.
-4. **Conditional copy** — If `chat_threads.json` exists locally but not remotely, copies it to the NFS mount (preserving ownership, mode `0664`).
+2. **Create mount point** — Creates `/mnt/raphael-state` owned by `maynard` (mode `0775`).
+3. **Persistent NFS mount** — Mounts `orin-nano:/opt/raphael-state` at `/mnt/raphael-state` with options `defaults,_netdev,nofail,soft,timeo=30,retrans=3` via `ansible.posix.mount`.
+4. **Conditional data migration** — Checks if `chat_threads.json` exists locally on ai-master but *not* remotely on Orin Nano. If so, copies it over (preserving ownership, mode `0664`).
 5. **Cleanup** — Removes `chat_threads.json` and `chat_history.json` from ai-master's `lab-runner` directory to enforce statelessness.
 
 ---
@@ -97,38 +76,40 @@ Moves chat thread and history JSON files off ai-master to Orin Nano NVMe via NFS
 
 ### What It Does
 
-Exports the latest fine-tuned Piper TTS checkpoint from thinkpad-p53 as ONNX, deploys it to AGX Orin, and retires legacy TTS services on other nodes.
+Exports the latest fine-tuned Piper TTS checkpoint from thinkpad-p53 as an ONNX model, deploys it to the AGX Orin's TTS service, and retires legacy TTS instances on other nodes.
 
-### Multi-Host Flow
+### Deployment Steps
 
-| Host | Action |
-|---|---|
-| `thinkpad-p53` | Finds newest `.ckpt`, exports to `raphael.onnx` + config, fetches to control plane, stops legacy `raphael-tts` |
-| `agx-orin` | Copies ONNX model to `/opt/raphael-multimodal/tts/voices/`, restarts `raphael-tts`, verifies health on port `8880` |
-| `pi4-worker-01` | Stops and disables legacy `raphael-tts` (ignored if unreachable) |
+1. **Find latest checkpoint** — Searches `/opt/piper/piper-repo/lightning_logs` and `/opt/raphael-tts` for the newest `.ckpt` file (excluding `amy-medium-base.ckpt`). Fails if none found.
+2. **Export to ONNX** — Runs `piper.train.export_onnx` to produce `raphael.onnx` in `/opt/raphael-tts/exported/`.
+3. **Copy config** — Places `config.json` alongside as `raphael.onnx.json`.
+4. **Fetch to control plane** — Pulls both files to `/tmp/raphael-voice/` on ai-master.
+5. **Deploy to AGX Orin** — Copies ONNX model and config to `/opt/raphael-multimodal/tts/voices/`, restarts `raphael-tts`, and verifies health at `localhost:8880/health`.
+6. **Retire legacy** — Stops and disables `raphael-tts` on thinkpad-p53 and `pi4-worker-01` (with `ignore_unreachable: true` for the Pi).
 
 ---
 
 ## 5. OtterWiki Migration (`migrate-otterwiki.md`)
 
-A manual runbook for moving OtterWiki between nodes:
+A manual runbook (not an automated playbook) for moving OtterWiki to a new node:
 
 1. **Stop container** — `docker-compose down` on source.
 2. **Rsync data** — `rsync -aHAX --numeric-ids` to preserve UIDs/GIDs.
-3. **Update playbooks** — Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`.
-4. **Verify** — Confirm `http://wiki.home` loads correctly, then decommission old host.
+3. **Update inventory** — Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`.
+4. **Verify** — Confirm `http://wiki.home` loads and logins work, then clean up old host.
 
 ---
 
-## Data Flow Summary
+## Port & Service Summary
 
-```
-thinkpad-p53 ──(ONNX export)──▶ ai-master ──(copy)──▶ agx-orin / orin-nano
-agx-orin ──(tar binaries)──▶ ai-master ──(unarchive)──▶ orin-nano
-ai-master ──(NFS mount)──▶ orin-nano:/opt/raphael-state
-```
-
-All playbooks run under `become: true` (root), use user `maynard` for service ownership, and target systemd-managed services with health-check verification before declaring success.
+| Service | Port | Node | Systemd Unit |
+|---|---|---|---|
+| raphael-stt | 8001 | orin-nano | raphael-stt |
+| raphael-tts | 8880 | orin-nano (was agx-orin) | raphael-tts |
+| raphael-rag | 8002 | orin-nano | raphael-rag |
+| Qdrant | 6333 | orin-nano | (managed by raphael-rag) |
+| raphael-router | 8085 | orin-nano | raphael-router.service |
+| Raphael control plane | 8090 | ai-master | (lab-runner) |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:55 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:53 UTC.*
