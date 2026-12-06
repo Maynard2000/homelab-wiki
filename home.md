@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 11:05 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 11:07 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *Core system overview, RAG pipeline design, tool registry, and operational roadmap — start here to understand the big picture.*
@@ -20,7 +20,7 @@
 | Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-06 10:18 UTC |
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-06 10:22 UTC |
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-06 10:20 UTC |
-| Pi 4 Worker Node | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-06 10:52 UTC |
+| Pi 4 Worker Node | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-06 11:07 UTC |
 
 ## Services & Networking
 *Running services — inference servers, RAG, voice, wiki, networking, and custom Raphael services.*
