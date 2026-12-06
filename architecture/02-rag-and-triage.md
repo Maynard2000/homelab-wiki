@@ -31,9 +31,9 @@ The `classify_tier()` function uses a cascading decision chain:
 
 ### Deployment
 
-- **Service**: `raphael-router.service` on port **8085** (defined in `profile_infra.yaml`)
-- **Host**: Orin Nano (memory-rag-host)
-- **Config dependency**: `ROUTER_URL` is imported from `config.py`
+- **Service**: `raphael-router.service` on port **8085** (defined in the lab-runner stack)
+- **Config dependency**: `ROUTER_URL` imported from `config.py`
+- **No external dependencies**: uses only `urllib.request` and `json` from the standard library
 
 ---
 
@@ -41,108 +41,111 @@ The `classify_tier()` function uses a cascading decision chain:
 
 ### What It Does
 
-Once a tier is assigned, the request is handed to the appropriate model along with a set of callable tools. The tool loop allows models to invoke Python functions (tools) to gather live system data, execute commands, or manage infrastructure—then feed results back into the conversation.
+Once a tier is assigned, the request enters the tool loop. Tools are Python modules under `lab-runner/tools/` that expose a `run()` function. The loop selects, invokes, and returns results from the appropriate tool based on the classified tier and the user's intent.
 
-### Key Tools in the Loop
+### Key Tools in the Pipeline
 
-| Tool | Module | Purpose |
-|------|--------|---------|
+| Tool | File | Purpose |
+|------|------|---------|
 | `sync_rag` | `tools/sync_rag.py` | Rebuild or incrementally update the Qdrant RAG index |
-| `git_sync` | `tools/git_sync.py` | Stage, commit, and push changes in allowed repos |
-| `_wiki_context` | `tools/_wiki_context.py` | Extract tool catalogs and triage logic for wiki generation |
-| `_wiki_planner` | `tools/_wiki_planner.py` | Plan and orchestrate wiki page generation with RAG queries |
+| `git_sync` | `tools/git_sync.py` | Stage, commit, push changes in allowed repos, then trigger RAG sync |
+| `_wiki_context` | `tools/_wiki_context.py` | Generate wiki page context from source files and triage logic |
+| `_wiki_planner` | `tools/_wiki_planner.py` | Plan incremental wiki page generation with file watchers |
 
-### How `git_sync` Works
+### Tool Interface Contract
 
-The `git_sync` tool accepts a `repo` argument (either `"raphael"` or `"homelab-iac"`) and a `message` string. It:
+Every tool module defines:
 
-1. Validates the repo exists and has a `.git` directory
-2. Runs `git add .` in the target directory
-3. Checks `git diff --cached --quiet` — if no staged changes, returns early
-4. Commits with the provided message
-5. Pushes to remote (15-second timeout)
-6. **Automatically triggers `sync_rag_run(reset=False)`** to keep the RAG index in sync after every push
+- `TOOL_NAME` — unique string identifier
+- `TOOL_DESC` — human-readable description for the LLM's function-calling schema
+- `run(**kwargs) -> str` — the entry point, always returning a string result
 
-This last step is critical: every git push cascades into a RAG re-index, ensuring the knowledge base never drifts from the canonical source.
+### `git_sync` — Commit & Push with RAG Cascade
 
-### How `_wiki_planner` Orchestrates
+The `git_sync` tool is notable because it chains into `sync_rag` automatically:
 
-The wiki planner defines page-generation tasks as structured dictionaries. Each task specifies:
+1. Validates the target repo against `ALLOWED_REPOS` (only `raphael` → `~/lab-runner` and `homelab-iac` → `~/homelab-iac`)
+2. Runs `git add .`, checks for staged changes via `git diff --cached --quiet`
+3. Commits with the provided message, pushes with a 15-second timeout
+4. **Automatically calls `sync_rag_run(reset=False)`** to update the vector index with any changed files
 
-- A **slug** (output path), **title**, and **rag_query** for retrieval
-- A list of **files** to read directly (e.g., `router_triage.py`, `sync_rag.py`, `git_sync.py`)
-- A **watch** list of files/directories that trigger regeneration when changed
-- Optional **extra_context** injected alongside RAG results
-
-This means wiki pages are regenerated reactively when source files change, keeping documentation in lockstep with code.
+This means every git push immediately propagates to the RAG knowledge base—no manual reindex step needed.
 
 ---
 
-## 3. Incremental RAG Pipeline (`sync_rag.py`)
+## 3. Incremental RAG Indexing Pipeline (`sync_rag.py`)
 
 ### What It Does
 
-The RAG sync tool keeps a Qdrant vector database on Orin Nano up to date with the latest content from two canonical repositories: `homelab-iac` and `lab-runner`. It uses SHA-256 hashing to detect changed files and only re-indexes what's new or modified.
+The RAG sync tool keeps a Qdrant vector database on `orin-nano` up to date with the latest content from two canonical Git repositories: **homelab-iac** and **lab-runner**. It uses content hashing to skip unchanged files, making periodic syncs fast and cheap.
+
+### How It Works
+
+| Step | Detail |
+|------|--------|
+| **Source collection** | Recursively scans `~/homelab-iac` and `~/lab-runner` for files with extensions `.md`, `.yaml`, `.yml`, `.py` |
+| **Exclusions** | Skips `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`, plus specific files like `inventory.json` and `static/sw.js` |
+| **Hash cache** | Stores SHA-256 digests (first 16 hex chars) in `~/.cache/raphael_rag_hashes.json` |
+| **Change detection** | Compares current file hashes against cached hashes; only changed or new files are queued |
+| **Batch upload** | Sends changed docs in batches of 15 to `http://{ORIN_NANO_HOST}:8002/index` via POST |
+| **Reset mode** | When `reset=True`, the first batch includes `"reset": true` to wipe the existing index before re-uploading |
+| **Cache update** | After successful upload, writes the new hash map to disk |
 
 ### Data Flow
 
 ```
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  homelab-iac/   │     │                  │     │  Qdrant on      │
-│  lab-runner/    │────▶│  sync_rag.py     │────▶│  orin-nano:8002 │
-└─────────────────┘     │  (hash diff)     │     └─────────────────┘
-                        └──────────────────┘
-                                │
-                                ▼
-                        ~/.cache/raphael_rag_hashes.json
+┌─────────────────┐       ┌──────────────────┐       ┌─────────────────┐
+│  Git Repos      │       │  sync_rag.py     │       │  Qdrant on      │
+│  ~/lab-runner   │──────▶│  hash & diff     │──────▶│  orin-nano:8002 │
+│  ~/homelab-iac  │       │  batch upload    │       │  vector index   │
+└─────────────────┘       └──────────────────┘       └─────────────────┘
+        │                          │
+        │   git_sync triggers     │   hash cache
+        │   sync_rag automatically│   ~/.cache/raphael_rag_hashes.json
+        ▼                          ▼
 ```
 
-### Configuration & Constraints
+### Deployment Details
 
-| Parameter | Value |
-|-----------|-------|
-| Index endpoint | `http://{ORIN_NANO_HOST}:8002/index` |
-| Hash cache | `~/.cache/raphael_rag_hashes.json` |
-| Allowed extensions | `.md`, `.yaml`, `.yml`, `.py` |
-| Skipped directories | `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage` |
-| Skipped files | `inventory.json`, `static/sw.js` |
-| Batch size | 15 documents per HTTP request |
-| Request timeout | 30 seconds |
-
-### Incremental Logic
-
-1. **Collect** — Walk both repos recursively, filtering by extension and skip-list. Each file becomes a document with `source`, `path`, and `text` fields.
-2. **Hash** — Compute a SHA-256 digest (first 16 hex chars) of each document's text. Compare against the cached hash file.
-3. **Diff** — Only documents whose hash differs (or all, if `reset=True`) are queued for indexing.
-4. **Upsert** — Send batches of 15 to the Qdrant index endpoint via POST. The first batch includes `reset: true` if a full rebuild was requested.
-5. **Persist** — Write the new hash map to `~/.cache/raphael_rag_hashes.json` so the next run can diff again.
-
-### Trigger Points
-
-The RAG sync is invoked in two scenarios:
-
-- **After `git_sync`** — automatically, with `reset=False` (incremental only)
-- **Manual invocation** — via the tool loop when a user says "sync rag" or "rebuild index"
+- **Target**: Qdrant instance on `orin-nano` at port **8002**
+- **Endpoint**: `POST /index` with JSON body `{"docs": [...], "reset": bool}`
+- **Timeout**: 30 seconds per batch
+- **Trigger**: Called manually or automatically after `git_sync` completes a push
+- **Idempotent**: Running with no changes returns "RAG up-to-date: 0 changed files"
 
 ---
 
-## How It All Wires Together
+## 4. Wiki Planner & Context Generation
 
-```
-User Prompt
-    │
-    ▼
-classify_tier()  ──▶  CHAT / CODE / STRATEGY
-    │
-    ▼
-Model (tier-appropriate) + Tool Loop
-    │
-    ├──▶ git_sync ──▶ git push ──▶ sync_rag ──▶ Qdrant:8002
-    │
-    └──▶ Other tools (hardware scan, service restart, etc.)
-```
+### What It Does
 
-The entire pipeline is designed for **low latency and eventual consistency**: triage adds ≤ 2.5 seconds, tool execution is synchronous, and RAG sync runs incrementally after every push so the next query always hits fresh data.
+The `_wiki_planner.py` module defines a set of wiki page generation tasks. Each task specifies:
+
+- A **slug** (output page path)
+- A **RAG query** to retrieve relevant context
+- **Source files** to read directly
+- **Watch paths** for incremental regeneration
+
+This enables automated wiki maintenance: when watched files change, the corresponding wiki pages are regenerated using both direct file reads and RAG-retrieved context.
+
+### Example Task Structure
+
+| Slug | RAG Query | Watches |
+|------|-----------|---------|
+| `tools/03-tool-registry.md` | "Raphael tools registry capabilities SSH Ansible Docker wiki" | `tools/` |
+| `runbooks/04-operations-and-roadmap.md` | "runbook service bringup scout surgeon future projects roadmap" | `docs/` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 12:25 UTC.*
+
+## 5. How It All Wires Together
+
+1. **User prompt arrives** → `classify_tier()` in `router_triage.py` assigns CHAT/CODE/STRATEGY
+2. **Tier routes to model** → the appropriate LLM tier handles the request
+3. **Tool invocation** → if the model calls a tool (e.g., `git_sync`, `sync_rag`), the tool loop executes it
+4. **RAG stays fresh** → `git_sync` auto-triggers `sync_rag`, which hashes and uploads changed files to Qdrant
+5. **Wiki stays current** → `_wiki_planner` detects file changes in watch paths and regenerates documentation pages using both direct reads and RAG context
+
+The entire pipeline is designed for **zero manual intervention**: push code, and the knowledge base, wiki, and vector index update automatically.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:13 UTC.*
