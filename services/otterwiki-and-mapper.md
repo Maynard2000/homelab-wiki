@@ -46,10 +46,10 @@ Git commits (homelab-iac / lab-runner)
 
 Per the documented runbook, migrating OtterWiki between nodes requires:
 
-1. Stop the container on the source (`docker-compose down`) to prevent SQLite/Git corruption.
-2. `rsync -aHAX --numeric-ids` the `/opt/otterwiki/app-data/` directory, preserving UIDs and the `2775` setgid permission.
-3. Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`.
-4. Verify with `ansible-playbook --check --diff` before applying.
+1. Stop the container on the source node (`docker-compose -f /opt/otterwiki/docker-compose.yml down`) to prevent SQLite/Git corruption.
+2. Sync `/opt/otterwiki/app-data/` with `rsync -aHAX --numeric-ids` preserving container UIDs and group permissions (`2775`).
+3. Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`, then verify with `ansible-playbook ... --check --diff` before applying.
+4. Start the container on the target node.
 
 ---
 
@@ -57,70 +57,73 @@ Per the documented runbook, migrating OtterWiki between nodes requires:
 
 ### What It Is
 
-`raphael-mapper` is a **stateless FastAPI microservice** that parses source code repositories on the fly into structured representations:
+`raphael-mapper` is a stateless FastAPI microservice deployed on `orin-nano` that parses source repositories on the fly into an Abstract Syntax Tree (AST), Web Contract Map, and Config Key Map. It enables Raphael's **Scout & Surgeon** code-editing pipeline to inspect multi-file projects using ~1.5k–3k tokens instead of reading entire files.
 
-- **Abstract Syntax Tree (AST)** — for Python source
-- **Web Contract Map** — for HTML, CSS, and JavaScript
-- **Config Key Map** — for configuration files
-
-Its purpose is to enable Raphael's **Scout & Surgeon** code-editing pipeline to inspect multi-file projects using only ~1.5k–3k tokens instead of reading entire files verbatim.
-
-### Deployment Details
+### Deployment & Service Specs
 
 | Aspect | Detail |
 | :--- | :--- |
-| **Target Host** | `orin-nano` (`192.168.1.116`) |
-| **Port** | `8003` |
-| **Install Directory** | `/opt/raphael-mapper` (isolated Python venv) |
-| **System User** | `raphael` (unprivileged, `nologin`) |
+| **Target Host** | `orin-nano` (`ORIN_NANO_HOST="192.168.1.116"`) |
+| **Port** | `MAPPER_PORT="8003"` |
+| **Install Directory** | `/opt/raphael-mapper` (isolated Python `venv`) |
+| **System User** | `raphael` (unprivileged system account, `nologin`) |
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 
-### Parsers & Architecture
+### Supported Parsers
 
-The service exposes a FastAPI app (`main.py`) with the following parser modules:
+The mapper includes at least a Python parser (`parsers/py_parser.py` via stdlib `ast`) that extracts structural information from source files. The service produces three output maps:
 
-| Module | Language/Format | Method |
-| :--- | :--- | :--- |
-| `parsers/py_parser.py` | Python | stdlib `ast` module |
-| `parsers/web_parser.py` | HTML, CSS, JS | Custom parsing |
-| `parsers/config_parser.py` | Config files | Key extraction |
+| Output Map | Purpose |
+| :--- | :--- |
+| **AST Map** | Structural code graph — functions, classes, imports, call relationships |
+| **Web Contract Map** | HTTP route definitions, middleware chains, and API surface |
+| **Config Key Map** | Environment variables, config file keys, and their usage sites |
 
-Key implementation details from `main.py`:
+### How It Fits the Pipeline
 
-- **Input:** Accepts tarball uploads (`UploadFile`) containing repository archives.
-- **Caching:** An LRU `OrderedDict` cache (max 16 entries) keyed by content hash avoids re-parsing identical repos.
-- **Ignore rules:** Directories like `.git`, `__pycache__`, `venv`, `node_modules`, `.pytest_cache`, and `.mypy_cache` are skipped during traversal.
-- **Output:** A contract report rendered as Markdown via `contract.py` (`build_contract_report`, `render_markdown`, `render_config_section`).
-
-### How It Fits the Broader System
-
-```
-Raphael (lab-runner on agx-orin)
-  │
-  ├─ Needs to inspect/edit code in a repo
-  │     → Uploads tarball to raphael-mapper:8003
-  │     → Receives compact AST/contract summary (~1.5k–3k tokens)
-  │     → Uses summary for targeted edits (Scout & Surgeon)
-  │
-  ├─ Queries raphael-rag (port on orin-nano) for knowledge context
-  │     → FastAPI + Qdrant + fastembed (BAAI/bge-small-en-v1.5)
-  │
-  └─ Publishes results to OtterWiki (wiki.home)
-        → wiki_write commits .md to Git repo
-```
-
-The mapper runs alongside `raphael-rag` on `orin-nano`, which provides vector search over the homelab knowledge base using Qdrant (collection `homelab_knowledge`, 384-dim cosine vectors). Together they form the inference and inspection layer that feeds Raphael's decision-making.
+When Raphael needs to understand or edit code, the Scout & Surgeon pipeline calls `raphael-mapper` at `http://192.168.1.116:8003` to get a compressed structural view of the target repository. This replaces the need to read entire files into context, reducing token consumption from tens of thousands down to ~1.5k–3k tokens per inspection.
 
 ---
 
-## Summary Table
+## How They Wire Together
 
-| Service | Host | Port | Role | Deploy Method |
-| :--- | :--- | :--- | :--- | :--- |
-| OtterWiki | Configured in `otterwiki.yml` | 80 (via Caddy/Pi-hole DNS) | Human-readable wiki at `wiki.home` | Docker Compose + Ansible |
-| raphael-mapper | `orin-nano` (192.168.1.116) | 8003 | AST/contract parsing for code inspection | systemd + Ansible (`deploy_mapper.yml`) |
-| raphael-rag | `orin-nano` | (local Qdrant on 6333) | Vector search over homelab docs | systemd + Ansible |
+```
+┌─────────────────────────────────────────────────────────┐
+│  orin-nano (192.168.1.116)                              │
+│                                                         │
+│  ┌──────────────────┐     ┌──────────────────────────┐  │
+│  │ raphael-mapper   │     │ raphael-rag              │  │
+│  │ :8003 (FastAPI)  │     │ :8002 (FastAPI)          │  │
+│  │ systemd unit     │     │ + Qdrant :6333           │  │
+│  └────────┬─────────┘     └────────────┬─────────────┘  │
+│           │                            │                 │
+└───────────┼────────────────────────────┼─────────────────┘
+            │                            │
+            │  AST/Contract maps        │  RAG search results
+            ▼                            ▼
+┌───────────────────────────────────────────────────────────┐
+│  lab-runner (Raphael agent)                               │
+│                                                           │
+│  Scout & Surgeon pipeline ◄── _wiki_planner.py            │
+│         │                              │                   │
+│         │ code edits                  │ wiki curation     │
+│         ▼                              ▼                   │
+│  wiki_write.py ──── SSH ────► OtterWiki host              │
+│                               /opt/otterwiki/app-data/    │
+│                               repository/*.md             │
+│                                    │                       │
+│                                    ▼                       │
+│                          http://wiki.home                 │
+└───────────────────────────────────────────────────────────┘
+```
+
+**Key integration points:**
+
+- **`_wiki_planner.py`** queries `RAG_URL` (raphael-rag on orin-nano) for context when deciding what wiki pages need updating. It uses `git_changed_files()` to diff the last 15 commits since the stored SHA in both `homelab-iac` and `lab-runner`.
+- **`wiki_write.py`** SSHes into the wiki host using `SSH_KEY_PATH` and `SSH_USER` from config, base64-encodes the Markdown content, writes it into the Git repo, and commits with author metadata.
+- **`curate_wiki.py`** orchestrates the full loop: it loads state, refreshes pending commits, queries RAG for context, synthesizes via `ORIN_LLM_URL`, and publishes through `wiki_write`. It uses a threading lock (`_WORK_LOCK`) and a user-busy gate to avoid interfering with active tasks.
+- **`raphael-mapper`** at port `8003` is called independently by the Scout & Surgeon pipeline for code inspection — it does not directly interact with OtterWiki but complements it by providing the structural code understanding that informs what gets documented.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:46 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:13 UTC.*
