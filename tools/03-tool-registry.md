@@ -40,20 +40,20 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 | `cluster_temps.py` | `cluster_temps` | `run()` | Report CPU and GPU temperatures in Celsius across all discovered cluster nodes. |
 | `cluster_uptime.py` | `cluster_uptime` | `run()` | Reports uptime and 1-minute load average across all nodes. |
 | `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Drafts a read-only homelab tool and stages it for approval. Only call when the user explicitly asks to create a new tool. |
-| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Wiki curation operations. |
+| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Curate and organize wiki content. |
 | `discover_nodes.py` | `discover_nodes` | `run()` | Scan the local LAN to discover SSH-accessible cluster nodes, detect OS, init system, hardware, RAM, GPU, and Docker status, and update inventory.json and inventory.md. |
 | `fetch_url.py` | `fetch_url` | `run(url)` | Fetch and extract readable plain text from a specific http/https URL. |
-| `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in an allowed local repo (`raphael` or `homelab-iac`). |
-| `hardware_inventory.py` | `hardware_inventory` | `run(node, refresh)` | Read saved hardware specs (motherboard, BIOS, CPU, per-slot RAM/DIMM, GPU, NICs, SSD/HDD) or re-probe live over SSH. |
+| `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in an allowed local repo ("raphael" or "homelab-iac"). |
+| `hardware_inventory.py` | `hardware_inventory` | `run(**kwargs)` | Query and report hardware inventory details. |
 | `rag_search.py` | `rag_search` | `run(query)` | Semantic vector search across homelab-iac playbooks/docs and OtterWiki stored in Qdrant on orin-nano. |
 | `read_file.py` | `read_file` | `run(path)` | Read a local text/Markdown/YAML/Python file inside ~/lab-runner or ~/homelab-iac. |
 | `read_inventory.py` | `read_inventory` | `run()` | List all known cluster machines, their IPs, OS, hardware, RAM, and GPUs from inventory.json. |
 | `remember_fact.py` | `remember_fact` | `run(fact, confidence, evidence)` | Stage a learned behavioral inference or preference into profile_user.yaml for operator approval. |
 | `repo_map.py` | `repo_map` | `run(repo)` | Inspect the full file list, Python AST functions/routes, web contracts, and YAML/JSON config keys of a local repository. |
-| `restart_service.py` | `restart_service` | `run(service, confirmed)` | Restart an allowlisted service (`raphael-web`) after patches. Requires operator confirmation. |
+| `restart_service.py` | `restart_service` | `run(service, confirmed)` | Restart an allowlisted service ("raphael-web") after patches. Requires operator confirmation. |
 | `save_skill.py` | `save_skill` | `run(title, steps)` | Appends a validated multi-step runbook or workflow to SKILLS.md for future reuse. |
 | `scout_and_surgery.py` | `scout_and_surgery` | `run(repo, task)` | Map a repository via orin-nano AST mapper, scout target line ranges on z170n (14B), draft verified multi-file patches on agx-orin (32B), and stage a unified diff for user approval. |
-| `stage_netboot.py` | `stage_netboot` | `run(**kwargs)` | Netboot staging operations. |
+| `stage_netboot.py` | `stage_netboot` | `run(**kwargs)` | Stage network boot configuration. |
 | `sync_rag.py` | `sync_rag` | `run(reset)` | Rebuild or incrementally update the Qdrant RAG index on orin-nano from canonical Git files, skipping unchanged files. |
 | `vision_analyze.py` | `vision_analyze` | `run(image_path, question)` | Analyze a local image, terminal screenshot, or technical diagram using Qwen2.5-VL-7B on agx-orin. |
 | `web_search.py` | `web_search` | `run(query)` | Search the public web for up-to-date documentation, releases, or troubleshooting info. |
@@ -68,24 +68,31 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 
 | Category | Tools | Purpose |
 |:---------|:------|:--------|
-| **Cluster Health** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only monitoring across all nodes |
-| **Hardware & Discovery** | `hardware_inventory`, `discover_nodes`, `read_inventory` | LAN scanning, spec collection, inventory management |
-| **Knowledge & RAG** | `rag_search`, `sync_rag`, `wiki_read`, `wiki_search`, `wiki_write`, `wiki_manage`, `curate_wiki` | Semantic search, wiki CRUD, index rebuilds |
-| **Code & Deployment** | `scout_and_surgery`, `repo_map`, `git_sync`, `read_file`, `restart_service`, `create_tool` | Multi-file code surgery, repo inspection, service restarts |
-| **External & Media** | `web_search`, `fetch_url`, `vision_analyze` | Web lookups, URL extraction, image analysis |
-| **User Learning** | `remember_fact`, `save_skill` | Behavioral profile staging, runbook persistence |
+| **Cluster Monitoring** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only health, temperature, uptime, Docker, and disk audits across all nodes. |
+| **Discovery & Inventory** | `discover_nodes`, `read_inventory`, `hardware_inventory` | LAN scanning, node detection, and hardware spec reporting. |
+| **Knowledge & Wiki** | `rag_search`, `wiki_read`, `wiki_search`, `wiki_write`, `wiki_manage`, `curate_wiki`, `fetch_url`, `web_search` | Semantic search, wiki CRUD, web fetching, and public web search. |
+| **Code & Deployment** | `scout_and_surgery`, `repo_map`, `read_file`, `git_sync`, `restart_service`, `sync_rag` | Multi-file code surgery, repo inspection, file reading, git operations, service restarts, and RAG index rebuilds. |
+| **Tool & Skill Creation** | `create_tool`, `save_skill`, `remember_fact` | Staging new tools, saving runbooks, and learning user preferences (all require approval). |
+| **Media & Vision** | `vision_analyze` | Image and diagram analysis via Qwen2.5-VL-7B on agx-orin. |
+| **Infrastructure** | `stage_netboot` | Network boot configuration staging. |
 
 ---
 
-## Deployment & Infrastructure
+## Deployment & Data Flow
 
-The tools themselves live in `lab-runner/tools/` and are dispatched in-process. Supporting services are deployed via Ansible playbooks in `homelab-iac`:
+### How Tools Reach the Cluster
 
-- **Raphael AST Mapper** (`deploy_mapper.yml`) — Deployed to `orin-nano` at `/opt/raphael-mapper`, running as a systemd service under user `raphael` on **port 8003**. Provides AST analysis and web contract mapping used by `scout_and_surgery` and `repo_map`.
-- **Raphael TTS** (`deploy_raphael_tts_ubuntu.yml`) — Deployed to `/opt/piper` with a Python virtualenv containing `numpy` and `onnxruntime-gpu`. Runs an HTTP server (`server.py`) using the Piper voice model (`en_US-amy-medium.onnx`). System dependencies include `ffmpeg`, `yt-dlp`, and `espeak-ng`.
-- **Qdrant RAG Index** — Hosted on `orin-nano`, rebuilt by `sync_rag.py` from canonical Git files across `homelab-iac` and `lab-runner`. The wiki planner (`_wiki_planner.py`) watches `router_triage.py`, `web.py`, `sync_rag.py`, and `git_sync.py` for changes that trigger re-indexing.
+Tools live in `~/lab-runner/tools/` and are dispatched in-process by the Raphael web server. Supporting services are deployed via Ansible playbooks from the `homelab-iac` repo:
 
-All services run under the dedicated `raphael` system user with `/usr/sbin/nologin` shell, ensuring minimal attack surface.
+| Service | Target Node | Port | Playbook | What It Does |
+|:--------|:-----------|:-----|:---------|:-------------|
+| **Raphael AST Mapper** | orin-nano | 8003 | `deploy_mapper.yml` | Web contract mapper for repo analysis; runs as `raphael-mapper` systemd service under `/opt/raphael-mapper` with its own Python venv. |
+| **Raphael TTS (Piper)** | (Ubuntu node) | — | `deploy_raphael_tts_ubuntu.yml` | Text-to-speech server using Piper with `en_US-amy-medium` ONNX voice model; installs ffmpeg, yt-dlp, espeak-ng, and `onnxruntime-gpu` into `/opt/piper`. |
+| **Qdrant RAG Index** | orin-nano | — | (managed by `sync_rag.py`) | Vector database for semantic search across playbooks, docs, and wiki pages. |
+
+### Wiki Auto-Generation Pipeline
+
+The `_wiki_planner.py` module defines a set of wiki page specs, each with a slug, title, RAG query, source files, and watch paths. For example, the Tool Registry page (`tools/03-tool-registry.md`) watches the entire `tools/` directory and pulls context from `router
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:59 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:07 UTC.*
