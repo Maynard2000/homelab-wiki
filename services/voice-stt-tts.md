@@ -42,75 +42,84 @@ The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an ONNX-expor
 | `stereo_ms` | 6.8 | Haas-effect stereo widening offset |
 | `mse_loss` | 0.20101 | Fitting quality metric |
 
+The DSP parameters are stored in `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json` and loaded at startup. The server maps voice aliases (`"great_sage"`, `"raphael"`, `"amy"`) to the Kokoro voice `af_aoede`, runs synthesis at speed 0.96, applies the DSP chain, and returns a stereo 16-bit WAV.
+
 - **Endpoint:** `POST /v1/audio/speech` (OpenAI-compatible)
-- **Voice mapping:** Requests for `"great_sage"`, `"raphael"`, `"amy"`, or `"af_aoede"` all resolve to the `af_aoede` Kokoro voice.
-- **Output:** 2-channel 16-bit PCM WAV at the model's native sample rate, speed 0.96.
+- **Health:** `GET /health`
 - **Config reference:** `TTS_URL` in `config.py` points to `http://{ORIN_NANO_HOST}:8880/v1/audio/speech`
 
-### Nightly Voice Training — 03:00 Timer
+### Nightly Voice Training — Timer at 03:00
 
-A systemd oneshot service (`raphael-tts-nightly-train`) runs `autonomous_voice_optimizer.py` every night at 03:00 on the Orin Nano. It uses the GPT-SoVITS venv at `/opt/gpt-sovits/venv` and the training dataset at `/opt/raphael-tts-dataset/train_sage`. A sudoers rule at `/etc/sudoers.d/raphael-tts-train` grants `maynard` passwordless `systemctl` control over `gpt-sovits-backend` and `raphael-tts` only — nothing else.
+A systemd oneshot service (`raphael-tts-nightly-train`) runs `autonomous_voice_optimizer.py` daily at 03:00 on the Orin Nano. It uses the GPT-SoVITS venv at `/opt/gpt-sovits/venv` and the training dataset at `/opt/raphael-tts-dataset/train_sage`. A dedicated sudoers rule (`/etc/sudoers.d/raphael-tts-train`) grants the `maynard` user passwordless `systemctl` control over `gpt-sovits-backend` and `raphael-tts` only—nothing else.
+
+### Legacy TTS (Retired)
+
+Earlier deployments used **Piper** with the `en_US-amy-medium` ONNX voice model on `thinkpad-p53` and `pi4-worker-01`. The `migrate-raphael-voice.yml` playbook explicitly stops and disables `raphael-tts` on both hosts. A fine-tuned checkpoint was exported to `raphael.onnx` and copied to the AGX Orin's voices directory before retirement.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Directory Layout
+### Deployment Playbooks
+
+| Playbook | Target | Purpose |
+|---|---|---|
+| `deploy-orin-multimodal.yml` | AGX Orin | Original STT + TTS + Vision sidecar bundle |
+| `deploy-orin-kokoro.yml` | AGX Orin | Kokoro-82M TTS with fitted DSP |
+| `migrate-tier0-to-orin-nano.yml` | Orin Nano | Copies STT, Kokoro TTS, and RAG to Orin Nano |
+| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | Legacy Piper TTS server (retired) |
+| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | Legacy native Alpine Piper TTS (retired) |
+| `migrate-raphael-voice.yml` | thinkpad-p53 → AGX Orin | Export fine-tuned voice, retire legacy |
+| `nightly-tts-train.yml` | Orin Nano | Deploy autonomous voice optimizer + timer |
+
+### Directory Layout on Orin Nano
 
 ```
 /opt/raphael-multimodal/
-├── venv/                          # Shared Python venv (faster-whisper, kokoro-onnx, FastAPI, uvicorn, numpy, soundfile)
+├── venv/                          # Shared Python venv (faster-whisper, kokoro-onnx, FastAPI, uvicorn)
 ├── stt/
-│   └── server.py                  # STT FastAPI app
+│   └── server.py                  # faster-whisper STT sidecar
 ├── tts/
-│   ├── server.py                  # Kokoro TTS FastAPI app
+│   ├── server.py                  # Kokoro-82M TTS sidecar
 │   ├── kokoro/
-│   │   ├── kokoro-v1.0.onnx       # Kokoro-82M model weights
-│   │   ├── voices-v1.0.bin        # Kokoro voice embeddings
+│   │   ├── kokoro-v1.0.onnx       # Model weights (~300 MB)
+│   │   ├── voices-v1.0.bin        # Voice embeddings bundle
 │   │   └── raphael_dsp.json       # Fitted DSP parameters
-│   └── voices/                    # Fine-tuned Piper ONNX voices (legacy)
+│   └── voices/                    # Fine-tuned voice exports (raphael.onnx)
 ```
-
-### Deployment Playbooks
-
-| Playbook | Target | What It Does |
-|---|---|---|
-| `deploy-orin-multimodal.yml` | AGX Orin | Installs system deps (`ffmpeg`, `libsndfile1`), creates venv, installs `faster-whisper` + `piper-tts`, deploys STT and TTS servers |
-| `deploy-orin-kokoro.yml` | AGX Orin | Installs `kokoro-onnx`, downloads Kokoro-82M model + voices from GitHub, writes DSP JSON, deploys Kokoro TTS server, restarts `raphael-tts` |
-| `migrate-tier0-to-orin-nano.yml` | Orin Nano | Copies pre-staged Kokoro model files from ai-master, recreates venv with `kokoro-onnx`, deploys STT with homelab vocabulary prompt, deploys TTS with DSP |
-| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | Legacy: installs Piper + `onnxruntime-gpu`, downloads `en_US-amy-medium`, deploys HTTP TTS server |
-| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | Legacy: installs Piper via `apk`, deploys native ONNX synthesis script |
-| `migrate-raphael-voice.yml` | thinkpad-p53 → AGX Orin | Exports fine-tuned Piper checkpoint to ONNX, copies to AGX Orin voices dir, restarts TTS, retires legacy services on thinkpad-p53 and pi4-worker-01 |
-| `nightly-tts-train.yml` | Orin Nano | Deploys `autonomous_voice_optimizer.py`, configures sudoers, installs `raphael-tts-nightly-train` oneshot service + 03:00 timer |
 
 ### Data Flow
 
 ```
-┌─────────────┐   audio file    ┌──────────────────┐   transcript text
-│  Client /   │ ──────────────► │  STT :8001       │ ──────────────────►  Raphael brain
-│  Raphael    │  POST /v1/      │  faster-whisper  │
-│  brain      │  audio/         │  small.en int8   │
-└─────────────┘  transcriptions └──────────────────┘
+┌──────────────┐   audio/wav    ┌──────────────────┐   transcript text
+│  Client /    │ ──────────────▶│  STT :8001       │ ──────────────────▶  LLM / Raphael brain
+│  Home Assistant│              │  faster-whisper  │
+└──────────────┘               └──────────────────┘
 
-┌─────────────┐   text input    ┌──────────────────┐   WAV audio
-│  Raphael    │ ──────────────► │  TTS :8880       │ ──────────────────►  Speaker / client
-│  brain      │  POST /v1/      │  Kokoro-82M      │
-│             │  audio/speech   │  + Great Sage DSP │
-└─────────────┘                 └──────────────────┘
+┌──────────────┐   JSON text    ┌──────────────────┐   audio/wav (stereo)
+│  LLM /       │ ──────────────▶│  TTS :8880       │ ──────────────────▶  Speaker / HA
+│  Raphael     │               │  Kokoro + DSP    │
+└──────────────┘               └──────────────────┘
 ```
 
-1. **Incoming audio** hits the STT server, which saves the upload to a temp file, runs faster-whisper with the homelab vocabulary prompt, and returns the transcription as JSON.
-2. **Outgoing text** hits the TTS server, which calls `kokoro.create()` with the `af_aoede` voice at speed 0.96, applies the `apply_raphael_dsp()` chain (pitch lift → pre-emphasis → multi-tap delay → stereo widening), and returns a stereo 16-bit WAV.
-3. Both servers are managed by the `raphael-tts` systemd unit. The nightly optimizer can restart the service after retraining via the scoped sudoers rule.
+1. **Inbound audio** hits `POST /v1/audio/transcriptions` on port 8001. The file is saved to a temp file, passed through faster-whisper with the homelab vocabulary prompt, and the transcription is returned as JSON.
+2. **Outbound speech** hits `POST /v1/audio/speech` on port 8880. The server lazily loads the Kokoro model on first request (`get_engine()`), synthesizes audio at speed 0.96 using voice `af_aoede`, applies the DSP chain (pitch lift → pre-emphasis → multi-tap delay → stereo widening), writes a stereo 16-bit WAV into a `BytesIO` buffer, and returns it as `audio/wav`.
 
-### Key Configuration in `config.py`
+### Systemd & Timer Units
+
+- **`raphael-tts`** — The main service running both STT and TTS FastAPI apps via uvicorn on the Orin Nano.
+- **`raphael-tts-nightly-train.service`** — A `Type=oneshot` unit that executes `autonomous_voice_optimizer.py` with CUDA library paths set via `LD_LIBRARY_PATH`. Paired with a `.timer` enabled at 03:00 daily.
+
+### Environment Configuration
+
+All URLs are resolved in `config.py` from environment variables with sensible defaults:
 
 ```python
 STT_URL = os.getenv("STT_URL", f"http://{ORIN_NANO_HOST}:8001/v1/audio/transcriptions")
 TTS_URL = os.getenv("TTS_URL", f"http://{ORIN_NANO_HOST}:8880/v1/audio/speech")
 ```
 
-Both default to the Orin Nano host (`192.168.1.116`) and can be overridden via `.env`. The rest of the stack (Raphael's main brain process) calls these URLs using standard OpenAI client libraries, making the voice services a drop-in replacement for cloud APIs.
+This means any service in the stack that imports `config.py` can call STT or TTS without hardcoding IPs—just set `ORIN_NANO_HOST` in `.env` and both endpoints resolve automatically.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:25 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:23 UTC.*
