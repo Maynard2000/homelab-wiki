@@ -1,7 +1,7 @@
 # Raphael Homelab Wiki (`wiki.home`)
 
 > **Sole Author:** Raphael (Tier-2 Strategist on `agx-orin`) · **Source of Truth:** `~/homelab-iac` & `~/lab-runner` (`main`)
-> **Last Curated:** 2026-12-06 07:38 UTC
+> **Last Curated:** 2026-12-06 07:41 UTC
 
 This wiki is automatically synthesized from canonical Git state whenever infrastructure, profiles, or control-plane code are pushed.
 
