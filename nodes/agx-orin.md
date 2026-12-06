@@ -55,20 +55,22 @@ The Ansible playbook performs the following on first provisioning:
 | Unit | Purpose |
 |------|---------|
 | **`jetson-clocks.service`** | A `oneshot` unit that runs `/usr/bin/jetson_clocks` at boot to lock CPU/GPU clocks at maximum frequency. `RemainAfterExit=yes` keeps it in an "active" state. Triggered by `multi-user.target`. |
-| **`llama-server.service`** | The llama.cpp CUDA inference server running the Qwen4-35B model. Ordered `After=network-online.target jetson-clocks.service` and `Wants=network-online.target`. Deployed via `deploy-agx-llamacpp-qwen4.yml`. |
+| **`llama-server.service`** | The llama.cpp CUDA inference server running the Qwen4-35B model. Ordered `After=network-online.target jetson-clocks.service` and `Wants=network-online.target`, ensuring clocks are locked and network is up before inference begins. |
 | **`docker.service`** | Standard Docker daemon, enabled at boot. |
 
-### 3. LLM Inference Service
+### 3. LLM Inference Service (`deploy-agx-llamacpp-qwen4.yml`)
 
-| Property | Value |
-|----------|-------|
+The dedicated deployment playbook installs and configures the primary workload:
+
+| Attribute | Value |
+|-----------|-------|
 | **Service name** | `llama-server` |
-| **Unit file** | `/etc/systemd/system/llama-server.service` |
 | **Port** | 8080 |
 | **Model** | `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| **State** | Running (detected) / Enabled (defined) |
-| **Deploy playbook** | `deploy-agx-llamacpp-qwen4.yml` |
 | **Binary location** | `/opt/llama.cpp/build/bin` |
+| **State** | Enabled and running |
+
+The service unit file is written to `/etc/systemd/system/llama-server.service` with mode `0644`.
 
 ---
 
@@ -77,68 +79,53 @@ The Ansible playbook performs the following on first provisioning:
 ### Deployment Flow
 
 ```
-Control Plane (maynard-Z170N-Gaming-5)
-        │
-        │  SSH (Ansible)
-        ▼
-   agx-orin (192.168.1.128)
-        │
-        ├── setup-agx-orin.yml          ← baseline provisioning
-        ├── deploy-agx-llamacpp-qwen4.yml  ← model + service deploy
-        └── deploy_tier0_router.yml     ← binary artifact export
+Control Plane (Ansible)
+  │
+  ├─► setup-agx-orin.yml          ← baseline provisioning
+  │     • sudo, network, packages, CUDA, power mode, Docker
+  │     • creates jetson-clocks.service
+  │
+  ├─► deploy-agx-llamacpp-qwen4.yml  ← workload deployment
+  │     • creates llama-server.service
+  │     • depends on jetson-clocks.service + network-online.target
+  │
+  └─► deploy_tier0_router.yml     ← artifact distribution
+        • archives /opt/llama.cpp/build/bin → /tmp/llama-bin-orin.tar.gz
+        • fetches archive to control plane for other ARM64 nodes
 ```
 
-### Playbook Details
+### Boot Sequence & Dependencies
 
-**`setup-agx-orin.yml`** — First-run baseline:
-- Runs with `become: true` (root).
-- Configures networking via `community.general.nmcli` module targeting the "Wired connection 1" profile on interface `eno1`.
-- If network settings change, reloads the connection with `nmcli con up`.
-- The `jetson-clocks.service` unit is created via a `copy` task with a `notify` handler that performs `daemon_reload`, enables, and starts the unit.
+1. **`multi-user.target`** triggers `jetson-clocks.service` (oneshot) — locks all CPU/GPU clocks to max.
+2. **`network-online.target`** confirms network connectivity.
+3. **`llama-server.service`** starts only after both above units are satisfied, serving the Qwen4-35B model on port **8080**.
 
-**`deploy-agx-llamacpp-qwen4.yml`** — Model deployment:
-- Creates `/etc/systemd/system/llama-server.service` with the unit content inline.
-- The service depends on `network-online.target` and `jetson-clocks.service`, ensuring clocks are locked and network is up before inference starts.
+### Network & Data Flow
 
-**`deploy_tier0_router.yml`** — Artifact distribution:
-- Archives `/opt/llama.cpp/build/bin` on agx-orin into `/tmp/llama-bin-orin.tar.gz`.
-- Fetches the archive to the control plane at `/tmp/llama-bin-orin.tar.gz` using `ansible.builtin.fetch`.
-- This allows precompiled ARM64 llama-server binaries built on the Orin to be redistributed to other nodes (e.g., the tier-0 router).
+| Path | Detail |
+|------|--------|
+| **Inbound** | Clients reach the inference API at `192.168.1.128:8080` |
+| **Outbound** | Node uses gateway `192.168.1.1`, DNS via `192.168.1.2` and `1.1.1.1` |
+| **Artifact export** | `deploy_tier0_router.yml` archives compiled binaries from `/opt/llama.cpp/build/bin` and fetches them to the control plane for redistribution to other ARM64 nodes (e.g., `orin-nano`) |
 
-### Data Flow & Port Map
+### Service State Summary
 
-| Port | Service | Direction | Notes |
-|------|---------|-----------|-------|
-| **22** | SSH | Inbound | Ansible control, admin access |
-| **8080** | llama-server | Inbound | LLM inference API (OpenAI-compatible) |
-
-### Service Dependencies (Boot Order)
-
-```
-multi-user.target
-  └── jetson-clocks.service (oneshot, locks clocks)
-        └── llama-server.service (After=jetson-clocks, network-online)
-```
+| Service | Port | State | Model |
+|---------|------|-------|-------|
+| `llama-server` | 8080 | Running | Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf |
 
 ### Drift Status
 
-The node reports **zero drift** — defined roles match detected roles, and the defined service (`llama-server` on port 8080) is confirmed running with the expected model loaded. The `drift_reason` field notes the node is present in inventory but no additional service discovery beyond llama-server has been recorded.
+**Drift: None.** The node's defined state (active, llama-server on 8080) matches detected reality exactly. Future services (`vision-model`, `ml-offload`) are planned but excluded from drift calculations.
 
 ---
 
-## Future Plans
+## Key Takeaways
 
-| Planned Service | State | Notes |
-|-----------------|-------|-------|
-| `vision-model` | on-demand | Port and unit TBD (template variables in profile) |
-| `vision-inference` role | future | Computer vision workloads |
-| `ml-offload` role | future | ML training or batch inference offload |
-
----
-
-## Summary
-
-The `agx-orin` node is a fully provisioned, zero-drift edge AI worker. It runs a single high-capacity LLM (Qwen4-35B quantized) on port 8080 via a systemd-managed llama.cpp server, with CUDA-accelerated GPU inference on the Orin nvgpu. All configuration is declarative through Ansible, and the node's compiled binaries can be exported to other homelab nodes for cross-deployment.
+- The AGX Orin is a **fully declarative node** — every aspect from network config to model serving is codified in Ansible playbooks.
+- The **clock-locking service** ensures deterministic GPU/CPU performance for inference workloads, critical on a power-manageable Jetson platform.
+- The node also acts as a **build source** for other ARM64 nodes, with compiled llama.cpp binaries packaged and distributed via the control plane.
+- With MAXN power mode and locked clocks, the node delivers maximum sustained throughput for the Qwen4-35B model on its integrated Orin GPU.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:32 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:30 UTC.*
