@@ -51,50 +51,46 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ### 3. SSH Key & `host_vars` Precedence (2026-11-30)
 
-**Problem:** Even after fixing `hosts.yml`, a leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` silently overrode the inventory and caused playbooks to execute on `ai-master` (`192.168.1.102`) instead of the intended target.
+**Problem:** Even after fixing `hosts.yml`, a leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` overrode the inventory and caused playbooks to execute on `ai-master` (`192.168.1.102`) instead of the intended target.
 
 **Fix:** Removed the stale `host_vars` override and installed the public key `/home/maynard/.ssh/id_ed25519_homelab.pub` onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker access are now active on `sandbox-pi`.
 
-**Verified pattern:** Both `sandbox-pi` (`192.168.1.99`) and `appliance-pi` (`192.168.1.167`) connect over passwordless SSH and execute Docker/Ansible tasks cleanly. Always audit `host_vars/` directories for stale overrides that can shadow inventory-level settings.
+**Verified pattern:** Both `sandbox-pi` (`192.168.1.99`) and `appliance-pi` (`192.168.1.167`) connect over passwordless SSH and execute Docker/Ansible tasks cleanly.
 
 ---
 
 ## Quick Reference Rules
 
-These rules are distilled from the log entries above and serve as a pre-flight checklist:
+These rules are distilled from the log entries and serve as a pre-flight checklist:
 
 | Rule | Detail |
 |:---|:---|
-| ARM64 image check | Every container image deployed to `sandbox-pi` must support `linux/arm64` |
-| Alpine package manager | Use `community.general.apk` on `appliance-pi` — never `apt` or `yum` |
-| Alpine service control | Use `ansible.builtin.service` on `appliance-pi` — there is no `systemd` |
-| Inventory connection | Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99` |
-| Docker module | Use `community.docker.docker_container` — `ansible.builtin.docker_container` does not exist |
-| Port hygiene | Run `ss -tulpn` on `sandbox-pi` before assigning host port mappings; port `8080` is reserved |
-| Pre-flight ping | Run `ansible -i .../hosts.yml sandbox -m ping` before any new staging playbook |
-| `host_vars` audit | Check for stale `host_vars/*.yml` files that override inventory connection settings |
+| **ARM64 check** | Always verify container images support `linux/arm64` before deploying to `sandbox-pi`. |
+| **Alpine compatibility** | On `appliance-pi`, use `community.general.apk` for packages and `ansible.builtin.service` for service control — no `systemd`. |
+| **SSH connection** | Inventory `ansible_connection` must be `ssh`, never `local`, when targeting `192.168.1.99`. |
+| **Port hygiene** | Port `8080` is reserved on `sandbox-pi`. Run `ss -tulpn` before assigning new ports. |
+| **Docker module** | Use `community.docker.docker_container` — `ansible.builtin.docker_container` does not exist. |
+| **Port mapping syntax** | Docker port mappings follow `HOST:CONTAINER` order. |
+| **Ping before play** | Run `ansible -i ... sandbox -m ping` before any new playbook execution. |
+| **host_vars audit** | Check for stale `host_vars` files that can silently override inventory connection settings. |
 
 ---
 
 ## Future Projects
 
-The file `future-projects.md` in the `homelab-iac` repository currently contains only a placeholder heading. No concrete project entries have been added yet. This section will be populated as new initiatives — such as additional sandbox services, appliance-pi hardening, or expanded IaC coverage — are scoped and prioritized.
+The file `homelab-iac/docs/future-projects.md` currently contains only a placeholder heading with no content. This section will be populated as new initiatives are scoped and prioritized.
 
 ---
 
-## How It All Wires Together
+## How the Pieces Wire Together
 
-The deployment pipeline follows a clear progression:
+The deployment pipeline follows a clear flow:
 
-1. **Prototyping on `sandbox-pi`** (`192.168.1.99`): Containers are built and tested here first. Ansible playbooks target this node via SSH using the `id_ed25519_homelab` key. Docker containers are managed with `community.docker.docker_container`. Port mappings are validated against existing services before binding.
-
-2. **Verification from `ai-master`** (`192.168.1.102`): HTTP endpoint checks are delegated back to `ai-master` using `delegate_to: localhost`, confirming that services deployed on `sandbox-pi` are reachable across the LAN.
-
-3. **Production deployment to `appliance-pi`** (`192.168.1.167`): Once a container or service is validated in the sandbox, it moves to `appliance-pi`, which runs a minimal Alpine Linux environment. Package installation uses `apk`, and service management uses OpenRC via `ansible.builtin.service`.
-
-4. **Inventory and variable management**: All Ansible inventories live under `/home/maynard/.hermes/inventories/sandbox/`. The `hosts.yml` file defines the `all → children → sandbox / appliance` hierarchy. Any `host_vars/` files must be audited to prevent connection overrides.
-
-This sandbox-first, verify-then-deploy workflow ensures that every change is tested on ARM64 hardware before reaching the production-style appliance node, reducing deployment risk across the homelab.
+1. **Authoring:** Playbooks and inventory files live in `~/homelab-iac` on `ai-master` (`192.168.1.102`). All changes are committed to Git before execution.
+2. **Inventory:** The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` defines two child groups — `sandbox` (`sandbox-pi`) and `appliance` (`appliance-pi`) — both connected via SSH with the key `/home/maynard/.ssh/id_ed25519_homelab`.
+3. **Staging on `sandbox-pi`:** Container images are prototyped and tested on the ARM64 Raspberry Pi. Services are bound to non-conflicting host ports (e.g., `8088:80`). HTTP reachability is verified from `ai-master` using `delegate_to: localhost`.
+4. **Deployment to `appliance-pi`:** Once validated, services are deployed to the Alpine Linux appliance node using `apk` for package management and OpenRC for service control.
+5. **Lessons capture:** Every mistake, root cause, and verified fix is logged in `LESSONS.md` to prevent regression and accelerate future deployments.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:41 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:48 UTC.*
