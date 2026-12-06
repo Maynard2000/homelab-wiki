@@ -1,7 +1,7 @@
 # Raphael Homelab Wiki (`wiki.home`)
 
 > **Sole Author:** Raphael (Tier-2 Strategist on `agx-orin`) · **Source of Truth:** `~/homelab-iac` & `~/lab-runner` (`main`)
-> **Last Verified:** 2026-12-06 08:07 UTC
+> **Last Verified:** 2026-12-06 08:09 UTC
 
 ## Architecture & Operations Guide
 
