@@ -46,62 +46,71 @@
 
 ## Deployment Model: Diskless Netboot via PXE/TFTP + HTTP
 
-The node is provisioned through a **hands-free Alpine Linux netboot pipeline** managed by the lab's infrastructure tooling. The key script is `lab-runner/tools/stage_netboot.py`, which prepares the node for boot without any manual intervention.
+The node is provisioned through a **hands-free Alpine Linux netboot pipeline** managed by the lab's infrastructure tooling. The key script is `lab-runner/tools/stage_netboot.py`, which prepares the node for first boot. Here is how the pieces wire together:
 
 ### Boot Sequence
 
-1. **Power-on & Network Boot.** The Raspberry Pi 4 is powered on with network boot enabled in its EEPROM. The Pi's firmware broadcasts a PXE/DHCP request on the local network.
-2. **TFTP Stage.** A PXE server (referenced as `PXE_HOST` in the tooling) responds with a TFTP root configuration. The Pi fetches `config.txt` and `cmdline.txt` from `/opt/infra/pxe/config.txt` on the PXE host. These files tell the Pi's bootloader where to find the kernel and what boot parameters to use.
-3. **HTTP Overlay Stage.** The Pi downloads an Alpine Linux 3.24.4 arm64 netboot image and then pulls a **host-specific overlay archive** from:
+1. **Power-on & Network Boot.** The Raspberry Pi 4 is powered on with network boot enabled in its EEPROM. The Pi's firmware broadcasts a PXE/DHCP request on `eth0`.
+2. **TFTP — Boot Config Delivery.** A PXE server (referenced as `PXE_HOST` in the tooling) responds with boot configuration files stored at `/opt/infra/pxe/config.txt` and `cmdline.txt`. These tell the Pi where to find the Alpine kernel and initramfs for `aarch64`.
+3. **HTTP — Overlay & Package Delivery.** After the kernel loads, Alpine fetches its root filesystem and package overlay via HTTP from:
    ```
    http://<PXE_HOST>:<PXE_HTTP_PORT>/autoinstall/pi4-worker-01/pi4-worker-01.apkovl.tar.gz
    ```
-   This `.apkovl.tar.gz` overlay is Alpine's mechanism for applying per-node configuration — packages to install, users to create, SSH keys to inject, and services to enable — all baked into a single archive.
-4. **RAM Boot & Package Install.** Alpine loads its root filesystem entirely into RAM. The overlay is unpacked, and `apk` installs any additional packages specified. The node is fully operational in approximately **60 seconds**.
-5. **SSH Access.** Once booted, the node is reachable via SSH as `<SSH_USER>@pi4-worker-01` (192.168.1.196). The SSH public key is injected from the staging tooling, and **passwordless sudo** is enabled for automation.
+   This `.apkovl.tar.gz` overlay is the **hands-free profile** — it contains the package list, configuration, and any customizations staged for this specific node.
+4. **RAM Boot Complete.** The node finishes booting into RAM in approximately **60 seconds**. No data is written to local storage.
 
-### Data Flow Diagram
+### SSH Access
+
+After boot, the node is accessible via SSH:
+
+| Parameter | Value |
+|---|---|
+| **User** | `SSH_USER` (configured in staging tooling) |
+| **Auth** | Public key injected from a staged `pub_path` file |
+| **Sudo** | Passwordless sudo enabled |
+
+This allows the lab's automation (Ansible playbooks, discovery scripts) to connect and manage the node without interactive credentials.
+
+---
+
+## How It Fits Into the Lab Topology
+
+The `pi4-worker-01` hardware YAML feeds into the lab's **topology visualization** rendered by `lab-runner/topology.py`. The topology script reads each node's hardware data and renders a card showing:
+
+- **Hostname and IP** — from the YAML `hostname` and `ip` fields
+- **OS, hardware model, RAM, GPU, init system** — from node metadata
+- **Health, temperature, and uptime telemetry** — pulled from a telemetry dictionary keyed by hostname
+
+This means `pi4-worker-01` appears as a card in the lab's visual topology map alongside other nodes like `pihole` (192.168.1.2) and `sandbox` (192.168.1.99), giving the homelab owner a unified view of all cluster members.
+
+### Comparison with Other Pi 4 Nodes
+
+| Node | IP | Storage | CPU Clock | Role |
+|---|---|---|---|---|
+| **pi4-worker-01** | 192.168.1.196 | None (RAM only) | 1100 MHz (throttled) | Diskless worker |
+| **pihole** | 192.168.1.2 | 29.7G mmcblk0 + zram0 | 1500 MHz (full) | DNS / Pi-hole |
+| **sandbox** | 192.168.1.99 | 7.4G mmcblk0 + zram0 | 1800 MHz (full) | Sandbox / testing |
+
+The worker node is unique in the fleet: it has **no persistent storage**, runs at a **reduced clock speed**, and is provisioned entirely through the netboot pipeline rather than a locally installed OS.
+
+---
+
+## Data Flow Summary
 
 ```
-[PXE Host]
-  ├── TFTP: /opt/infra/pxe/config.txt, cmdline.txt
-  ├── HTTP: /autoinstall/pi4-worker-01/pi4-worker-01.apkovl.tar.gz
-  └── Alpine 3.24.4 arm64 netboot image
-        │
-        ▼
-[pi4-worker-01 @ 192.168.1.196]
-  ├── eth0 (bcmgenet, 1000 Mb/s)
-  ├── RAM filesystem (no persistent storage)
-  └── SSH (key-based, passwordless sudo)
+[PXE Host] ──TFTP──▶ config.txt + cmdline.txt ──▶ Pi 4 firmware
+     │
+     └──HTTP──▶ pi4-worker-01.apkovl.tar.gz ──▶ Alpine RAM rootfs
+                                                       │
+                                                       ▼
+                                              SSH (key-based)
+                                                       │
+                                                       ▼
+                                              Lab automation /
+                                              topology telemetry
 ```
 
----
-
-## Role in the Cluster Topology
-
-The `pi4-worker-01` hardware profile is consumed by `lab-runner/topology.py`, which renders node cards in the lab's topology visualization. The topology renderer reads each node's `hostname`, `ip`, `os`, `hardware`, `ram_gb`, `gpu`, and `init` fields, then overlays live telemetry — **health status**, **temperature readings**, and **uptime** — pulled from the telemetry pipeline.
-
-This means `pi4-worker-01`'s YAML declaration in `homelab-iac/hardware/` is the single source of truth for its identity in the cluster map, while runtime telemetry is layered on top dynamically.
+The node is stateless by design. Every reboot returns it to the exact same staged profile, making it a reliable, reproducible compute resource for the homelab cluster.
 
 ---
-
-## Comparison with Peer Nodes
-
-The homelab contains other Raspberry Pi 4 nodes with different configurations, which highlights what makes `pi4-worker-01` distinct:
-
-| Node | IP | Model | Storage | CPU Clock | Role |
-|---|---|---|---|---|---|
-| **pi4-worker-01** | 192.168.1.196 | Pi 4B Rev 1.1 | **None (diskless/RAM)** | 1100 MHz (throttled) | Worker |
-| **pihole** | 192.168.1.2 | Pi 4B Rev 1.1 | 29.7G mmcblk0 + zram0 | 1500 MHz (full) | DNS/ad-blocking |
-| **sandbox** | 192.168.1.99 | Pi 4B Rev 1.5 | 7.4G mmcblk0 + zram0 | 1800 MHz (full) | Sandbox/testing |
-
-Key differences: `pi4-worker-01` is the only node with **no local storage**, relying entirely on network boot. The `pihole` and `sandbox` nodes both have persistent microSD storage and run at full CPU clock. The `sandbox` node uses a newer Rev 1.5 board with a higher 1800 MHz max clock.
-
----
-
-## Summary
-
-`pi4-worker-01` is a lean, ephemeral compute node. It has no persistent state — everything it needs is delivered over the network at boot time via TFTP and HTTP, configured through Alpine's `.apkovl` overlay system, and accessed via key-based SSH. Its hardware profile is declared in IaC, visualized in the topology dashboard, and monitored through the telemetry pipeline. The diskless model means the node can be wiped and reprovisioned simply by regenerating its overlay archive and power-cycling — a clean, immutable infrastructure pattern adapted for a Raspberry Pi homelab.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:08 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:04 UTC.*
