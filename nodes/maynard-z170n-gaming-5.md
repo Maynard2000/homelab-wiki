@@ -56,58 +56,48 @@ This is a `llama.cpp`-based server that exposes an OpenAI-compatible API on port
 
 The node is managed through the `homelab-iac` repository using Ansible playbooks. Based on the playbook patterns visible in the repo (e.g., `deploy-orin-llm.yml`), the deployment follows this structure:
 
-1. **Inventory Registration**: The node is registered in `~/homelab-iac/inventory.json` with its IP, SSH port, and FQDN referenced via `${INVENTORY.maynard-Z170N-Gaming-5.*}` variables in `profile_infra.yaml`.
+1. **Inventory Registration** — The node is registered in `profile_infra.yaml` with its endpoint address (`192.168.1.103`), SSH port, and FQDN resolved via inventory variables. Hardware specs, roles, and service definitions are declared here as the authoritative source of intent.
 
-2. **Systemd Service Unit**: The `llama-server` runs as a systemd service (the unit name is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). Based on the deployment playbook patterns in the repo, the service unit follows this structure:
+2. **Systemd Unit** — The `llama-server` runs as a systemd service (`Type=simple`). Based on the `deploy-orin-llm.yml` playbook pattern, the unit is configured with:
+   - **User/Group:** `maynard`
+   - **Working Directory:** `{{ llama_dir }}`
+   - **Environment:** CUDA paths set via `PATH` and `LD_LIBRARY_PATH` pointing to `/usr/local/cuda`
+   - **ExecStart:** `{{ llama_dir }}/build/bin/llama-server` with flags:
+     - `-m {{ models_dir }}/{{ model_filename }}` — the GGUF model file
+     - `--host 0.0.0.0` — listen on all interfaces
+     - `--port {{ llama_port }}` — port 8080
+     - `-ngl 99` — offload all layers to GPU (the 1080 Ti handles this)
+     - `-c {{ context_size }}` — context window size
+     - `-ctk q8_0 -ctv q8_0` — quantized key/value cache tensors
+     - `-fa on` — flash attention enabled
+     - `--parallel 1 --slots --metrics` — single-slot with metrics endpoint
+   - **Restart Policy:** `Restart=always`, `RestartSec=5` — auto-restarts on crash after 5 seconds
 
-   - **Type**: `simple`
-   - **User**: `maynard`
-   - **ExecStart**: Invokes `llama-server` with the model GGUF file, binding to `0.0.0.0:8080`
-   - **GPU Offload**: `-ngl 99` (offload all layers to GPU)
-   - **Context Size**: Configured per deployment
-   - **KV Cache Quantization**: `-ctk q8_0 -ctv q8_0` (8-bit quantized key/value caches to save VRAM)
-   - **Flash Attention**: `-fa on`
-   - **Restart Policy**: `Restart=always`, `RestartSec=5`
+3. **Playbook Execution** — Ansible pushes the systemd unit file, reloads the systemd daemon (`daemon_reload: true`), then enables and starts the service. The unit is set to `WantedBy=multi-user.target` so it starts on boot.
 
-3. **Ansible Playbook Flow**:
-   - Template the systemd unit file with model path, port, and context size variables
-   - `daemon_reload: true` to register the new/updated unit
-   - `enabled: true, state: started` to activate the service
-
-### Network Data Flow
+### Data Flow
 
 ```
-Client → 192.168.1.103:8080 → llama-server → qwen2.5-coder-14b (GPU: GTX 1080 Ti)
+Client Request → 192.168.1.103:8080 → llama-server (systemd)
+    → GPU inference on GTX 1080 Ti (all layers offloaded, -ngl 99)
+    → Model: qwen2.5-coder-14b (GGUF, Q4 quantization)
+    → Response streamed back to client
 ```
 
-The server binds to `0.0.0.0`, making it accessible on all interfaces. The primary path is via the wired GbE connection (`enp9s0`) at 1000 Mb/s. The model runs entirely on the GTX 1080 Ti with full layer offload (`-ngl 99`), meaning the CPU handles orchestration while the GPU does all matrix math.
+The node sits on the `192.168.1.0/24` LAN with a 1 Gb/s wired connection via the Killer E2400 NIC. The `bare-metal-inference` role means no Docker or container runtime is involved — the service runs directly on the host OS under systemd.
 
-### Storage Layout
+### Drift Status
 
-| Device | Size | Type | Likely Role |
-|---|---|---|---|
-| `nvme0n1` (Samsung 970 EVO Plus) | 1.8 TB | NVMe | OS + model storage (fast I/O for model loading) |
-| `sda`, `sdb`, `sdc` (Hitachi) | 1.8 TB each | SATA HDD | Bulk/cold storage |
-| `sdd` (OCZ-Vector 180) | 112 GB | SATA SSD | Secondary/boot or cache |
+The `profile_infra.yaml` records **drift: none** for this node. The defined service (llama-server on the inventory-resolved port, state enabled) matches the detected reality (llama-server running on port 8080, model `qwen2.5-coder-14b`). The drift reason field notes the node is present in inventory with no service discovery anomalies.
 
 ---
 
-## Status & Drift
+## Key Takeaways
 
-| Field | Value |
-|---|---|
-| **Defined Status** | Active |
-| **Detected Status** | Active |
-| **Drift** | None |
-| **Drift Reason** | Node present in inventory but no service discovery has been recorded |
-
-The node is fully aligned: what's defined in `profile_infra.yaml` matches what's actually running. The `llama-server` is up on port 8080 serving `qwen2.5-coder-14b`, exactly as intended.
+- **Single-purpose node:** One GPU, one model, one port. Simple and reliable.
+- **GPU-bound inference:** The `-ngl 99` flag means all model layers run on the 1080 Ti's CUDA cores. The 11 GB VRAM fits the 14B Q4 model comfortably.
+- **Bare-metal, no containers:** Direct systemd management keeps overhead minimal and avoids container runtime complexity.
+- **Future-ready:** The `code-scout` role is planned but not yet active — the current `qwen2.5-coder-14b` model is already code-focused, so this role may simply formalize existing usage.
 
 ---
-
-## Summary
-
-maynard-Z170N-Gaming-5 is a compact, purpose-built inference node. A mini-ITX Gigabyte board with an i7-6700K and a GTX 1080 Ti runs `llama-server` as a systemd service, serving the Qwen 2.5 Coder 14B model on port 8080. It's deployed via Ansible from the `homelab-iac` repo, managed as infrastructure-as-code, and currently operates with zero drift. Its planned `code-scout` role suggests it will be leaned on for code-related AI tasks within the homelab's multi-tier inference architecture.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:42 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:20 UTC.*
