@@ -56,17 +56,17 @@ Uses Python's stdlib `ast` module to extract:
 
 ### `parsers/config_parser.py` — Config & Data Indexer
 
-Indexes top-level keys from JSON files (via `json.loads`) and YAML-like files (by scanning for `key: value` patterns at zero indentation). Returns the file path, line count, and up to 40 top-level keys.
+Indexes top-level keys from JSON files (via `json.loads`) and YAML-like config files (line-by-line scan for `key: value` patterns at zero indentation). Returns the file path, line count, and up to 40 top-level keys with line numbers.
 
-### `contract.py` — Contract Report Builder & Markdown Renderer
+### `contract.py` — Cross-File Contract Checker & Markdown Renderer
 
-This module cross-references parsed data to detect mismatches:
+This is the glue that turns raw parse results into actionable intelligence:
 
-- **MISSING_HTML_ID**: JavaScript `getElementById` or `#id` selectors referencing IDs not found in any HTML template.
-- **MISSING_API_ROUTE**: JavaScript `fetch()` or `EventSource` calls targeting URLs with no matching FastAPI route (parameterized routes like `/items/{item_id}` are handled via regex matching).
-- **PYTHON_SYNTAX_ERROR**: Any Python file that fails AST compilation.
-
-It also renders the full structured report as Markdown, suitable for token-efficient consumption by the LLM pipeline.
+1. **`build_contract_report()`** cross-references parsed data to detect mismatches:
+   - **`MISSING_HTML_ID`**: JavaScript queries a `#id` that doesn't exist in any HTML template.
+   - **`MISSING_API_ROUTE`**: JavaScript `fetch()` or `EventSource` calls an endpoint with no matching FastAPI route (handles parameterized routes like `/items/{item_id}`).
+   - **`PYTHON_SYNTAX_ERROR`**: Any Python file failed AST compilation.
+2. **`render_markdown()`** produces a compact Markdown document summarizing all modules, routes, classes, functions, HTML/CSS/JS maps, config keys, and contract warnings — the output consumed by Raphael's editing pipeline.
 
 ---
 
@@ -76,13 +76,15 @@ It also renders the full structured report as Markdown, suitable for token-effic
 
 The playbook targets `orin-nano` with `become: true` and executes these tasks in order:
 
-1. **Create system user** `raphael` (system account, `nologin` shell, no home directory).
-2. **Create install directory** `/opt/raphael-mapper` owned by `raphael`.
-3. **Create Python venv** at `/opt/raphael-mapper/venv`.
-4. **Install dependencies** into the venv via `ansible.builtin.pip`.
-5. **Copy application files** from `files/raphael-mapper/` to the install directory (mode `0644`).
-6. **Install systemd unit** at `/etc/systemd/system/raphael-mapper.service`.
-7. **Enable and start** the service with `daemon_reload: true`.
+| Step | Action |
+|------|--------|
+| 1 | Create system user `raphael` (nologin, no home) |
+| 2 | Create `/opt/raphael-mapper` directory owned by `raphael` |
+| 3 | Create Python venv at `/opt/raphael-mapper/venv` |
+| 4 | Install all pip dependencies into the venv |
+| 5 | Copy application files from `files/raphael-mapper/` to the install dir |
+| 6 | Write the systemd unit to `/etc/systemd/system/raphael-mapper.service` |
+| 7 | Enable and start the service |
 
 Handlers reload systemd and restart the service on file changes.
 
@@ -112,7 +114,7 @@ The service binds to all interfaces on port **8003**, runs as the unprivileged `
 
 ```
 Client (Raphael pipeline)
-  │  POST /map  (multipart tarball upload)
+  │  POST tarball upload
   ▼
 main.py (FastAPI on :8003)
   │  Extract tarball → skip ignored dirs
@@ -121,7 +123,7 @@ main.py (FastAPI on :8003)
   │    .html/.htm → web_parser.parse_html()
   │    .css → web_parser.parse_css()
   │    .js  → web_parser.parse_js()
-  │    .json/.yaml/.yml/.toml/.ini/.env → config_parser.parse_config()
+  │    .json/.yaml/.yml/.toml/.ini/.env/.cfg → config_parser.parse_config()
   ▼
 contract.build_contract_report()
   │  Cross-reference JS DOM queries ↔ HTML IDs
@@ -129,12 +131,12 @@ contract.build_contract_report()
   │  Collect syntax errors
   ▼
 contract.render_markdown()
-  │  Produce compact Markdown report
+  │  Produce compact Markdown summary
   ▼
-JSON response (structured AST + contract warnings + rendered Markdown)
+JSON response to client (~1.5k–3k tokens)
 ```
 
-The LRU cache (16 entries, keyed by SHA-256 of the uploaded tarball) short-circuits repeated requests for identical repository snapshots, keeping latency low during iterative development sessions.
+The service is entirely stateless — no database, no persistent storage. The in-memory LRU cache (16 entries) is the only retained state, providing fast responses for repeated analyses of the same repository without any durability requirement.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:03 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 13:10 UTC.*
