@@ -38,23 +38,22 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 1. **Duration gate**: keeps only clips between 2.2–12.0 seconds.
 2. **Local transcription** using `faster-whisper` (`small.en` model, CPU int8) with word-level timestamps.
-3. **Regex matching**: clips must start with a Great Sage phrase (matched by `SAGE_START_RE` — e.g., "notice", "confirmed", "analysis", "unique skill") and must **not** contain casual/Rimuru-style language (filtered by `RIMURU_NOISE_RE` — e.g., "gonna", "dude", "slime").
+3. **Regex matching**: clips must start with a Great Sage phrase (matched by `SAGE_START_RE` — e.g., "notice", "confirmed", "analysis", "unique skill") and must **not** contain casual/Rimuru-noise words (matched by `RIMURU_NOISE_RE` — e.g., "gonna", "dude", "slime").
 4. **Vocal isolation** via the same `UVR-MDX-NET-Inst_HQ_3` model.
-5. **Audio cleanup** via `ffmpeg`: highpass at 85 Hz, FFT denoise (`afftdn=nf=-25`), loudness normalization (`loudnorm=I=-16:TP=-1.5:LRA=7`), resampled to 32 kHz mono PCM 16-bit.
-6. Outputs cleaned clips to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json` index.
+5. **Audio cleanup** via `ffmpeg`: highpass at 85 Hz, FFT denoise (`afftdn=nf=-25`), loudness normalization (`loudnorm=I=-16:TP=-1.5:LRA=7`), resampled to 32 kHz mono PCM S16LE.
+6. Outputs cleaned clips to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json` listing each clip's file path, duration, and transcript.
 
-### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Orchestrator
+### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Driver
 
-1. **Prepares training data**: copies isolated vocal stems for 8 hardcoded Great Sage clips, applies highpass at 80 Hz, resamples to 32 kHz mono, and writes a `train.list` file in GPT-SoVITS format (`path|speaker|language|text`).
+1. **Prepares training data**: copies 8 hand-picked isolated vocal clips into `train_sage/wavs/`, applies a highpass filter at 80 Hz, resamples to 32 kHz mono, and writes a `train.list` file in GPT-SoVITS format (`path|speaker|language|transcript`).
 2. **Runs a 5-step training pipeline** inside the GPT-SoVITS repo using the dedicated venv (`/opt/gpt-sovits/venv/bin/python3`):
    - Step 1: Extract phonemes & BERT features
-   - Steps 2–4: S2 data preparation, S2 training, S1 training (using pretrained v2 models as starting weights)
-   - Step 5: Export fine-tuned weights to `/opt/gpt-sovits/custom_weights/`
-3. Uses pretrained models from `gsv-v2final-pretrained/` (s2G, s2D, s1bert checkpoints) plus `chinese-roberta-wwm-ext-large` and `chinese-hubert-base` as feature extractors.
+   - Steps 2–5: S2 data preparation, S2 training, S1 training, and inference/export
+3. **Exports** final model weights to `/opt/gpt-sovits/custom_weights/`.
 
 ### `mine_and_align_sage.py` — Autonomous Dataset Miner
 
-Deployed and executed via the `mine-sage-dataset.yml` playbook. Mines additional Great Sage clips from raw audio and performs strict transcript alignment. Output feeds back into the dataset root.
+Deployed and executed via the `mine-sage-dataset.yml` playbook. Mines additional Great Sage clips from raw audio and performs strict transcript alignment.
 
 ---
 
@@ -64,56 +63,56 @@ Deployed and executed via the `mine-sage-dataset.yml` playbook. Mines additional
 
 | Playbook | Target Host | What It Does |
 |----------|-------------|--------------|
-| `curate-raphael-refs.yml` | `orin-nano` | Copies `curate_refs.py` to the dataset root (owned by `maynard`, mode `0755`), then executes it via the curator venv. Displays top 5 curated clips from stdout. |
-| `mine-sage-dataset.yml` | `orin-nano` | Copies `mine_and_align_sage.py` from the playbook's `scripts/` directory, then runs it with the dataset venv. Shows mining summary. |
-| `inspect-tts-env.yml` | `orin-nano` | Fetches `curate_refs.py` and `filter_pure_sage.py` from the host to `/tmp/orin-tts-inspect/` for local inspection — a diagnostic/audit playbook. |
+| `curate-raphael-refs.yml` | `orin-nano` | Copies `curate_refs.py` to the dataset root (owned by `maynard`, mode `0755`), then runs it via the curator venv. Displays top 5 curated clips from stdout. |
+| `mine-sage-dataset.yml` | `orin-nano` | Copies `mine_and_align_sage.py` to the dataset root, runs it with the dataset venv, and prints the mining summary. |
+| `inspect-tts-env.yml` | `orin-nano` | Fetches `curate_refs.py` and `filter_pure_sage.py` from the host to `/tmp/orin-tts-inspect/` for local inspection (read-only audit). |
 
 ### Data Flow
 
 ```
 raw/*.wav
     │
-    ├─► curate_refs.py ──► pre-screen (duration + SNR)
+    ├─► curate_refs.py ──► pre-screen (SNR + duration)
     │                         │
-    │                         ▼ top 25
+    │                    top 25 shortlist
+    │                         │
     │                    MDX vocal isolation ──► isolated/
     │                         │
-    │                         ▼
     │                    STT transcription (port 8001)
     │                         │
-    │                         ▼
     │                    curated/
     │
     ├─► filter_pure_sage.py ──► duration gate (2.2–12s)
     │                             │
-    │                             ▼
     │                        faster-whisper transcription
     │                             │
-    │                             ▼ regex match (SAGE_START_RE / RIMURU_NOISE_RE)
+    │                        regex match (Sage phrases, no noise)
+    │                             │
     │                        MDX vocal isolation ──► isolated/
     │                             │
-    │                             ▼
-    │                        ffmpeg cleanup ──► pure_sage/
+    │                        ffmpeg cleanup (highpass, denoise, loudnorm)
+    │                             │
+    │                        pure_sage/ + manifest JSON
     │
-    └─► run_sage_finetune.py ──► select 8 hardcoded clips
+    └─► run_sage_finetune.py ──► select 8 clips from isolated/
                                   │
-                                  ▼ ffmpeg prep ──► train_sage/wavs/
+                                  ffmpeg prep (highpass, 32kHz mono)
                                   │
-                                  ▼ train.list
+                                  train_sage/wavs/ + train.list
                                   │
-                                  ▼ GPT-SoVITS 5-step pipeline
+                                  GPT-SoVITS 5-step training
                                   │
-                                  ▼ custom_weights/
+                                  custom_weights/
 ```
 
 ### Key Ports & Services
 
-- **STT on `127.0.0.1:8001`**: `curate_refs.py` communicates with a local OpenAI-compatible speech-to-text endpoint. It builds a raw multipart/form-data HTTP request (no external library dependency) and POSTs to `/v1/audio/transcriptions` with a 30-second timeout.
-- **No external network calls**: All processing — MDX separation, whisper transcription, ffmpeg cleanup, GPT-SoVITS training — runs locally on the orin-nano GPU/CPU.
+- **STT API** at `127.0.0.1:8001` — used by `curate_refs.py` for transcription via OpenAI-compatible `/v1/audio/transcriptions` endpoint. The script builds multipart/form-data requests manually using `urllib.request` with a 30-second timeout.
+- **No external network calls** — all processing (MDX separation, faster-whisper, ffmpeg, STT) runs locally on the orin-nano.
 
-### Ownership & Permissions
+### Python Dependencies
 
-Scripts are deployed as user `maynard` with mode `0755`. The Ansible tasks use `become: false` for script execution, meaning they run unprivileged under the SSH user context.
+Both curation scripts share the `audio_separator` library (loading `UVR-MDX-NET-Inst_HQ_3.onnx`) and `numpy`. `filter_pure_sage.py` additionally uses `faster-whisper` with the `small.en` model on CPU with int8 quantization. The training script uses the GPT-SoVITS venv with `PYTHONPATH` set to include both the repo root and the `GPT_SoVITS` subdirectory.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:29 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:26 UTC.*
