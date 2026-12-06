@@ -33,83 +33,98 @@ A 14B coding-specialist model running on a dedicated GPU. It handles single-file
 
 The heavyweight. A 32B (or larger) model with 24,576-token context, Flash Attention, and `--parallel 1` for sequential deep reasoning. Used for architecture decisions, Ansible playbook authoring, multi-file refactors, and root-cause analysis. The AGX Orin's 32 GB unified memory allows the model to run entirely on-GPU without PCIe transfer overhead.
 
-### Vision — On-Demand (`agx-orin:8082`)
+### Vision — On-Demand VL Model (`agx-orin:8082`)
 
-A `Qwen2.5-VL-7B` model activated via systemd socket activation only when an image or vision task arrives. This avoids consuming GPU memory for the primary Tier-2 model during normal operation.
+A `Qwen2.5-VL-7B` vision-language model deployed via systemd socket activation on the AGX Orin. It spins up only when an image or vision task arrives, then shuts down to free memory for the primary Tier-2 model.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It Works End-to-End
 
 ### A. Request Routing & Escalation (`router_triage.py`)
 
 The router script implements a **three-stage classification pipeline**:
 
 1. **Explicit overrides** — If the prompt contains `@router`, `@3b`, `@14b`, `@tactician`, `@32b`, `@35b`, `@strategist`, or `@think`, the tier is assigned immediately without any model call.
-2. **Keyword triggers** — Hardcoded trigger lists catch common patterns:
-   - `STRATEGY` triggers: *architect, refactor, surgery, multi-file, diagnose, root cause, ansible, playbook, systemd*
-   - `CODE` triggers: *hardware, ram, deploy, git, restart, service, gpu, log, wiki, rag*, etc.
-   - Prompts ≥ 601 characters auto-escalate to `STRATEGY`.
-3. **Model inference** — If no keyword match fires, the prompt (truncated to 500 chars) is sent to the Tier-0 model at `ROUTER_URL` (`http://192.168.1.116:8085/v1/chat/completions`) with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for one of the three tier words.
+2. **Keyword heuristics** — A set of trigger words maps prompts to tiers without hitting the LLM:
+   - **STRATEGY triggers:** `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd`
+   - **CODE triggers:** `hardware`, `ram`, `motherboard`, `spec`, `status`, `health`, `scan`, `check`, `temp`, `uptime`, `inventory`, `search`, `rag`, `wiki`, `log`, `restart`, `deploy`, `git`, `discover`, `service`, `node`, `gpu`, `display`, `result`, `detail`, `show`, `output`, `list`
+   - Prompts ≥ 601 characters are auto-escalated to STRATEGY.
+3. **LLM fallback** — If no keyword match fires, the prompt (truncated to 500 chars) is sent to the Tier-0 model at `orin-nano:8085` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for one of the three tier keywords. If the LLM call times out (2.5 s) or fails, the script falls back to keyword matching with a default of `CODE`.
 
-If the model call times out (2.5 s) or fails, the script falls back to keyword matching, defaulting to `CODE` if nothing matches.
+### B. Configuration & Endpoints (`config.py`)
 
-### B. Ansible Deployment Playbooks
+All backend URLs are centralized in `config.py` and overridable via `.env`:
 
-Each tier is provisioned by a dedicated playbook in `homelab-iac/playbooks/`:
+| Config Variable | Default Value | Purpose |
+|----------------|---------------|---------|
+| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Tier-0 triage on orin-nano |
+| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` | Tier-1 fast tactician |
+| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` | Tier-2 deep strategist |
+| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | Vision model (on-demand) |
+| `STT_URL` | `http://192.168.1.116:8001/v1/audio/transcriptions` | Speech-to-text |
+| `TTS_URL` | `http://192.168.1.116:8880/v1/audio/speech` | Text-to-speech |
+| `RAG_URL` | `http://192.168.1.116:8002` | RAG retrieval service |
 
-| Playbook | Target Host | Key Actions |
-|----------|-------------|-------------|
-| `deploy_tier0_router.yml` | `orin-nano` | Creates `/opt/llama.cpp/build` and `/opt/models` dirs; unarchives precompiled ARM64 SM87 `llama-server` binaries from `/tmp/llama-bin-orin.tar.gz`; downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from HuggingFace; starts on port `8085` |
-| `z170n.yml` | `maynard-Z170N-Gaming-5` | Downloads `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (~9 GB) via Python `urllib` from `bartowski/Qwen2.5-Coder-14B-Instruct-GGUF`; notifies `Restart llama-server` handler on change |
-| `deploy-orin-llm.yml` | `agx-orin` | Creates a 16 GB NVMe swapfile (`/swapfile`) for unified memory headroom; builds/deploys CUDA `llama-server` for 32B model at `/opt/llama.cpp`; downloads `Qwen2.5-32B-Instruct-Q4_K_M.gguf`; configures 24,576-token context on port `8080` |
+### C. Deployment via Ansible
 
-### C. Network Topology & Port Map
+Each tier is provisioned by a dedicated playbook:
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Client / ai-master                                             │
-│  config.py resolves URLs from .env                             │
-└──────────┬──────────────┬──────────────────┬───────────────────┘
-           │              │                  │
-           ▼              ▼                  ▼
-   orin-nano:8085   Z170N:8080        agx-orin:8080
-   (Tier-0 Router)  (Tier-1 Coder)   (Tier-2 Strategist)
-                                            │
-                                            ▼
-                                       agx-orin:8082
-                                       (Vision, on-demand)
-```
+**Tier-0 (`deploy_tier0_router.yml`):**
+- Targets `orin-nano`, runs as `become: true`
+- Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`)
+- Unarchives precompiled ARM64 SM87 `llama-server` binaries from `/tmp/llama-bin-orin.tar.gz`
+- Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from HuggingFace (`Qwen/Qwen2.5-3B-Instruct-GGUF`)
+- Serves on port `8085`
 
-From `config.py`, the canonical endpoints are:
+**Tier-1 (`z170n.yml`):**
+- Targets `maynard-Z170N-Gaming-5`
+- Downloads `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (~9 GB) from `bartowski/Qwen2.5-Coder-14B-Instruct-GGUF` on HuggingFace
+- Uses a Python download script with a size guard (skips if file already exists and exceeds 1 GB)
+- Notifies `Restart llama-server` handler on model change
+- Runs with 24,576-token context and `q8_0` KV cache quantization
 
-| Variable | Default Value | Purpose |
-|----------|---------------|---------|
-| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Tier-0 triage |
-| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` | Tier-1 coder |
-| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` | Tier-2 strategist |
-| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | Vision model |
+**Tier-2 (`deploy-orin-llm.yml`):**
+- Targets `agx-orin`, runs as `become: true`
+- Creates a **16 GB NVMe swapfile** at `/swapfile` for unified memory headroom (critical for fitting large models)
+- Builds and deploys CUDA-enabled `llama-server` to `/opt/llama.cpp`
+- Downloads `Qwen2.5-32B-Instruct-Q4_K_M.gguf` from `bartowski/Qwen2.5-32B-Instruct-GGUF`
+- Configures 24,576-token context, Flash Attention, `--parallel 1`
+- Serves on port `8080` via `llama-server.service` systemd unit
 
-### D. systemd & Service State
+### D. Infrastructure Profile & Drift Detection (`profile_infra.yaml`)
 
-Per `profile_infra.yaml`, each node's `llama-server` runs as a **systemd unit** (`llama-server.service`) in `enabled` state. The profile tracks both *defined* intent and *detected* reality:
+The `profile_infra.yaml` file maintains a **defined vs. detected** state model for each node:
 
-| Node | Defined Role | Detected Model | Drift |
-|------|-------------|----------------|-------|
-| `orin-nano` | `tier-0-router` | (not shown in truncated profile) | — |
-| `maynard-Z170N-Gaming-5` | `tier-1-fast-tactician` | `qwen2.5-coder-14b` on `:8080` | None |
-| `agx-orin` | `tier-2-deep-strategist` | `Qwen4-35B-A3B-UD-IQ4_XS` on `:8080` | None |
+- **Defined** — Operator-authored intent (what Ansible declares)
+- **Detected** — Machine-observed reality (what discovery finds running)
+- **Future** — Planned work excluded from drift calculations
 
-The AGX Orin's detected model (`Qwen4-35B-A3B`) differs from the playbook's configured model (`Qwen2.5-32B-Instruct`), indicating a manual upgrade or model swap occurred after initial deployment — the profile records this as *detected* state with no drift flag, meaning the operator has accepted the newer model as authoritative.
+For example, `agx-orin` is defined to run `Qwen2.5-32B-Instruct` but the detected state shows `Qwen4-35B-A3B-UD-IQ4_XS` actually loaded — a model upgrade that hasn't been reflected in the playbook yet. The drift field currently reports `none` because the profile tracks service presence rather than exact model identity.
 
 ### E. Data Flow Summary
 
-1. **Prompt arrives** at the client (e.g., `ai-master` or a chat interface).
-2. **`router_triage.py`** classifies it → `CHAT`, `CODE`, or `STRATEGY`.
-3. **Request is forwarded** to the appropriate `llama-server` endpoint via its OpenAI-compatible API.
-4. **Response streams back** through the same path.
+```
+User Prompt
+    │
+    ▼
+router_triage.py ──keyword match──▶ tier assignment
+    │                                    │
+    │ (no match)                        │
+    ▼                                    │
+Tier-0 (orin-nano:8085)                 │
+  Qwen2.5-3B → CHAT/CODE/STRATEGY       │
+    │                                    │
+    ▼                                    ▼
+  CHAT ──────────────────────▶ Tier-1 or Tier-0 handles directly
+  CODE ──────────────────────▶ Tier-1 (maynard:8080, 14B Coder)
+  STRATEGY ──────────────────▶ Tier-2 (agx-orin:8080, 32B+)
+                                │
+                                ▼ (if image detected)
+                              Vision (agx-orin:8082, socket-activated)
+```
 
-The entire stack is stateless from the client's perspective — any tier can be swapped by changing a single URL in `.env`, and all tiers speak the same API contract.
+All tiers speak the same OpenAI-compatible API, so the client code only needs to swap the base URL — no other changes required.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:27 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:35 UTC.*
