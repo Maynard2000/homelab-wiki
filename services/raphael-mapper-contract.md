@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that acts as the **eyes** of Raphael's Scout & Surgeon code-editing pipeline. It ingests a tarball of a live source repository, parses every relevant file into structured AST data, cross-references frontend and backend contracts, and returns a compact Markdown map — all in a single HTTP round-trip. This allows the downstream LLM stages (Scout and Surgeon) to reason about multi-file projects using ~1,500–3,000 tokens instead of reading entire files.
+`raphael-mapper` is a stateless FastAPI microservice that serves as the **eyes** of Raphael's Scout & Surgeon code-editing pipeline. It ingests a tarball of a live source repository, parses every relevant file into structured AST data, cross-references frontend and backend contracts, and returns a compact Markdown map — all in a single HTTP round-trip. This allows the downstream LLM stages (Scout and Surgeon) to reason about multi-file projects using ~1,500–3,000 tokens instead of reading entire files.
 
 ---
 
@@ -43,11 +43,11 @@ Uses Python's built-in `ast` module to extract:
 - **FastAPI routes** (`@app`/`@router` decorators) with HTTP method, path, and handler name.
 - **Syntax errors** — flags `PYTHON_SYNTAX_ERROR` if a file fails AST compilation.
 
-### `parsers/web_parser.py` — HTML, CSS & JavaScript Extractor
+### `parsers/web_parser.py` — HTML, CSS & JavaScript Parser
 
-Three sub-parsers, each targeting a different language:
+Three sub-parsers using specialized libraries:
 
-| Language | Library | What It Extracts |
+| Language | Library | Extracts |
 |---|---|---|
 | **HTML** | BeautifulSoup | Element `id`, `class`, `data-*` attributes, `<script src>`, `<link href>` references |
 | **CSS** | `tinycss2` | `--custom-properties` (`:root` variables), `.class`, `#id` selectors |
@@ -55,17 +55,21 @@ Three sub-parsers, each targeting a different language:
 
 ### `parsers/config_parser.py` — Config & Data Indexer
 
-Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a **Config Key Map** so the LLM can understand project configuration without reading full config files.
+Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a config key map for the contract report.
 
-### `contract.py` — Cross-File Contract Checker & Markdown Renderer
+### `contract.py` — Cross-Reference Engine & Markdown Renderer
 
-This is the glue that turns raw parse results into actionable intelligence. It performs three contract checks:
+The contract module performs two critical jobs:
 
-1. **`MISSING_HTML_ID`** — Every JS `getElementById` / `#id` selector is verified against the set of HTML-defined IDs. If a JS file queries `#foo` but no HTML template defines `id="foo"`, a warning is emitted.
-2. **`MISSING_API_ROUTE`** — Every JS `fetch()` or `EventSource` URL is matched against the set of FastAPI route paths. The matcher normalizes template expressions (`${id}` → `{param}`) and handles parameterized routes like `/items/{item_id}` via regex. Unmatched calls produce a warning.
-3. **`PYTHON_SYNTAX_ERROR`** — Any Python file that failed AST compilation is flagged.
+**Contract checking (`build_contract_report`):**
 
-The `render_markdown()` function then produces a structured Markdown document with sections for Contract Warnings, Python Modules (routes, classes, methods, functions with line spans), and other parsed artifacts. `render_config_section()` appends the config key map.
+1. **JS → HTML ID check:** Every `getElementById` / `#id` reference in JavaScript is validated against HTML-defined IDs. Missing targets produce `MISSING_HTML_ID` warnings.
+2. **JS → Python route check:** Every `fetch()` / `EventSource` URL in JavaScript is matched against discovered FastAPI route paths using `_route_matches()`, which normalizes template expressions (`${id}` → `{param}`) and handles parameterized routes like `/items/{item_id}`. Unmatched calls produce `MISSING_API_ROUTE` warnings.
+3. **Python syntax errors:** Any file that failed AST compilation surfaces as `PYTHON_SYNTAX_ERROR`.
+
+**Markdown rendering (`render_markdown` + `render_config_section`):**
+
+Produces a structured Markdown document with sections for Contract Warnings, Python Modules (routes, classes, methods, functions with line spans), HTML/CSS/JS summaries, and config keys — all formatted for LLM consumption.
 
 ---
 
@@ -74,56 +78,42 @@ The `render_markdown()` function then produces a structured Markdown document wi
 ### Deployment Flow
 
 ```
-Ansible (deploy_mapper.yml)
-  └─► Creates system user "raphael" (nologin)
-  └─► Provisions /opt/raphael-mapper with isolated venv
-  └─► Copies source tree (main.py, contract.py, parsers/)
-  └─► Installs pip dependencies (fastapi, beautifulsoup4, tinycss2, tree-sitter-javascript)
-  └─► Enables raphael-mapper.service (systemd)
-        └─► Runs uvicorn on 0.0.0.0:8003
+~/homelab-iac/deploy_mapper.yml (Ansible)
+  └─► Provisions /opt/raphael-mapper on orin-nano
+       ├─ Creates Python venv
+       ├─ Copies source tree (main.py, contract.py, parsers/)
+       ├─ Installs dependencies (FastAPI, BeautifulSoup, tinycss2, tree-sitter-javascript)
+       └─ Enables raphael-mapper.service (systemd, user=raphael, port=8003)
 ```
 
-### End-to-End Data Flow (Scout & Surgeon Pipeline)
+### Data Flow in the Scout & Surgeon Pipeline
 
-The mapper is **Stage 1** of a 3-tier pipeline:
+The mapper is **Stage 1** of a 3-tier execution pipeline:
 
 | Stage | Host | Role |
 |---|---|---|
-| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) in memory and streams it to `POST /map`. Returns compact Markdown + structured line spans. |
+| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns compact Markdown + structured line spans. |
 | **2 — Scout** | `z170n` (`192.168.1.103:8080`, `Qwen2.5-Coder-14B`) | Receives the compact map and user task. Identifies which files need editing. |
-| **3 — Surgeon** | (downstream) | Applies targeted edits using the line spans from the map. |
+| **3 — Surgeon** | (downstream) | Applies edits with deterministic syntax and cross-file contract verification before any file is modified on disk. |
 
-### Request Lifecycle in Detail
+### Request Lifecycle (`POST /map`)
 
-```
-Client POST /map (tarball bytes)
-  │
-  ├─ SHA-256 digest computed
-  ├─ Cache hit? ──► Return cached response (cache_hit: true)
-  │
-  └─ Cache miss:
-       ├─ Open tarball in memory (io.BytesIO)
-       ├─ Iterate members, skip ignored dirs/dotfiles
-       ├─ Dispatch by extension:
-       │    .py          → parse_python()
-       │    .html/.htm   → parse_html()
-       │    .css         → parse_css()
-       │    .js          → parse_js()
-       │    .json/.yml/.yaml → parse_config()
-       ├─ build_contract_report() → cross-file warnings
-       ├─ render_markdown() + render_config_section()
-       ├─ Store in LRU cache (evict oldest if > 16)
-       └─ Return {sha256, files_parsed, contract, parsed, markdown}
-```
+1. Client uploads tarball → `raw_bytes` read into memory.
+2. SHA-256 digest computed → LRU cache lookup.
+3. **Cache hit:** Return stored response with `cache_hit: true`.
+4. **Cache miss:** Open tarball in-memory (`tarfile` + `io.BytesIO`), iterate members, skip ignored paths, dispatch each file to its parser by extension.
+5. `build_contract_report()` cross-references all parsed data.
+6. `render_markdown()` + `render_config_section()` produce the final Markdown.
+7. Response dict (`sha256`, `files_parsed`, `contract`, `parsed`, `markdown`) is cached and returned.
 
-### Port & Network Summary
+### Key Ports & Network
 
-| Service | Port | Protocol |
+| Service | Address | Protocol |
 |---|---|---|
-| `raphael-mapper` | `8003` | HTTP (FastAPI/uvicorn) |
-| Scout LLM (Qwen2.5-Coder-14B) | `8080` | HTTP |
+| `raphael-mapper` | `192.168.1.116:8003` | HTTP (FastAPI/uvicorn) |
+| Scout LLM | `192.168.1.103:8080` | HTTP (Qwen2.5-Coder-14B) |
 
-The mapper listens on port `8003` on `orin-nano`. The Scout stage on `z170n` consumes its output. No database or persistent storage is used — the service is entirely stateless (the LRU cache is in-memory and ephemeral).
+The mapper is purely internal — no external exposure. It communicates only with the lab-runner pipeline on the local network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:00 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:57 UTC.*
