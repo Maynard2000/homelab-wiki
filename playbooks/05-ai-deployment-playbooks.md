@@ -29,27 +29,26 @@ An OpenAI-compatible inference server built from the llama.cpp repository. It se
 A CUDA-accelerated inference server running a 35B-parameter Mixture-of-Experts model quantized to IQ4_XS. Key flags: 32K context, flash attention (`-fa on`), speculative decoding via draft-MTP (`--spec-type draft-mtp`), and CPU offload for token embeddings (`-ot per_layer_token_embd=CPU`). Listens on `0.0.0.0:8080`.
 
 ### Qwen2.5-VL-7B (AGX Orin)
-A vision-language model served via llama.cpp with a multimodal projection file (`mmproj-F16.gguf`). Runs on the AGX Orin's unified memory, enabling image understanding alongside text generation.
+A vision-language model served via llama.cpp with a multimodal projection file (`mmproj-F16.gguf`). Runs alongside the Qwen4 LLM on the same Jetson board, enabling image understanding capabilities.
 
 ### Kokoro-82M TTS (AGX Orin)
-A lightweight ONNX-based text-to-speech engine running on port `8880`. It applies a mathematically fitted "Great Sage Crystalline DSP" profile—pitch lift, pre-emphasis, and multi-tap reverb—stored in `raphael_dsp.json`. The server is a FastAPI sidecar at `/opt/raphael-multimodal/tts/server.py` using the `kokoro-onnx` library.
+A lightweight text-to-speech sidecar using the Kokoro-82M ONNX model. Deployed as a FastAPI server on port `8880` with a custom "Great Sage Crystalline DSP" layer—mathematically fitted pitch lift (1.08), pre-emphasis, and multi-tap reverb parameters stored in `raphael_dsp.json`. Runs inside the shared `/opt/raphael-multimodal/venv`.
 
 ### GPT-SoVITS (orin-nano)
-A v2/v3 voice-cloning TTS engine deployed from the RVC-Boss repository. It runs in a dedicated Python venv at `/opt/gpt-sovits/venv` with JetPack 6 CUDA 12.6 PyTorch wheels. The fine-tuning playbook (`finetune-gpt-sovits.yml`) stops inference services to free the Orin Nano's unified memory for training on the Great Sage voice dataset.
+A high-quality voice-cloning TTS engine (v2/v3) running on the Orin Nano edge device. Installed from the RVC-Boss repository with JetPack 6 CUDA 12.6 PyTorch wheels. The fine-tuning playbook (`finetune-gpt-sovits.yml`) stops inference services to free unified memory, then trains on verified "Great Sage" voice clips from `/opt/raphael-tts-dataset/`.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
 ### Deployment Method
 
 All services are deployed via **Ansible playbooks** in the `homelab-iac` repository. Each playbook targets a specific host group and uses `become: true` for root-level operations. Key patterns:
 
-- **Idempotent directory creation** with `ansible.builtin.file` (state: directory)
+- **Idempotent directory creation** with ownership set to `maynard`
 - **Git clones** with `update: false` to avoid overwriting local changes
-- **Systemd unit files** written via `ansible.builtin.copy` with inline content
-- **Handlers** to restart services only when unit files change
-- **Shell aliases** injected into `.bashrc` via `ansible.builtin.blockinfile`
+- **Python venvs** created per-service to isolate dependencies
+- **systemd unit files** written inline via `ansible.builtin.copy` with `notify` handlers for restart-on-change
 
 ### Ports & Network Topology
 
@@ -59,28 +58,42 @@ All services are deployed via **Ansible playbooks** in the `homelab-iac` reposit
 | llama-server (Qwen2.5-Coder) | z170n | 0.0.0.0 | 8080 | OpenAI-compatible |
 | llama-server (Qwen4-35B) | agx-orin | 0.0.0.0 | 8080 | OpenAI-compatible |
 | Kokoro TTS | agx-orin | 0.0.0.0 | 8880 | HTTP (FastAPI) |
-| GPT-SoVITS | orin-nano | 0.0.0.0 | varies | HTTP |
+| GPT-SoVITS Backend | orin-nano | — | — | Internal |
 
 ### Systemd Units
 
 | Unit Name | Scope | Node | User | Persistence |
 |-----------|-------|------|------|-------------|
 | `raphael.service` | user | ai-master | maynard | linger enabled |
-| `llama-server.service` | system | z170n | root (ai_user) | multi-user.target |
+| `llama-server.service` | system | z170n | ai_user | multi-user.target |
 | `llama-server.service` | system | agx-orin | maynard | multi-user.target |
 | `raphael-tts` | system | orin-nano | maynard | multi-user.target |
 | `gpt-sovits-backend` | system | orin-nano | maynard | multi-user.target |
 
+The ai-master uses **user-level systemd with linger** (`loginctl enable-linger maynard`) so Raphael persists without an active login. GPU nodes use **system-level units** tied to `multi-user.target` and `network-online.target`.
+
 ### Data Flow
 
-1. **User → ai-master**: The `lab` alias or web UI on port 8090 sends prompts to Raphael Runner.
-2. **ai-master → inference nodes**: Raphael Runner routes requests to the appropriate llama-server endpoint (z170n or agx-orin) via OpenAI-compatible API calls.
-3. **Inference → response**: Models generate completions; tool-calling templates on z170n allow structured function invocations.
-4. **TTS pipeline**: Text responses can be routed to Kokoro (agx-orin:8880) or GPT-SoVITS (orin-nano) for voice output.
+1. **User → ai-master**: Shell alias `lab` invokes `runner.py` which calls the Raphael FastAPI app on localhost:8090.
+2. **ai-master → GPU nodes**: The runner forwards OpenAI-compatible requests to llama-server endpoints on z170n or agx-orin (port 8080).
+3. **TTS pipeline**: Text output can route to Kokoro (agx-orin:8880) or GPT-SoVITS (orin-nano) depending on voice profile.
+4. **Fine-tuning**: `finetune-gpt-sovits.yml` stops `raphael-tts` and `gpt-sovits-backend` on orin-nano, trains on `/opt/raphael-tts-dataset/train_sage`, then services restart.
+
+### Key File Paths
+
+| Path | Purpose |
+|------|---------|
+| `/home/maynard/lab-runner/` | Raphael Runner source + venv |
+| `/mnt/raphael-state/chat_threads.json` | Persistent chat history |
+| `/opt/llama.cpp/` | llama.cpp build (z170n, agx-orin) |
+| `/opt/models/` | GGUF model files |
+| `/opt/raphael-multimodal/` | Kokoro TTS + vision model assets |
+| `/opt/gpt-sovits/` | GPT-SoVITS repo + venv (orin-nano) |
+| `/opt/raphael-tts-dataset/` | Training clips for voice fine-tuning |
 
 ### Hardware-Agnostic Design
 
-Per the `SKILLS.md` conventions, playbooks use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits. The token-efficient investigation rule mandates `grep_repo` before reading whole files to stay within context budgets.
+Per `SKILLS.md`, playbooks use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 12:50 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:39 UTC.*
