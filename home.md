@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 12:06 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 12:08 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *System overview, design principles, tooling registry, and operational roadmap. Start here to understand the homelab-iac ecosystem.*
@@ -62,7 +62,7 @@
 | Tier-0 Router & Appliance Playbooks | [`playbooks/13-tier0-router-playbooks`](/playbooks/13-tier0-router-playbooks) | 2026-12-06 11:43 UTC |
 | Cluster Health & Monitoring Playbooks | [`playbooks/14-cluster-health-playbooks`](/playbooks/14-cluster-health-playbooks) | 2026-12-06 11:55 UTC |
 | Data Curation & Dataset Playbooks | [`playbooks/15-data-curation-playbooks`](/playbooks/15-data-curation-playbooks) | 2026-12-06 11:57 UTC |
-| Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | Queued |
+| Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | 2026-12-06 12:08 UTC |
 
 ## Operations & Migration
 *Runbooks and migration procedures for OtterWiki, voice systems, and day-two operations.*
