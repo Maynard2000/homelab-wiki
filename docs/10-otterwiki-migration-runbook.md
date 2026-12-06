@@ -42,7 +42,7 @@ The playbook automates the full lifecycle:
 
 ### Pi-hole Integration
 
-The `pihole.yml` playbook contains an upstream DNS record that resolves `wiki.home` to the orin-nano's IP address. When migrating OtterWiki to a new node, this upstream IP must be updated to point to the new host.
+Pi-hole handles DNS resolution for `wiki.home`, pointing it at the orin-nano node's IP address. The upstream IP in `~/homelab-iac/playbooks/pihole.yml` must be updated whenever OtterWiki migrates to a new node.
 
 ---
 
@@ -51,46 +51,43 @@ The `pihole.yml` playbook contains an upstream DNS record that resolves `wiki.ho
 ### Port and Network Flow
 
 ```
-Client → wiki.home:8080 → Docker port mapping → Container :80 → OtterWiki app
+Browser → Pi-hole DNS (wiki.home → orin-nano IP)
+        → orin-nano:8080
+        → Docker port mapping → container:80
+        → OtterWiki web UI
 ```
 
-Pi-hole resolves `wiki.home` to the orin-nano's IP. No reverse proxy or TLS termination is configured—traffic is plain HTTP on port 8080.
+Pi-hole resolves `wiki.home` to the orin-nano's IP. Traffic hits host port 8080, which Docker forwards to port 80 inside the container. No reverse proxy or TLS termination is configured—this is a plain HTTP service on the local network.
 
 ### Data Flow and Persistence
 
 All persistent state lives in `/opt/otterwiki/app-data` on the host, bind-mounted to `/app-data` inside the container. This directory contains:
 
-- The Git-backed page repository (`/app-data/repository`)
-- SQLite database and configuration files used by OtterWiki
+- **`/app-data/repository`** — the Git-backed Markdown page store. Every edit via the web UI or `wiki_write` tool auto-commits here.
+- **SQLite database** — OtterWiki's internal state (user accounts, page metadata, settings).
 
-Because the data is bind-mounted, the container is stateless and can be recreated or migrated without data loss—provided the `app-data` directory travels with it.
+The setgid bit (`2775`) on the directory ensures new files inherit the `maynard` group, preventing permission mismatches between the container process (UID 1000) and the host user.
 
 ### Migration Procedure
 
-The runbook (`migrate-otterwiki.md`) documents a four-step process for moving OtterWiki between nodes:
+A documented runbook exists at `homelab-iac/docs/runbooks/migrate-otterwiki.md` for moving OtterWiki between nodes. The four-step process:
 
 | Step | Action | Command |
 |---|---|---|
 | 1 | Stop container on source | `docker-compose -f /opt/otterwiki/docker-compose.yml down` |
 | 2 | Sync data to target | `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/` |
-| 3 | Update Ansible inventory | Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`; verify with `--check --diff` |
-| 4 | Apply and verify | Run playbooks, confirm `http://wiki.home` loads, then clean up old host |
+| 3 | Update Ansible inventory | Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff` |
+| 4 | Verify and clean up | Confirm `http://wiki.home` loads pages and logins correctly, then decommission old host |
 
-The `rsync` flags are critical: `-a` preserves permissions and timestamps, `-H` keeps hard links, `-A` preserves ACLs, `-X` preserves extended attributes, and `--numeric-ids` ensures the container's UID 1000 / GID 1000 mapping survives the transfer intact.
-
-### Handler Logic
-
-The `otterwiki.yml` playbook uses an Ansible handler called **Recreate OtterWiki container**. This handler only fires when the `docker-compose.yml` file content actually changes on disk. When triggered, it runs:
-
-```bash
-docker compose -f /opt/otterwiki/docker-compose.yml up -d --force-recreate
-```
-
-This ensures configuration changes (port mappings, volume mounts, environment variables) take effect immediately without manual intervention.
+The `rsync -aHAX --numeric-ids` flags are critical: they preserve hard links, ACLs, extended attributes, and numeric UID/GID mappings so the container's SQLite database and Git repository remain consistent on the new node. Stopping the container first prevents SQLite corruption from a mid-write sync.
 
 ### Systemd and Docker Integration
 
-The playbook ensures the `docker` systemd unit is `enabled: true` and `state: started` before attempting to bring up the OtterWiki stack. This guarantees Docker is available at boot time and that the container's `restart: unless-stopped` policy will function correctly after a node reboot.
+Docker itself runs as a systemd service (`docker.service`), enabled and started by the playbook. The OtterWiki container does not have its own systemd unit—it relies on Docker's `restart: unless-stopped` policy. When the host reboots, systemd starts Docker, and Docker in turn restarts the OtterWiki container automatically.
+
+### Handler-Driven Recreation
+
+The Ansible playbook uses a handler pattern: if the `docker-compose.yml` content changes during a playbook run, the `Recreate OtterWiki container` handler fires `docker compose up -d --force-recreate`. This ensures configuration changes (port mappings, environment variables, volume mounts) take effect immediately without manual intervention.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:50 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 16:48 UTC.*
