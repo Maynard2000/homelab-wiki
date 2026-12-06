@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 13:59 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 14:02 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *System overview, network topology, hardware nodes, and infrastructure design principles.*
@@ -76,7 +76,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-06 13:53 UTC |
+| Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-06 14:02 UTC |
 | Raphael Mapper Parser Architecture | [`services/raphael-mapper-parsers`](/services/raphael-mapper-parsers) | 2026-12-06 13:55 UTC |
 | RAG Reference Curation Pipeline | [`services/curate-refs-pipeline`](/services/curate-refs-pipeline) | 2026-12-06 13:57 UTC |
 | Deployment Playbook Reference | [`playbooks/17-deployment-playbook-reference`](/playbooks/17-deployment-playbook-reference) | 2026-12-06 13:59 UTC |
