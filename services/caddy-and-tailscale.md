@@ -53,43 +53,36 @@ Caddy runs in Docker and listens on `:80`. It routes traffic by hostname:
 | `wiki.home` | `192.168.1.116:8080` | Wiki service on orin-nano |
 | `:8081` | `/srv/pxe` (file server) | PXE boot file browser |
 
-The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (mode `0644`, owned by `maynard`). Caddy's data and config directories live at `/opt/infra/caddy/data` and `/opt/infra/caddy/config`. The `raphael.home` route is additionally protected by HTTP Basic Auth using credentials from `vars/secrets.yml`.
+The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (mode `0644`, owned by `maynard`). Caddy's data and config directories live at `/opt/infra/caddy/data` and `/opt/infra/caddy/config`. The `raphael.home` route is additionally protected by HTTP Basic Auth (`basic_auth`) using credentials from `vars/secrets.yml`.
 
 ### autossh (Persistent SSH Tunnels)
 
-Autossh maintains a resilient SSH tunnel from the Pi-hole box to `ai-master` (`192.168.1.102`). The playbook defines one tunnel:
+`autossh` maintains resilient SSH tunnels from the Pi-hole box to remote AI nodes. The playbook defines tunnel specs as a list variable:
 
 | Tunnel Name | Description | Local Port | Remote Target |
 |---|---|---|---|
-| `raphael-tunnel` | SSH Tunnel to Raphael Web Runner on ai-master | `8090` | `ai-master` (192.168.1.102) |
+| `raphael-tunnel` | SSH Tunnel to Raphael Web Runner on ai-master | `8090` | `ai_master_ip` (`192.168.1.102`) |
 
-This tunnel exposes the Raphael web runner on `localhost:8090` of the Pi-hole box, which Caddy then proxies via `host.docker.internal:8090`. The tunnel user is `maynard`.
+The tunnel user is `maynard`. The local port `8090` is what Caddy proxies `raphael.home` to via `host.docker.internal:8090`. This means a browser hitting `raphael.home` flows: **DNS → Pi-hole → Caddy → autossh tunnel → Raphael web runner on ai-master**.
 
 ### Tailscale (Mesh VPN)
 
-Tailscale is installed to provide WireGuard-based mesh VPN access to the homelab from outside the local network. It is installed via `apt` alongside the other packages.
+Tailscale is installed as a package and provides WireGuard-based mesh networking. It allows the homelab nodes to reach each other over an encrypted overlay network, enabling access from outside the LAN without exposing ports on the router.
 
-### PXE Boot Support (dnsmasq Drop-ins)
+### PXE Boot Support (dnsmasq drop-in)
 
-The playbook deploys two custom `dnsmasq.d` configuration files:
+The playbook also configures PXE boot via dnsmasq drop-in files:
 
-**`02-pxe.conf`** — PXE boot infrastructure:
-- Matches client architectures: BIOS (arch 0), EFI x86_64 (arch 7, 9)
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
-- Enables TFTP with root at `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients
-- Shows a "Raspberry Pi Boot" prompt for RPi devices
-
-**`05-raphael-dns.conf`** — Additional DNS pin:
-- `address=/raphael.home/192.168.1.2` (redundant with the `dns.hosts` config but ensures resolution at the dnsmasq level)
+- **`02-pxe.conf`**: Enables TFTP (`tftp-root=/opt/infra/pxe`), matches client architectures (BIOS, EFI x86_64), identifies Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`), and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` to non-Pi clients.
+- **`05-raphael-dns.conf`**: Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
 ### Directory Structure
 
-The playbook creates this layout under `/opt/infra/`, all owned by `maynard`:
+The playbook creates this layout under `/opt/infra/`, all owned by `maynard:maynard` with mode `0755`:
 
 ```
 /opt/infra/
@@ -100,54 +93,50 @@ The playbook creates this layout under `/opt/infra/`, all owned by `maynard`:
 └── pxe/                   # TFTP root for PXE boot files
 ```
 
-### Playbook Execution Flow
+### Ansible Task Flow
 
-The `pihole.yml` playbook runs these tasks in order:
+The playbook (`pihole.yml`) executes these steps in order:
 
-1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via `apt` (cache valid for 3600s).
+1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via `apt`.
 2. **Enable Pi-hole v6 dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
 3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Set local DNS hosts** — `pihole-FTL --config dns.hosts '[...]'` with all five `.home` entries.
-5. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/` (root-owned, mode `0644`). Notifies handler to restart `pihole-FTL`.
-6. **Create directory structure** — Ensures `/opt/infra`, `/opt/infra/caddy/{data,config}`, `/opt/infra/pxe` exist with correct ownership.
-7. **Deploy Caddyfile** — Writes the full reverse proxy config to `/opt/infra/caddy/Caddyfile`. Notifies handler to reload Caddy.
+4. **Set local DNS hosts** — `pihole-FTL --config dns.hosts '[...]'` with the five `.home` entries.
+5. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, triggers `Restart pihole-FTL` handler.
+6. **Create `/opt/infra` directories** — Ensures Caddy and PXE paths exist.
+7. **Deploy Caddyfile** — Writes the reverse proxy config to `/opt/infra/caddy/Caddyfile`, triggers `Reload Caddy` handler.
 
 ### Traffic Flow Diagram
 
 ```
-Client Device
+Client Browser
     │
-    ▼ (DNS query for *.home)
+    ▼  DNS query for jellyfin.home
 Pi-hole (192.168.1.2:53)
-    │  resolves all .home → 192.168.1.2
+    │  resolves to 192.168.1.2
     ▼
 Caddy (192.168.1.2:80, Docker)
     │  routes by Host header
-    ├── pihole.home ──────► host.docker.internal:8080 (Pi-hole admin)
-    ├── jellyfin.home ────► 192.168.1.10:8096
-    ├── immich.home ──────► 192.168.1.10:2283
-    ├── raphael.home ─────► host.docker.internal:8090 (Basic Auth)
-    │       │
-    │       ▼ (autossh tunnel)
-    │   ai-master (192.168.1.102) — Raphael Web Runner
-    ├── wiki.home ────────► 192.168.1.116:8080 (orin-nano)
-    └── :8081 ────────────► /srv/pxe (file browse)
+    ├──► jellyfin.home  → 192.168.1.10:8096
+    ├──► immich.home    → 192.168.1.10:2283
+    ├──► wiki.home      → 192.168.1.116:8080
+    ├──► raphael.home   → host.docker.internal:8090
+    │         │
+    │         ▼  (autossh tunnel)
+    │    ai-master (192.168.1.102) — Raphael Web Runner
+    └──► pihole.home    → host.docker.internal:8080
 ```
 
 ### Key Variables (from playbook)
 
-| Variable | Value | Used For |
+| Variable | Value | Role |
 |---|---|---|
-| `pihole_ip` | `192.168.1.2` | Self-reference for DNS/PXE |
+| `pihole_ip` | `192.168.1.2` | This host |
 | `family_apps_ip` | `192.168.1.10` | Jellyfin & Immich backend |
 | `ai_master_ip` | `192.168.1.102` | autossh tunnel target |
-| `tunnel_user` | `maynard` | SSH tunnel & file ownership |
-| `raphael_auth_user` / `raphael_auth_hash` | from `secrets.yml` | Basic auth on raphael.home |
+| `tunnel_user` | `maynard` | SSH user for tunnels |
+| `pihole_upstreams` | `["1.1.1.1", "1.0.0.1"]` | Cloudflare DNS |
 
-### Handlers
-
-- **Restart pihole-FTL** — triggered when dnsmasq drop-in files change.
-- **Reload Caddy** — triggered when the Caddyfile changes.
+Secrets (auth hashes, etc.) are loaded from `../vars/secrets.yml` via `vars_files`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:25 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:21 UTC.*
