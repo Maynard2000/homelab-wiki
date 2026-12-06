@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 19:53 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 19:56 UTC · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and the overall infrastructure philosophy.*
@@ -28,7 +28,7 @@
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-06 19:18 UTC |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-06 18:25 UTC |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-06 19:53 UTC |
-| Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 17:50 UTC |
+| Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 19:56 UTC |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 17:53 UTC |
 
 ## AI Services & Data Pipelines
