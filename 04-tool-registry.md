@@ -14,7 +14,7 @@ This page is the authoritative index of every tool registered in the Raphael `la
 | `cluster_temps.py` | `cluster_temps` | `run()` | Report CPU and GPU temperatures in Celsius across all discovered cluster nodes in inventory.json. |
 | `cluster_uptime.py` | `cluster_uptime` | `run()` | Reports uptime and 1-minute load average across all nodes in inventory.json. |
 | `create_tool.py` | `create_tool` | `run(tool_name, spec)` | ONLY call when the user explicitly asks to create, build, or make a new tool. Drafts a read-only homelab tool and stages it for approval. Args: {"tool_name": "<snake_case_name>", "spec": "<what the tool should do>"}. |
-| `curate_wiki.py` | `curate_wiki` | `run(force, prune)` | Regenerate OtterWiki (wiki.home) pages from Git using agx-orin and prune stale pages. Args: {"force": false, "prune": true}. |
+| `curate_wiki.py` | `curate_wiki` | `run(action, section)` | Inspect OtterWiki (wiki.home) sections against current Git state (homelab-iac & lab-runner) and align them. Args: {"action": "audit\|align\|prune", "section": "<01-architecture\|02-cluster-nodes\|03-data-flows\|04-tool-registry\|05-runbooks-and-roadmap\|all>"}. |
 | `discover_nodes.py` | `discover_nodes` | `run()` | Scan the local LAN to discover SSH-accessible cluster nodes, detect their OS, init system, hardware, RAM, GPU, and Docker status, and update inventory.json and inventory.md. |
 | `fetch_url.py` | `fetch_url` | `run(url)` | Fetch and extract readable plain text from a specific http/https URL. Args: {"url": "<https://...>"}. |
 | `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, and push changes in an allowed local repo ("raphael" or "homelab-iac"). Args: {"repo": "<raphael\|homelab-iac>", "message": "<commit_message>"}. |
@@ -80,7 +80,7 @@ Read-only observation of the machines described in `inventory.json`.
 | `wiki_search` | Read-only keyword search returning snippets only |
 | `wiki_write` | Create/update a page and commit it to Git |
 | `wiki_manage` | Move/rename/delete pages, or trigger a Qdrant re-index after refactoring |
-| `curate_wiki` | Regenerate pages from Git using agx-orin and prune stale pages (`force`, `prune`) |
+| `curate_wiki` | Inspect OtterWiki sections against current Git state (`homelab-iac` & `lab-runner`) and align them; `action` is `audit`, `align`, or `prune`, and `section` selects `01-architecture`, `02-cluster-nodes`, `03-data-flows`, `04-tool-registry`, `05-runbooks-and-roadmap`, or `all` |
 
 ### 5. External Web Access (2)
 
@@ -116,25 +116,27 @@ Read-only observation of the machines described in `inventory.json`.
 
 ## Tier Routing Notes (`router_triage.py`)
 
-`router_triage.py` classifies every prompt into exactly one of three tier words — **CHAT**, **CODE**, or **STRATEGY** — before any tool selection happens. The triage system prompt defines them as:
+`router_triage.py` classifies every prompt into exactly one of three tier words — **CHAT**, **CODE**, or **STRATEGY** — before any tool selection happens. The `TRIAGE_SYSTEM` prompt defines them as:
 
 - **CHAT** — greetings, thanks, acknowledgments, simple conversational replies, no tools or multi-step planning.
 - **CODE** — single-file scripts, shell commands, syntax fixes, git/file operations.
 - **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
+The system prompt closes with the instruction: *"Reply with ONLY one word: CHAT, CODE, or STRATEGY."*
+
 ### Resolution Order
 
-`classify_tier(prompt)` evaluates rules in strict order and returns on the first match:
+`classify_tier(prompt)` strips the prompt, lowercases it into `low`, and evaluates rules in strict order, returning on the first match:
 
 1. **Explicit tier aliases** (checked against the lowercased prompt):
    - `@router` or `@3b` → `CHAT`
    - `@14b` or `@tactician` → `CODE`
    - `@32b`, `@35b`, `@strategist`, `@think` → `STRATEGY`
-2. **Prompt length override** — a prompt of 601 characters or more is forced to `STRATEGY`, regardless of content.
+2. **Prompt length override** — `len(p) >= 601` also returns `STRATEGY`. This check lives in the *same* `if` statement as the 32B aliases above, so it is evaluated at that same point in the order, not as a later pass.
 3. **Strategy keyword triggers** — any of: `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` → `STRATEGY`.
 4. **Tool keyword triggers** — any of: `status`, `health`, `scan`, `check`, `temp`, `uptime`, `inventory`, `search`, `rag`, `wiki`, `log`, `restart`, `deploy`, `git`, `discover`, `service`, `node`, `gpu`, `display`, `result`, `detail`, `show`, `output`, `list` → `CODE`.
-5. **Small-model LLM triage** — if no keyword matched, the prompt is sent to `{ROUTER_URL}/chat/completions` (URL imported from `config.py`) using model `qwen2.5-3b-instruct`, with `max_tokens: 6`, `temperature: 0.0`, a 2.5-second timeout, and the user prompt truncated to its first 500 characters. The response is uppercased and scanned for the first of `CHAT`, `CODE`, `STRATEGY` found in it.
-6. **Exception fallback** — if the triage call raises for any reason, the strategy trigger list is re-checked; a match returns `STRATEGY`, otherwise the default is `CODE`.
+5. **Small-model LLM triage** — if no keyword matched, the prompt is POSTed as JSON to `{ROUTER_URL}/chat/completions` (`ROUTER_URL` imported from `config.py`) with `Content-Type: application/json`, using model `qwen2.5-3b-instruct`, the `TRIAGE_SYSTEM` text as the system message, the user prompt truncated to its first 500 characters (`p[:500]`), `max_tokens: 6`, and `temperature: 0.0`. The call uses a 2.5-second timeout. The returned `choices[0].message.content` is stripped, uppercased, and scanned for the first of `CHAT`, `CODE`, `STRATEGY` found in it.
+6. **Fallback** — reached if the triage call raises for any reason (the `except` block simply `pass`es) *or* if the 3B model responds with text containing none of the three tier words. The strategy trigger list is re-checked; a match returns `STRATEGY`, otherwise the default is `CODE`.
 
 ### How the Trigger Lists Map to the Tool Registry
 
@@ -160,3 +162,6 @@ Two consequences worth remembering:
 
 ---
 *Auto-curated by Raphael (`agx-orin`) from Git on 2026-12-06 07:41 UTC.*
+
+---
+*Auto-curated by Raphael (`agx-orin`) from Git on 2026-12-06 08:07 UTC.*
