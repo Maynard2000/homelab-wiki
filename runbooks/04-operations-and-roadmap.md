@@ -51,54 +51,63 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.
 
 | Stage | Node | Endpoint | Model | Role |
 |---|---|---|---|---|
-| **1 — Map** | `orin-nano` | `192.168.1.116:8003` | — | Packages the repo (excluding `.git`, `venv`, `__pycache__`, `*.log`) and returns a compact Markdown AST/Contract map with structured line spans |
-| **2 — Scout** | `z170n` | `192.168.1.103:8080` | `Qwen2.5-Coder-14B` | Identifies minimal target files and line ranges from the map |
-| **3 — Surgeon** | `agx-orin` | `192.168.1.128:8080` | `Qwen2.5-32B` | Generates verbatim search/replace edit hunks with a 1-shot self-heal retry on match failure |
-| **4 — Sandbox Verification** | `ai-master` → `orin-nano` | — | — | Copies repo to `/tmp/raphael_surgery_*`, applies edits, re-POSTs to `orin-nano:8003/map`, rejects `PYTHON_SYNTAX_ERROR` patches, writes verified diffs to `~/lab-runner/.pending_tools/` |
-| **5 — Human Approval Gate** | `web.py` + `static/app.js` | — | — | Renders unified diff in the web UI with **Approve & Apply Patch** / **Discard** buttons; live files update only after explicit approval, followed by `reload_registry()` hot-reload |
+| **1 — Map** | `orin-nano` | `192.168.1.116:8003` | — | Packages the repo (excluding `.git`, `venv`, `__pycache__`, `*.log`) via `mapper_client.build_repo_tarball()`, streams to `POST /map`, returns compact Markdown AST/Contract map with structured line spans |
+| **2 — Scout** | `z170n` | `192.168.1.103:8080` | `Qwen2.5-Coder-14B` | Receives the map + task, identifies minimal target files and line ranges (`{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}`); `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines) |
+| **3 — Surgeon** | `agx-orin` | `192.168.1.128:8080` | `Qwen2.5-32B` | Receives Contract Map + code slices, generates verbatim `search`/`replace` hunks (`{"summary": "...", "edits": [...]}`); includes 1-shot automatic self-heal retry if a search block fails to match |
+| **4 — Sandbox Verification** | `ai-master` → `orin-nano` | — | — | `verify_and_diff_edits()` copies repo to `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching and automatic indentation alignment, re-POSTs patched tree to `orin-nano:8003/map`; rejects patches with `PYTHON_SYNTAX_ERROR` or broken HTML/JS/FastAPI contracts; writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json` |
+| **5 — Human Approval Gate** | `ai-master` | `web.py` + `static/app.js` | — | Renders unified diff in web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`); live files updated only after explicit user approval, followed by automatic `reload_registry()` hot-reloading |
 
-### Data Flow
+### Data Flow Summary
 
-1. `mapper_client.build_repo_tarball()` streams the working directory to `POST /map` on `orin-nano`.
-2. The Scout receives the map and returns `{"slices": [{"file": "...", "start_line": N, "end_line": M}]}`.
-3. `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines for context).
-4. The Surgeon produces `{"summary": "...", "edits": [{"file": "path.py", "search": "old", "replace": "new"}]}`.
-5. `verify_and_diff_edits()` applies whitespace-tolerant span matching with automatic indentation alignment, validates syntax, and stages the patch.
+```
+User Task → lab-runner (ai-master)
+  → POST /map to orin-nano:8003 (AST/Contract map)
+  → Scout on z170n:8080 (selects slices)
+  → Surgeon on agx-orin:8080 (generates edits)
+  → verify_and_diff_edits() on ai-master (sandbox in /tmp)
+  → Re-POST to orin-nano:8003 (syntax/contract check)
+  → Unified diff → Web UI → Human Approval → Apply
+```
 
 ---
 
-## Sandbox Deployment Lessons Learned
+## Sandbox Deployment Lessons
 
-Key lessons from `LESSONS.md`, maintained during container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`).
+Lessons learned during container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`).
 
 ### Quick Reference Rules
 
-| Rule | Detail |
-|---|---|
-| **`sandbox-pi` (`192.168.1.99`)** | ARM64 Raspberry Pi — always verify container images support `linux/arm64` |
-| **`appliance-pi` (`192.168.1.167`)** | Alpine Linux (`apk` + OpenRC, no `systemd`, busybox userland) — use `community.general.apk` and `ansible.builtin.service` |
-| **Inventory** | Always verify `ansible_connection` is SSH (never `local`) before running playbooks |
+| Node | IP | Key Constraints |
+|---|---|---|
+| `sandbox-pi` | `192.168.1.99` | ARM64 Raspberry Pi; always verify container images support `linux/arm64`; avoid port `8080` (occupied by `python3`) |
+| `appliance-pi` | `192.168.1.167` | Alpine Linux (`apk` + OpenRC, no `systemd`, busybox userland); use `community.general.apk` and `ansible.builtin.service` |
 
 ### Key Lessons
 
-- **Reserved Port `8080` on `sandbox-pi`:** A `python3` service already listens on `0.0.0.0:8080`. Use port `8088` for sandbox staging instead. Always run `ss -tulpn` before assigning ports.
-- **Docker Module:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER`.
-- **`host_vars` Precedence:** A stale `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently overrode `hosts.yml`, causing playbooks to run on `ai-master` instead of the target. Remove stale overrides.
-- **SSH Key Setup:** Both `sandbox-pi` and `appliance-pi` connect over passwordless SSH using `/home/maynard/.ssh/id_ed25519_homelab`. Verify with `ansible -i ... sandbox -m ping` before running new playbooks.
-- **HTTP Verification:** Delegate `ansible.builtin.uri` checks to `localhost` (`ai-master`) to verify end-to-end LAN reachability.
+- **Inventory syntax:** Always use standard YAML `all → children → sandbox/appliance` structure with SSH connection (`/home/maynard/.ssh/id_ed25519_homelab`). Never use `ansible_connection: local` — verify with `ansible -i ... sandbox -m ping` before running playbooks.
+- **`host_vars` precedence:** Stale `host_vars/sandbox-pi.yml` with `ansible_connection: local` can silently override `hosts.yml`, causing playbooks to execute on `ai-master` instead of the target. Remove stale overrides.
+- **Docker module:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER` format.
+- **Port conflicts:** Port `8080` on `sandbox-pi` is reserved by an existing `python3` service. Use `8088:80` for sandbox staging. Always run `ss -tulpn` before assigning ports.
+- **HTTP verification:** Delegate `ansible.builtin.uri` checks to `localhost` (`ai-master`) to verify end-to-end LAN reachability.
 
 ---
 
-## Future Roadmap
+## Future Projects & Planned Migrations
 
-### Migrate OtterWiki
+### OtterWiki Migration
 
-A planned migration of the OtterWiki service to a new target node:
+A documented procedure exists for migrating the OtterWiki instance to a new node:
 
-1. **Stop Container on Source:** `docker-compose -f /opt/otterwiki/docker-compose.yml down`
-2. **Sync Data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/`
-3. **Update Ansible Playbooks:** Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
-4. **Verify and Clean Up:** Confirm `http://wiki.home` loads correctly, then decommission the old host.
+| Step | Action |
+|---|---|
+| **1 — Stop Container** | `docker-compose -f /opt/otterwiki/docker-compose.yml down` on source node |
+| **2 — Sync Data** | `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/` |
+| **3 — Update Playbooks** | Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and upstream IP in `~/homelab-iac/playbooks/pihole.yml`; verify with `ansible-playbook --check --diff` |
+| **4 — Verify & Clean Up** | Confirm `http://wiki.home` loads pages and logins correctly; decommission old host |
+
+### Wiki Planner & Auto-Regeneration
+
+The `_wiki_planner.py` tool in `lab-runner/tools/` manages automated wiki page generation. It defines page slugs (e.g., `runbooks/04-operations-and-roadmap.md`), associated RAG queries, source file watches, and file lists. When source files change, the planner triggers regeneration and reindexing to keep the wiki current with the live codebase.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:30 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:00 UTC.*
