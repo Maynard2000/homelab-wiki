@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 14:18 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 14:21 UTC · Mode: Continuous Low-Priority Learner
 
 ## Foundation & Architecture
 *System overview, network topology, hardware nodes, and infrastructure design principles.*
@@ -14,7 +14,7 @@
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-06 12:48 UTC |
 | Pi 4 Worker Node | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-06 13:14 UTC |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-06 13:41 UTC |
-| Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-06 12:32 UTC |
+| Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-06 14:20 UTC |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-06 13:26 UTC |
 
 ## RAG & AI Services
