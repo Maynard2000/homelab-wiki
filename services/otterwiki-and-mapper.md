@@ -49,20 +49,14 @@ Git commits (homelab-iac / lab-runner)
 
 Key internals:
 
-- **Change detection:** `_wiki_planner.py` calls `git_changed_files()` which runs `git log --name-only` between the last-known SHA and HEAD for both `homelab-iac` and `lab-runner` repos.
-- **Pending queue:** Changed files are merged into a `pending_files` list capped at 50 entries.
-- **User-busy check:** `is_user_busy()` inspects `web.TASKS` for any incomplete tasks and respects a 20-second cooldown after last user activity, preventing the daemon from competing with active work.
-- **Remote page listing:** `_list_remote_pages()` SSHes into the wiki host and runs `find` to enumerate all `.md` files, enabling stale-page pruning.
-- **Home page generation:** `_update_home()` builds a structured index page with tracks, slugs, and timestamps.
+- **State tracking:** The daemon records `iac_sha` and `runner_sha` (HEAD commits of both repos). On each cycle it calls `git_changed_files()` to diff from the last known SHA, building a `pending_files` list (capped at 50).
+- **User-awareness:** `is_user_busy()` checks whether any active web tasks exist or the user has interacted within the last 20 seconds. If busy, the daemon yields.
+- **Pause/resume:** A `paused` flag in the state file allows manual suspension.
+- **Home page generation:** `_update_home()` rebuilds the wiki landing page with a timestamped table of all tracked subjects, organized by taxonomy tracks.
 
-### Migration Procedure
+### Migration Runbook
 
-Per the documented runbook (`Runbooks/migrate-otterwiki.md`), migrating OtterWiki between nodes requires four steps:
-
-1. **Stop the container** on the source node (`docker-compose -f /opt/otterwiki/docker-compose.yml down`) to prevent SQLite/Git corruption.
-2. **Sync data** with `rsync -aHAX --numeric-ids` preserving container UIDs and group permissions (`2775`).
-3. **Update IaC** — change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`, then verify with `ansible-playbook ... --check --diff`.
-4. **Apply and verify** the playbook on the target node.
+A documented skill exists for migrating OtterWiki between nodes: stop the container (`docker-compose down`), `rsync -aHAX --numeric-ids` the `app-data/` directory, update the `hosts:` target in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`.
 
 ---
 
@@ -78,27 +72,41 @@ Per the documented runbook (`Runbooks/migrate-otterwiki.md`), migrating OtterWik
 | :--- | :--- |
 | **Target Host** | `orin-nano` (`192.168.1.116`) |
 | **Port** | `8003` |
-| **Install Directory** | `/opt/raphael-mapper` (isolated Python `venv`) |
+| **Install Directory** | `/opt/raphael-mapper` (isolated Python venv) |
 | **System User** | `raphael` (unprivileged, `nologin`) |
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 
 ### Supported Parsers
 
-The service includes at least a Python parser (`parsers/py_parser.py` via stdlib `ast`) that extracts structural information from source files. The output — AST summaries, web contract maps, and config key maps — is consumed by Raphael's editing tools to understand codebases without loading full file contents into context.
+1. **Python** (`parsers/py_parser.py` via stdlib `ast`): Extracts classes, functions, imports, and decorators from `.py` files.
+2. **Web Contract Map:** Identifies API endpoints, routes, and HTTP contracts across the codebase.
+3. **Config Key Map:** Extracts configuration variable references and their usage sites.
+
+### Role in the Editing Pipeline
+
+When Raphael needs to understand a codebase before making changes, it queries `raphael-mapper` at `http://192.168.1.116:8003` instead of reading raw files. The mapper returns a compact structural summary — function signatures, class hierarchies, import graphs — that fits within a few thousand tokens. This is the "Scout" phase; the "Surgeon" phase then applies targeted edits based on that structural understanding.
 
 ---
 
 ## How They Wire Together
 
-| Component | Host | Port | Role |
-| :--- | :--- | :--- | :--- |
-| **OtterWiki** | Wiki host (via DNS `wiki.home`) | 80 (via Caddy reverse proxy) | Human-readable documentation |
-| **raphael-mapper** | `orin-nano` | `8003` | AST/code inspection for editing pipeline |
-| **raphael-rag** | `orin-nano` | `8002` (FastAPI), Qdrant on `6333` | Semantic search providing context to curation |
-| **LLM (ORIN_LLM_URL)** | `orin-nano` | Varies | Synthesis engine for wiki page generation |
+| Component | Host | Port | Protocol | Role |
+| :--- | :--- | :--- | :--- | :--- |
+| OtterWiki | wiki host | 80 (via Caddy) | HTTP | Serves Markdown knowledge base |
+| raphael-mapper | orin-nano | 8003 | HTTP/REST | AST & contract inspection |
+| raphael-rag | orin-nano | 8002 | HTTP/REST | Vector search (Qdrant + FastEmbed) |
+| LLM inference | orin-nano | (ORIN_LLM_URL) | HTTP | Text synthesis for curation |
 
-The curation daemon (`curate_wiki`) orchestrates the full loop: it detects code changes in Git, queries `raphael-rag` for relevant context, synthesizes documentation via the LLM, and publishes results to OtterWiki through `wiki_write`. Meanwhile, `raphael-mapper` operates independently as a code-inspection service, providing Raphael with compact structural understanding of any repository during active editing sessions.
+The data flow connecting them:
+
+1. **Code changes** land in `homelab-iac` or `lab-runner` Git repos.
+2. **`_wiki_planner`** detects diffs, queries **raphael-rag** (`RAG_URL/search`) for relevant context, and calls the **LLM** for synthesis.
+3. **`wiki_write`** SSHes into the wiki host and commits updated `.md` files to the OtterWiki Git repo.
+4. **OtterWiki** serves the updated pages at `http://wiki.home`.
+5. When Raphael needs to inspect code structure before editing, it calls **raphael-mapper** on port 8003 for a token-efficient AST summary.
+
+Both services are fully managed by Ansible playbooks in `~/homelab-iac`, ensuring reproducible deployments and configuration drift detection.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:28 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:26 UTC.*
