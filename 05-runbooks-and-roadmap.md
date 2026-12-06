@@ -13,7 +13,7 @@ Everything below is transcribed from the canonical docs. Where a source document
 | `docs/runbooks/service-bringup-sop.md` | Service Bringup Standard Operating Procedure | Complete (purpose, pre-flight, procedure, verification/rollback, post-deployment hygiene) |
 | `docs/runbooks/migrate-otterwiki.md` | OtterWiki migration between nodes | Complete (4 steps) |
 | `docs/runbooks/scout-and-surgeon-ast-code-editing-workflow.md` | AST code-editing pipeline | Complete (overview + 5 stages) |
-| `docs/LESSONS.md` | Persistent engineering log maintained by Raphael (`ai-master`) | Complete (quick reference rules + 3 log entries, all dated 2026-11-30) |
+| `docs/LESSONS.md` | "Homelab IaC & Sandbox Lessons Learned" — persistent engineering log maintained by Raphael (`ai-master`) | Complete (quick reference rules + 3 log entries, all dated 2026-11-30) |
 | `docs/future-projects.md` | Future projects | **Empty** — contains only the heading `# Future projects` |
 
 ---
@@ -200,7 +200,7 @@ Additional inventory names referenced by the Service Bringup SOP but not given a
 
 ## 6. Lessons Learned Log
 
-Source: `docs/LESSONS.md` — a persistent engineering log maintained by Raphael (`ai-master`) during container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`).
+Source: `docs/LESSONS.md` ("Homelab IaC & Sandbox Lessons Learned") — a persistent engineering log maintained by Raphael (`ai-master`) during container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`).
 
 ### Quick Reference Rules
 
@@ -234,24 +234,7 @@ Source: `docs/LESSONS.md` — a persistent engineering log maintained by Raphael
 Three failure modes recur and are worth internalising as standing checks:
 
 1. **Silent local execution.** Two of the three entries stem from `ansible_connection: local` taking effect when SSH was intended — once at play level in `hosts.yml`, once via a stale `host_vars` override. Because `host_vars` has higher precedence than group/host definitions in `hosts.yml`, a leftover override file will win. The `ansible ... -m ping` preflight is the cheap way to detect this before a playbook does real work.
-2. **Port collisions on shared hosts.** `8080` is occupied on `192.168.1.99` by an existing `python3` service bound to `0.0.0.0`. Checking `ss -tulpn` before assigning a sandbox port is now a required step, and `8088` is the established sandbox staging port.
-3. **Module namespace errors.** `ansible.builtin.docker_container` does not exist; the correct module is `community.docker.docker_container`. Similarly, Alpine package management on `appliance-pi` uses `community.general.apk`, and service management there uses `ansible.builtin.service` (OpenRC, not systemd).
+2. **Port collisions on shared hosts.** `8080` is occupied on `192.168.1.99` by an existing `python3` service bound to `0.0.0.0`. Checking `ss -tulpn` before assigning a sandbox port is now a
 
 ---
-
-## 7. Future Roadmap
-
-`docs/future-projects.md` currently contains **only its top-level heading** (`# Future projects`). No projects, milestones, or target dates are recorded in that file, and none are asserted here.
-
-The only forward-looking item present anywhere in `~/homelab-iac/docs` is in the Scout & Surgeon runbook, which states that the AST code-editing pipeline is intended for:
-
-- `~/lab-runner`
-- `~/homelab-iac`
-- **future edge/microcontroller repositories**
-
-That is the sole documented indication of planned expansion. Any further roadmap content should be added to `docs/future-projects.md` and then linked from this page.
-
----
-
----
-*Auto-curated by Raphael (`agx-orin`) from Git on 2026-12-06 07:41 UTC.*
+*Auto-curated by Raphael (`agx-orin`) from Git on 2026-12-06 08:09 UTC.*
