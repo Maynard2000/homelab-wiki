@@ -40,80 +40,70 @@ The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an ONNX-expor
 | `taps_ms` | [8.0, 15.5, 24.0] | Multi-tap delay times for depth |
 | `gains` | [0.315, 0.2163, 0.1275] | Per-tap volume levels |
 | `stereo_ms` | 6.8 | Haas-effect stereo widening offset |
-| `mse_loss` | 0.20101 | Fitting quality metric (lower = better) |
+| `mse_loss` | 0.20101 | Fitting quality metric |
 
-The DSP converts mono output to **stereo PCM WAV** (2-channel, 16-bit) for a richer, spatial audio feel. Voice selection maps several aliases (`great_sage`, `raphael`, `amy`, `af_aoede`) to the Kokoro voice `af_aoede`.
+The DSP parameters are stored in `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json` and loaded at runtime by the server. The voice identity is mapped so that any request for `"great_sage"`, `"raphael"`, `"amy"`, or `"af_aoede"` resolves to the Kokoro voice `af_aoede`.
 
-- **Endpoint:** `POST /v1/audio/speech` (OpenAI-compatible)
-- **Config reference:** `TTS_URL` in `config.py` → `http://{ORIN_NANO_HOST}:8880/v1/audio/speech`
+- **Endpoint:** `POST /v1/audio/speech` (returns `audio/wav`)
+- **Health:** `GET /health`
+- **Config reference:** `TTS_URL` in `config.py` points to `http://{ORIN_NANO_HOST}:8880/v1/audio/speech`
 
-### Nightly Voice Optimizer — 03:00 AM Timer
+### Nightly Voice Training — Timer at 03:00
 
-A systemd oneshot service (`raphael-tts-nightly-train`) runs `autonomous_voice_optimizer.py` on the Orin Nano. It can start/stop the GPT-SoVITS backend and restart the TTS service via passwordless sudo (scoped in `/etc/sudoers.d/raphael-tts-train`). This allows the voice model to improve autonomously overnight.
+A systemd oneshot service (`raphael-tts-nightly-train`) runs `autonomous_voice_optimizer.py` every night at 03:00. It uses **GPT-SoVITS** to fine-tune the voice model. The service has passwordless sudo scoped to only `gpt-sovits-backend` and `raphael-tts` systemctl commands, deployed via `/etc/sudoers.d/raphael-tts-train`.
 
 ### Legacy TTS (Retired)
 
-Earlier deployments used **Piper** with the `en_US-amy-medium` voice on the ThinkPad P53 and Pi 4 worker nodes. The `migrate-raphael-voice.yml` playbook exports fine-tuned Piper checkpoints to ONNX, deploys them to the AGX Orin, then **stops and disables** the legacy `raphael-tts` service on both `thinkpad-p53` and `pi4-worker-01`.
+Earlier deployments used **Piper** with the `en_US-amy-medium` ONNX voice on the thinkpad-p53 and pi4-worker-01. These have been stopped and disabled via the `migrate-raphael-voice.yml` playbook, which exported the fine-tuned checkpoint to ONNX, copied it to the AGX Orin, and then disabled the legacy services.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Deployment Playbooks
+
+| Playbook | Target | Purpose |
+|---|---|---|
+| `deploy-orin-multimodal.yml` | agx-orin | Original STT + TTS + Vision sidecar deployment |
+| `deploy-orin-kokoro.yml` | agx-orin | Kokoro-82M TTS with fitted DSP |
+| `migrate-tier0-to-orin-nano.yml` | orin-nano | Full Tier-0 migration (STT, Kokoro TTS, RAG) to Orin Nano |
+| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | Legacy Piper TTS on Ubuntu |
+| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | Legacy Piper TTS on Alpine |
+| `migrate-raphael-voice.yml` | thinkpad-p53 → agx-orin | Export fine-tuned voice, deploy, retire legacy |
+| `nightly-tts-train.yml` | orin-nano | GPT-SoVITS nightly training timer |
+
+### Directory Layout on Orin Nano
 
 ```
-Ansible Playbook                    Target
-─────────────────                   ──────
-migrate-tier0-to-orin-nano.yml  →   Orin Nano (STT + TTS + RAG)
-deploy-orin-kokoro.yml          →   AGX Orin (Kokoro TTS)
-deploy-orin-multimodal.yml      →   AGX Orin (STT + TTS + Vision)
-deploy_raphael_tts_alpine.yml   →   Alpine workers (legacy)
-deploy_raphael_tts_ubuntu.yml   →   Ubuntu workers (legacy)
-migrate-raphael-voice.yml       →   Export fine-tuned voice, retire legacy
-nightly-tts-train.yml           →   Orin Nano (training timer)
+/opt/raphael-multimodal/
+├── venv/                          # Shared Python venv
+├── stt/
+│   └── server.py                  # faster-whisper STT server
+├── tts/
+│   ├── server.py                  # Kokoro TTS server (main)
+│   ├── kokoro/
+│   │   ├── kokoro-v1.0.onnx       # Kokoro-82M model
+│   │   ├── voices-v1.0.bin        # Voice embeddings bundle
+│   │   └── raphael_dsp.json       # Fitted DSP parameters
+│   └── voices/                    # Fine-tuned voice exports (raphael.onnx)
 ```
-
-### Key Deployment Steps (Orin Nano — current primary)
-
-1. **System packages:** `ffmpeg`, `libsndfile1`, `python3-venv` installed via apt.
-2. **Python venv:** Created at `/opt/raphael-multimodal/venv` with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, `uvicorn`, `soundfile`, `numpy`.
-3. **Model files:** Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) copied from staging at `/tmp/kokoro-stage/`.
-4. **DSP config:** `raphael_dsp.json` written to `/opt/raphael-multimodal/tts/kokoro/`.
-5. **Server scripts:** FastAPI apps written to `/opt/raphael-multimodal/stt/server.py` and `/opt/raphael-multimodal/tts/server.py`.
-6. **Service restart:** `systemctl restart raphael-tts` via Ansible.
 
 ### Data Flow
 
-```
-┌──────────────┐   audio file    ┌──────────────────┐
-│  Client /    │ ──────────────► │  STT :8001       │
-│  Router      │                 │  faster-whisper   │
-└──────────────┘                 │  small.en int8    │
-                                 └────────┬─────────┘
-                                          │ transcript text
-                                          ▼
-                                 ┌──────────────────┐
-                                 │  LLM (Orin/      │
-                                 │  Z170N)          │
-                                 └────────┬─────────┘
-                                          │ response text
-                                          ▼
-┌──────────────┐   WAV audio     ┌──────────────────┐
-│  Speaker /   │ ◄────────────── │  TTS :8880       │
-│  Client      │                 │  Kokoro-82M + DSP │
-└──────────────┘                 └──────────────────┘
-```
+1. **STT path:** Audio file → `POST /v1/audio/transcriptions` on port 8001 → faster-whisper transcribes with homelab vocabulary prompt → JSON transcription returned.
+2. **TTS path:** Text → `POST /v1/audio/speech` on port 8880 → Kokoro synthesizes with voice `af_aoede` at speed 0.96 → `apply_raphael_dsp()` applies pitch lift, pre-emphasis, multi-tap delay, and stereo widening → stereo 16-bit WAV returned.
+3. **Training path:** Nightly timer fires at 03:00 → `autonomous_voice_optimizer.py` runs GPT-SoVITS training → restarts `raphael-tts` to pick up new weights.
 
-### Port Map Summary
+### Service Integration via `config.py`
 
-| Port | Service | Protocol |
-|---|---|---|
-| 8001 | STT (faster-whisper) | HTTP / OpenAI-compatible |
-| 8880 | TTS (Kokoro-82M) | HTTP / OpenAI-compatible |
-| 8002 | RAG (Qdrant + FastEmbed) | HTTP |
-| 8080 | LLM (llama-server) | HTTP / OpenAI-compatible |
+The main Raphael application reads `STT_URL` and `TTS_URL` from environment (with defaults pointing to Orin Nano). Any component that needs voice input or output calls these URLs using standard HTTP — no special SDK required. The `ORIN_NANO_HOST` variable (`192.168.1.116`) is the single source of truth for both endpoints.
 
-All URLs are centralized in `config.py` via environment variables (`STT_URL`, `TTS_URL`), defaulting to the Orin Nano host. The entire pipeline is orchestrated through Ansible playbooks with idempotent model downloads, systemd service management, and health-check verification after deployment.
+### Systemd & Permissions
+
+- **`raphael-tts`** — the long-running FastAPI/uvicorn process serving both STT and TTS.
+- **`raphael-tts-nightly-train`** — oneshot service triggered by a timer at 03:00 daily.
+- **Sudoers** — `/etc/sudoers.d/raphael-tts-train` grants `maynard` passwordless control over only the two relevant systemctl units, keeping the attack surface minimal.
+- **Ownership** — all files under `/opt/raphael-multimodal/` are owned by `maynard:maynard` with mode `0755` (dirs) or `0644` (files).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:44 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:11 UTC.*
