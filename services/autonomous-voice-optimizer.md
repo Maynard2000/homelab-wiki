@@ -36,68 +36,84 @@ The script invokes GPT-SoVITS training using the dataset venv. It creates experi
 
 ### 3. Hyperparameter Grid Sweep
 
-The optimizer iterates over a combinatorial grid of hyperparameters — GPT weights, SoVITS weights, temperature, top_k, and speed factor — using `itertools` to generate all combinations. For each candidate, it hot-swaps the active weights on the running TTS backend via HTTP calls to `set_gpt_weights` and `set_sovits_weights` endpoints on port 9880.
+The optimizer iterates over a combinatorial grid of hyperparameters — GPT weights, SoVITS weights, temperature, top-k, and speed factor — generated via `itertools`. For each candidate combination, it hot-swaps the active weights on the running TTS backend by calling two HTTP endpoints:
+
+- `set_gpt_weights?weights_path=…`
+- `set_sovits_weights?weights_path=…`
+
+Both are sent to `127.0.0.1:9880` with a 30-second timeout.
 
 ### 4. Benchmark Evaluation
 
-Each candidate is tested against three fixed benchmark prompts (e.g., *"Notice, all cluster worker nodes are online…"*). The script sends a JSON payload to the `/tts` endpoint, receives a WAV response, and measures three metrics:
+For each candidate, the script synthesizes three fixed benchmark prompts (technical-sounding sentences chosen to stress pronunciation and pacing) via the `/tts` endpoint on port 9880. Each request includes the candidate's temperature, top-k, speed factor, and a reference audio path. The resulting WAV files are saved to the nightly eval directory as `cand_{idx}_{p_idx}.wav`.
 
-- **Word accuracy** — computed via a custom Levenshtein-based word error rate against the expected text, after transcription with Whisper (VAD-filtered).
-- **Speaker similarity** — derived from a log-mel-band fingerprint (24 frequency bands, mean + std) of the generated audio compared to a reference fingerprint.
-- **Real-time factor (RTF)** — wall-clock synthesis time divided by audio duration.
+### 5. Scoring Pipeline
 
-These are averaged across all prompts and all grid candidates.
+Each synthesized sample is scored on three axes:
 
-### 5. Promotion Logic
+| Metric | How It Works |
+|--------|-------------|
+| **Word Accuracy** | Whisper transcribes the candidate WAV; a Levenshtein-distance-based word accuracy function compares the transcription to the expected text. |
+| **Speaker Similarity** | A fingerprint function (`load_fingerprint`) extracts a 48-dimensional spectral vector (24 band means + 24 band standard deviations) from the candidate and reference audio using frame-level FFT, RMS gating, and log-mel-style band splitting. Cosine similarity between fingerprints yields the score. |
+| **Real-Time Factor (RTF)** | Wall-clock synthesis time divided by audio duration — lower is better. |
 
-The optimizer reads the prior best score from `history.jsonl`. If the current best candidate's composite score exceeds the prior best, it is **promoted**: the winning hyperparameter set (weights paths, temperature, top_k, speed, reference audio) is written to `best_voice_profile.json`, and the first benchmark sample WAV is saved as `latest_morning_sample.wav`. Every run — promoted or not — appends a JSONL record to `history.jsonl` with timestamp, scores, and candidate details.
+These are averaged across all benchmark prompts to produce a composite score for each candidate.
 
-### 6. Audio Fingerprinting (`load_fingerprint`)
+### 6. Promotion Logic
 
-A helper function that converts a WAV file into a fixed-length feature vector: it applies a Hann-windowed frame decomposition, filters to active frames by RMS percentile, computes an FFT magnitude spectrum, splits it into 24 log-frequency bands, and returns a normalized concatenation of per-band mean and standard deviation. This vector is used for cosine-similarity scoring of speaker timbre.
+The optimizer reads the previous best score from `history.jsonl` (the `best_score` field of the most recent entry). If the current best candidate's score exceeds the prior best, it is **promoted**:
+
+- `best_voice_profile.json` is overwritten with the winning configuration (weights paths, temperature, top-k, speed, reference audio, prompt text).
+- The first benchmark sample WAV is saved as `latest_morning_sample.wav` in the eval directory.
+- A new JSONL record is appended to `history.jsonl` with timestamp, promotion flag, prior best, new best score, and full candidate details.
 
 ---
 
-## How It Is Deployed and Wired Together
+## How It Is Wired Together Under the Hood
 
-### Service Control
+### Network and Ports
 
-The script manages the TTS backend via `sudo systemctl` commands through the `svc_ctl` helper, which wraps `systemctl start/stop/restart` calls against named systemd units. This allows the optimizer to restart the inference server between training runs or weight swaps.
-
-### Network Topology
-
-All communication is local. The optimizer talks to the GPT-SoVITS inference server at `127.0.0.1:9880` over HTTP. Key endpoints used:
+The optimizer communicates exclusively with the GPT-SoVITS inference server at **`127.0.0.1:9880`** over HTTP. Three endpoints are used:
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/set_gpt_weights?weights_path=…` | GET | Hot-load a GPT checkpoint |
-| `/set_sovits_weights?weights_path=…` | GET | Hot-load a SoVITS checkpoint |
-| `/tts` | POST (JSON) | Synthesize speech from text + parameters |
+| `/set_gpt_weights?weights_path=…` | GET | Hot-swap the GPT stage weights |
+| `/set_sovits_weights?weights_path=…` | GET | Hot-swap the SoVITS stage weights |
+| `/tts` | POST (JSON body) | Synthesize speech; returns raw WAV bytes |
 
-### Data Flow
+The `/tts` payload includes `text`, `text_lang`, `ref_audio_path`, `prompt_text`, `prompt_lang`, `top_k`, `top_p` (fixed at 0.85), `temperature`, `text_split_method` (`cut1`), `batch_size` (2), `speed_factor`, `media_type` (`wav`), `streaming_mode` (false), and `parallel_infer` (true).
 
-```
-Source Audio → mine_and_align_sage.py → train_sage/wavs/
-                                              ↓
-                                    prepare_and_train() → new weights in logs/raphael_sage/
-                                              ↓
-                              Grid sweep over weight × hyperparameter combos
-                                              ↓
-                          HTTP POST to 127.0.0.1:9880/tts → candidate WAVs
-                                              ↓
-                    Whisper transcription + fingerprint comparison → scores
-                                              ↓
-                    best_voice_profile.json  ←  promotion decision
-                    history.jsonl            ←  every run logged
-```
+### Service Control
+
+The script includes a `svc_ctl` helper that shells out to `sudo /bin/systemctl <action> <unit>`, allowing it to restart or manage systemd units (e.g., the TTS backend) as part of the pipeline.
 
 ### Python Environment Isolation
 
-Two separate virtual environments are used: the GPT-SoVITS venv (`/opt/gpt-sovits/venv/bin/python3`) for model training and inference, and the dataset venv (`/opt/raphael-tts-dataset/venv/bin/python`) for audio mining. The optimizer script itself runs under the system Python with `PYTHONPATH` set to include the repo root and `GPT_SoVITS` package directory, ensuring imports resolve correctly.
+Two separate virtual environments are used:
 
-### Persistence and Idempotency
+- **`/opt/gpt-sovits/venv/bin/python3`** — runs GPT-SoVITS inference and training code. The `PYTHONPATH` is set to include both the repo root and the `GPT_SoVITS` subdirectory.
+- **`/opt/raphael-tts-dataset/venv/bin/python`** — runs the dataset mining script, keeping dataset tooling dependencies isolated from the model environment.
 
-State is tracked entirely on disk. The `history.jsonl` file serves as the single source of truth for the prior best score — the script parses every line to find the maximum `best_score` value. This means the optimizer is stateless between runs and can be restarted or re-invoked without losing context. Experiment directories are created with `mkdir(parents=True, exist_ok=True)` for safe re-entry.
+### Data Flow Summary
+
+```
+Source Audio → mine_and_align_sage.py → train_sage/wavs/ + sage_train.list
+                                              ↓
+                                    GPT-SoVITS Training
+                                              ↓
+                              logs/raphael_sage/ (new weight files)
+                                              ↓
+                        Grid Sweep (weights × temp × top_k × speed)
+                                              ↓
+                    Hot-swap via set_*_weights → /tts synthesis
+                                              ↓
+                    Whisper transcription + fingerprint scoring
+                                              ↓
+                    best_voice_profile.json  ← promotion decision
+                    history.jsonl            ← audit trail
+```
+
+The entire pipeline is self-contained in one script, requires no external orchestrator, and uses the filesystem plus a local HTTP API as its integration surface.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:05 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:03 UTC.*
