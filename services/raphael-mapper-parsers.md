@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that acts as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
+`raphael-mapper` is a stateless FastAPI microservice that serves as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
 
 ## Deployment & Service Specs
 
@@ -37,58 +37,55 @@ The response payload includes three sections:
 
 Uses Python's stdlib `ast` module to parse `.py` files. It extracts:
 
-- **Classes** with inheritance bases, `start_line`–`end_line` spans, and all methods (sync and async) with argument lists and return annotations.
+- **Classes** with inheritance bases, `start_line`–`end_line` spans, and all methods (sync/async, argument lists, return annotations).
 - **Top-level functions** with the same metadata.
-- **FastAPI routes** by inspecting decorators for HTTP method calls (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`), capturing the method, path, router owner, handler name, and line number.
-- **Syntax errors** — if any file fails AST compilation, a `PYTHON_SYNTAX_ERROR` flag is set with the line number and message.
+- **FastAPI routes** by inspecting decorators for HTTP method calls (`@app.get`, `@router.post`, etc.), capturing the method, path, router owner, handler name, and line number.
+- **Syntax errors** are caught and flagged as `PYTHON_SYNTAX_ERROR` rather than crashing the parse.
 
 ### Web Parser (`parsers/web_parser.py`)
 
-Handles three web technologies using specialized libraries:
+Handles three languages via specialized libraries:
 
-| Technology | Library | Extracts |
+| Language | Library | Extracts |
 |---|---|---|
 | **HTML** | `BeautifulSoup` | Element `id`, `class`, `data-*` attributes, `<script src>`, `<link href>` references |
 | **CSS** | `tinycss2` | `--custom-properties` (`:root` variables), `.class` selectors, `#id` selectors |
 | **JavaScript** | `tree-sitter-javascript` | Function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, `EventSource` endpoints |
 
-The JavaScript parser uses tree-sitter for robust AST walking, extracting DOM ID references, selectors, and network call URLs with their line numbers.
-
 ### Config Parser (`parsers/config_parser.py`)
 
-Indexes top-level keys from configuration files:
-
-- **JSON files** — parsed via `json.loads`, extracting top-level dictionary keys.
-- **YAML/other** — line-by-line scan for `key: value` patterns, capturing the key name and line number.
-
-Results are capped at 40 top keys per file to keep output compact.
+Indexes top-level keys from `.json` and YAML-like config files. For JSON, it parses the document and lists dictionary keys. For other formats, it scans for `key: value` patterns at the top indentation level, recording the key name and line number (capped at 40 entries).
 
 ### Contract Builder (`contract.py`)
 
-The contract module cross-references parsed results to detect mismatches:
+Cross-references parsed results to detect mismatches:
 
-- **`MISSING_HTML_ID`** — JavaScript queries `#id` or `getElementById` for an ID not found in any HTML template.
-- **`MISSING_API_ROUTE`** — JavaScript `fetch()` or `EventSource` calls a URL with no matching FastAPI route (with parameterized route matching support).
-- **`PYTHON_SYNTAX_ERROR`** — Any Python file that failed AST compilation.
+- **`MISSING_HTML_ID`** — JavaScript queries a `#id` that doesn't exist in any HTML template.
+- **`MISSING_API_ROUTE`** — JavaScript `fetch()` or `EventSource` calls a URL with no matching FastAPI route (parameterized routes like `/items/{item_id}` are matched via regex).
+- **`PYTHON_SYNTAX_ERROR`** — Any Python file failed AST compilation.
 
-The `render_markdown` function produces a high-density symbol map with contract warnings, Python modules (routes, classes, methods, functions), and line ranges — formatted for direct injection into LLM context windows.
+The `render_markdown` function produces a compact symbol map with line ranges, class hierarchies, route definitions, and contract warnings — optimized for LLM context windows.
 
 ## Data Flow
 
 ```
 Tarball Upload → main.py (extract, skip ignored dirs)
-    ├── .py files → py_parser.py → AST (classes, functions, routes)
-    ├── .html files → web_parser.py (parse_html) → DOM map
-    ├── .css files → web_parser.py (parse_css) → selector map
-    ├── .js files → web_parser.py (parse_js) → function/DOM/fetch map
-    └── .json/.yaml files → config_parser.py → top-level keys
-         ↓
-    contract.py (cross-reference HTML IDs vs JS queries, API routes vs fetch calls)
-         ↓
-    Response: { contract, parsed, markdown }
+  ├─ .py files → py_parser.py → classes, functions, routes, syntax errors
+  ├─ .html files → web_parser.py (parse_html) → ids, classes, scripts, stylesheets
+  ├─ .css files → web_parser.py (parse_css) → vars, selectors
+  ├─ .js files → web_parser.py (parse_js) → functions, DOM refs, fetch calls
+  ├─ .json/.yaml files → config_parser.py → top-level keys
+  └─ All results → contract.py → build_contract_report() + render_markdown()
+       └─ JSON response: { contract, parsed, markdown }
 ```
 
-The entire pipeline is stateless — each request is independent, with only a small LRU cache (16 entries) to avoid re-parsing identical uploads.
+## Key Dependencies
+
+- **FastAPI** — ASGI framework for the HTTP endpoint
+- **BeautifulSoup4** — HTML parsing
+- **tinycss2** — CSS parsing
+- **tree-sitter + tree-sitter-javascript** — Incremental JS parsing
+- **Python stdlib `ast`** — Python source introspection
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 14:04 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 15:43 UTC.*
