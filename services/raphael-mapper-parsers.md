@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that acts as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
+`raphael-mapper` is a stateless FastAPI microservice that serves as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
 
 ## Deployment & Service Specs
 
@@ -37,66 +37,55 @@ The response payload includes three sections:
 
 Uses Python's stdlib `ast` module to parse `.py` files. It extracts:
 
-- **Classes** with inheritance bases, `start_line`–`end_line` spans, and all methods (sync/async, argument lists, return annotations).
+- **Classes** with inheritance bases, `start_line`–`end_line` spans, and all methods (sync and async) with argument lists and return annotations.
 - **Top-level functions** with the same metadata.
-- **FastAPI routes** by inspecting decorators for HTTP method calls (`@app.get`, `@router.post`, etc.), capturing the method, path, router owner, handler name, and line number.
-- **Syntax errors** are caught and flagged as `PYTHON_SYNTAX_ERROR` rather than crashing the parse.
+- **FastAPI/Flask routes** by inspecting decorators for HTTP method attributes (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`), capturing the method, path, router owner, handler name, and line number.
+- **Syntax errors** — if `ast.parse` fails, the file is flagged with `PYTHON_SYNTAX_ERROR` including the line and message.
 
 ### Web Parser (`parsers/web_parser.py`)
 
-Handles three languages via specialized libraries:
+Handles three web technologies using specialized libraries:
 
-| Language | Library | Extracts |
+| Technology | Library | Extracts |
 |---|---|---|
-| **HTML** | `BeautifulSoup` | Element `id`, `class`, `data-*` attributes, `<script src>`, `<link href>` references |
+| **HTML** | `BeautifulSoup` (html.parser) | Element `id` attributes, `class` values, `data-*` attributes, `<script src>` references, `<link href>` stylesheet references |
 | **CSS** | `tinycss2` | `--custom-properties` (`:root` variables), `.class` selectors, `#id` selectors |
-| **JavaScript** | `tree-sitter-javascript` | Function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, `EventSource` endpoints |
+| **JavaScript** | `tree-sitter-javascript` | Function declarations/arrow functions, `getElementById` calls, `querySelector(All)` calls, `fetch()` URLs, `EventSource` endpoints |
 
-The JS parser uses `tree-sitter` to build a concrete syntax tree, then walks nodes to find DOM queries and network calls — capturing the referenced ID or URL and the source line.
+The JavaScript parser uses tree-sitter for robust AST walking, extracting DOM ID references and fetch/EventSource endpoint URLs with line numbers.
 
 ### Config Parser (`parsers/config_parser.py`)
 
-A lightweight indexer for configuration and data files. For `.json` files, it extracts top-level keys via `json.loads`. For all other files (YAML, TOML, `.env`, etc.), it scans line-by-line for `key: value` patterns, recording the key name and line number. Output is capped at 40 top-level keys per file.
+Indexes configuration and data files:
+
+- **JSON files** — Parses and extracts top-level keys.
+- **YAML/other** — Line-by-line scan for top-level `key:` patterns (non-indented, non-comment lines containing a colon), recording the key name and line number.
+
+Returns the file path, total line count, and up to 40 top-level keys.
 
 ### Contract Builder (`contract.py`)
 
-This module cross-references all parsed results to detect mismatches:
+The contract module cross-references parsed results to detect mismatches:
 
-1. **HTML ID ↔ JS DOM queries** — If JavaScript calls `getElementById("foo")` but no HTML element has `id="foo"`, a `MISSING_HTML_ID` warning is emitted.
-2. **JS fetch/EventSource ↔ FastAPI routes** — If JavaScript calls `fetch("/api/items")` but no Python route defines that path, a `MISSING_API_ROUTE` warning is emitted. Parameterized routes (e.g., `/items/{item_id}`) are matched via regex.
-3. **Python syntax errors** — Any file that fails AST compilation produces a `PYTHON_SYNTAX_ERROR` warning.
+1. **HTML ID checks** — Every `getElementById` or `#id` selector in JavaScript is validated against the set of `id` attributes found in HTML templates. Missing IDs produce `MISSING_HTML_ID` warnings.
+2. **API route checks** — Every `fetch()` or `EventSource` URL in JavaScript is matched against FastAPI routes discovered in Python files. Parameterized routes (e.g., `/items/{item_id}`) are handled via regex normalization. Unmatched endpoints produce `MISSING_API_ROUTE` warnings.
+3. **Syntax error propagation** — Any Python file with a syntax error is surfaced as a `PYTHON_SYNTAX_ERROR` warning.
 
-The `render_markdown` function then formats everything into a compact Markdown document with sections for contract warnings, Python modules (routes, classes, functions with line ranges), HTML elements, CSS selectors, JavaScript symbols, and config keys — ready for direct injection into an LLM context window.
+The `render_markdown` function then formats the full parsed output into a compact Markdown document with sections for contract warnings, Python modules (routes, classes, methods, functions with line ranges), HTML elements, CSS selectors, JavaScript functions, and config keys — optimized for direct injection into an LLM context window.
 
 ## Data Flow
 
 ```
 Tarball Upload → main.py (extract, skip ignored dirs)
-    ├── .py files      → py_parser.parse_python()
-    ├── .html files    → web_parser.parse_html()
-    ├── .css files     → web_parser.parse_css()
-    ├── .js files      → web_parser.parse_js()
-    └── other files    → config_parser.parse_config()
-            ↓
-    contract.build_contract_report(parsed)
-            ↓
-    contract.render_markdown(parsed, contract)
-            ↓
-    JSON Response { contract, parsed, markdown }
+    ├── .py files      → py_parser.py      → classes, functions, routes
+    ├── .html files    → web_parser.py     → ids, classes, scripts, stylesheets
+    ├── .css files     → web_parser.py     → vars, selectors
+    ├── .js files      → web_parser.py     → functions, DOM refs, fetches
+    ├── .json/.yaml    → config_parser.py  → top-level keys
+    └── All results    → contract.py       → cross-reference warnings + Markdown
 ```
 
-## Key Dependencies
-
-| Package | Role |
-|---|---|
-| `fastapi` / `uvicorn` | HTTP framework and ASGI server |
-| `beautifulsoup4` | HTML parsing |
-| `tinycss2` | CSS parsing |
-| `tree-sitter` + `tree-sitter-javascript` | JavaScript AST parsing |
-| Python stdlib `ast` | Python source parsing |
-| Python stdlib `tarfile` | In-memory tarball extraction |
-
-The service is entirely self-contained within its `/opt/raphael-mapper` virtual environment, has no database or persistent state, and scales horizontally by spinning up additional instances behind a load balancer if needed.
+The entire pipeline is synchronous and stateless — no database, no persistent storage. Each request is self-contained: upload a tarball, receive structured analysis. The LRU cache (16 entries) provides a lightweight optimization for repeated uploads of the same repository without introducing statefulness concerns.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:41 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:47 UTC.*
