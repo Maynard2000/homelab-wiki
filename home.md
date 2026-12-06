@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 21:28 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 21:31 UTC · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and the overall infrastructure philosophy.*
@@ -24,7 +24,7 @@
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-06 20:35 UTC |
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-06 20:38 UTC |
 | Pi 4 Worker Node | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-06 21:04 UTC |
-| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-06 19:33 UTC |
+| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-06 21:31 UTC |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-06 21:15 UTC |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-06 20:21 UTC |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-06 19:53 UTC |
