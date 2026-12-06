@@ -41,50 +41,75 @@ A full ML training environment on the GTX 1080 Ti. It clones the Piper repo, bui
 
 ## 3. How It Is Deployed & Wired Together
 
-### Ansible Playbook Structure
+### 3.1 Ansible Playbook Structure
 
-All playbooks live under `~/homelab-iac/playbooks/` and are invoked against hosts declared in `inventory.ini`:
+All playbooks live under `~/homelab-iac/playbooks/`. Each targets a host group from `inventory.ini` and runs with `become: true` (root privileges).
 
-```
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/<playbook>.yml
-```
-
-Playbooks are written to be **hardware-agnostic**: they use `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits.
-
-### Key Playbooks & Their Tasks
-
-| Playbook | Target | What It Does |
+| Playbook | Target | Key Actions |
 |---|---|---|
-| `pihole.yml` | Pi-hole node | Enables and starts `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` via systemd. Runs `docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans`. Sets `net.ipv4.ip_forward=1` in `/etc/sysctl.d/99-tailscale.conf`. |
-| `appliance.yml` | Alpine appliance | Installs baseline packages (`dnsmasq`, `iptables`, `openssh`, `python3`, `git`, etc.) via `apk`. Configures passwordless sudo for `maynard` and `wheel`. Enables OpenRC services: `sshd`, `acpid`, `syslog`. |
-| `deploy_tier0_router.yml` | z170n | Downloads Qwen2.5-3B-Instruct Q4_K_M GGUF model from Hugging Face. Installs `raphael-router.service` systemd unit to `/etc/systemd/system/`. |
-| `deploy_raphael_train_z170n.yml` | z170n | Installs system deps (`ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`). Creates `/opt/raphael-train/` directory tree. Clones Piper repo. Creates Python venv with full ML stack (PyTorch, librosa, faster-whisper, speechbrain, demucs, onnxruntime). Builds `monotonic_align` Cython extension. Downloads base `en_US-amy-medium` checkpoint. Deploys `run_training.sh` wrapper that pauses `llama-server` during training to free GPU memory. |
-| `cluster-health.yml` | All nodes | Gathers uptime (`uptime`), disk usage (`df -h`), and memory usage (`free -h`) and displays results. Read-only observability. |
+| `pihole.yml` | Pi-hole node | Enables `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` via systemd; runs `docker-compose up -d`; sets `net.ipv4.ip_forward=1` |
+| `appliance.yml` | Alpine appliance | Installs packages via `apk`; configures passwordless sudo for `maynard` and `wheel`; enables `sshd`, `acpid`, `syslog` via OpenRC |
+| `deploy_tier0_router.yml` | z170n | Downloads Qwen2.5-3B GGUF model; installs `raphael-router.service` systemd unit |
+| `deploy_raphael_train_z170n.yml` | z170n | Installs system deps (ffmpeg, espeak-ng, libsndfile); creates `/opt/raphael-train` venv; clones Piper repo; installs ML stack; builds `monotonic_align`; downloads base checkpoint |
+| `cluster-health.yml` | All nodes | Gathers uptime, disk usage (`df -h`), and memory usage (`free -h`) for baseline observability |
 
-### Systemd Units & Service Management
+### 3.2 Systemd Units & Service Management
 
-Services are managed through Ansible's `systemd` module with `daemon_reload: true`, `enabled: true`, and `state: started`:
+On the Pi-hole node, four core services are enabled and started via `ansible.builtin.systemd` with `daemon_reload: true`:
 
-- **Pi-hole node:** `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel`
-- **Appliance:** `sshd`, `acpid`, `syslog` (via OpenRC `service` module)
-- **z170n:** `raphael-router.service` (Tier-0 triage router)
+- **`pihole-FTL`** — DNS sinkhole daemon
+- **`docker`** — Container runtime
+- **`tailscaled`** — Tailscale VPN daemon
+- **`raphael-tunnel`** — Reverse SSH tunnel (autossh)
 
-### Data Flow: OtterWiki
+On z170n, `raphael-router.service` is installed at `/etc/systemd/system/raphael-router.service` with `After=network.target` dependency.
 
-OtterWiki runs as a Docker Compose stack. Its data lives at `/opt/otterwiki/app-data/` (auto-committed to the sandbox repository). Migration between nodes follows a documented procedure:
+On the Alpine appliance, OpenRC services (`sshd`, `acpid`, `syslog`) are managed via `ansible.builtin.service`.
 
-1. **Stop** the container on the source node (`docker-compose down`).
-2. **Sync** data with `rsync -aHAX --numeric-ids` to the target.
-3. **Update** `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`.
-4. **Verify** with `--check --diff` before applying live, then confirm `http://wiki.home` loads correctly.
+### 3.3 Docker Compose Stack
 
-### Data Flow: Tier-0 Triage → Execution
+The Pi-hole node runs `docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans` to ensure all containerized services are running. The playbook registers the output and only marks the task as `changed` if containers are actually created, recreated, or started.
 
-The full runtime pipeline flows as: **Ingress → Tier-0 Triage (Qwen2.5-3B via `raphael-router.service`) → Tier-1/Tier-2 Execution → Tool Loop → Git Commit/Push → Incremental SHA-256 RAG Sync → OtterWiki Curation.** The Tier-0 router performs fast initial classification before heavier models or tools handle the task.
+### 3.4 Network & Data Flow
 
-### Idempotency & Safety
+```
+[Client Device] → [Pi-hole DNS] → [Upstream DNS]
+       ↓
+[Tailscale Mesh] ←→ [All Nodes]
+       ↓
+[raphael-tunnel] → [External Access]
+```
 
-All playbooks are designed for repeated application. Tasks use `creates:` guards (e.g., the Cython `.so` file, the checkpoint `.ckpt`), `changed_when` conditions (e.g., Docker Compose only reports change on `Creating`/`Recreating`/`Starting`), and `--check --diff` dry runs before live application. Every change is tracked in Git via `git_sync`.
+- **DNS flow:** All devices point to Pi-hole as their DNS resolver. Pi-hole filters against blocklists and forwards allowed queries upstream.
+- **VPN flow:** Tailscale creates a WireGuard mesh. IPv4 forwarding on the Pi-hole node enables subnet routing, allowing nodes to reach each other's local networks.
+- **Tunnel flow:** `raphael-tunnel` uses autossh to maintain a persistent reverse tunnel, exposing lab services externally.
+
+### 3.5 ML Training Pipeline (z170n)
+
+The Piper training pipeline follows this sequence:
+
+1. **System deps** installed via `apt` (ffmpeg, espeak-ng, libsndfile, build-essential)
+2. **Directory structure** created at `/opt/raphael-train/{work,base_ckpt}`
+3. **Dataset** copied from `/tmp/raw_dataset.zip` to training directory
+4. **Piper repo** cloned from GitHub to `/opt/raphael-train/piper`
+5. **Python venv** created at `/opt/raphael-train/.venv` with ML stack (PyTorch, librosa, faster-whisper, speechbrain, demucs)
+6. **Cython extension** built via `build_monotonic_align.sh`
+7. **Base checkpoint** downloaded (en_US-amy-medium, epoch=1999, step=164000)
+8. **Training runner** deployed as `run_training.sh` that pauses `llama-server` during training to free GPU memory
+
+### 3.6 OtterWiki Migration Workflow
+
+When migrating OtterWiki to a new node:
+
+1. Stop container on source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. Update Ansible: Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
+4. Verify: `ansible-playbook ... --check --diff` then apply live
+5. Confirm `http://wiki.home` loads correctly before cleanup
+
+### 3.7 Hardware-Agnostic Design
+
+Playbooks use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits. The `hardware_inventory` and `discover_nodes` skills serve as the sole source of truth for live hardware specs.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 18:46 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:42 UTC.*
