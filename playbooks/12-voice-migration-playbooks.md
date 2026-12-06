@@ -48,57 +48,50 @@ Output weights land in `/opt/gpt-sovits/custom_weights/`.
 
 ### Autonomous Nightly Optimizer (`autonomous_voice_optimizer.py`)
 
-Deployed to `orin-nano` via the `nightly-tts-train.yml` playbook. It runs as a **systemd oneshot service** (`raphael-tts-nightly-train.service`) triggered daily at **03:00 AM** by a systemd timer. It has passwordless sudo access to start/stop/restart only `gpt-sovits-backend` and `raphael-tts`—nothing else—keeping the blast radius tight. It replaces the deprecated `nightly_tts_trainer.py`.
+A scheduled script deployed to `orin-nano` that runs daily at **03:00 AM** via a systemd timer (`raphael-tts-nightly-train.timer`). It autonomously retrains and tunes voice quality. The script has passwordless sudo access to start/stop/restart only the `gpt-sovits-backend` and `raphael-tts` systemd services—scoped via `/etc/sudoers.d/raphael-tts-train`.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Playbook Inventory
+### Ansible Playbook Map
 
 | Playbook | Target Host | What It Does |
 |----------|-------------|--------------|
-| `deploy_tts.yml` | `pi4-worker-01` | Writes `/opt/piper/server.py` inline, sets system clock, deploys the Amy ONNX model |
-| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Installs native Alpine ONNX TTS + audio extractor under `/opt/raphael-tts`, pulls voice model from HuggingFace via base64-encoded URLs |
-| `migrate-raphael-voice.yml` | `agx-orin` | Copies `raphael.onnx` + `.json` to the voices directory, restarts `raphael-tts` systemd service, health-checks `localhost:8880/health` |
+| `deploy_tts.yml` | `pi4-worker-01` | Writes `/opt/piper/server.py` with the Amy ONNX model, sets system clock, restarts service |
+| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Deploys native Alpine ONNX TTS + audio extractor to `/opt/raphael-tts`, downloads voice model from HuggingFace (base64-encoded URLs to prevent clipboard stripping) |
+| `migrate-raphael-voice.yml` | `agx-orin` | Copies `raphael.onnx` + `raphael.onnx.json` to voices directory, restarts `raphael-tts` systemd service, verifies health at `http://localhost:8880/health` |
 | `deploy-gpt-sovits.yml` | `orin-nano` | Installs system libs (CUDA 12.6, cuDNN 9, ffmpeg, sox), clones GPT-SoVITS repo, creates venv with JetPack 6 aarch64 PyTorch 2.8.0 wheels, force-locks cuDSS/cuSPARSELt runtime libs |
-| `finetune-gpt-sovits.yml` | `orin-nano` | Stops inference services to free unified memory, copies `run_sage_finetune.py`, runs FP32 fine-tuning (async, 1800s timeout), restarts services, waits for port 9880 |
-| `nightly-tts-train.yml` | `orin-nano` | Deploys `autonomous_voice_optimizer.py`, configures sudoers for TTS-only systemctl, installs systemd oneshot service + 03:00 AM timer |
-| `deploy_raphael_train_z170n.yml` | `z170n` | Sets up Piper voice training pipeline under `/opt/raphael-train` with its own venv, pulls checkpoint from HuggingFace |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stops inference services to free unified memory, runs `run_sage_finetune.py` (async, 1800s timeout), restarts backend, waits for port 9880 |
+| `nightly-tts-train.yml` | `orin-nano` | Removes deprecated trainer, deploys `autonomous_voice_optimizer.py`, installs systemd oneshot service + 03:00 AM timer, configures scoped sudoers |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Sets up Piper voice training pipeline in `/opt/raphael-train` with venv, downloads checkpoint from HuggingFace |
 
-### Key Ports & Endpoints
-
-| Service | Port | Node |
-|---------|------|------|
-| GPT-SoVITS inference API | **9880** | `orin-nano` |
-| Raphael TTS health check | **8880** | `agx-orin` |
-
-### Systemd Units on `orin-nano`
-
-| Unit | Type | Role |
-|------|------|------|
-| `raphael-tts` | service | Primary TTS inference endpoint |
-| `gpt-sovits-backend` | service | GPT-SoVITS neural synthesis backend |
-| `raphael-tts-nightly-train.service` | oneshot | Runs `autonomous_voice_optimizer.py` |
-| `raphael-tts-nightly-train.timer` | timer | Fires daily at 03:00 |
-
-### Data Flow
+### Data Flow & Port Map
 
 ```
-Dialogue recordings (8 clips)
-  → /opt/raphael-tts-dataset/isolated/  (UVR-isolated vocals)
-  → ffmpeg preprocessing (highpass 80Hz, 32kHz mono PCM)
-  → /opt/raphael-tts-dataset/train_sage/wavs/
-  → BERT + HuBERT feature extraction
-  → SoVITS stage-2 fine-tune → GPT fine-tune
-  → /opt/gpt-sovits/custom_weights/
-  → gpt-sovits-backend restarts with new weights
-  → port 9880 serves updated voice
+pi4-worker-01 ─── /opt/piper/server.py ──── ONNX inference (Amy voice)
+agx-orin ──────── raphael-tts.service ───── port 8880 (custom raphael.onnx)
+orin-nano ─────── gpt-sovits-backend ────── port 9880 (GPT-SoVITS v2 inference)
+orin-nano ─────── raphael-tts-nightly-train.timer ── 03:00 daily retrain
+z170n ─────────── /opt/raphael-train ─────── GPU checkpoint training (GTX 1080 Ti)
 ```
 
-### Memory & Resource Coordination
+### Key Systemd Units on `orin-nano`
 
-The `finetune-gpt-sovits.yml` playbook explicitly **stops both `raphael-tts` and `gpt-sovits-backend`** before training begins, freeing the Orin Nano's unified memory for the GPU training workload. After training completes, both services are restarted and the playbook waits up to 120 seconds for port 9880 to become available. The nightly optimizer inherits this pattern via its sudoers rules, allowing it to cycle services autonomously without manual intervention.
+| Unit | Type | Trigger |
+|------|------|---------|
+| `gpt-sovits-backend` | service | On-demand inference on port 9880 |
+| `raphael-tts` | service | On-demand TTS inference |
+| `raphael-tts-nightly-train.service` | oneshot | Timer at 03:00 AM daily |
+| `raphael-tts-nightly-train.timer` | timer | Enables the nightly service |
+
+### Memory Management During Training
+
+The `finetune-gpt-sovits.yml` playbook explicitly **stops** both `raphael-tts` and `gpt-sovits-backend` before training begins, then restarts them after. This is critical because the Orin Nano uses unified memory—running inference and training simultaneously would cause OOM. The training step runs asynchronously with a 1800-second (30-minute) timeout and polls every 15 seconds.
+
+### Environment Locking
+
+The GPT-SoVITS deployment on `orin-nano` uses a multi-step force-lock strategy: after installing requirements (with torch/torchaudio excluded), it reinstalls the JetPack 6 aarch64 wheels with `--force-reinstall --no-deps`, then pins `nvidia-cudss-cu12<0.6` and `nvidia-cusparselt-cu12`. A sentinel file `.jp6_cudss0_locked` marks completion. The `LD_LIBRARY_PATH` is explicitly set in every training/execution context to include the venv's nvidia lib paths, CUDA 12.6 targets, and CUPTI.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:41 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 13:30 UTC.*
