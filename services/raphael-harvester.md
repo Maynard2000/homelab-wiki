@@ -39,13 +39,15 @@ URLs are stored as base64-encoded strings in the playbook variables and decoded 
 
 ### `harvest_dataset.py` — The Batch Harvester & Slicer
 
-This Python script is the engine of the pipeline. It performs three jobs in sequence:
+This Python script is the workhorse. It performs three jobs in sequence:
 
-1. **Parse sources** — Reads `sources.txt`, skipping comments and blank lines, splitting each line on `|` to extract the URL and its list of time ranges.
-2. **Download & slice** — For each time range, it downloads the relevant audio segment (via `subprocess` calls to external tools like `yt-dlp` and `ffmpeg`), then applies silence detection to cut the raw audio into individual WAV clips. Each clip is named sequentially as `raphael_N.wav` (e.g., `raphael_1.wav`, `raphael_2.wav`).
-3. **Incremental tracking** — The script checks `.sliced_raw.log` to determine which raw segments have already been processed, so re-running the harvester only picks up new or unprocessed entries. The `next_clip_index()` function scans the `wavs/` directory for the highest existing `raphael_N.wav` number and continues from there, preventing filename collisions.
+1. **Parse sources** — Reads `sources.txt`, skipping comment lines (`#`) and blank lines, splitting each entry on the `|` delimiter into a URL and a list of time ranges.
+2. **Download raw audio** — For each URL/range pair, downloads the specified segment from YouTube into the `raw/` directory.
+3. **Slice into WAVs** — Uses `ffmpeg` silence detection to cut each raw segment into individual speech clips, writing sequentially numbered files (`raphael_001.wav`, `raphael_002.wav`, …) into the `wavs/` directory.
 
-The script uses `argparse` for CLI arguments, `re` for regex-based filename parsing, and `subprocess` for shelling out to download/slicing tools.
+The script maintains an **incremental done log** (`.sliced_raw.log`) so that re-running it skips segments already processed—no duplicate downloads or wasted compute.
+
+The clip index is determined by scanning `wavs/` for existing `raphael_*.wav` files, extracting the highest numeric suffix, and continuing from there. This guarantees no filename collisions across multiple runs.
 
 ---
 
@@ -59,38 +61,42 @@ The entire service is provisioned by a single Ansible playbook:
 homelab-iac/playbooks/deploy_raphael_harvester.yml
 ```
 
-**Target host:** `pi4-worker-01` (configurable via the `target_worker` variable). The playbook runs with `become: true` (root privileges) to create directories under `/opt/`.
-
-### Task Sequence
-
-| # | Task | What It Does |
+| Step | Ansible Task | What It Does |
 |---|---|---|
-| 1 | **Create dataset staging directories** | Uses `ansible.builtin.file` in a loop to create `/opt/raphael-tts/dataset/`, `raw/`, and `wavs/` with `0755` permissions owned by `raphael_user`. |
-| 2 | **Populate `sources.txt`** | Decodes each base64 URL variable, strips trailing `=` padding via `sed`, then writes a heredoc-formatted `sources.txt` with one `URL \| ranges` line per source. Sets ownership to `raphael_user`. |
-| 3 | **Deploy `harvest_dataset.py`** | Uses `ansible.builtin.copy` to write the Python script to `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` mode. Jinja2 variables (`dataset_dir`) are interpolated at deploy time, so the script's path constants are baked in. |
+| 1 | **Create dataset staging directories** | Creates `/opt/raphael-tts/dataset/`, `raw/`, and `wavs/` with a loop over paths |
+| 2 | **Populate sources.txt** | Decodes base64 URLs, writes the manifest via a heredoc, and sets ownership |
+| 3 | **Deploy harvester script** | Copies the inline Python script to `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` mode |
 
-### Data Flow Diagram
+### Key Variables & Defaults
+
+| Variable | Default | Role |
+|---|---|---|
+| `target_worker` | `pi4-worker-01` | Target host for the playbook |
+| `raphael_user` | `maynard` (from `ansible_user`) | File ownership user |
+| `raphael_dir` | `/opt/raphael-tts` | Root install directory |
+| `dataset_dir` | `/opt/raphael-tts/dataset` | Dataset root |
+
+### Data Flow Summary
 
 ```
-sources.txt ──► harvest_dataset.py ──► raw/ (downloaded audio segments)
-                                              │
-                                              ▼
+sources.txt ──▶ harvest_dataset.py ──▶ raw/ (downloaded segments)
+                                            │
+                                            ▼
                                      ffmpeg silence detection
-                                              │
-                                              ▼
-                                     wavs/raphael_N.wav  ──► Piper TTS training
-                                              │
-                                              ▼
-                                     .sliced_raw.log (incremental state)
+                                            │
+                                            ▼
+                                     wavs/raphael_NNN.wav
+                                            │
+                                            ▼
+                                     Piper TTS training pipeline
 ```
 
-### Key Design Decisions
+### Design Notes
 
-- **No systemd unit or cron job** is defined in the playbook—the harvester is run manually or on-demand by the operator. It is a batch tool, not a persistent service.
-- **No network ports** are opened; the script communicates outbound to YouTube only.
-- **Base64 encoding** of URLs in playbook variables keeps them out of plain-text logs and version-control diffs, a lightweight obfuscation measure.
-- **Incremental design** via `.sliced_raw.log` and sequential clip numbering means the pipeline is safe to re-run without duplicating work or overwriting existing clips.
-- **All paths are Jinja2-interpolated** at deploy time from the `dataset_dir` variable, making the script relocatable by simply changing the variable and re-running the playbook.
+- **No systemd unit or cron job** is defined in the playbook—the harvester is run manually or on-demand after deployment.
+- **No network ports** are opened; this is a purely batch, filesystem-based pipeline.
+- **Base64 encoding** of URLs in the playbook keeps them out of plaintext in version control while remaining trivially decodable at deploy time.
+- The playbook uses `become: true` to ensure it can write to `/opt/` and set file ownership correctly on the worker.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:28 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:26 UTC.*
