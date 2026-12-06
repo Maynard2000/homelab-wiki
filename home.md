@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 17:50 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 17:53 UTC · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and the overall philosophy behind the homelab.*
@@ -31,7 +31,7 @@
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-06 17:15 UTC |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-06 17:48 UTC |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 17:50 UTC |
-| Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 16:03 UTC |
+| Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 17:53 UTC |
 
 ## AI & Voice Services
 *RAG stack, inference servers, voice/STT/TTS pipelines, training, and the autonomous voice optimizer.*
