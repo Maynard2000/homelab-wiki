@@ -44,7 +44,7 @@ Documents are split intelligently:
 
 ### Deduplication (`/search`)
 
-Raw Qdrant results are fetched at `limit × 2`, then deduplicated by a SHA-256 hash of normalized whitespace text. This prevents near-duplicate chunks from crowding the result set.
+Raw Qdrant results are fetched at `limit × 2`, then deduplicated by content hash (SHA-256 of whitespace-normalized text, truncated to 16 hex chars). This prevents near-duplicate passages from crowding results.
 
 ---
 
@@ -52,55 +52,55 @@ Raw Qdrant results are fetched at `limit × 2`, then deduplicated by a SHA-256 h
 
 ### Deployment via Ansible
 
-The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It sets the FastEmbed cache path to `/opt/raphael-rag/cache`, configures the collection name (`homelab_knowledge`) and model (`BAAI/bge-small-en-v1.5`), and ensures the Qdrant client connects to `http://localhost:6333`.
+The playbook `deploy-orin-rag.yml` provisions the service on the Orin Nano. It sets the environment variable `FASTEMBED_CACHE_PATH=/opt/raphael-rag/cache`, configures the collection name (`homelab_knowledge`) and model (`BAAI/bge-small-en-v1.5`), and ensures the FastAPI app initializes the Qdrant collection on startup via `ensure_collection()`.
 
 ### Data Flow
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│  Orin Nano                                              │
-│                                                         │
-│  ┌──────────────┐    ┌───────────────────────────────┐  │
-│  │  Qdrant      │◄───│  Raphael RAG (FastAPI)        │  │
-│  │  :6333       │    │  server.py                    │  │
-│  │  localhost   │    │  ┌─────────────────────────┐  │  │
-│  └──────────────┘    │  │ FastEmbed               │  │  │
-│                      │  │ BAAI/bge-small-en-v1.5  │  │  │
-│                      │  │ cache: /opt/raphael-rag │  │  │
-│                      │  └─────────────────────────┘  │  │
-│                      └───────────────────────────────┘  │
-│                                                         │
-│  Consumers: sync_rag.py, _wiki_planner.py              │
-└─────────────────────────────────────────────────────────┘
+┌─────────────────┐       POST /index        ┌──────────────────┐
+│  sync_rag.py    │ ──────────────────────▶  │  RAG Server      │
+│  (lab-runner)   │   docs: [{source,        │  (FastAPI)       │
+└─────────────────┘    path, text}]          │  Port 8002*      │
+                                             └────────┬─────────┘
+                                                      │ embed + upsert
+                                                      ▼
+                                             ┌──────────────────┐
+                                             │  Qdrant          │
+                                             │  localhost:6333  │
+                                             │  Collection:     │
+                                             │  homelab_knowledge│
+                                             └──────────────────┘
+                                                      ▲
+┌─────────────────┐       POST /search       │        │ query_points
+│  Wiki Planner   │ ──────────────────────▶  │        │
+│  (_wiki_planner)│   query: "..."          └────────┘
+└─────────────────┘   limit: 5
 ```
 
 ### Key Integration Points
 
-| Consumer | How It Uses RAG |
+| Consumer | How It Connects |
 |----------|----------------|
-| **`sync_rag.py`** | Pushes documentation chunks to `/index` for re-indexing |
-| **`_wiki_planner.py`** | Queries `/search` with RAG queries like `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"` to retrieve relevant context for wiki page generation |
+| **`sync_rag.py`** (lab-runner tool) | Pushes indexed documents via `POST /index` |
+| **`_wiki_planner.py`** | References RAG queries for wiki page generation (e.g., `"qdrant raphael-rag port 8002 6333 FastEmbed indexing search chunks"`) |
+| **Monitoring** | `GET /health` returns point count for observability |
 
 ### Point Structure in Qdrant
 
 Each indexed chunk is stored as a `PointStruct` with:
-
 - **ID**: MD5 hash of `"{source}:{path}:{chunk_index}"`
 - **Vector**: 384-dim embedding from FastEmbed
-- **Payload**: `source`, `path`, `chunk` (index), `hash` (SHA-256 of normalized text), `text` (raw chunk content)
+- **Payload**: `source`, `path`, `chunk` (index), `hash` (normalized content hash), `text` (raw chunk)
 
-### Idempotent Indexing
+### Incremental Updates
 
-The `/index` endpoint deletes existing points for a given `(source, path)` pair before upserting new chunks — unless `reset: true` is passed, which drops and recreates the entire collection. This ensures re-indexing a document doesn't create duplicates.
-
-### Port Summary
-
-| Service | Port | Protocol |
-|---------|------|----------|
-| Raphael RAG (FastAPI) | 8002 | HTTP |
-| Qdrant | 6333 | HTTP (localhost only) |
-
-The RAG server communicates with Qdrant exclusively over localhost, keeping vector traffic off the network. External consumers hit the FastAPI endpoints on port 8002.
+When indexing without `reset`, the server calls `_delete_doc_points(source, path)` to remove existing points for that document before upserting new chunks. This ensures idempotent re-indexing without duplicates.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:05 UTC.*
+
+## Summary
+
+The Raphael RAG Server is a lightweight, self-contained semantic search service. It takes markdown documentation, chunks it intelligently, embeds it locally with a small BGE model, and stores vectors in Qdrant. Other Raphael components query it for context-aware retrieval, enabling the wiki planner and lab tools to surface relevant documentation passages without needing their own embedding infrastructure.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 13:12 UTC.*
