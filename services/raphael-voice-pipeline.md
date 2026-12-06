@@ -30,19 +30,19 @@ A lightweight Python server using `ThreadingHTTPServer` that loads the ONNX mode
 
 ### Synthesis Wrapper (`raphael_speak.py`)
 
-A command-line Python script deployed to Alpine-based nodes (pi4-worker-01). It provides a simple interface: pass text, get audio output. It uses the same espeak-ng → phoneme ID → ONNX inference pipeline as the HTTP server but runs as a one-shot CLI invocation rather than a persistent service.
+A CLI script deployed to Alpine-based nodes (pi4-worker-01) that provides direct on-device text-to-speech without requiring the HTTP server. It uses the same espeak-ng → phoneme ID → ONNX inference pipeline but outputs audio directly to a file or stdout.
 
 ### Reference Audio Extractor (`extract_ref.sh`)
 
-A Bash script that downloads a specific time segment (`09:52–10:11`) from a YouTube video using `yt-dlp`, then post-processes it with `ffmpeg`—applying highpass/lowpass filtering and loudness normalization (`loudnorm=I=-16:TP=-1.0:LRA=11`)—to produce a clean 22050 Hz mono WAV reference clip at `/opt/raphael-tts/refs/raphael_ref_predator.wav`. This reference is used during voice fine-tuning.
+A bash script that downloads a specific time segment (`09:52–10:11`) from a YouTube video using `yt-dlp`, then cleans it with `ffmpeg` (highpass at 120 Hz, lowpass at 8 kHz, loudness normalization to −16 LUFS). The output is a mono 22050 Hz WAV file saved as `raphael_ref_predator.wav`—this serves as the reference voice clip for training.
 
 ### Training Pipeline (z170n)
 
-Deployed via `deploy_raphael_train_z170n.yml`, this sets up an isolated Python venv at `/opt/raphael-train/.venv/` and downloads a pre-trained Lightning checkpoint (`epoch=1999-step=164000.ckpt`) from HuggingFace. The z170n workstation's GTX 1080 Ti provides the GPU compute for fine-tuning the voice model on the reference dataset.
+Deployed via `deploy_raphael_train_z170n.yml`, this sets up an isolated Python venv at `/opt/raphael-train/.venv/` and downloads a pre-trained Lightning checkpoint (epoch 1999, step 164000) from HuggingFace (`rhasppy/piper-checkpoints`). The GTX 1080 Ti provides CUDA acceleration for fine-tuning the voice model on the reference dataset.
 
 ### Voice Migration & Export (`migrate-raphael-voice.yml`)
 
-A multi-host playbook that orchestrates the full lifecycle: it finds the newest Lightning checkpoint on thinkpad-p53, exports it to ONNX format via `piper.train.export_onnx`, fetches the artifacts to the Ansible control node (`/tmp/raphael-voice/`), then pushes `raphael.onnx` and `raphael.onnx.json` to agx-orin at `/opt/raphael-multimodal/tts/voices/`. After deployment, it restarts the `raphael-tts` systemd service on agx-orin and verifies health via `http://localhost:8880/health` (retries 5×, 1s delay). It also retires legacy TTS services on thinkpad-p53 and pi4-worker-01.
+This playbook handles the full lifecycle from checkpoint to deployment: it finds the latest `.ckpt` file on thinkpad-p53, exports it to ONNX format using `piper.train.export_onnx`, fetches the artifacts to the Ansible control node (`/tmp/raphael-voice/`), then pushes them to agx-orin at `/opt/raphael-multimodal/tts/voices/`. After deployment, it restarts the `raphael-tts` systemd service and polls `/health` until it returns HTTP 200.
 
 ---
 
@@ -52,54 +52,51 @@ A multi-host playbook that orchestrates the full lifecycle: it finds the newest 
 
 | Playbook | Target Host(s) | Role |
 |----------|---------------|------|
-| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | Installs native Alpine packages (`py3-onnxruntime`, `espeak-ng`, `ffmpeg`, `yt-dlp`), downloads voice model, deploys `raphael_speak.py` and `extract_ref.sh` |
-| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | Installs apt dependencies, creates Python venv with `onnxruntime-gpu`, downloads voice model, deploys `server.py` |
-| `deploy_raphael_train_z170n.yml` | z170n | Sets up training venv, downloads Lightning checkpoint for fine-tuning |
-| `migrate-raphael-voice.yml` | thinkpad-p53 → agx-orin | Exports fine-tuned checkpoint to ONNX, deploys to AGX Orin, restarts service, verifies health |
-| `deploy_tts.yml` | pi4-worker-01 | Quick-update playbook: rewrites `server.py` in-place and restarts the service |
+| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | Installs native Alpine packages (`py3-onnxruntime`, `espeak-ng`, `ffmpeg`, `yt-dlp`), downloads voice model, deploys scripts |
+| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | Installs apt dependencies, creates Python venv with `onnxruntime-gpu`, deploys HTTP server |
+| `deploy_raphael_train_z170n.yml` | z170n | Sets up training venv, downloads checkpoint, prepares GPU training environment |
+| `migrate-raphael-voice.yml` | thinkpad-p53 → agx-orin | Exports fine-tuned checkpoint to ONNX, deploys to AGX Orin, verifies health |
+| `deploy_tts.yml` | pi4-worker-01 | Quick-update playbook that rewrites `server.py` and restarts the service |
 
 ### Data Flow
 
 ```
-┌─────────────┐    checkpoint     ┌──────────────┐   ONNX export    ┌─────────────┐
-│   z170n     │ ───────────────► │ thinkpad-p53 │ ──────────────►  │  agx-orin   │
-│ (training)  │   .ckpt file     │  (export)    │  raphael.onnx    │ (inference) │
-└─────────────┘                  └──────────────┘                   └─────────────┘
-                                       │                                    │
-                                       │ base model download               │ port 8880
-                                       ▼                                    ▼
-                                 HuggingFace                       /health endpoint
-                                 (rhasppy/piper-voices)           systemd: raphael-tts
+┌─────────────┐    yt-dlp + ffmpeg     ┌──────────────────┐
+│  YouTube    │ ──────────────────────▶│  Reference WAV   │
+└─────────────┘   extract_ref.sh       │  (pi4-worker-01) │
+                                       └────────┬─────────┘
+                                                │ dataset
+                                                ▼
+                                       ┌──────────────────┐
+                                       │  z170n (GTX 1080)│
+                                       │  Fine-tune .ckpt │
+                                       └────────┬─────────┘
+                                                │ checkpoint
+                                                ▼
+                                       ┌──────────────────┐
+                                       │  thinkpad-p53    │
+                                       │  Export → ONNX   │
+                                       └────────┬─────────┘
+                                                │ raphael.onnx
+                                                ▼
+                                       ┌──────────────────┐
+                                       │  agx-orin        │
+                                       │  raphael-tts     │
+                                       │  :8880/health    │
+                                       └──────────────────┘
 ```
 
-### Ports & Service Management
+### Key Ports & Endpoints
 
-- **Port 8880** — TTS HTTP API on all nodes running `server.py` or the `raphael-tts` systemd unit.
-- **Systemd unit `raphael-tts`** — Manages the persistent TTS process on agx-orin (and previously on pi4-worker-01/thinkpad-p53). Restarted via `ansible.builtin.systemd` after model updates.
-- **Health verification** — Post-deployment, Ansible hits `http://localhost:8880/health` with retries to confirm the service loaded the new model successfully.
+- **Port 8880** – TTS HTTP server on all nodes running `server.py`. The `/health` endpoint returns JSON with model status and is used by Ansible's `uri` module for deployment verification (5 retries, 1-second delay).
 
-### Dependency Strategy by OS
+### Systemd Integration
 
-- **Alpine (pi4-worker-01):** Uses `apk` packages (`py3-onnxruntime`, `py3-numpy`) — zero C++ compilation required. No Python venv; system-wide packages.
-- **Ubuntu (thinkpad-p53):** Uses `apt` for system deps, then a dedicated Python venv at `/opt/piper/venv/` with `onnxruntime-gpu` for CUDA-accelerated inference.
-- **All URLs are base64-encoded** in playbook variables to prevent clipboard/terminal path stripping during copy-paste operations.
+The `raphael-tts` systemd unit is managed across agx-orin, pi4-worker-01, and thinkpad-p53. The migration playbook explicitly stops and disables the legacy service on thinkpad-p53 and pi4-worker-01 after the fine-tuned voice is promoted to agx-orin, consolidating inference onto the AGX Orin.
 
-### Directory Layout (per node)
+### URL Encoding Strategy
 
-```
-/opt/raphael-tts/
-├── models/          # .onnx and .onnx.json voice files
-├── refs/            # Reference audio clips (raphael_ref_predator.wav)
-├── output/          # Synthesized audio output
-└── scripts/         # raphael_speak.py, extract_ref.sh
-
-/opt/piper/
-├── voices/          # en_US-amy-medium.onnx + .json
-├── venv/            # Python venv (Ubuntu nodes)
-└── server.py        # HTTP TTS server
-```
-
-The pipeline is idempotent: model downloads use `creates:` guards, directory creation is loop-based, and service restarts are declarative via systemd module.
+All external download URLs (HuggingFace models, YouTube videos) are stored as **base64-encoded strings** in playbook variables (e.g., `onnx_url_b64`, `yt_url_b64`). This prevents clipboard/terminal path stripping issues during manual intervention and keeps sensitive or long URLs intact within YAML.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 17:33 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:38 UTC.*
