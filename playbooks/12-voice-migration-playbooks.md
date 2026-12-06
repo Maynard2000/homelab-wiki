@@ -48,60 +48,57 @@ Output weights land in `/opt/gpt-sovits/custom_weights/`.
 
 ### Autonomous Nightly Optimizer (`autonomous_voice_optimizer.py`)
 
-A `Type=oneshot` systemd service triggered daily at **03:00 AM** via a systemd timer. It autonomously evaluates and improves voice quality and delivery characteristics without manual intervention.
+Deployed to `orin-nano` via the `nightly-tts-train.yml` playbook. It runs as a **systemd oneshot service** (`raphael-tts-nightly-train.service`) triggered daily at **03:00 AM** by a systemd timer. It has passwordless sudo access to start/stop/restart only `gpt-sovits-backend` and `raphael-tts`—nothing else—keeping the blast radius tight. It replaces the deprecated `nightly_tts_trainer.py`.
 
 ---
 
-## 3. Deployment Architecture & Data Flow
+## 3. How It Is Deployed & Wired Together
 
-### Ansible Playbook Chain
+### Playbook Inventory
 
-```
-deploy-gpt-sovits.yml          → Install engine on orin-nano
-finetune-gpt-sovits.yml        → Train on Sage clips, restart services
-nightly-tts-train.yml          → Schedule autonomous optimization
-migrate-raphael-voice.yml      → Deploy custom ONNX to agx-orin
-deploy_tts.yml                 → Legacy Piper deploy to pi4-worker-01
-deploy_raphael_tts_alpine.yml  → Alpine ONNX deploy to worker nodes
-deploy_raphael_train_z170n.yml → GPU training on z170n
-```
+| Playbook | Target Host | What It Does |
+|----------|-------------|--------------|
+| `deploy_tts.yml` | `pi4-worker-01` | Writes `/opt/piper/server.py` inline, sets system clock, deploys the Amy ONNX model |
+| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Installs native Alpine ONNX TTS + audio extractor under `/opt/raphael-tts`, pulls voice model from HuggingFace via base64-encoded URLs |
+| `migrate-raphael-voice.yml` | `agx-orin` | Copies `raphael.onnx` + `.json` to the voices directory, restarts `raphael-tts` systemd service, health-checks `localhost:8880/health` |
+| `deploy-gpt-sovits.yml` | `orin-nano` | Installs system libs (CUDA 12.6, cuDNN 9, ffmpeg, sox), clones GPT-SoVITS repo, creates venv with JetPack 6 aarch64 PyTorch 2.8.0 wheels, force-locks cuDSS/cuSPARSELt runtime libs |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stops inference services to free unified memory, copies `run_sage_finetune.py`, runs FP32 fine-tuning (async, 1800s timeout), restarts services, waits for port 9880 |
+| `nightly-tts-train.yml` | `orin-nano` | Deploys `autonomous_voice_optimizer.py`, configures sudoers for TTS-only systemctl, installs systemd oneshot service + 03:00 AM timer |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Sets up Piper voice training pipeline under `/opt/raphael-train` with its own venv, pulls checkpoint from HuggingFace |
 
-### Key Ports & Services
+### Key Ports & Endpoints
 
-| Service | Port | Node | Systemd Unit |
-|---------|------|------|--------------|
-| Raphael TTS (inference) | 8880 | `agx-orin` | `raphael-tts.service` |
-| GPT-SoVITS Backend | 9880 | `orin-nano` | `gpt-sovits-backend.service` |
-| Nightly Training Timer | — | `orin-nano` | `raphael-tts-nightly-train.timer` |
+| Service | Port | Node |
+|---------|------|------|
+| GPT-SoVITS inference API | **9880** | `orin-nano` |
+| Raphael TTS health check | **8880** | `agx-orin` |
 
-### Orin-Nano Training Flow
+### Systemd Units on `orin-nano`
 
-1. **Stop inference** — `raphael-tts` and `gpt-sovits-backend` are halted to free unified memory
-2. **Run training** — `run_sage_finetune.py` executes asynchronously (up to 1800s, polled every 15s)
-3. **Restart inference** — Both services restart with new weights
-4. **Health check** — Playbook waits for port 9880 to open (120s timeout)
+| Unit | Type | Role |
+|------|------|------|
+| `raphael-tts` | service | Primary TTS inference endpoint |
+| `gpt-sovits-backend` | service | GPT-SoVITS neural synthesis backend |
+| `raphael-tts-nightly-train.service` | oneshot | Runs `autonomous_voice_optimizer.py` |
+| `raphael-tts-nightly-train.timer` | timer | Fires daily at 03:00 |
 
-### Nightly Timer Configuration
-
-The `raphael-tts-nightly-train.service` runs as user `maynard` with full CUDA library paths set in `LD_LIBRARY_PATH`. A sudoers rule (`/etc/sudoers.d/raphael-tts-train`) grants passwordless `systemctl` control over only the two TTS services—allowing the optimizer to stop/start inference during training windows.
-
-### Model Provenance
-
-Voice models are pulled from Hugging Face (`rhasppy/piper-voices` and `rhasppy/piper-checkpoints`) using base64-encoded URLs to prevent terminal path stripping during deployment. The custom `raphael.onnx` model is copied from `/tmp/raphael-voice/` to the voices directory with `0644` permissions.
-
-### Environment Dependencies
-
-All GPU-accelerated operations on `orin-nano` require this `LD_LIBRARY_PATH`:
+### Data Flow
 
 ```
-/opt/gpt-sovits/venv/lib/python3.10/site-packages/nvidia/cudss/lib
-/opt/gpt-sovits/venv/lib/python3.10/site-packages/nvidia/cusparselt/lib
-/usr/local/cuda-12.6/targets/aarch64-linux/lib
-/usr/local/cuda-12.6/extras/CUPTI/lib64
-/usr/lib/aarch64-linux-gnu/nvidia
+Dialogue recordings (8 clips)
+  → /opt/raphael-tts-dataset/isolated/  (UVR-isolated vocals)
+  → ffmpeg preprocessing (highpass 80Hz, 32kHz mono PCM)
+  → /opt/raphael-tts-dataset/train_sage/wavs/
+  → BERT + HuBERT feature extraction
+  → SoVITS stage-2 fine-tune → GPT fine-tune
+  → /opt/gpt-sovits/custom_weights/
+  → gpt-sovits-backend restarts with new weights
+  → port 9880 serves updated voice
 ```
 
-The deployment playbook force-locks `nvidia-cudss-cu12<0.6` and `nvidia-cusparselt-cu12` to ensure compatibility with JetPack 6's CUDA 12.6 runtime, then verifies `torch.cuda.is_available()` before marking the lock file `.jp6_cudss0_locked`.
+### Memory & Resource Coordination
+
+The `finetune-gpt-sovits.yml` playbook explicitly **stops both `raphael-tts` and `gpt-sovits-backend`** before training begins, freeing the Orin Nano's unified memory for the GPU training workload. After training completes, both services are restarted and the playbook waits up to 120 seconds for port 9880 to become available. The nightly optimizer inherits this pattern via its sudoers rules, allowing it to cycle services autonomously without manual intervention.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:32 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:41 UTC.*
