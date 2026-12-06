@@ -3,7 +3,7 @@
 > **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 17:55 UTC · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
-*System overview, design decisions, operational runbooks, lessons learned, and the overall philosophy behind the homelab.*
+*System overview, design decisions, operational runbooks, lessons learned, and the overall infrastructure philosophy.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -14,10 +14,9 @@
 | Lessons Learned & Future Roadmap | [`docs/07-lessons-and-future-projects`](/docs/07-lessons-and-future-projects) | 2026-12-06 16:41 UTC |
 | Service Bring-Up Standard Operating Procedure | [`docs/08-service-bringup-sop`](/docs/08-service-bringup-sop) | 2026-12-06 16:43 UTC |
 | Scout & Surgeon AST Code-Editing Workflow | [`docs/09-scout-and-surgeon-workflow`](/docs/09-scout-and-surgeon-workflow) | 2026-12-06 16:45 UTC |
-| OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-06 16:48 UTC |
 
-## Hardware & Nodes
-*Physical and virtual node profiles, hardware specs, networking, DNS, and cluster health monitoring.*
+## Hardware & Node Management
+*Physical and virtual node inventory, hardware specs, node-specific configuration, and network services like DNS.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -28,40 +27,38 @@
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-06 17:28 UTC |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-06 17:13 UTC |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-06 16:18 UTC |
-| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-06 17:15 UTC |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-06 17:48 UTC |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 17:50 UTC |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 17:53 UTC |
 
-## AI & Voice Services
-*RAG stack, inference servers, voice/STT/TTS pipelines, training, and the autonomous voice optimizer.*
+## AI Services & Data Pipelines
+*RAG stack, inference servers, voice/TTS pipeline, data curation, training pipelines, and the mapper/harvester subsystems.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-06 16:59 UTC |
 | Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-06 16:20 UTC |
 | Service Deep-Dive: 3-Tier llama-server Inference Backends | [`services/llama-inference-servers`](/services/llama-inference-servers) | 2026-12-06 16:27 UTC |
-| Service Deep-Dive: Speech-to-Text (STT) & Text-to-Speech (TTS) | [`services/voice-stt-tts`](/services/voice-stt-tts) | 2026-12-06 16:23 UTC |
-| TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-06 17:05 UTC |
-| Raphael Voice Pipeline – End-to-End Voice Orchestration | [`services/raphael-voice-pipeline`](/services/raphael-voice-pipeline) | 2026-12-06 17:33 UTC |
-| Autonomous Voice Optimizer | [`services/autonomous-voice-optimizer`](/services/autonomous-voice-optimizer) | 2026-12-06 17:03 UTC |
-| Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-06 17:30 UTC |
-| Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-06 17:39 UTC |
-
-## Data Pipeline & Knowledge
-*Harvester, mapper, parsers, curation pipeline, wiki integration, and knowledge management services.*
-
-| Topic | Page | Last Verified |
-| :--- | :--- | :--- |
-| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-06 17:26 UTC |
-| Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-06 17:37 UTC |
 | Raphael Mapper Service | [`services/raphael-mapper`](/services/raphael-mapper) | 2026-12-06 16:57 UTC |
 | Raphael Mapper Parser Architecture | [`services/raphael-mapper-parsers`](/services/raphael-mapper-parsers) | 2026-12-06 17:41 UTC |
+| Raphael Mapper Contract & Orchestration | [`services/raphael-mapper-contract`](/services/raphael-mapper-contract) | Queued |
+| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-06 17:26 UTC |
+| Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-06 17:37 UTC |
+| Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-06 17:30 UTC |
+| Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-06 17:39 UTC |
 | RAG Reference Curation Pipeline | [`services/curate-refs-pipeline`](/services/curate-refs-pipeline) | 2026-12-06 17:44 UTC |
+| SAGE Dataset Filtering & Finetuning Pipeline | [`services/sage-dataset-pipeline`](/services/sage-dataset-pipeline) | Queued |
+| Service Deep-Dive: Speech-to-Text (STT) & Text-to-Speech (TTS) | [`services/voice-stt-tts`](/services/voice-stt-tts) | 2026-12-06 16:23 UTC |
+| Raphael Voice Pipeline – End-to-End Voice Orchestration | [`services/raphael-voice-pipeline`](/services/raphael-voice-pipeline) | 2026-12-06 17:33 UTC |
+| TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-06 17:05 UTC |
+| Autonomous Voice Optimizer | [`services/autonomous-voice-optimizer`](/services/autonomous-voice-optimizer) | 2026-12-06 17:03 UTC |
+| Nightly TTS Trainer Service | [`services/nightly-tts-trainer`](/services/nightly-tts-trainer) | Queued |
 | Service Deep-Dive: OtterWiki & AST Repo Mapper | [`services/otterwiki-and-mapper`](/services/otterwiki-and-mapper) | 2026-12-06 16:25 UTC |
+| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-06 17:15 UTC |
+| Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | Queued |
 
-## Playbooks & Automation
-*Ansible playbooks for AI deployment, infrastructure, TTS, LLM, migration, hardware, maintenance, and data curation.*
+## Playbooks & Deployment
+*Ansible playbooks, deployment procedures, migration guides, and infrastructure automation references.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -79,3 +76,4 @@
 | Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | 2026-12-06 17:35 UTC |
 | Deployment Playbook Reference | [`playbooks/17-deployment-playbook-reference`](/playbooks/17-deployment-playbook-reference) | 2026-12-06 17:46 UTC |
 | TTS Deployment Playbooks | [`playbooks/18-tts-deployment-playbooks`](/playbooks/18-tts-deployment-playbooks) | 2026-12-06 17:55 UTC |
+| OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-06 16:48 UTC |
