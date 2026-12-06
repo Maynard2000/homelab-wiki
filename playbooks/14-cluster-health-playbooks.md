@@ -44,21 +44,23 @@ It uses `concurrent.futures` to check nodes in parallel. The tool is registered 
 
 ### `cluster_temps.py` (Python Tool)
 
-Reads the same `inventory.json` and SSHes into each node (as user `maynard`) to collect temperature sensor data. It uses a 3-second connect timeout and a 10-second overall subprocess timeout. If no sensor data is returned, it reports `"no sensor data"`. Results are gathered concurrently via a `ThreadPoolExecutor` with up to 8 workers.
+Reads `inventory.json` and SSHes into each node to collect temperature sensor data. It uses a `ThreadPoolExecutor` with a maximum of **8 workers** for concurrency. Each SSH connection uses `BatchMode=yes` and a `ConnectTimeout=3` seconds, with an overall subprocess timeout of **10 seconds**. If a node returns no sensor data, it reports `"no sensor data"` rather than failing. The tool is registered as `cluster_temps` in the tool registry.
 
 ### `check_docker.py` (Python Tool)
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. It reads `inventory.json`, then SSHes into each node using the configured `SSH_USER` and `SSH_KEY_PATH` from `config.py`. It runs `systemctl is-active docker` to verify the Docker daemon is running, then enumerates containers. Like the other tools, it uses `ThreadPoolExecutor` for parallel execution.
+Checks the status of the Docker service and lists running containers on all cluster nodes. It reads `inventory.json`, then SSHes into each node using the configured `SSH_USER` and `SSH_KEY_PATH` (imported from `config`). The first check runs `systemctl is-active docker` to verify the Docker daemon is running. Like the other tools, it uses `ThreadPoolExecutor` for parallel execution and is registered as `check_docker`.
 
 ### `topology.py` (Telemetry Aggregator)
 
 The top-level orchestrator that pulls data from multiple registered tools and merges it into a unified telemetry dictionary. It calls:
 
-- `cluster_health` → parsed into a health map
-- `cluster_temps` → parsed into a temperature map
-- `cluster_uptime` → parsed line-by-line into a host-to-uptime map
+| Tool | Registry Key | Output |
+|------|-------------|--------|
+| `cluster_health` | `REGISTRY["cluster_health"]` | Failed services + disk usage per node |
+| `cluster_temps` | `REGISTRY["cluster_temps"]` | Temperature readings per node |
+| `cluster_uptime` | `REGISTRY["cluster_uptime"]` | Uptime values per node |
 
-Each tool's raw output is sectioned (delimited by `=== hostname (ip) ===` headers) and parsed into per-host dictionaries, enabling downstream consumers to query any node's health, temps, and uptime in a single call.
+It parses each tool's raw output using `parse_sections()` (for health and temps) or simple colon-delimited splitting (for uptime), then builds a structured `dict` mapping hostnames to their respective metrics. This aggregated view is what the operator ultimately consumes.
 
 ---
 
@@ -72,39 +74,35 @@ inventory.json  ──►  cluster_health.py  ──┐
                  ──►  check_docker.py   ──┘
 ```
 
-### Connection Details
+All Python tools share a single source of truth: **`~/lab-runner/inventory.json`**. This file contains a `"nodes"` array where each entry has at minimum `ip`, `hostname`, and `init` fields, plus optional flags like `docker: true`. The inventory is populated by a `discover_nodes` step (referenced in `cluster_temps.py`'s error message).
 
-| Aspect | Detail |
-|--------|--------|
-| **SSH user** | `maynard` (hardcoded in `cluster_temps.py`; configurable via `config.SSH_USER` in `check_docker.py`) |
-| **SSH key** | `config.SSH_KEY_PATH` (used by `check_docker.py`) |
-| **Timeouts** | 3s connect timeout, 10s subprocess timeout |
-| **Concurrency** | `ThreadPoolExecutor(max_workers=8)` for temps; `concurrent.futures` for health checks |
-| **Inventory source** | `~/lab-runner/inventory.json` — a JSON file with a `"nodes"` array, each entry containing `ip`, `hostname`, `init`, and `docker` fields |
+### SSH Wiring
+
+Every Python tool connects to nodes over SSH using:
+
+- **User:** `maynard` (hardcoded in `cluster_temps.py`; configurable via `SSH_USER` in `check_docker.py`)
+- **Key:** `SSH_KEY_PATH` from `config` module
+- **Options:** `BatchMode=yes` (no interactive prompts), `ConnectTimeout=3` seconds
+- **Timeout:** 10-second subprocess limit per node
+
+### Concurrency Model
+
+| Tool | Concurrency | Max Workers |
+|------|-------------|-------------|
+| `cluster_health.py` | `concurrent.futures` | Default |
+| `cluster_temps.py` | `ThreadPoolExecutor` | 8 |
+| `check_docker.py` | `ThreadPoolExecutor` | Default |
 
 ### Ansible vs. Python: When to Use Which
 
 | Scenario | Use |
 |----------|-----|
-| Quick manual check from the command line | `ansible-playbook cluster-health.yml` |
-| Programmatic / automated telemetry collection | `lab-runner` tools via `topology.py` |
-| Need init-system awareness (OpenRC vs. systemd) | `cluster_health.py` |
-| Need Docker container listing | `check_docker.py` |
-| Need temperature sensor data | `cluster_temps.py` |
+| Quick manual check from terminal | `ansible-playbook cluster-health.yml` |
+| Programmatic/automated telemetry | `lab-runner` tools via `topology.py` |
+| Role-aware checks (OpenRC vs systemd) | `cluster_health.py` |
+| Docker-specific status | `check_docker.py` |
 
-### Deployment Model
-
-- **No systemd units or daemons** — these are all on-demand tools, not persistent services.
-- **No open ports** — all communication is outbound SSH initiated from the control node.
-- **No cron or scheduling** — invocation is manual or triggered by the operator through the `lab-runner` interface.
-- The Ansible playbook lives in the `homelab-iac` repository and is run ad-hoc; the Python tools live in `lab-runner/tools/` and are registered in a tool registry (`REGISTRY` dict) that `topology.py` queries by name.
-
-### Key Design Decisions
-
-1. **Idempotent by design** — the Ansible playbook uses `changed_when: false` on every task, guaranteeing it never reports a change and never mutates state.
-2. **Role-aware checks** — `cluster_health.py` reads the `init` field from inventory to choose the correct service-check command, avoiding false positives on OpenRC-based nodes.
-3. **Graceful degradation** — if `inventory.json` is missing, tools return a clear error message rather than crashing. SSH failures are caught and reported per-node without halting the entire sweep.
-4. **Deduplication** — disk checks use `awk '!seen[$1]++'` to collapse duplicate filesystem mounts, keeping output concise.
+The Ansible playbook is stateless and idempotent — it never modifies the system. The Python tools are similarly read-only but add intelligence: they adapt commands based on each node's init system and partition layout, and they aggregate results into structured data suitable for dashboards or alerting logic.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 19:27 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:24 UTC.*
