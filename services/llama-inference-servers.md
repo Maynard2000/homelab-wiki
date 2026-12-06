@@ -31,69 +31,52 @@ A 14B coding-specialist model running on a dedicated GPU. It handles single-file
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-The heavyweight. A 32B (or larger) model with 24,576-token context, Flash Attention, and `--parallel 1` for sequential deep reasoning. Used for architecture decisions, Ansible playbook authoring, multi-file refactors, and root-cause analysis. The AGX Orin's 32 GB unified memory allows the model to run entirely on-GPU without PCIe transfer overhead.
+The heavyweight. A 32B (or larger) model with 24,576-token context, Flash Attention, and `--parallel 1` for sequential deep reasoning. Used for architecture decisions, Ansible playbook authoring, multi-file refactors, and root-cause analysis. The AGX Orin's 32 GB unified memory allows large models that would not fit on discrete GPUs. The infrastructure profile currently shows `Qwen4-35B-A3B-UD-IQ4_XS` loaded, indicating a model upgrade beyond the originally deployed 32B.
 
-### Vision — On-Demand (`agx-orin:8082`)
+### Vision Endpoint (`agx-orin:8082`)
 
-A `Qwen2.5-VL-7B` vision-language model activated via systemd socket activation on port `8082`. It only spins up when an image/vision request arrives, keeping GPU memory free for the primary Tier-2 model otherwise.
+An on-demand `Qwen2.5-VL-7B` instance activated via systemd socket activation. It only spins up when a request arrives on port 8082, keeping the GPU free for text inference otherwise.
 
 ---
 
-## 3. How It Works End-to-End
+## 3. How It Is Deployed & Wired Together
 
-### A. Request Routing & Escalation (`router_triage.py`)
+### A. Ansible Playbooks
 
-The router uses a **three-stage classification pipeline**:
-
-1. **Explicit overrides** — If the prompt contains `@router`, `@3b`, `@14b`, `@tactician`, `@32b`, `@35b`, `@strategist`, or `@think`, the tier is assigned immediately without any model call.
-2. **Keyword heuristics** — A set of `strat_triggers` (e.g., "architect", "refactor", "ansible", "playbook") and `tool_triggers` (e.g., "hardware", "deploy", "restart", "log") map prompts to `STRATEGY` or `CODE` without hitting the model.
-3. **Model inference** — If neither heuristic fires, the prompt (truncated to 500 chars) is sent to the Tier-0 model at `orin-nano:8085` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for one of the three tier keywords. If the model call times out (2.5s) or fails, the system falls back to keyword matching, defaulting to `CODE`.
-
-### B. Configuration & Endpoints (`config.py`)
-
-All endpoint URLs are centralized in `config.py` and overridable via `.env`:
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Tier-0 triage |
-| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` | Tier-1 coding |
-| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` | Tier-2 strategy |
-| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | Vision tasks |
-
-### C. Deployment via Ansible
-
-Each tier is provisioned by a dedicated playbook:
+Each tier is provisioned by a dedicated playbook in `homelab-iac/playbooks/`:
 
 | Playbook | Target Host | Key Actions |
 |----------|-------------|-------------|
-| `deploy_tier0_router.yml` | `orin-nano` | Creates `/opt/llama.cpp/build` and `/opt/models`, unarchives precompiled ARM64 SM87 `llama-server` binaries from `/tmp/llama-bin-orin.tar.gz`, downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from HuggingFace |
-| `z170n.yml` | `maynard-Z170N-Gaming-5` | Downloads `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (~9 GB) from HuggingFace via Python `urllib`, with a size-check guard (skips if file > 1 GB already exists), notifies `Restart llama-server` handler |
-| `deploy-orin-llm.yml` | `agx-orin` | Creates a 16 GB NVMe swapfile (`/swapfile`) for unified memory headroom, builds/deploys CUDA `llama-server` for 32B inference on port `8080` with 24,576 context |
+| `deploy_tier0_router.yml` | `orin-nano` | Creates `/opt/llama.cpp/build` and `/opt/models`, unarchives precompiled ARM64 SM87 `llama-server` binaries from `/tmp/llama-bin-orin.tar.gz`, downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from HuggingFace, starts on port `8085` |
+| `z170n.yml` | `maynard-Z170N-Gaming-5` | Downloads `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (~9 GB) via Python `urllib` from `bartowski/Qwen2.5-Coder-14B-Instruct-GGUF`, notifies `Restart llama-server` handler |
+| `deploy-orin-llm.yml` | `agx-orin` | Creates a 16 GB NVMe swapfile at `/swapfile` for unified memory headroom, builds/deploys CUDA `llama-server` for 32B inference on port `8080` with 24,576 context |
+
+All playbooks run with `become: true` (root privileges) and use the `maynard` user for file ownership.
+
+### B. Request Routing & Escalation
+
+The `router_triage.py` script implements a **three-stage classification pipeline**:
+
+1. **Explicit overrides** — If the prompt contains `@router`, `@3b`, `@14b`, `@tactician`, `@32b`, `@35b`, `@strategist`, or `@think`, routing is forced immediately. Prompts ≥ 601 characters auto-escalate to `STRATEGY`.
+
+2. **Keyword triggers** — A hardcoded list of strategy keywords (`architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd`) routes to `STRATEGY`. Tool-oriented keywords (`hardware`, `ram`, `deploy`, `git`, `service`, `gpu`, `log`, `restart`, etc.) route to `CODE`.
+
+3. **LLM classification** — If neither stage fires, the prompt (truncated to 500 chars) is sent to the Tier-0 model at `ROUTER_URL` (`http://192.168.1.116:8085/v1/chat/completions`) with `max_tokens: 6` and `temperature: 0.0`. A 2.5-second timeout ensures fast response. If the LLM call fails, the script falls back to keyword matching with a default of `CODE`.
+
+### C. Network Topology & Endpoints
+
+From `config.py`, the client-side wiring is:
+
+| Variable | Default Value | Purpose |
+|----------|---------------|---------|
+| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Tier-0 triage on `orin-nano` |
+| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` | Tier-1 fast tactician |
+| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` | Tier-2 deep strategist |
+| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | Vision endpoint |
 
 ### D. Service Management & Drift Detection
 
-The `profile_infra.yaml` file tracks each node's **defined** (operator intent) vs. **detected** (machine-observed) state. For all three inference hosts, the profile confirms:
-
-- **`agx-orin`**: `llama-server.service` is `enabled` and `running` on port `8080`, with `Qwen4-35B-A3B-UD-IQ4_XS` currently loaded (a newer model than the originally deployed 32B).
-- **`maynard-Z170N-Gaming-5`**: `llama-server` is `running` on port `8080` with `qwen2.5-coder-14b` loaded.
-- **Drift status**: `none` for all nodes — defined and detected states are in sync.
-
-### E. Data Flow Summary
-
-```
-User Prompt
-    │
-    ▼
-router_triage.py ──► Tier-0 (orin-nano:8085) ──► CHAT / CODE / STRATEGY
-    │                                              │
-    │  CHAT ──────────────────────────────────────┘──► Tier-0 handles directly
-    │  CODE ──────────────────────────────────────────► Tier-1 (maynard:8080)
-    │  STRATEGY ─────────────────────────────────────► Tier-2 (agx-orin:8080)
-    │
-    └──► Vision requests ────────────────────────────► agx-orin:8082 (socket-activated)
-```
-
-All responses flow back through the same OpenAI-compatible API contract, so downstream consumers (chat UIs, automation scripts, tool-calling loops) don't need to know which tier handled the request.
+The `profile_infra.yaml` file tracks **defined** (operator intent) vs. **detected** (machine-observed) state for each node. All three inference hosts report `drift: none`, meaning the running services match the declared configuration. Each node's `llama-server` is managed as a systemd unit (`llama-server.service`) with `state: enabled`, ensuring persistence across reboots. The profile also records which model is currently loaded on each port — for example, `agx-orin` shows `:8080 -> Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, reflecting a live model swap beyond the original deployment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 20:31 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:28 UTC.*
