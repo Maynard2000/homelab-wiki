@@ -1,8 +1,23 @@
-# Pi 4 Worker Node (`pi4-worker-01`)
+# Pi 4 Worker Node (`pi4-worker-01`) — Deep Dive
 
 ## Overview
 
-`pi4-worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) serving as a worker node in the homelab cluster. It sits at **192.168.1.196** on the local network and was last probed on **2026-12-06 at 08:51 UTC**. Its hardware inventory is captured in `homelab-iac/hardware/pi4-worker-01.yaml` and feeds into the lab's topology visualization and telemetry pipeline.
+`pi4-worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) operating as a **worker node** in the homelab cluster. It is identified by hostname `pi4-worker-01`, reachable at **192.168.1.196**, and was last probed on **2026-12-06 at 08:51 UTC**. Its hardware profile is declared in `homelab-iac/hardware/pi4-worker-01.yaml` and feeds into the lab's topology visualization and telemetry pipeline.
+
+---
+
+## What Is Installed / Configured
+
+Based on the available data, `pi4-worker-01` is provisioned as a **diskless or minimal-environment node**. The probe captured CPU and NIC information but returned **empty arrays** for memory, block devices, and GPU — a pattern consistent with a lightweight or netboot-style image rather than a full OS install on persistent storage.
+
+| Layer | Status |
+|---|---|
+| **Hardware** | Raspberry Pi 4 Model B Rev 1.1, 4× ARM Cortex-A72 cores |
+| **Network** | `eth0` up at 1000 Mb/s, MAC `dc:a6:32:4e:56:be`, driver `bcmgenet` |
+| **Storage** | No block devices enumerated — likely running from RAM or a minimal initramfs |
+| **GPU** | None detected |
+| **Memory** | Not reported (slots and capacity fields empty) |
+| **PCI Devices** | None (expected — Pi 4 has no PCI bus) |
 
 ---
 
@@ -13,18 +28,18 @@
 | **Model** | Raspberry Pi 4 Model B Rev 1.1 |
 | **IP Address** | 192.168.1.196 |
 | **CPU Cores** | 4 (ARM Cortex-A72, aarch64) |
-| **CPU Clock** | Max 1500 MHz, currently running at 1100 MHz |
+| **CPU Clock** | Max 1500 MHz, currently running at **1100 MHz** |
 | **GPU** | None detected (`gpu_lines: []`) |
-| **Memory** | Not reported in probe data (slots/capacity fields empty) |
-| **Block Devices** | None enumerated in probe data |
+| **Memory** | Not reported in probe data |
+| **Block Devices** | None enumerated |
 | **Network** | `eth0` — up, 1000 Mb/s, MAC `dc:a6:32:4e:56:be`, driver `bcmgenet` |
-| **PCI Devices** | None (expected — Pi 4 has no PCI bus) |
+| **PCI Devices** | None |
 
 ### Notable Observations
 
-- **CPU is throttled.** The current clock (1100 MHz) is well below the maximum (1500 MHz). This is typical of the Pi 4 under light load or when thermal/power policies are in effect.
-- **Memory and block device data are absent.** The probe captured NIC and CPU info but did not populate `memory`, `block_devices`, or `gpu_lines`. This may indicate the probe ran in a minimal environment (e.g., a diskless/netboot image) or that the discovery tooling did not query those subsystems on this node.
-- **Gigabit Ethernet is active.** The `bcmgenet` driver reports a full 1000 Mb/s link, meaning the node is connected via wired Ethernet (not Wi-Fi), which is the expected configuration for a cluster worker.
+- **CPU is throttled.** The current clock (1100 MHz) is well below the maximum (1500 MHz). This is typical under light load or when thermal/power policies are active.
+- **Memory and block device data are absent.** The probe did not populate `memory`, `block_devices`, or `gpu_lines`. This may indicate the probe ran in a minimal environment or that the discovery tooling did not query those subsystems on this node.
+- **Gigabit Ethernet is active.** The `bcmgenet` driver reports a full 1000 Mb/s link, confirming wired Ethernet — the expected configuration for a cluster worker.
 
 ---
 
@@ -44,53 +59,67 @@ The worker node shares the same SoC family (Cortex-A72, 4 cores, 1500 MHz max) a
 
 ### Topology and Telemetry Integration
 
-The `lab-runner/topology.py` module reads node dictionaries (including `hostname`, `ip`, `os`, `hardware`, `ram_gb`, `gpu`, and `init` fields) to render network topology cards. Telemetry data — health status, temperatures, and uptime — is pulled per-host from a telemetry dictionary keyed by hostname. `pi4-worker-01` is a candidate for this pipeline, meaning its health and thermal data flow into the lab's monitoring views alongside the other nodes.
+The `lab-runner/topology.py` script consumes node data to render the lab's topology visualization. For each node, it pulls:
+
+- **Hostname and IP** from the hardware YAML
+- **Health, temperature, and uptime** from a telemetry dictionary keyed by hostname
+- **OS, hardware model, RAM, GPU, and init system** metadata
+
+This means `pi4-worker-01`'s YAML file is the canonical source of truth for its identity in the topology graph. Any changes to the hardware YAML will propagate into the visualization on the next run.
 
 ---
 
-## Deployment and Provisioning
+## How It Is Deployed and Wired Together
 
-### Netboot / Diskless Boot Profile
+### Netboot Provisioning Path
 
-The `lab-runner/tools/stage_netboot.py` tooling reveals how Raspberry Pi nodes in this lab are provisioned. The staging process produces:
+The lab uses a **PXE/TFTP + HTTP netboot pipeline** managed by `lab-runner/tools/stage_netboot.py`. This tool stages a hands-free Alpine 3.24.4 diskless RAM netboot profile for Raspberry Pi 4/5 boards (arm64). The provisioning flow works as follows:
 
-1. **TFTP root configuration** — `config.txt` and `cmdline.txt` placed on the PXE host at `/opt/infra/pxe/`.
-2. **HTTP overlay** — An Alpine Linux 3.24.4 diskless RAM-boot overlay (`autoinstall/<hostname>/<hostname>.apkovl.tar.gz`) served over HTTP from the PXE host.
-3. **SSH access** — Key-based authentication with passwordless sudo, using a public key injected during staging.
+| Step | Mechanism | Detail |
+|---|---|---|
+| **1. TFTP Boot** | PXE config files | `config.txt` and `cmdline.txt` are placed at `/opt/infra/pxe/config.txt` on the PXE host |
+| **2. HTTP Overlay** | APK overlay archive | The node fetches its overlay from `http://{PXE_HOST}:{PXE_HTTP_PORT}/autoinstall/{hostname}/{hostname}.apkovl.tar.gz` |
+| **3. SSH Access** | Key injection | SSH access is configured as `{SSH_USER}@{hostname}` with a public key injected from a local key file, with passwordless sudo enabled |
+| **4. Boot & Discover** | Power-on sequence | The Pi 4/5 is powered on with network boot enabled; it takes ~60 seconds for Alpine RAM boot and `apk` package installation, after which the node is ready for discovery |
 
-The expected boot flow is: power on the Pi 4 with network boot enabled → TFTP fetches bootloader config → Alpine loads into RAM → `apk` packages are applied from the overlay → node is ready in ~60 seconds.
+This means `pi4-worker-01` likely boots into a **RAM-resident Alpine Linux** environment, with its configuration delivered as an `.apkovl.tar.gz` overlay archive. The absence of block devices in the probe data strongly supports this — the node has no persistent storage mounted or detected.
 
-Given that `pi4-worker-01` has **no block devices enumerated**, it is highly likely running from this **diskless RAM-boot profile** — the OS lives entirely in memory, and any state is ephemeral across reboots. This is consistent with a worker node that doesn't need persistent local storage.
+### Data Flow Summary
 
-### Infrastructure-as-Code
+```
+┌─────────────────┐     TFTP      ┌──────────────────┐
+│  PXE Host       │──────────────▶│  pi4-worker-01   │
+│  (config.txt,   │               │  (Alpine RAM     │
+│   cmdline.txt)  │               │   netboot)       │
+└─────────────────┘               └────────┬─────────┘
+        │                                 │
+        │  HTTP overlay                   │ Probe results
+        │  (.apkovl.tar.gz)               │ (CPU, NIC, etc.)
+        ▼                                 ▼
+┌─────────────────┐               ┌──────────────────┐
+│  HTTP Server    │               │  homelab-iac/    │
+│  (autoinstall/) │               │  hardware/       │
+└─────────────────┘               │  pi4-worker-01   │
+                                  │  .yaml           │
+                                  └────────┬─────────┘
+                                           │
+                                           ▼
+                                  ┌──────────────────┐
+                                  │  lab-runner/     │
+                                  │  topology.py     │
+                                  │  (visualization) │
+                                  └──────────────────┘
+```
 
-The node's hardware profile is declared in `homelab-iac/hardware/pi4-worker-01.yaml`. This YAML file is the canonical source of truth for the node's identity and hardware characteristics. It is consumed by:
+### Network Configuration
 
-- **Topology rendering** (`topology.py`) — to draw the node on network diagrams.
-- **Telemetry correlation** — to map hostname to IP for health/temperature/uptime dashboards.
-- **Discovery validation** — to confirm that probed hardware matches the expected inventory.
-
----
-
-## Network Configuration
-
-| Parameter | Value |
-|---|---|
-| Interface | `eth0` |
-| State | Up |
-| Link Speed | 1000 Mb/s (Gigabit) |
-| MAC Address | `dc:a6:32:4e:56:be` |
-| Driver | `bcmgenet` (Broadband Genet — the Pi 4's built-in Ethernet controller) |
-| IP | 192.168.1.196 |
-| Subnet | 192.168.1.0/24 (implied by lab addressing) |
-
-The MAC address prefix `dc:a6:32` is a Raspberry Pi OUI, confirming this is genuine Raspberry Pi hardware.
+The node communicates over **gigabit Ethernet** (`eth0`, `bcmgenet` driver) at 1000 Mb/s. Its MAC address `dc:a6:32:4e:56:be` can be used for DHCP reservations or static IP assignment in the PXE configuration. The IP **192.168.1.196** places it on the same subnet as the other lab nodes (`pihole` at .2, `sandbox` at .99), meaning all nodes share a flat local network with no VLAN segmentation evident from the data.
 
 ---
 
 ## Summary
 
-`pi4-worker-01` is a lean, diskless Raspberry Pi 4 worker node provisioned via Alpine netboot. It contributes 4 ARM cores to the cluster's compute pool, connects at gigabit speed over wired Ethernet, and participates in the lab's topology and telemetry pipeline. Its minimal footprint — no persistent storage, no GPU, no PCI devices — makes it ideal as an ephemeral worker that can be reprovisioned quickly by re-imaging the RAM overlay. The hardware YAML in `homelab-iac` keeps its identity and specs tracked alongside the rest of the fleet.
+`pi4-worker-01` is a lean, diskless Raspberry Pi 4 worker node provisioned via the lab's Alpine netboot pipeline. It boots from RAM using TFTP and HTTP overlays staged by `stage_netboot.py`, reports its hardware profile into `homelab-iac/hardware/pi4-worker-01.yaml`, and feeds into the topology visualization via `lab-runner/topology.py`. Its current throttled CPU state (1100 MHz vs. 1500 MHz max) and lack of persistent storage suggest it is either idle or running a minimal workload at probe time.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:52 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:07 UTC.*
