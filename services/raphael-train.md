@@ -45,35 +45,39 @@ Installed via `apt`: `ffmpeg`, `espeak-ng`, `libsndfile1`, `libsndfile1-dev`, `p
 
 ### Dataset Mining (`mine-sage-dataset.yml`)
 
-Runs on `orin-nano`. Copies `mine_and_align_sage.py` into `/opt/raphael-tts-dataset/` and executes it using the dataset-local virtualenv (`/opt/raphael-tts-dataset/venv/bin/python`). The script autonomously mines audio clips from source material, isolates vocals via UVR (producing files like `raphael_0008_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav` in the `isolated/` directory), and aligns transcripts to clips. Output is a mining summary printed to stdout.
+Runs on `orin-nano`. Copies `mine_and_align_sage.py` into `/opt/raphael-tts-dataset/` and executes it using the dataset-local virtualenv (`/opt/raphael-tts-dataset/venv/bin/python`). The script autonomously mines audio clips from source material, isolates vocals, and produces strict transcript-aligned training lists. Output is printed as a summary via `debug` after completion.
 
 ### Piper Training Pipeline (`deploy_raphael_train_z170n.yml`)
 
 Deploys the full Piper training environment on `z170n`:
 
-1. **System deps** – installs audio codecs and build tools.
+1. **System deps** – installs audio/build libraries via `apt`.
 2. **Directory scaffold** – creates `/opt/raphael-train/`, `work/`, and `base_ckpt/`.
-3. **Dataset transfer** – copies `raw_dataset.zip` from the control node (`ai-master`) to z170n.
+3. **Dataset transfer** – copies `raw_dataset.zip` from the control node (`ai-master`) to `z170n`.
 4. **Piper clone** – fetches `rhasspy/piper` at `master` into `/opt/raphael-train/piper/`.
-5. **Virtualenv + ML stack** – installs all Python dependencies into `.venv/`.
-6. **Editable install + Cython build** – installs `piper-train` with `--no-deps`, then compiles the `monotonic_align` C extension (guarded by a `creates:` check for `core.so`).
-7. **Base checkpoint download** – decodes a base64-encoded HuggingFace URL and downloads `amy_medium.ckpt` (epoch 1999, step 164000) for transfer learning.
-8. **Training wrapper** – deploys `run_training.sh`, a bash script that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
+5. **Virtualenv + ML stack** – creates `.venv` and installs all Python dependencies.
+6. **Editable install + Cython build** – installs `piper-train` with `--no-deps`, then compiles the `monotonic_align` C extension (guarded by a `creates:` check on `core.so`).
+7. **Base checkpoint download** – retrieves `amy_medium.ckpt` (epoch 1999, step 164000) from HuggingFace via a base64-encoded URL, stored in `base_ckpt/`.
+8. **Training wrapper** – deploys `run_training.sh`, a script that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
 
 ### GPT-SoVITS Fine-Tuning (`finetune-gpt-sovits.yml` + `run_sage_finetune.py`)
 
 Runs on `orin-nano` in a coordinated sequence:
 
 1. **Stop inference services** – halts `raphael-tts` and `gpt-sovits-backend` systemd units to free the Orin Nano's unified memory.
-2. **Deploy script** – copies `run_sage_finetune.py` into the training directory.
-3. **Execute fine-tuning** – runs the Python script with extended `LD_LIBRARY_PATH` for CUDA 12.6 on aarch64. The script executes five stages:
+2. **Deploy script** – copies `run_sage_finetune.py` to the training directory.
+3. **Execute fine-tuning** – runs the script with `LD_LIBRARY_PATH` set for CUDA 12.6 on aarch64. The script executes five stages:
    - **[1/5] Phoneme & BERT feature extraction** – prepares text/wav inputs using pretrained BERT (`chinese-roberta-wwm-ext-large`) and HuBERT (`chinese-hubert-base`) models.
-   - **[2/5] Dataset preparation** – processes clips through GPT-SoVITS data pipeline.
-   - **[3/5] SoVITS vocoder training** – 8 epochs, FP32 precision, using pretrained `s2G2333k.pth` as starting point.
-   - **[4/5] SoVITS weight check** – skips if `raphael_sage_e8*.pth` already exists.
-   - **[5/5] GPT semantic model training** – 10 epochs, FP32, batch size 2, using pretrained `s1bert25hz-5kh-longer` checkpoint. Saves weights to `/opt/gpt-sovits/custom_weights/`.
-4. **Restart inference** – restarts `gpt-sovits-backend` and `raphael-tts` with new weights.
-5. **Health check** – waits up to 120s for port `9880` on `127.0.0.1` to confirm the backend is serving.
+   - **[2/5] Dataset preparation** – processes clips through GPT-SoVITS pipeline.
+   - **[3/5] SoVITS vocoder training** – 8 epochs, FP32, using pretrained `s2G2333k.pth` as starting point.
+   - **[4/5] SoVITS weight output** – skips if `raphael_sage_e8*.pth` already exists.
+   - **[5/5] GPT semantic model training** – 10 epochs, batch size 2, FP32 precision, using pretrained `s1bert25hz-5kh-longer` checkpoint. Saves weights to `/opt/gpt-sovits/custom_weights/`.
+4. **Restart services** – brings `gpt-sovits-backend` and `raphael-tts` back up with new weights.
+5. **Health check** – waits for port `9880` on `127.0.0.1` (up to 120 s) to confirm the backend is serving.
+
+### Audio Preprocessing in `run_sage_finetune.py`
+
+Each of the eight Great Sage clips is processed through `ffmpeg`: highpass filter at 80 Hz, resampled to 32 kHz mono, encoded as PCM 16-bit LE. Source files are UVR-isolated vocals (`raphael_{id}_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav`) from the `isolated/` directory. Output clips are written to `train_sage/wavs/` and registered in `train.list` with speaker tag `en` and transcript text.
 
 ---
 
@@ -83,48 +87,47 @@ Runs on `orin-nano` in a coordinated sequence:
 
 | Playbook | Target | Trigger |
 |----------|--------|---------|
-| `deploy_raphael_train_z170n.yml` | `z170n` (or `target_worker` var) | Manual or scheduled |
+| `deploy_raphael_train_z170n.yml` | `z170n` (default via `target_worker` var) | Manual or scheduled |
 | `mine-sage-dataset.yml` | `orin-nano` | Before fine-tuning |
 | `finetune-gpt-sovits.yml` | `orin-nano` | After dataset mining |
+
+### GPU Memory Coordination
+
+Both nodes employ service-parking strategies to prevent OOM during training:
+
+- **z170n**: `run_training.sh` detects and pauses `llama-server` before Piper training begins, then restores it.
+- **orin-nano**: The `finetune-gpt-sovits.yml` playbook explicitly stops `raphael-tts` and `gpt-sovits-backend` via `systemd` module, runs training asynchronously (1800 s timeout, 15 s poll), then restarts both services.
 
 ### Data Flow
 
 ```
-Source audio → mine_and_align_sage.py → /opt/raphael-tts-dataset/isolated/
-                                              ↓
-                          run_sage_finetune.py (ffmpeg highpass 80Hz, 32kHz mono)
-                                              ↓
-                          /opt/raphael-tts-dataset/train_sage/wavs/sage_*.wav
-                                              ↓
-                          GPT-SoVITS s2_train.py → custom_weights/raphael_sage_e*.pth
-                          GPT-SoVITS s1_train.py → custom_weights/raphael_sage-e*.ckpt
-                                              ↓
-                          gpt-sovits-backend (port 9880) loads new weights
+Source audio → mine_and_align_sage.py (orin-nano)
+    → /opt/raphael-tts-dataset/isolated/ (UVR vocal stems)
+    → run_sage_finetune.py preprocesses via ffmpeg
+    → /opt/raphael-tts-dataset/train_sage/wavs/ + train.list
+    → GPT-SoVITS 5-stage pipeline
+    → /opt/gpt-sovits/custom_weights/ (raphael_sage_e*.pth, raphael_sage-e*.ckpt)
+    → gpt-sovits-backend restarts, serving on port 9880
 ```
-
-### GPU Memory Coordination
-
-- **z170n**: `run_training.sh` detects if `llama-server` is running, pauses it during Piper training, then resumes it—preventing VRAM OOM on the 11 GB GTX 1080 Ti.
-- **orin-nano**: The `finetune-gpt-sovits.yml` playbook explicitly stops `raphael-tts` and `gpt-sovits-backend` systemd services before training, then restarts them after. This is critical because the Orin Nano shares memory between CPU and GPU.
-
-### Training Clips
-
-The `run_sage_finetune.py` script hardcodes eight specific clips (IDs `0008` through `0161`) with their transcript text. Each clip is sourced from the UVR-isolated vocals directory, resampled to 32 kHz mono PCM via `ffmpeg` with an 80 Hz highpass filter, and written into a `train.list` file in GPT-SoVITS format (`path|speaker|language|text`).
 
 ### Key Ports and Services
 
 | Service | Node | Port | Role |
 |---------|------|------|------|
-| `gpt-sovits-backend` | orin-nano | 9880 | TTS inference serving fine-tuned weights |
-| `raphael-tts` | orin-nano | — | Frontend TTS service consuming backend |
+| `gpt-sovits-backend` | orin-nano | 9880 | TTS inference API |
+| `raphael-tts` | orin-nano | — | TTS orchestration layer |
 | `llama-server` | z170n | — | LLM inference (paused during Piper training) |
 
 ### Idempotency Guards
 
-- Piper Cython build uses `creates:` to skip if `core.so` exists.
-- Checkpoint download uses `creates:` to skip if `amy_medium.ckpt` exists.
-- SoVITS stage-4 checks for existing `raphael_sage_e8*.pth` before retraining.
-- The fine-tuning task runs `async: 1800` with `poll: 15` to handle long-running GPU work without blocking Ansible.
+- `piper-train` install guarded by `creates: core.so`.
+- Checkpoint download guarded by `creates: amy_medium.ckpt`.
+- SoVITS stage-4 training skipped if `raphael_sage_e8*.pth` already exists in `WEIGHTS_DIR`.
+- All directory creation uses `state: directory` (idempotent).
+
+### Execution Context
+
+All training scripts run as user `maynard` (non-root) on both nodes. The `finetune-gpt-sovits.yml` playbook uses `become: false` for the training shell task, ensuring file ownership stays correct. The `LD_LIBRARY_PATH` is explicitly set to include CUDA 12.6 aarch64 paths and NVIDIA cuDSS/cusparselt libraries from the virtualenv's site-packages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:33 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:30 UTC.*
