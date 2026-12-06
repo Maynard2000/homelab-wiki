@@ -29,13 +29,13 @@ An OpenAI-compatible inference server built from the llama.cpp repository. It se
 A CUDA-accelerated inference server running a 35B-parameter Mixture-of-Experts model quantized to IQ4_XS. Key flags: 32K context, flash attention (`-fa on`), speculative decoding via draft-MTP (`--spec-type draft-mtp`), and CPU offload for token embeddings (`-ot per_layer_token_embd=CPU`). Listens on `0.0.0.0:8080`.
 
 ### Qwen2.5-VL-7B (AGX Orin)
-A vision-language model served via llama.cpp with a multimodal projection file (`mmproj-F16.gguf`). Runs on port `{{ vision_port }}` with 8192 context, Q8 KV-cache quantization, and a 1-hour runtime cap (`RuntimeMaxSec=3600`).
+A vision-language model served via llama.cpp with a multimodal projection file (`mmproj-F16.gguf`). Runs with 8K context, quantized KV-cache (`-ctk q8_0`, `-ctv q8_0`), and flash attention. Deployed as the `raphael-stt` systemd service with a 1-hour runtime cap (`RuntimeMaxSec=3600`).
 
 ### Kokoro-82M TTS (AGX Orin)
-A lightweight ONNX-based text-to-speech server on port `8880`. It applies a mathematically fitted "Great Sage Crystalline DSP" profile—pitch lift, pre-emphasis, multi-tap delay with specific gains, and stereo widening—written as a JSON config and loaded by a FastAPI sidecar.
+A lightweight ONNX-based text-to-speech sidecar on port `8880`. Uses the Kokoro-82M model with a mathematically fitted "Great Sage Crystalline DSP" profile (`raphael_dsp.json`) that applies pitch lift, pre-emphasis, and multi-tap reverb to shape the voice character. Served via a FastAPI app in the multimodal venv.
 
 ### GPT-SoVITS (orin-nano)
-A voice-cloning TTS engine deployed from the RVC-Boss repository. Uses JetPack 6 CUDA 12.6 PyTorch wheels compiled for aarch64. The fine-tuning playbook (`finetune-gpt-sovits.yml`) stops inference services to free unified memory, then trains on verified "Great Sage" voice clips stored in `/opt/raphael-tts-dataset/`.
+A full TTS engine cloned from the RVC-Boss repository, running in a dedicated venv with JetPack 6 CUDA 12.6 PyTorch wheels. The `finetune-gpt-sovits.yml` playbook stops inference services to free unified memory for training on verified "Great Sage" voice clips stored at `/opt/raphael-tts-dataset/train_sage`.
 
 ---
 
@@ -43,42 +43,38 @@ A voice-cloning TTS engine deployed from the RVC-Boss repository. Uses JetPack 6
 
 ### Deployment Mechanism
 
-All services are deployed via **Ansible playbooks** targeting specific hosts. The pattern is consistent:
+All services are deployed via **Ansible playbooks** targeting specific hosts. Each playbook is idempotent—directories use `creates:` guards, git clones use `update: false`, and systemd units are only restarted on change via handlers.
 
-1. **Directory creation** — `ansible.builtin.file` ensures paths exist with correct ownership (`maynard`).
-2. **Source retrieval** — Git clones for llama.cpp, GPT-SoVITS; pip installs for Python dependencies.
-3. **Systemd unit generation** — `ansible.builtin.copy` writes `.service` files to `/etc/systemd/system/` (system-level) or `~/.config/systemd/user/` (user-level).
-4. **Enable & start** — `ansible.builtin.systemd` with `daemon_reload: true`, `enabled: true`, `state: started`.
+### Ports & Network Bindings
 
-### Port Map
+| Service | Host | Bind Address | Port |
+|---------|------|-------------|------|
+| Raphael Runner | ai-master | `127.0.0.1` | 8090 |
+| llama-server (Qwen4) | agx-orin | `0.0.0.0` | 8080 |
+| raphael-stt (VL model) | agx-orin | `0.0.0.0` | `{{ vision_port }}` |
+| Kokoro TTS | agx-orin | — | 8880 |
 
-| Service | Host | Port |
-|---------|------|------|
-| Raphael Runner | ai-master | 8090 (localhost only) |
-| llama-server (Qwen4) | agx-orin | 8080 |
-| Qwen2.5-VL-7B | agx-orin | `{{ vision_port }}` |
-| Kokoro TTS | agx-orin | 8880 |
-| llama-server (z170n) | z170n | (configured in unit) |
+### Systemd Units
 
-### Systemd Architecture
+| Unit | Scope | User | Restart Policy |
+|------|-------|------|----------------|
+| `raphael.service` | user | maynard | `Restart=always`, `RestartSec=3` |
+| `llama-server.service` (z170n) | system | `{{ ai_user }}` | After `network-online.target` |
+| `llama-server.service` (agx-orin) | system | maynard | `Restart=always`, `RestartSec=5` |
+| `raphael-stt` | system | maynard | `RuntimeMaxSec=3600` |
 
-- **System-level units** (`/etc/systemd/system/`): llama-server instances, raphael-stt, Kokoro—these run as `maynard` but are managed by root's systemd.
-- **User-level units** (`~/.config/systemd/user/`): Raphael Runner—requires `loginctl enable-linger maynard` to survive reboots without an active session.
-- **Retired services** (`hermes-*`, `skillclaw-*`): explicitly disabled and stopped by the ai-master playbook to prevent conflicts.
+### Key Data Flows
 
-### Data Flow
+1. **ai-master** runs the Raphael Runner which calls OpenAI-compatible endpoints on the inference nodes.
+2. **z170n** clones llama.cpp, builds it, and serves Qwen2.5-Coder with a tool-calling Jinja template that injects function signatures into prompts.
+3. **agx-orin** hosts three services: the large Qwen4 MoE model (32K context, speculative decoding), the vision-language model for image understanding, and the Kokoro TTS sidecar with custom DSP.
+4. **orin-nano** runs GPT-SoVITS for voice cloning/TTS. The fine-tuning playbook stops `raphael-tts` and `gpt-sovits-backend` to reclaim memory, then trains on isolated audio clips.
 
-```
-User → ai-master:8090 (Raphael Runner)
-         ↓ (OpenAI-compatible API calls)
-    agx-orin:8080 (Qwen4-35B LLM)
-    agx-orin:vision_port (Qwen2.5-VL)
-    agx-orin:8880 (Kokoro TTS)
-    orin-nano (GPT-SoVITS TTS)
-    z170n (Qwen2.5-Coder)
-```
+### Dependency Chains
 
-The Raphael Runner acts as the orchestrator, routing requests to the appropriate inference backend. Environment variables like `THREADS_STORE_PATH` configure state persistence. CUDA library paths are set explicitly in systemd units (`LD_LIBRARY_PATH`) to ensure GPU access on Jetson boards. The `hardware/ai-master.yaml` inventory file (referenced in recent changes) defines the ai-master host and its role in the control plane.
+- AGX Orin's llama-server depends on `jetson-clocks.service` (ensures GPU clocks are set before inference starts).
+- GPT-SoVITS locks specific JetPack 6 CUDA 12.6 wheels via a sentinel file (`.jp6_cudss0_locked`) to prevent pip from upgrading torch/torchaudio to incompatible versions.
+- The ai-master playbook explicitly disables retired services (`hermes-dashboard`, `skillclaw-*`) to prevent port conflicts or resource waste.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:48 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:52 UTC.*
