@@ -65,48 +65,64 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ### Playbook: `sandbox_nginx.yml`
 
-The full deployment is captured in a single Ansible playbook (`sandbox_nginx.yml`) that runs against the `sandbox` host group with `become: true`. Here is the task flow in order:
+The full deployment is captured in a single Ansible playbook. Here's the task flow:
 
 | # | Task | Module | What It Does |
 |---|---|---|---|
-| 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` via the system package manager, updating the cache first. |
-| 2 | Add user to docker group | `ansible.builtin.user` | Appends `maynard` to the `docker` group so container commands work without `sudo`. |
-| 3 | Start Docker service | `ansible.builtin.service` | Ensures the `docker` systemd unit is `started` and `enabled` on boot. |
-| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, and sets `restart_policy: unless-stopped`. |
-| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | Hits `http://192.168.1.99:8088` from `ai-master` (via `delegate_to: localhost`), retrying up to 10 times with a 2-second delay, expecting HTTP 200. |
-| 6 | Report status | `ansible.builtin.debug` | Prints a confirmation message with the verified port and HTTP status code. |
+| 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` via the system package manager |
+| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to the `docker` group (append mode) |
+| 3 | Start Docker service | `ansible.builtin.service` | Enables and starts the `docker` systemd unit |
+| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, sets restart policy `unless-stopped` |
+| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | HTTP check against `http://192.168.1.99:8088`, delegated to `localhost` (ai-master), retries up to 10 times with 2-second delays |
+| 6 | Report status | `ansible.builtin.debug` | Prints the verified HTTP status code |
 
 ### Key Design Decisions & Lessons Learned
 
 | Decision | Rationale |
 |---|---|
-| **`community.docker.docker_container`** (not `ansible.builtin.docker_container`) | The built-in module does not exist; the community collection is the correct source. |
-| **Port `8088` instead of `8080`** | `8080` is occupied by a `python3` service on the node. Always run `ss -tulpn` before assigning sandbox ports. |
-| **`delegate_to: localhost` for HTTP check** | The verification runs from `ai-master` to confirm end-to-end LAN reachability, not just local container health. |
-| **`pull: true` on the container task** | Forces a fresh image pull, ensuring the latest ARM64-compatible layers are used. |
-| **`host_vars` precedence** | A leftover `host_vars` file once caused variable overrides; always audit `host_vars/` directories when debugging unexpected behavior. |
+| **Port `8088` instead of `8080`** | `python3` already binds `0.0.0.0:8080` on the Pi. Always run `ss -tulpn` before assigning sandbox ports. |
+| **`community.docker.docker_container`** | `ansible.builtin.docker_container` does not exist — the correct fully-qualified collection name is `community.docker.docker_container`. |
+| **`delegate_to: localhost` for HTTP check** | The URI health check runs from `ai-master` to verify end-to-end LAN reachability, not just local loopback. |
+| **`pull: true`** | Forces a fresh image pull so the latest ARM64-compatible tag is used. |
+| **`become: true` at play level** | Docker installation, group management, and service control all require root on the Pi. |
 
 ### Data Flow Summary
 
 ```
-ai-master (Ansible control node)
+ai-master (Ansible controller)
   │
-  ├─ SSH (key: id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │                                      │
-  │                                      ├─ docker.io (systemd service)
-  │                                      │    └─ nginx_sandbox container
-  │                                      │         └─ 0.0.0.0:8088 → container:80
-  │                                      │
-  │                                      ├─ python3 service (port 8080, pre-existing)
-  │                                      │
-  │                                      └─ eth0 (1000 Mb/s, LAN)
-  │
-  └─ HTTP check ──► http://192.168.1.99:8088 (delegate_to: localhost)
+  │  SSH (key: id_ed25519_homelab)
+  ▼
+sandbox-pi (192.168.1.99)
+  ├── systemd: docker.service (enabled, started)
+  ├── user: maynard → docker group
+  └── container: nginx_sandbox
+        ├── image: nginx:alpine (ARM64)
+        ├── port: 8088 → 80
+        └── restart: unless-stopped
+              │
+              │  HTTP :8088
+              ▼
+ai-master (uri check, delegate_to: localhost)
 ```
 
 ### Hardware Agnosticism
 
-Per the homelab's flux-resilient playbook rules, hardware specs for this node are stored in `~/homelab-iac/hardware/sandbox.yaml` (generated by `hardware_inventory` and `discover_nodes`) and are **never hardcoded** into playbooks. Playbooks use `ansible_facts` and capability checks so they survive hardware swaps or node migrations without edits. The `sandbox.yaml` file is the sole source of truth for live specs like CPU count, block devices, and NIC state.
+Per the homelab's flux-resilient rules, hardware specs are **not** hardcoded in playbooks. The file `sandbox.yaml` in the hardware inventory (generated by `hardware_inventory` and `discover_nodes`) is the sole source of truth for live specs. Playbooks use `ansible_facts` and capability checks so they survive drive swaps, node migrations, or hardware upgrades without edits.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 21:55 UTC.*
+
+## Quick Reference
+
+| Item | Detail |
+|---|---|
+| **Inventory path** | `/home/maynard/.hermes/inventories/sandbox/hosts.yml` |
+| **SSH key** | `/home/maynard/.ssh/id_ed25519_homelab` |
+| **Playbook** | `sandbox_nginx.yml` |
+| **Hardware file** | `sandbox.yaml` (auto-generated) |
+| **Lessons log** | `homelab-iac/docs/LESSONS.md` |
+| **Pre-flight check** | `ansible -i .../hosts.yml sandbox -m ping` |
+| **Port audit** | `ss -tulpn` on sandbox-pi before assigning new ports |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:53 UTC.*
