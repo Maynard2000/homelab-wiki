@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:04 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:07 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -29,7 +29,7 @@
 | :--- | :--- | :--- |
 | Service Deep-Dive: 3-Tier llama-server Inference Backends | [`services/llama-inference-servers`](/services/llama-inference-servers) | 2026-12-06 09:51 PM EST |
 | Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-06 10:23 PM EST |
-| Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-06 09:44 PM EST |
+| Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-07 12:07 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-06 11:12 PM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 11:14 PM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 11:16 PM EST |
