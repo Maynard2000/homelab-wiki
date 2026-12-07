@@ -44,37 +44,40 @@ This playbook deploys a batch audio harvester to the Alpine-based Raspberry Pi 4
   - `--min-silence` (default `0.30`): Minimum silence duration in seconds between clips
   - `--min-len` (default `1.8`): Minimum clip length in seconds
   - `--max-len` (default `11.0`): Maximum clip length in seconds
-- Reads a sources file (`SOURCES_FILE`) containing the list of URLs to harvest
-- Runs as the `maynard` user with `become: true` for system-level operations
+- Reads a sources file (`--sources`) containing the list of URLs to harvest
+
+The playbook runs with `become: true` (root privileges) and targets `pi4-worker-01` by default. The user context defaults to `maynard`.
 
 ### Curation Pipeline (`curate-raphael-refs.yml`)
 
-Deployed to `orin-nano`, this playbook handles the post-harvest quality pipeline:
+This playbook deploys and executes the full curation pipeline on `orin-nano`:
 
-- **Deploys** `curate_refs.py` from the `homelab-iac/files/` directory to `/opt/raphael-tts-dataset/curate_refs.py` with mode `0755`, owned by `maynard`
-- **Executes** the curation script using the curator virtual environment (`{{ curator_venv }}/bin/python3`)
-- The script performs four stages: vocal stem isolation, denoising, 32 kHz normalization, and speech-to-text transcription
-- **Displays** the top 5 curated Great Sage reference clips via `ansible.builtin.debug`
+1. **Deploys** `curate_refs.py` from the `homelab-iac/files/` directory to `/opt/raphael-tts-dataset/curate_refs.py` with executable permissions (`0755`, owned by `maynard`)
+2. **Runs** the script using the curator virtual environment's Python interpreter (`{{ curator_venv }}/bin/python3`)
+3. **Captures** output and displays the top 5 curated Great Sage reference clips
+
+The curation script performs vocal stem isolation, denoising, 32kHz normalization, and speech-to-text transcription in a single pass.
 
 ### Content Filter (`filter_pure_sage.py`)
 
-A Python script that uses regex matching to separate Great Sage dialogue from other character speech:
+This Python script performs regex-based filtering to isolate clips where the Great Sage character is speaking, as opposed to the protagonist Rimuru. It uses two opposing regex patterns:
 
-- **Sage inclusion patterns** (`SAGE_START_RE`): Matches lines beginning with formal, system-like phrases such as `notice`, `answer`, `confirmed`, `understood`, `report`, `warning`, `affirmative`, `negative`, `request confirmed`, `acquisition`, `analysis`, `announcement`, `unique skill`, `extra skill`, `skills`, `attained`, `creating`, `deletion of data`, `receiving thought`, `judging from`, `signs of life`, `the magic of`, `the energy has`, `it appears`
-- **Noise exclusion patterns** (`RIMURU_NOISE_RE`): Rejects clips containing casual/human speech markers like `i'm`, `gonna`, `wanna`, `dude`, `yeah`, `slime`, `baldi`, `p-ha`, `shabam`, and similar informal expressions
-- Operates across three directories on `orin-nano`:
-  - `/opt/raphael-tts-dataset/raw` — raw harvested audio
-  - `/opt/raphael-tts-dataset/isolated` — vocal-isolated clips
-  - `/opt/raphael-tts-dataset/pure_sage` — final filtered clips containing only Great Sage dialogue
-- Uses `numpy`, `wave`, and `subprocess` for audio processing and transcription
+- **`SAGE_START_RE`** — Matches Great Sage dialogue starters: `notice`, `answer`, `confirmed`, `understood`, `report`, `warning`, `affirmative`, `negative`, `request confirmed`, `acquisition`, `analysis`, `announcement`, `unique skill`, `extra skill`, `skills`, `attained`, `creating`, `deletion of data`, `receiving thought`, `judging from`, `signs of life`, `the magic of`, `the energy has`, `it appears`
+- **`RIMURU_NOISE_RE`** — Matches Rimuru/casual speech patterns to exclude: `i'm`, `i've`, `i'll`, `i'd`, `gonna`, `wanna`, `heck`, `crap`, `dude`, `yeah`, `hey`, `whoa`, `oh no`, `can't`, `don't`, `what'll`, `what's`, `awesome`, `freaking`, `slime`, `baldi`, `p-ha`, `shabam`, `uh-huh`, `huh`
+
+The script operates across three directories on `orin-nano`:
+
+| Directory | Path | Role |
+|-----------|------|------|
+| Raw | `/opt/raphael-tts-dataset/raw` | Input: unprocessed audio clips |
+| Isolated | `/opt/raphael-tts-dataset/isolated` | Intermediate: vocal-isolated stems |
+| Pure Sage | `/opt/raphael-tts-dataset/pure_sage` | Output: filtered Great Sage-only clips |
+
+It uses `numpy`, `wave`, `subprocess`, and `shutil` for audio processing and file management, and includes a `transcribe_words()` function for speech-to-text analysis.
 
 ### Inspection Playbook (`inspect-tts-env.yml`)
 
-A lightweight diagnostic playbook that runs from the control node against `orin-nano`:
-
-- Fetches `curate_refs.py` and `filter_pure_sage.py` from `/opt/raphael-tts-dataset/` to `/tmp/orin-tts-inspect/` on the control node
-- Uses `ansible.builtin.fetch` with `flat: true` for direct file retrieval
-- Disables fact gathering (`gather_facts: false`) for speed
+A lightweight diagnostic playbook that runs from the control node against `orin-nano`. It fetches `curate_refs.py` and `filter_pure_sage.py` to `/tmp/orin-tts-inspect/` for offline review without modifying the target host.
 
 ---
 
@@ -83,50 +86,42 @@ A lightweight diagnostic playbook that runs from the control node against `orin-
 ### Deployment Flow
 
 ```
-Control Node (homelab-iac repo)
-    │
-    ├─▶ deploy_raphael_harvester.yml ──▶ pi4-worker-01 (Alpine)
-    │       Copies harvester script to /opt/raphael-tts/
-    │       Decodes base64 URLs → sources file
-    │       Runs harvester with slicing params
-    │
-    ├─▶ curate-raphael-refs.yml ──▶ orin-nano
-    │       Copies curate_refs.py to /opt/raphael-tts-dataset/
-    │       Executes via curator venv
-    │       Outputs top 5 reference clips
-    │
-    └─▶ inspect-tts-env.yml ──▶ orin-nano
-            Fetches scripts back to control node for review
+┌─────────────────────────────────────────────────────────────────┐
+│                    homelab-iac (Git repo)                        │
+│                                                                 │
+│  playbooks/deploy_raphael_harvester.yml                         │
+│  playbooks/curate-raphael-refs.yml                              │
+│  inspect-tts-env.yml                                            │
+│  files/curate_refs.py                                           │
+│  files/filter_pure_sage.py                                      │
+└────────────────────────┬────────────────────────────────────────┘
+                         │ ansible-playbook
+                         ▼
 ```
+
+### Host-Level Wiring
+
+| Stage | Host | Mechanism | Details |
+|-------|------|-----------|---------|
+| 1. Harvester deploy | `pi4-worker-01` | `deploy_raphael_harvester.yml` | Copies harvester script to `/opt/raphael-tts/`, creates dataset dir, runs with slicing args |
+| 2. Curation deploy | `orin-nano` | `curate-raphael-refs.yml` | Copies `curate_refs.py` via `ansible.builtin.copy`, then executes it with `become: false` |
+| 3. Inspection | `orin-nano` | `inspect-tts-env.yml` | Fetches scripts to control node's `/tmp/` for review |
 
 ### Data Flow
 
-1. **Harvest** → `pi4-worker-01` downloads YouTube audio, silence-slices into clips, stores in `/opt/raphael-tts/dataset/`
-2. **Transfer** → Raw clips move to `orin-nano` at `/opt/raphael-tts-dataset/raw/`
-3. **Isolate & Clean** → `curate_refs.py` performs vocal stem isolation (output to `isolated/`), denoising, and 32 kHz normalization
-4. **Transcribe** → Speech-to-text generates transcripts for each clip
-5. **Filter** → `filter_pure_sage.py` applies regex rules to keep only Great Sage dialogue, writing final clips to `pure_sage/`
-6. **Curate** → Top reference clips are selected and displayed for Piper TTS training
+1. **Source acquisition**: Harvester on `pi4-worker-01` downloads audio from YouTube (URLs decoded from base64 vars at runtime)
+2. **Slicing**: Audio is split into clips between 1.8–11.0 seconds, using silence detection at −26 dB with a 0.30s minimum silence gap
+3. **Transfer to curation host**: Raw clips land in `/opt/raphael-tts-dataset/raw` on `orin-nano`
+4. **Curation**: `curate_refs.py` performs vocal isolation → denoising → 32kHz normalization → STT transcription
+5. **Filtering**: `filter_pure_sage.py` applies regex matching against transcriptions to separate Great Sage dialogue from protagonist speech, outputting clean clips to `/opt/raphael-tts-dataset/pure_sage`
+6. **Final output**: The `pure_sage` directory contains training-ready audio samples for Piper TTS model training
 
-### Key Configuration Details
+### Key Design Decisions
 
-| Setting | Value | Context |
-|---------|-------|---------|
-| Harvester host | `pi4-worker-01` | Default target via `{{ target_worker }}` variable |
-| Curation host | `orin-nano` | Hardcoded in inspection and curation playbooks |
-| User | `maynard` | Owner of all deployed scripts and dataset directories |
-| Harvester dir | `/opt/raphael-tts/` | Pi4 worker deployment root |
-| Curation dir | `/opt/raphael-tts-dataset/` | Orin-nano dataset root |
-| Normalization target | 32 kHz | Output sample rate for Piper compatibility |
-| Silence threshold | −26.0 dB | Default noise floor for clip boundary detection |
-| Clip length bounds | 1.8s – 11.0s | Minimum and maximum TTS training clip duration |
-
-### Playbook Execution Notes
-
-- All playbooks use `become: true` where system directories are written (`/opt/`)
-- The curation script runs with `become: false` — it operates entirely within user-space under the curator venv
-- The inspection playbook uses `gather_facts: false` to minimize overhead during quick reviews
-- Source URLs are base64-encoded in playbook variables to avoid plaintext storage in the repository
+- **Base64 URL encoding** keeps source URLs out of plaintext in the repo (obfuscation, not security)
+- **Two-host split** leverages the Pi 4's low power for bulk downloading/slicing while using the more capable Orin Nano for ML-heavy curation tasks
+- **`become: false`** on the curation run ensures the Python process runs as `maynard` (not root), which is important for GPU access and venv permissions
+- **Regex-based filtering** avoids the need for a trained classifier — the Great Sage's formulaic speech patterns are distinctive enough for reliable pattern matching
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 07:45 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:03 AM EST.*
