@@ -16,7 +16,7 @@ The **agx-orin** node — an NVIDIA Jetson AGX Orin — serves as the edge AI wo
 | **Vision Model** (Qwen2.5-VL-7B) | On-demand image/multimodal inference | `8082` | Deployed, on-demand |
 | **GPT-SoVITS** | Voice cloning TTS (FP16, CUDA) | — | Deployed via playbook |
 
-The node's roles are formally defined in `profile_infra.yaml` as **tier-2-deep-strategist** and **edge-ai-worker**, with **vision-inference** and **ml-offload** flagged as future capabilities.
+The node's roles are formally defined in `profile_infra.yaml` as **tier-2-deep-strategist** and **edge-ai-worker**, with **vision-inference** and **ml-offload** flagged as future capabilities. The node is part of active project **PRJ-001 (Homelab AI Cluster)**, owned by `maynard`, status `in_progress`.
 
 ---
 
@@ -50,15 +50,15 @@ A companion FastAPI service using **piper-tts** for speech synthesis on port **8
 A multimodal vision-language model served via `llama-server` on port **8082**. The playbook downloads two files from Hugging Face:
 
 - `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf` — the quantized model
-- `mmproj-F16.gguf` — the multimodal projector that enables image understanding
+- `mmproj-F16.gguf` — the multimodal projection layer
 
-This service is **on-demand** — not always running, but launched when image or multimodal tasks arrive.
+These are stored under `/opt/models/qwen2.5-vl-7b/`. The service is started on-demand rather than running continuously.
 
 **Deployed by:** `deploy-orin-multimodal.yml`
 
 ### GPT-SoVITS — Voice Cloning
 
-A specialized TTS system for voice cloning, deployed with FP16 CUDA inference. The playbook writes a `tts_infer.yaml` config pointing to pretrained models (chinese-roberta-wwm-ext-large for BERT, chinese-hubert-base for HuBERT, and v2final-pretrained weights for the T2S and VITS stages).
+A voice-cloning TTS system running in FP16 on CUDA. The playbook writes an inference config (`tts_infer.yaml`) specifying pretrained model paths for BERT, HuBERT, and VITS weights under the `sovits_root` directory.
 
 **Deployed by:** `deploy-gpt-sovits.yml`
 
@@ -68,16 +68,16 @@ A specialized TTS system for voice cloning, deployed with FP16 CUDA inference. T
 
 ### Directory Layout
 
-All services live under well-defined paths owned by user `maynard`:
+All services share a common filesystem structure on the Orin:
 
 | Path | Contents |
 |---|---|
 | `/opt/llama.cpp/` | Built llama.cpp binaries |
-| `/opt/models/` | All GGUF model files |
+| `/opt/models/` | All model weights (GGUF files) |
 | `/opt/models/UD-IQ4_XS/` | Qwen4-35B-A3B shards |
 | `/opt/models/qwen2.5-vl-7b/` | Vision model + mmproj |
 | `/opt/raphael-multimodal/` | STT/TTS sidecars root |
-| `/opt/raphael-multimodal/venv/` | Shared Python venv |
+| `/opt/raphael-multimodal/venv/` | Shared Python virtualenv |
 | `/opt/raphael-multimodal/stt/` | STT server code |
 | `/opt/raphael-multimodal/tts/` | TTS server code + voices |
 
@@ -85,37 +85,37 @@ All services live under well-defined paths owned by user `maynard`:
 
 Three Ansible playbooks target `hosts: agx-orin` with `become: true`:
 
-1. **`deploy-agx-llamacpp-qwen4.yml`** — Ensures `/opt/models` is owned by `maynard`, then configures and starts `llama-server` pointing at the Qwen4-35B-A3B GGUF entry file (`00001-of-00002.gguf`), binding to `0.0.0.0:8080` with `--ctx-size 32768`.
+1. **`deploy-agx-llamacpp-qwen4.yml`** — Sets up `/opt/llama.cpp`, ensures model directory ownership is `maynard`, and configures the core llama-server on port `8080` with 32K context.
 
-2. **`deploy-orin-multimodal.yml`** — Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`, `curl`), creates the directory tree, builds a Python venv, installs `faster-whisper`, `piper-tts`, `fastapi`, `uvicorn`, `onnxruntime`, `soundfile`, and `numpy`. Downloads the Qwen2.5-VL-7B GGUF and mmproj files from Hugging Face (with a size-check guard to skip re-downloads). Writes the STT and TTS server scripts.
+2. **`deploy-orin-multimodal.yml`** — Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the multimodal directory tree, builds a Python venv, installs `faster-whisper`, `piper-tts`, `FastAPI`, `uvicorn`, and `onnxruntime`, downloads the Qwen2.5-VL-7B GGUF files from Hugging Face, and writes the STT/TTS server scripts.
 
-3. **`deploy-gpt-sovits.yml`** — Writes the FP16 inference config for GPT-SoVITS, pointing to pretrained model checkpoints under the repo's `pretrained_models/` directory.
+3. **`deploy-gpt-sovits.yml`** — Writes the FP16 inference configuration for GPT-SoVITS voice cloning.
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
 | `8080` | llama-server (Qwen4-35B-A3B) | HTTP (OpenAI-compat) |
-| `8082` | llama-server (Qwen2.5-VL-7B) | HTTP (OpenAI-compat) |
-| `8001` | STT Sidecar (faster-whisper) | HTTP (OpenAI-compat) |
-| `8880` | TTS Sidecar (piper-tts) | HTTP |
+| `8082` | llama-server (Qwen2.5-VL-7B, on-demand) | HTTP (OpenAI-compat) |
+| `8001` | STT Sidecar (faster-whisper) | HTTP (FastAPI) |
+| `8880` | TTS Sidecar (piper-tts) | HTTP (FastAPI) |
 
-### Systemd and Service Management
+### Service Management
 
-The core `llama-server` runs as a systemd unit (`llama-server.service`) with state **enabled** — it starts on boot. The multimodal sidecars are deployed via playbook but managed as services on their respective ports. The vision model on `8082` is flagged as **on-demand** in `profile_infra.yaml`, meaning it is not always running but can be launched when needed.
+The core llama-server runs as a systemd unit (`llama-server.service`, state: `enabled`). The multimodal sidecars are deployed as Python processes within the shared venv. The vision model is started on-demand rather than as a persistent service.
 
 ### Data Flow
 
 ```
-User Request → ai-master (tier-1) → agx-orin (tier-2)
-                                        │
-                                        ├─ :8080  → LLM text generation
-                                        ├─ :8001  → Audio in → Text out
-                                        ├─ :8880  → Text in → Audio out
-                                        └─ :8082  → Image+Text → Response
+User Request → ai-master / z170n (tier-1)
+                    ↓
+              agx-orin:8080 (llama-server, text generation)
+              agx-orin:8082 (vision model, on-demand)
+              agx-orin:8001 (STT, audio → text)
+              agx-orin:8880 (TTS, text → audio)
 ```
 
-The tiered topology means `ai-master` orchestrates and routes requests. The Orin handles heavy local inference (35B parameter model, vision, audio) without sending data off-box, keeping latency low and privacy intact for sensitive workloads.
+The Orin sits at the edge of the inference hierarchy, handling specialized workloads (multimodal, speech) that the tier-1 nodes delegate to it. All services expose OpenAI-compatible endpoints, making them interchangeable from the client perspective.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:31 PM EST.*
