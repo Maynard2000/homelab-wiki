@@ -32,28 +32,26 @@ The script executes a multi-stage pipeline in a single run:
 
 1. **State tracking** — Reads `state.json` to determine the current epoch count for both model stages (S1 and S2). Each night increments the epoch by one, enabling incremental fine-tuning rather than training from scratch.
 
-2. **Audio preparation** — Raw isolated clips in `/opt/raphael-tts-dataset/isolated` are trimmed and normalized via `ffmpeg`: a high-pass filter at 80 Hz removes low-frequency rumble, silence is stripped from both ends using a −40 dB threshold, and the output is resampled to 32 kHz mono PCM S16LE. The resulting duration is measured and returned.
+2. **Audio preparation** — Raw isolated clips in `/opt/raphael-tts-dataset/isolated` are trimmed and normalized via `ffmpeg`: a high-pass filter at 80 Hz removes low-frequency rumble, silence is stripped from both ends using a −40 dB threshold, and the output is resampled to 32 kHz mono PCM S16LE. The resulting duration is measured and logged.
 
-3. **S1 training (text-to-semantic)** — The script loads the upstream YAML config `s1longer-v2.yaml`, overrides key fields (epochs, batch size 2, precision `32-true`, save-every-epoch, pretrained checkpoint path, semantic/phoneme TSV paths), writes a custom `s1_raphael.yaml`, and invokes the GPT-SoVITS training entry point using the GPT-SoVITS venv. Output logs land in `logs_s1/`.
+3. **S1 (semantic/token) training** — The script loads the upstream YAML config `s1longer-v2.yaml`, overrides key training parameters (epochs, batch size 2, precision `32-true`, save-every-epoch, pretrained checkpoint path, semantic and phoneme TSV paths), writes a custom config `s1_raphael.yaml`, and invokes the GPT-SoVITS training entry point using the GPT-SoVITS venv.
 
-4. **S2 training (semantic-to-mel/VITS)** — Similarly, the S2 JSON config is loaded, overridden (epochs, batch size 2, `fp16_run: false`, GPU 0, pretrained S2G and S2D checkpoints, experiment directory, weight save directory), written as `s2_raphael.json`, and executed. Output logs land in `logs_s2/`.
+4. **S2 (VITS/acoustic) training** — Similarly, the S2 JSON config is loaded, overridden (epochs, batch size 2, fp16 disabled, GPU 0, pretrained generator and discriminator paths, output directories), written as `s2_raphael.json`, and executed.
 
-5. **Evaluation** — After training, the script locates the latest S1 `.ckpt` and S2 `.pth` files by modification time. It writes a temporary `tts_infer.yaml` pointing to these weights plus the BERT and HuBERT base models. It then calls the GPT-SoVITS inference API on `127.0.0.1:9880` with three benchmark prompts, generating candidate WAVs. Each candidate is compared against a reference clip using an MFCC cosine-similarity metric (20 MFCCs, mean + std concatenated and L2-normalized).
+5. **Evaluation** — After training, the script locates the latest S1 `.ckpt` and S2 `.pth` files by modification time. It writes a `tts_infer.yaml` inference config pointing to the new weights and the required BERT/HuBERT pretrained models, then restarts the `gpt-sovits-backend` service. It sends benchmark prompts (hardcoded sentences) to the local TTS API at `127.0.0.1:9880` and collects candidate WAVs.
 
-6. **Promotion or rollback** — If the evaluation passes quality thresholds, the new weights are promoted to production. The script restarts the `gpt-sovits-backend` service (via `sudo systemctl start`) and waits 15 seconds for it to come up. If promotion fails, previous weights in `backup_prev` are restored.
+6. **Quality scoring** — Each candidate WAV is compared against a reference clip using MFCC profile similarity (20 coefficients, mean + std concatenated, L2-normalized cosine comparison via `librosa`). The script also measures WAV duration validity.
 
-7. **History logging** — Every run appends a JSON record to `history.jsonl` containing the timestamp, epoch counts for both stages, a `promoted` boolean, and any metrics produced during evaluation.
+7. **Promotion or rollback** — If quality metrics pass, the new weights are promoted to production. The previous weights are backed up to `backup_prev`. The script restarts the `raphael-tts` service to serve the updated model.
+
+8. **History logging** — A JSON record (timestamp, epoch counts, promotion status, metrics) is appended to `history.jsonl` for longitudinal tracking.
 
 ### Supporting Services
 
 | Service | Role |
 |---|---|
-| **`gpt-sovits-backend`** | The live TTS inference server that serves synthesized speech using the current production weights. Started/restarted by the trainer after promotion. |
-| **`raphael-tts`** | A companion service (likely the frontend or API layer) also managed by the trainer via sudo systemctl. |
-
-### Sudoers Rule
-
-The file `/etc/sudoers.d/raphael-tts-train` grants user `maynard` passwordless execution of exactly six commands: `start`, `stop`, and `restart` for both `gpt-sovits-backend` and `raphael-tts`. This is the minimum privilege needed for the trainer to cycle the inference services without exposing full root access.
+| `gpt-sovits-backend` | The live TTS inference server (listens on port 9880); restarted during evaluation to load new weights |
+| `raphael-tts` | The production-facing TTS service that serves synthesized audio; restarted after successful promotion |
 
 ---
 
@@ -61,57 +59,53 @@ The file `/etc/sudoers.d/raphael-tts-train` grants user `maynard` passwordless e
 
 ### Ansible Playbook (`nightly-tts-train.yml`)
 
-The playbook targets `orin-nano` with `become: true` and performs four tasks in order:
+The playbook targets `orin-nano` with `become: true` and performs these steps:
 
-1. **Cleanup** — Removes the deprecated `nightly_tts_trainer.py` from the train directory.
-2. **Deploy script** — Copies `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`, owned by `maynard`, mode `0755`.
-3. **Sudoers** — Writes the sudoers drop-in file with `visudo` validation to prevent syntax errors.
-4. **Systemd unit** — Writes the `oneshot` service file with the full `LD_LIBRARY_PATH` covering NVIDIA CUDA shared libraries (cudss, cusparselt, CUDA 12.6, CUPTI) for the Orin Nano's ARM64 architecture. The `ExecStart` line invokes the GPT-SoVITS venv Python interpreter with the `-u` (unbuffered) flag.
-5. **Timer activation** — Reloads the systemd daemon and enables/starts `raphael-tts-nightly-train.timer`.
+1. Removes the deprecated `nightly_tts_trainer.py`.
+2. Copies `autonomous_voice_optimizer.py` to the train directory, owned by `maynard`, mode `0755`.
+3. Writes the sudoers rule granting `maynard` passwordless control over `start/stop/restart` for exactly two services: `gpt-sovits-backend` and `raphael-tts`.
+4. Installs the systemd oneshot service unit with `User=maynard`, `WorkingDirectory` set to the train directory, and a comprehensive `LD_LIBRARY_PATH` covering CUDA 12.6, cuDSS, cuSPARSE, and NVIDIA driver libraries for aarch64.
+5. Reloads systemd and enables/starts the `raphael-tts-nightly-train.timer`.
 
-### Data Flow Diagram
+### Systemd Unit Details
 
-```
-[isolated WAVs] ──ffmpeg──▶ [train_sage/wavs/]
-                                    │
-                                    ▼
-                    ┌──── S1 Training (text→semantic) ────┐
-                    │  config: s1_raphael.yaml            │
-                    │  output: logs_s1/, .ckpt weights    │
-                    └────────────────┬────────────────────┘
-                                     ▼
-                    ┌──── S2 Training (semantic→mel) ─────┐
-                    │  config: s2_raphael.json            │
-                    │  output: logs_s2/, .pth weights     │
-                    └────────────────┬────────────────────┘
-                                     ▼
-                    ┌──── Evaluation (MFCC similarity) ───┐
-                    │  prompts: BENCHMARK_PROMPTS[]       │
-                    │  API: 127.0.0.1:9880               │
-                    │  output: cand_*.wav, metrics       │
-                    └────────────────┬────────────────────┘
-                                     ▼
-                         [Promote or Rollback]
-                                     │
-                                     ▼
-                    [custom_weights/] ──▶ gpt-sovits-backend restart
-                    [history.jsonl] ◀── run record appended
+```ini
+[Unit]
+Description=Autonomous Voice & Delivery Optimizer (Orin Nano)
+After=network.target
+
+[Service]
+Type=oneshot
+User=maynard
+WorkingDirectory=/opt/raphael-tts-dataset/train_sage
+Environment=LD_LIBRARY_PATH=<CUDA + NVIDIA paths>
+ExecStart=/opt/gpt-sovits/venv/bin/python3 -u /opt/raphael-tts-dataset/train_sage/autonomous_voice_optimizer.py
 ```
 
-### Key Ports and Paths
+The timer fires daily at 03:00. Because the service is `Type=oneshot`, systemd waits for the script to exit before considering the run complete.
 
-| Item | Value |
-|---|---|
-| Inference API port | `9880` (localhost) |
-| CUDA version | 12.6 (ARM64) |
-| Python interpreters | `/opt/gpt-sovits/venv/bin/python3` (training + inference), `/opt/raphael-tts-dataset/venv/bin/python3` (data prep) |
-| Experiment name | `raphael_sage` |
-| Timer schedule | Daily at 03:00 |
-| Service type | `oneshot` (runs to completion, not persistent) |
+### Data Flow Summary
 
-### Verified Reference Clips
+```
+isolated/ (raw clips)
+  → ffmpeg trim/normalize → train_sage/wavs/
+  → S1 training (semantic tokens) → logs/raphael_sage/logs_s1/
+  → S2 training (acoustic model)  → logs/raphael_sage/logs_s2/
+  → custom_weights/*.ckpt + *.pth
+  → tts_infer.yaml written → gpt-sovits-backend restarted
+  → benchmark inference via HTTP :9880 → nightly_eval/cand_*.wav
+  → MFCC comparison → promote or skip
+  → raphael-tts restarted (if promoted)
+  → history.jsonl appended
+```
 
-The script maintains a hardcoded dictionary `VERIFIED_CLIPS` mapping clip IDs (e.g., `"0008"`, `"0009"`) to their exact expected transcriptions. These serve as ground-truth references for the MFCC evaluation, ensuring the model's output is compared against known-good audio rather than arbitrary samples.
+### Key Ports and Interfaces
+
+| Interface | Port | Protocol |
+|---|---|---|
+| GPT-SoVITS inference API | 9880 | HTTP (localhost) |
+
+The trainer communicates with the TTS backend exclusively over loopback HTTP, keeping the evaluation traffic isolated from external networks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:25 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:48 AM EST.*
