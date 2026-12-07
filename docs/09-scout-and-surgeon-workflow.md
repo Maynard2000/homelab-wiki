@@ -60,69 +60,78 @@ The pipeline lives in two Python modules:
 2. The tarball is streamed to `POST /map` on `orin-nano:8003`.
 3. `orin-nano` parses the codebase and returns two artifacts:
    - A **compact Markdown AST/Contract map** — a human-readable summary of Python ASTs, HTML/CSS/JS web contracts, and JSON/YAML key maps.
-   - **Structured line spans** — precise line-number ranges for every symbol, enabling surgical slicing later.
+   - **Structured line spans** — precise line-range metadata used for surgical slicing in later stages.
 
-This map is the single source of truth for the rest of the pipeline. The Scout and Surgeon never see the full repo; they work from this compressed representation.
+This map is the single source of truth for what exists in the repo and where everything lives.
 
 ---
 
 ### Stage 2 — Scout (`z170n`, `192.168.1.103:8080`)
 
-**What it does:** Acts as the **Tier-1 Tactician** — it reads the AST map and the user's task description, then identifies the *minimal* set of files and line ranges that need editing.
+**What it does:** Acts as a **Tier-1 Tactician** — it reads the compact map and the user's task, then identifies the *minimal* set of files and line ranges that need to change.
 
 **How it works:**
 
-1. `scout_and_surgery.py` sends a prompt to `z170n` via an OpenAI-compatible client (`base_url=Z170N_LLM_URL`, `temperature=0.0`, `max_tokens=1024`).
-2. The Scout returns strict JSON: `{"slices": [{"file": "relative/path.py", "start_line": 10, "end_line": 45}]}`.
-3. `mapper_client.slice_lines()` extracts the numbered code slices from the repo. If a file is **≤ 140 lines**, the full file is returned to preserve surrounding block context.
+- The Scout prompt instructs the model to return **strict JSON only**:
+  ```json
+  {"slices": [{"file": "relative/path.py", "start_line": 10, "end_line": 45}]}
+  ```
+- The model runs at `temperature=0.0` with `max_tokens=1024` for deterministic, focused output.
+- `mapper_client.slice_lines()` then extracts the actual numbered code slices from the repo. If a file is **≤ 140 lines**, the full file is returned to preserve surrounding block context.
 
-The Scout's job is deliberately narrow: it does **not** generate code. It only decides *where* changes are needed, keeping the attack surface small and the context window tight.
+The Scout never generates edits — it only decides *where* edits are needed.
 
 ---
 
 ### Stage 3 — Surgeon (`agx-orin`, `192.168.1.128:8080`)
 
-**What it does:** The **Tier-2 Editor** — a larger model (`Qwen2.5-32B`) that receives the Contract Map plus the exact code slices and generates verbatim search/replace hunks.
+**What it does:** Acts as the **Tier-2 Editor** — it receives the Contract Map and exact code slices, then generates verbatim `search` / `replace` hunks.
 
 **How it works:**
 
-1. The Surgeon receives the Markdown map and the numbered slices from Stage 2.
-2. It produces structured edits: `{"summary": "...", "edits": [...]}`, where each edit is a `search` / `replace` pair.
-3. **Self-heal retry:** If a `search` block fails to match on the first pass, the pipeline automatically retries once with adjusted context. This handles minor whitespace or indentation drift without human intervention.
+- Input: the Markdown map + the numbered code slices from Stage 2.
+- Output: structured JSON with a summary and an array of edits:
+  ```json
+  {"summary": "...", "edits": [...]}
+  ```
+- Each edit is a **verbatim search/replace pair** — the exact text to find and the exact text to substitute.
+- **Self-heal retry:** If a search block fails to match on the first pass, the pipeline automatically retries once with a 1-shot self-heal mechanism.
 
-The Surgeon is the only stage that generates new code. By isolating it behind the Scout's minimal slice selection, the system reduces hallucination risk and keeps token usage efficient.
+The Surgeon uses `Qwen2.5-32B` for higher reasoning capacity compared to the Scout's 14B model.
 
 ---
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-**What it does:** Applies the proposed edits in an isolated sandbox, verifies correctness, and stages the result for human review. **Nothing touches the live repo yet.**
+**What it does:** Applies the proposed edits in an isolated sandbox, verifies correctness, and stages the result — all without touching the live repository.
 
 **How it works:**
 
 1. `verify_and_diff_edits()` copies the entire repository into a temporary directory (`/tmp/raphael_surgery_*`).
 2. Edits are applied using **whitespace-tolerant span matching** with automatic indentation alignment.
-3. The patched tree is re-POSTed to `orin-nano:8003/map` for a second AST pass.
-4. **Rejection criteria:**
-   - Any patch introducing a `PYTHON_SYNTAX_ERROR` is rejected outright.
-   - Broken HTML/JS/FastAPI contracts are reported.
-5. Verified unified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+3. The patched tree is re-POSTed to `orin-nano:8003/map` for a second AST/contract scan.
+4. **Rejection rules:**
+   - Any patch introducing a `PYTHON_SYNTAX_ERROR` is **rejected outright**.
+   - Any broken HTML/JS/FastAPI contracts are **reported** as warnings.
+5. Verified unified diffs are written to:
+   ```
+   ~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json
+   ```
 
-This sandbox step is the safety net. The live repository is never modified during verification.
+This stage is the safety net — nothing reaches disk until it passes verification.
 
 ---
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
-**What it does:** Presents the staged diff to the user and waits for explicit approval before any file is written.
+**What it does:** Presents the staged diff to the human operator and waits for explicit approval before touching any live file.
 
 **How it works:**
 
-1. Raphael's web UI (served by `uvicorn` on `ai-master:8090`) renders the unified diff with two buttons: **Approve & Apply Patch** and **Discard**.
-2. Approval triggers `POST /api/approve-patch`, which writes the verified changes to the live repository.
-3. After applying, `reload_registry()` hot-reloads the affected services automatically.
-
-This is the final gate. The pipeline is designed so that no code ever reaches disk without a human saying yes.
+- Raphael's web UI (served by `uvicorn` on `ai-master:8090`) renders the unified diff with two buttons:
+  - **Approve & Apply Patch** — triggers `POST /api/approve-patch`, which writes the verified edits to the live repository files.
+  - **Discard** — removes the pending patch.
+- After successful application, `reload_registry()` is called automatically to **hot-reload** any affected services without a full restart.
 
 ---
 
@@ -132,35 +141,33 @@ This is the final gate. The pipeline is designed so that no code ever reaches di
 
 The `ai-master` node is provisioned via an Ansible playbook (`ai-master.yml`) that:
 
-- Creates the `~/lab-runner` directory structure and `tools/` subfolder.
-- Sets up a Python virtual environment at `~/lab-runner/.venv` with dependencies: `openai`, `fastapi`, `uvicorn`, `python-dotenv`, `ddgs`.
-- Deploys a **systemd user service** (`raphael.service`) that runs `uvicorn web:app --host 127.0.0.1 --port 8090` with `Restart=always` and `RestartSec=3`.
-- Enables **systemd linger** for the `maynard` user so services persist across reboots.
+1. **Installs dependencies** into a Python venv at `~/lab-runner/.venv` (including `openai`, `fastapi`, `uvicorn`, `python-dotenv`, `ddgs`).
+2. **Deploys a systemd user service** (`raphael.service`) that runs:
+   ```
+   uvicorn web:app --host 127.0.0.1 --port 8090
+   ```
+   with `Restart=always` and `RestartSec=3`.
+3. **Enables linger** for user `maynard` so the service persists across reboots.
+4. Sets `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` as an environment variable.
 
-The Scout & Surgeon modules are invoked as tools within this runner. When a user requests a code edit, the pipeline executes as a tool call inside the Raphael session — no separate deployment is needed.
+The Scout and Surgeon LLM endpoints are accessed via OpenAI-compatible client libraries (`base_url` pointing to `z170n:8080` and `agx-orin:8080`), with `api_key="none"` and `Accept-Encoding: identity` headers.
 
 ### Data Flow Summary
 
 | Step | From | To | Payload |
 |------|------|----|---------|
-| Map | `ai-master` | `orin-nano:8003` | Repo tarball (filtered) |
-| Map response | `orin-nano:8003` | `ai-master` | Markdown AST map + line spans |
-| Scout | `ai-master` | `z170n:8080` | AST map + task description |
-| Scout response | `z170n:8080` | `ai-master` | JSON slice list |
-| Slice extraction | `ai-master` (local) | — | Numbered code slices |
-| Surgeon | `ai-master` | `agx-orin:8080` | Contract map + slices |
-| Surgeon response | `agx-orin:8080` | `ai-master` | Search/replace edit hunks |
-| Verify | `ai-master` | `orin-nano:8003` | Patched tree (sandbox) |
-| Stage | `ai-master` (local) | `.pending_tools/` | Unified diff JSON |
-| Approve | User (web UI) | `ai-master` | `POST /api/approve-patch` |
+| 1 | `ai-master` | `orin-nano:8003` | Repo tarball → `POST /map` |
+| 2 | `ai-master` | `z170n:8080` | Markdown map + task prompt |
+| 3 | `ai-master` | `agx-orin:8080` | Contract map + code slices |
+| 4 | `ai-master` | `orin-nano:8003` | Patched tree → `POST /map` (re-verify) |
+| 5 | `ai-master` | Human (web UI) | Unified diff → approve/discard |
 
-### Key Design Decisions
+### Key Design Principles
 
-- **No GPU on `ai-master`:** The orchestrator runs on a Lenovo i5-8500T with no discrete GPU. All LLM inference is offloaded to `z170n` and `agx-orin`.
-- **Temperature 0.0 for Scout:** Deterministic slice selection — no creative freedom, just precise targeting.
-- **Two-model split:** The 14B Scout handles tactical decisions cheaply; the 32B Surgeon handles code generation where quality matters most.
-- **Sandbox-first verification:** Edits are always tested in `/tmp` before staging, preventing broken code from reaching the live repo.
-- **Human-in-the-loop:** The approval gate is non-negotiable. Every patch requires explicit user action through the web UI.
+- **No blind writes:** Every edit passes through sandbox verification before staging.
+- **Minimal context:** The Scout selects only the files and lines that matter, keeping LLM context windows focused.
+- **Deterministic models:** Both LLM calls use `temperature=0.0` for reproducible results.
+- **Human-in-the-loop:** The final gate is always a human decision — the pipeline stages everything but never auto-applies.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:39 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:46 AM EST.*
