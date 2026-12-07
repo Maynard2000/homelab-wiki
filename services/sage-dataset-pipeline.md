@@ -39,94 +39,93 @@ This script answers the question: *"Which raw recordings actually sound like Gre
 
 2. **Transcription** — Runs Whisper (`small.en`, CPU, int8) on each surviving clip with word-level timestamps and VAD filtering. Collects the full transcript text.
 
-3. **Regex classification** — Applies two regex filters:
-   - **`SAGE_START_RE`** — The transcript must *start* with a Great Sage signature phrase: `notice`, `answer`, `confirmed`, `understood`, `report`, `warning`, `affirmative`, `analysis`, `announcement`, `unique skill`, `deletion of data`, `it appears`, etc.
-   - **`RIMURU_NOISE_RE`** — Rejects any clip containing casual/human filler words: `gonna`, `wanna`, `dude`, `yeah`, `slime`, `heck`, `crap`, etc. This eliminates Rimuru's dialogue and narration bleed.
+3. **Regex matching** — Applies two regex filters:
+   - **`SAGE_START_RE`** — The transcript must *start with* a Great Sage signature phrase: `notice`, `answer`, `confirmed`, `understood`, `report`, `warning`, `affirmative`, `analysis`, `announcement`, `unique skill`, `attained`, `deletion of data`, `it appears`, etc.
+   - **`RIMURU_NOISE_RE`** — The transcript must *not* contain casual/human filler words: `gonna`, `wanna`, `dude`, `yeah`, `heck`, `crap`, `slime`, `shabam`, etc. This eliminates clips where Rimuru (or background dialogue) bleeds in.
 
-4. **Vocal separation** — For each matched clip, loads the **UVR-MDX-NET-Inst_HQ_3** ONNX model via `audio_separator` and separates vocals from instrumental background. Only the vocal stem is kept; instrumental stems are deleted.
+4. **Vocal separation** — For each matched clip, loads the **UVR-MDX-NET-Inst_HQ_3** ONNX model via the `audio_separator` library. Separates the file into vocal and instrumental stems in `isolated/`. Keeps only the vocal stem; deletes the instrumental.
 
-5. **Audio cleaning via ffmpeg** — Each vocal stem is processed through a three-stage ffmpeg filter chain:
-   - `highpass=f=85` — Removes sub-bass rumble
-   - `afftdn=nf=-25` — FFT-based denoise at −25 dB noise floor
-   - `loudnorm=I=-16:TP=-1.5:LRA=7` — EBU R128 loudness normalization to −16 LUFS with −1.5 dBTP ceiling
+5. **Audio cleaning via ffmpeg** — Runs a three-stage audio filter chain on the isolated vocal:
+   - `highpass=f=85` — Removes sub-bass rumble below 85 Hz.
+   - `afftdn=nf=-25` — FFT-based denoise at −25 dB noise floor.
+   - `loudnorm=I=-16:TP=-1.5:LRA=7` — EBU R128 loudness normalization to −16 LUFS with −1.5 dB true-peak ceiling.
+   - Output format: **32 kHz, mono, 16-bit PCM WAV** — the sample rate and format GPT-SoVITS v2 expects.
 
-   Output is resampled to **32 kHz mono PCM s16le** — the format GPT-SoVITS v2 expects.
-
-6. **Manifest generation** — Writes `pure_sage_manifest.json` containing each clip's raw path, clean file path, duration, and transcript.
-
----
+6. **Manifest generation** — Writes `pure_sage_manifest.json` containing each curated clip's raw path, clean file path, duration, and transcript. This manifest is the authoritative record of what made it into training.
 
 ### `run_sage_finetune.py` — Model Finetuning
 
-This script takes curated vocal clips and finetunes the GPT-SoVITS v2 model.
+This script takes the curated clips and finetunes GPT-SoVITS v2 on them.
 
-**Step-by-step:**
+1. **Clip selection** — Uses a hardcoded `CLIPS` list of 8 specific clip IDs (e.g., `0008`, `0009`, `0021`) with their exact transcripts. These are pulled from the `isolated/` directory using the UVR naming convention (`raphael_{id}_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav`).
 
-1. **Clip preparation** — A hardcoded `CLIPS` list maps clip IDs (e.g., `"0008"`, `"0026"`) to their exact Great Sage transcript text. Each source file is pulled from the isolated directory (`raphael_{cid}_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav`), re-processed through ffmpeg (`highpass=f=80`, 32 kHz mono), and written to `train_sage/wavs/`.
+2. **Preprocessing** — Each selected clip is re-processed through ffmpeg with `highpass=f=80`, resampled to 32 kHz mono PCM, and placed into `train_sage/wavs/` with a `sage_` prefix.
 
-2. **Training list generation** — Writes `train.list` in GPT-SoVITS format: one line per clip as `{wav_path}|{exp_name}|en|{transcript}`.
+3. **Training list** — Writes `train.list` in GPT-SoVITS format: `{wav_path}|{experiment_name}|en|{transcript}` — one line per clip.
 
-3. **Pretrained weight paths** — Resolves paths to:
-   - **s2G** (`s2G2333k.pth`) — Generator network
-   - **s2D** (`s2D2333k.pth`) — Discriminator network
-   - **s1** (`s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`) — BERT-based text encoder
-   - **BERT** (`chinese-roberta-wwm-ext-large`) — Phoneme/text feature extraction
-   - **HuBERT** (`chinese-hubert-base`) — Audio feature extraction
-   - **s2 config** (`configs/s2.json`)
+4. **Feature extraction (Step 1/5)** — Runs GPT-SoVITS's data preparation pipeline with:
+   - BERT pretrained dir: `chinese-roberta-wwm-ext-large`
+   - HuBERT base dir: `chinese-hubert-base`
+   - Pretrained s2G weights: `s2G2333k.pth`
+   - Pretrained s2D weights: `s2D2333k.pth`
+   - Pretrained s1 weights: `s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`
+   - Config: `configs/s2.json`
+   - `is_half=False` (full precision), `version=v2`, single GPU (`_CUDA_VISIBLE_DEVICES=0`)
 
-4. **Multi-step training** — Executes GPT-SoVITS training steps via `subprocess.run` with `PYTHONPATH` set to the repo root. Environment variables pass all paths, set `_CUDA_VISIBLE_DEVICES=0`, disable half-precision (`is_half=False`), and specify version `v2`. The script runs steps sequentially (phoneme/BERT extraction → s2 training → s1 training → weight export).
-
-5. **Output** — Finetuned checkpoints land in `/opt/gpt-sovits/custom_weights/`, logs in `train_sage/logs/raphael_sage/`.
-
----
+5. **Environment** — Sets `PYTHONPATH` to include both the repo root and `GPT_SoVITS/` directory, runs all commands from within `GPT_SoVITS/`, and uses the dedicated venv at `/opt/gpt-sovits/venv/bin/python3`.
 
 ### `mine-sage-dataset.yml` — Ansible Orchestration
 
-A lightweight Ansible playbook targeting the `orin-nano` host:
+A simple Ansible playbook targeting the `orin-nano` host:
 
-| Task | Action |
-|------|--------|
-| Copy script | Deploys `mine_and_align_sage.py` from the playbook's `scripts/` directory to `/opt/raphael-tts-dataset/` with mode `0755` |
-| Run miner | Executes the script using the dataset venv (`/opt/raphael-tts-dataset/venv/bin/python`) |
-| Show summary | Prints `stdout_lines` from the mining run for operator review |
+1. **Copy** — Deploys `mine_and_align_sage.py` from the playbook's `scripts/` directory to `/opt/raphael-tts-dataset/mine_and_align_sage.py` with executable permissions.
+2. **Run** — Executes the script using the dataset venv (`/opt/raphael-tts-dataset/venv/bin/python`).
+3. **Report** — Prints the script's stdout for review.
 
 ---
 
 ## 3. How It's Wired Together
 
+### Data Flow
+
 ```
 raw/*.wav
     │
+    ▼  filter_pure_sage.py
+    │  ├─ Duration gate (2.2–12.0s)
+    │  ├─ Whisper transcription (small.en, CPU int8)
+    │  ├─ Regex filter (SAGE_START_RE ✓, RIMURU_NOISE_RE ✗)
+    │  ├─ UVR-MDX-NET vocal separation → isolated/
+    │  └─ ffmpeg clean (highpass, denoise, loudnorm, 32kHz mono)
+    │
     ▼
-filter_pure_sage.py
-    ├── Whisper (small.en, CPU int8) ──► transcript
-    ├── SAGE_START_RE + RIMURU_NOISE_RE ──► classification
-    ├── UVR-MDX-NET-Inst_HQ_3 ──► vocal stem (isolated/)
-    └── ffmpeg (highpass → denoise → loudnorm → 32kHz mono)
-            │
-            ▼
-    pure_sage/pure_sage_manifest.json
-            │
-            ▼
-run_sage_finetune.py
-    ├── ffmpeg (highpass → 32kHz mono) ──► train_sage/wavs/
-    ├── train.list (path|exp|lang|text)
-    ├── BERT + HuBERT feature extraction
-    ├── s2G/s2D finetuning (CUDA:0, full precision)
-    └── s1 finetuning
-            │
-            ▼
-    /opt/gpt-sovits/custom_weights/  (exported checkpoints)
+pure_sage/pure_sage_manifest.json  +  pure_sage/sage_*.wav
+    │
+    ▼  run_sage_finetune.py
+    │  ├─ Select 8 canonical clips from isolated/
+    │  ├─ ffmpeg preprocess → train_sage/wavs/
+    │  ├─ Write train.list
+    │  └─ GPT-SoVITS v2 finetune (BERT + HuBERT features → s1/s2G/s2D training)
+    │
+    ▼
+custom_weights/  (exported finetuned checkpoints)
 ```
 
-**Key data flows:**
+### Key Ports, Paths & Dependencies
 
-- **Raw → Filtered:** `filter_pure_sage.py` reads from `raw/`, writes cleaned clips to `pure_sage/` and intermediate stems to `isolated/`.
-- **Filtered → Training:** `run_sage_finetune.py` reads from `isolated/` (using a hardcoded clip list), writes final training wavs to `train_sage/wavs/` and the training manifest to `train_sage/train.list`.
-- **Training → Weights:** GPT-SoVITS training steps consume `train.list` and pretrained weights, outputting finetuned checkpoints to `custom_weights/`.
-- **Orchestration:** The Ansible playbook handles deployment and execution of the mining script on the Orin Nano; the finetuning script is run directly via the GPT-SoVITS venv.
+| Aspect | Detail |
+|--------|--------|
+| **Target host** | `orin-nano` (Ansible inventory) |
+| **GPU** | Single device (`_CUDA_VISIBLE_DEVICES=0`) — Orin Nano's integrated GPU |
+| **Inference model** | Whisper `small.en` on CPU with int8 quantization (no GPU needed for transcription) |
+| **Separation model** | UVR-MDX-NET-Inst_HQ_3 ONNX (runs via `audio_separator` library) |
+| **Audio format** | 32 kHz, mono, 16-bit PCM WAV throughout the pipeline |
+| **Pretrained checkpoints** | s1: `s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`, s2G: `s2G2333k.pth`, s2D: `s2D2333k.pth` |
+| **Feature extractors** | BERT (`chinese-roberta-wwm-ext-large`) for text, HuBERT (`chinese-hubert-base`) for audio |
+| **Python environments** | Two isolated venvs — one for dataset work (`/opt/raphael-tts-dataset/venv/`), one for finetuning (`/opt/gpt-sovits/venv/`) |
+| **Experiment name** | `raphael_sage` — used in log directories and training list |
 
-**Environment isolation:** Two separate Python venvs prevent dependency conflicts — the dataset venv (`/opt/raphael-tts-dataset/venv/`) handles audio processing (Whisper, audio-separator, ffmpeg), while the GPT-SoVITS venv (`/opt/gpt-sovits/venv/`) handles model training with its specific PyTorch and transformer dependencies.
+The pipeline is fully offline and self-contained on the Orin Nano. No network calls, no external APIs — Whisper runs locally, separation runs locally, and finetuning runs on the local GPU. The Ansible playbook handles deployment of the mining script, while the filtering and finetuning scripts are invoked manually or via separate automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:53 AM EST.*
