@@ -38,11 +38,24 @@ On `sandbox-pi`, containers are managed via `ansible.builtin.docker_container`. 
 
 ### GPT-SoVITS Backend
 
-The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS (voice synthesis) backend container. After container launch, it uses `ansible.builtin.wait_for` to block until port `9880` on `127.0.0.1` is open, with a 120-second timeout. This ensures downstream tasks or health checks don't fire before the service is actually listening.
+The `deploy-gpt-sovits.yml` playbook deploys the GPT-SoVITS text-to-speech backend as a container on `sandbox-pi`. After container launch, the playbook uses `ansible.builtin.wait_for` to poll `127.0.0.1:9880` with a 120-second timeout, ensuring the service is fully listening before any downstream tasks proceed. This port (`9880`) is the backend's API endpoint.
 
-### Hardware-Aware Playbook Design
+### Hardware-Agnostic Playbook Design
 
-Playbooks are written to be **hardware-agnostic**. They rely on Ansible gathered facts (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) rather than hardcoded values. Filesystem references use UUIDs/labels (`UUID=...`) instead of device paths like `/dev/sda1`. Capability checks (e.g., `command -v nvidia-smi`) gate GPU-dependent tasks. This means playbooks survive hardware upgrades, drive swaps, and node migrations without edits.
+Playbooks are written to survive hardware upgrades, drive swaps, and node migrations without manual edits. They rely on:
+
+- **Ansible facts** — `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices` — gathered at runtime rather than hardcoded.
+- **Filesystem UUIDs/labels** — mount references use `UUID=...` instead of device paths like `/dev/sda1`.
+- **Capability checks** — e.g., `command -v nvidia-smi` to detect GPU availability before enabling GPU-dependent tasks.
+
+### Platform-Specific Package & Service Management
+
+| Target | Package Manager | Init System | Ansible Modules |
+|---|---|---|---|
+| `sandbox-pi` | `apt` (Debian/ARM64) | `systemd` | `ansible.builtin.apt`, `ansible.builtin.systemd` |
+| `appliance-pi` | `apk` (Alpine) | `OpenRC` | `community.general.apk`, `ansible.builtin.service` |
+
+This distinction matters: using `systemd` modules against `appliance-pi` will fail because Alpine uses OpenRC and busybox userland. Playbooks must branch or use the correct module per node group.
 
 ---
 
@@ -55,11 +68,11 @@ Playbooks are written to be **hardware-agnostic**. They rely on Ansible gathered
 ├── inventories/
 │   └── sandbox/
 │       └── hosts.yml          # Inventory: all → children → sandbox / appliance
-│       └── host_vars/         # (stale override removed; should remain empty)
 ├── playbooks/
 │   └── deploy-gpt-sovits.yml  # Example: GPT-SoVITS container deployment
-└── docs/
-    └── LESSONS.md             # Engineering log of issues & fixes
+└── ...
+/home/maynard/.ssh/
+└── id_ed25519_homelab         # SSH key for passwordless access to both nodes
 ```
 
 ### Inventory Structure (`hosts.yml`)
@@ -83,59 +96,46 @@ all:
           ansible_ssh_private_key_file: /home/maynard/.ssh/id_ed25519_homelab
 ```
 
-**Critical rule:** `ansible_connection` must resolve to `ssh` (the default when a private key is set). Never set it to `local` — doing so causes playbooks to execute on `ai-master` instead of the remote target.
+No `host_vars/` overrides exist — they were removed after causing silent `ansible_connection: local` regressions.
 
 ### Pre-Flight Connectivity Check
 
-Before running any new playbook, always verify SSH reachability:
+Before running any playbook, the verified pattern is:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms the inventory resolves correctly, SSH keys are accepted, and the target responds. If this fails, no playbook will succeed.
-
-### Platform-Specific Package & Service Management
-
-| Target | Package Manager | Init System | Ansible Modules |
-|---|---|---|---|
-| `sandbox-pi` | `apt` (Debian/ARM64) | systemd | `ansible.builtin.apt`, `ansible.builtin.systemd` |
-| `appliance-pi` | `apk` (Alpine) | OpenRC | `community.general.apk`, `ansible.builtin.service` |
-
-Playbooks targeting `appliance-pi` must use `community.general.apk` for package installation and `ansible.builtin.service` for service management — `systemd` modules will not work because Alpine uses OpenRC with busybox userland.
-
-### Container Port Bindings & Conflict Avoidance
-
-When deploying containers on `sandbox-pi`, always check for existing host-level listeners before assigning port mappings. Documented conflict:
-
-| Host Port | Occupied By | Result |
-|---|---|---|
-| `8080` | `python3` service on `0.0.0.0:8080` | `address already in use` — container fails to start |
-| `9880` | GPT-SoVITS backend | Available — used by `deploy-gpt-sovits.yml` |
+This confirms SSH transport works and the target responds before any state-changing tasks execute.
 
 ### Data Flow Summary
 
 ```
 ai-master (control node)
   │
-  ├─ SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │                                 ├─ Docker containers
-  │                                 ├─ GPT-SoVITS :9880
-  │                                 └─ ARM64 image constraint
+  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
+  │       └── Docker containers (e.g., GPT-SoVITS on :9880)
   │
-  └─ SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
-                                    ├─ Alpine / OpenRC
-                                    ├─ apk packages
-                                    └─ Production services
+  └── SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
+          └── Alpine services (OpenRC-managed)
 ```
 
-### Key Lessons Encoded in Playbook Design
+### Key Ports in Use
 
-1. **Always verify `ansible_connection` is SSH** — never `local` — before running against `.99`.
-2. **ARM64 image check** — every container image deployed to `sandbox-pi` must support `linux/arm64`.
-3. **No stale `host_vars`** — the `host_vars/` directory under the inventory must not contain overrides that conflict with `hosts.yml`.
-4. **Wait for ports** — use `ansible.builtin.wait_for` with explicit timeouts after container launches to prevent race conditions.
-5. **Hardware-agnostic references** — use `ansible_facts`, UUIDs, and capability checks instead of hardcoded paths or device names.
+| Port | Host | Service | Notes |
+|---|---|---|---|
+| `8080` | `sandbox-pi` | `python3` (existing) | Reserved — do not bind containers here |
+| `9880` | `sandbox-pi` | GPT-SoVITS backend | Polled by `wait_for` with 120s timeout |
+
+### Lessons Encoded as Guardrails
+
+The `LESSONS.md` log serves as a persistent engineering record. Key rules extracted:
+
+1. **Never use `ansible_connection: local`** in inventory or `host_vars` for remote targets.
+2. **Always verify ARM64 image support** before deploying containers on `sandbox-pi`.
+3. **Use `community.general.apk` and `ansible.builtin.service`** on `appliance-pi` — never `systemd` modules.
+4. **Run `ansible -m ping`** before every new playbook execution against staging.
+5. **Search before reading** — use `grep_repo` for multi-file audits to stay within context budget.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 07:43 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:01 AM EST.*
