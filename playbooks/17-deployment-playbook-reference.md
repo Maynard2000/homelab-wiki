@@ -50,47 +50,48 @@ Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service
 | **Restart policy** | `always`, 5-second delay |
 | **Ordering** | After `network-online.target` and `jetson-clocks.service` |
 
-The service exposes an OpenAI-compatible API. The Qwen4 variant adds `--parallel 1`, `--slots`, and `--metrics` flags for observability.
+The service exposes an OpenAI-compatible API. The Qwen4 deployment adds `-ctk q8_0 -ctv q8_0` (quantized key/value cache), `--load-mode mmap`, `--lazy-mode on`, `--parallel 1`, `--slots`, and `--metrics` for observability.
 
 ---
 
-## RAG Knowledge Base — Qdrant + FastEmbed
+## RAG Stack — Qdrant + FastEmbed
 
 ### What Gets Installed
 
-`deploy-orin-rag.yml` sets up the vector database and embedding server on the AGX Orin:
+`deploy-orin-rag.yml` sets up the full retrieval-augmented generation pipeline on the AGX Orin:
 
-1. **Directory structure** at `/opt/raphael-rag/` with subdirectories `qdrant_storage/` and `cache/`.
-2. **Qdrant** runs as a Docker container (`raphael-qdrant`) with `--restart unless-stopped`, mapping port `6333` and bind-mounting NVMe storage.
+1. **Directory structure** under `/opt/raphael-rag/` with subdirectories `qdrant_storage/` and `cache/`.
+2. **Qdrant** vector database via Docker container (`raphael-qdrant`), mapped to port `6333`, with persistent storage bind-mounted to NVMe.
 3. **Python venv** at `/opt/raphael-rag/venv` with `fastapi`, `uvicorn`, `qdrant-client`, and `fastembed`.
-4. **RAG server** (`server.py`) — a FastAPI app that uses the `BAAI/bge-small-en-v1.5` model (384-dim, cosine distance) via FastEmbed to embed and retrieve documents from a Qdrant collection called `homelab_knowledge`.
+4. **RAG server** (`server.py`) — a FastAPI app on port `8002`.
 
 ### How It Works
 
-The server exposes:
+The RAG server uses the **BAAI/bge-small-en-v1.5** embedding model (384-dimensional vectors, cosine distance) via FastEmbed. On startup it ensures a Qdrant collection called `homelab_knowledge` exists. It exposes:
 
-| Endpoint | Port | Function |
+| Endpoint | Method | Purpose |
 |---|---|---|
-| `/health` | 8002 | Health check |
-| Index endpoint | 8002 | Accepts `DocItem` list, chunks text (900 chars, 150 overlap), embeds, upserts to Qdrant |
-| Search endpoint | 8002 | Semantic search with configurable `limit` |
+| `/health` | GET | Health check |
+| Index endpoint | POST | Accepts documents, chunks them (900 chars, 150 overlap), embeds, and upserts to Qdrant |
+| Search endpoint | POST | Semantic search with configurable result limit |
 
-The collection is auto-created on startup if it doesn't exist.
+The `deploy_rag.yml` playbook handles incremental updates to the Orin Nano's RAG server — it copies a new `server.py` and triggers a systemd restart via a handler.
 
 ---
 
-## Text-to-Speech — Kokoro-82M
+## TTS — Kokoro-82M
 
 ### What Gets Installed
 
-`deploy-orin-kokoro.yml` deploys a lightweight ONNX-based TTS engine:
+`deploy-orin-kokoro.yml` deploys the **Kokoro-82M** ONNX text-to-speech model on the AGX Orin:
 
-1. **Model files** — `kokoro-v1.0.onnx` and `voices-v1.0.bin` downloaded from GitHub releases into `/opt/raphael-multimodal/tts/kokoro/`.
-2. **Python dependencies** — `kokoro-onnx` and `soundfile` installed into the shared multimodal venv.
-3. **DSP configuration** — `raphael_dsp.json` with mathematically fitted parameters (pitch lift 1.08, pre-emphasis 0.085, three-tap delay with specific gains, stereo width 6.8ms, MSE loss 0.20101).
-4. **Server** — A FastAPI app at `/opt/raphael-multimodal/tts/server.py` serving on port `8880`.
+- Model files (`kokoro-v1.0.onnx`, `voices-v1.0.bin`) downloaded from GitHub releases into `/opt/raphael-multimodal/tts/kokoro/`.
+- Python packages `kokoro-onnx` and `soundfile` installed into the multimodal venv.
+- A **Fitted Great Sage DSP** configuration (`raphael_dsp.json`) with mathematically optimized parameters: pitch lift 1.08, pre-emphasis 0.085, three-tap delay with specific gains, and stereo width of 6.8 ms.
 
-The DSP post-processing gives the voice a distinctive character tuned via least-squares optimization against a target profile.
+### How It Works
+
+The TTS server (`server.py`) is a FastAPI app on port `8880`. It lazily loads the Kokoro model and DSP parameters on first request, applies post-processing (pitch shifting, pre-emphasis, multi-tap delay, stereo widening) to produce the "crystalline" voice character.
 
 ---
 
@@ -100,31 +101,30 @@ The DSP post-processing gives the voice a distinctive character tuned via least-
 
 `migrate-tier0-to-orin-nano.yml` is a two-host playbook that:
 
-**On orin-nano:**
-- Installs system dependencies (`python3-venv`, `ffmpeg`, `libsndfile1`, `curl`)
-- Sets up STT on port `8001`, TTS on port `8880`, RAG on port `8002` (with Qdrant on `6333`)
-- Writes the RAG server with identical logic to the AGX Orin version (FastEmbed + Qdrant, `homelab_knowledge` collection)
-- Enables and starts three systemd services: `raphael-stt`, `raphael-tts`, `raphael-rag`
-- Verifies health endpoints with retries (10 attempts, 2-second delay)
+1. **On orin-nano**: Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`, `curl`), then deploys three systemd services:
 
-**On agx-orin:**
-- Stops and disables `raphael-stt`, `raphael-tts`, `raphael-rag` (with `failed_when: false` for idempotency)
+| Service | Port | Function |
+|---|---|---|
+| `raphael-stt` | 8001 | Speech-to-text |
+| `raphael-tts` | 8880 | Text-to-speech |
+| `raphael-rag` | 8002 | RAG indexing & search |
 
-### Incremental Updates
+2. **Verifies health** by hitting `/health` on each service (10 retries, 2-second delay).
+3. **On agx-orin**: Stops and disables the same three services (`raphael-stt`, `raphael-tts`, `raphael-rag`), decommissioning them from the AGX Orin.
 
-`deploy_rag.yml` is a lightweight playbook for pushing code changes to the Orin Nano's RAG server. It copies an updated `server.py` to `/opt/raphael-rag/` and triggers a handler to restart `raphael-rag.service`.
+The Orin Nano's RAG server uses the same architecture as the AGX Orin version — FastEmbed with `BAAI/bge-small-en-v1.5`, Qdrant on localhost:6333, collection `homelab_knowledge`.
 
 ---
 
 ## Port Map Summary
 
-| Service | Port | Host |
+| Port | Service | Node |
 |---|---|---|
-| llama-server (LLM) | 8080 | agx-orin |
-| Qdrant (vector DB) | 6333 | agx-orin, orin-nano |
-| RAG API | 8002 | agx-orin, orin-nano |
-| STT | 8001 | orin-nano |
-| TTS (Kokoro) | 8880 | agx-orin, orin-nano |
+| 8080 | llama-server (LLM inference) | agx-orin |
+| 6333 | Qdrant vector DB | agx-orin, orin-nano |
+| 8001 | STT (speech-to-text) | orin-nano |
+| 8002 | RAG API | agx-orin → orin-nano |
+| 8880 | TTS (Kokoro) | agx-orin → orin-nano |
 
 ---
 
@@ -132,13 +132,15 @@ The DSP post-processing gives the voice a distinctive character tuned via least-
 
 ```
 User Query → llama-server (8080) → RAG API (8002) → Qdrant (6333)
-                                    ↓ (context retrieval)
-                              llama-server generates response
                                     ↓
-                              TTS (8880) → Audio output
+                              FastEmbed (bge-small-en-v1.5)
+                                    ↓
+                              Vector search → context injection → LLM response
+                                    ↓
+                              TTS (8880) → audio output
 ```
 
-The RAG sidecar chunks documents at 900 characters with 150-character overlap, embeds them using `bge-small-en-v1.5` (384 dimensions), and stores vectors in Qdrant with cosine similarity. At query time, the search endpoint returns the top-k most relevant chunks for injection into the LLM context window.
+All inter-service communication uses `localhost` within each node. Cross-node coordination is managed by Ansible orchestration, not runtime service discovery.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:10 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:32 AM EST.*
