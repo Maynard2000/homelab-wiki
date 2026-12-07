@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 11:28 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 11:30 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -88,7 +88,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Raphael Train Scripts & Fine-Tuning | [`services/raphael-train-scripts`](/services/raphael-train-scripts) | Queued |
+| Raphael Train Scripts & Fine-Tuning | [`services/raphael-train-scripts`](/services/raphael-train-scripts) | 2026-12-06 11:30 PM EST |
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | Queued |
 | Wiki Automation & Curation Tools | [`services/wiki-automation-tools`](/services/wiki-automation-tools) | Queued |
 | Edge Inference & Vision Tools | [`services/edge-inference-tools`](/services/edge-inference-tools) | Queued |
