@@ -69,27 +69,25 @@ The dispatcher imports the tool module, calls `run(**kwargs)`, and returns the r
 
 | Category | Tools | Purpose |
 |:---------|:------|:--------|
-| **Cluster Health** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only monitoring of node status, temperatures, load, containers, and disk. |
-| **Discovery & Inventory** | `discover_nodes`, `read_inventory`, `hardware_inventory` | LAN scanning, node registration, and hardware spec retrieval. |
-| **Code & Repo** | `grep_repo`, `repo_map`, `read_file`, `git_sync`, `scout_and_surgery`, `create_tool` | Source code navigation, AST mapping, patch drafting, and tool creation. |
-| **Knowledge & Wiki** | `wiki_read`, `wiki_write`, `wiki_search`, `wiki_manage`, `curate_wiki`, `rag_search`, `sync_rag` | OtterWiki page management and Qdrant vector index maintenance. |
-| **External Info** | `web_search`, `fetch_url`, `vision_analyze` | Public web search, URL text extraction, and image/diagram analysis. |
-| **Operations** | `restart_service`, `save_skill`, `remember_fact`, `stage_netboot` | Service restarts, runbook saving, user-profile learning, and netboot staging. |
+| **Cluster Health** | `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node` | Read-only monitoring of node status, temperatures, load, containers, and disk usage. |
+| **Discovery & Inventory** | `discover_nodes`, `read_inventory`, `hardware_inventory` | LAN scanning, inventory.json management, and hardware spec retrieval. |
+| **Code & Repo** | `grep_repo`, `read_file`, `repo_map`, `scout_and_surgery`, `git_sync` | Source code navigation, AST mapping, multi-file patching, and version control. |
+| **Knowledge & Wiki** | `wiki_read`, `wiki_write`, `wiki_search`, `wiki_manage`, `curate_wiki`, `rag_search`, `sync_rag` | OtterWiki page CRUD, semantic search via Qdrant, and RAG index maintenance. |
+| **External Info** | `fetch_url`, `web_search` | HTTP fetching and public web search. |
+| **Media & Vision** | `vision_analyze` | Image/diagram analysis via Qwen2.5-VL-7B on agx-orin. |
+| **Operations** | `restart_service`, `create_tool`, `save_skill`, `remember_fact`, `stage_netboot` | Mutating actions gated behind operator confirmation or staging. |
 
 ---
 
 ## Deployment & Data Flow
 
-### How Tools Are Deployed
+### How Tools Reach the Cluster
 
-Tools live in `lab-runner/tools/` and are deployed via Ansible playbooks in `homelab-iac/`. The `_wiki_planner.py` module tracks which files each wiki page watches — the tool registry page watches the entire `tools/` directory and pulls context from `router_triage.py`. When any tool file changes, the wiki planner can regenerate the registry page with an updated `_tool_table()`.
+Tools live in `lab-runner/tools/` and are dispatched locally by the runner process. However, several tools depend on services deployed via Ansible playbooks in `homelab-iac/`:
 
-### Supporting Services
-
-| Service | Host | Port | Role |
-|:--------|:-----|:-----|:-----|
-| **Raphael AST Mapper** | orin-nano | 8003 | Deployed via `deploy_mapper.yml` playbook. Runs as a systemd service under the `raphael` system user at `/opt/raphael-mapper` with its own Python venv. Provides AST analysis and web contract mapping used by `scout_and_surgery` and `repo_map`. |
-| **Raphael TTS (Piper)** | Ubuntu node | — | Deployed via `deploy_raphael_tts_ubuntu.yml`. Installs ffmpeg, yt-dlp, espeak-ng, and onnxruntime-gpu. Runs a `ThreadingHTTPServer` at `/opt/piper/server.py` using the `en_US-amy-medium` ONNX voice model for text-to-s
+- **RAG Search & Sync** — The `rag_search` and `sync_rag` tools query and rebuild a **Qdrant** vector database running on **orin-nano**. The `_wiki_planner.py` module defines a RAG query (`"Raphael tools registry capabilities SSH Ansible Docker wiki"`) that pulls context from `router_triage.py` and the full tool table, feeding the wiki generation pipeline.
+- **AST Mapper** — The `scout_and_surgery` tool calls the **Raphael AST Repo & Web Contract Mapper** deployed on **orin-nano** via `deploy_mapper.yml`. This service runs as a systemd unit (`raphael-mapper`) under the `raphael` system user, installed at `/opt/raphael-mapper` on **port 8003**, with its own Python virtual environment.
+- **TTS** — A separate `deploy_raphael_tts_ubuntu.yml` playbook deploys a Piper-based text-to-speech server
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:14 AM EST.*
