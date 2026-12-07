@@ -45,26 +45,25 @@ Uses Python's built-in `ast` module to extract:
 
 ### `parsers/web_parser.py` — HTML, CSS & JavaScript Extractor
 
-Three parser functions:
+Three sub-parsers using specialized libraries:
 
-- **`parse_html`** (BeautifulSoup): Maps element `id`, `class`, `data-*` attributes, `<script src>`, and `<link href>` references.
-- **`parse_css`** (tinycss2): Maps `--custom-properties` (`:root` variables), `.class`, and `#id` selectors.
-- **`parse_js`** (tree-sitter-javascript): Maps function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, and `EventSource` endpoints.
+- **HTML** (BeautifulSoup): Maps element `id="..."`, `class="..."`, `data-*` attributes, `<script src>`, and `<link href>` references.
+- **CSS** (`tinycss2`): Maps `--custom-properties` (`:root` variables), `.class`, and `#id` selectors.
+- **JavaScript** (`tree-sitter-javascript`): Maps function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, and `EventSource` endpoints.
 
 ### `parsers/config_parser.py` — Config & Data Indexer
 
-Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a flat config key map.
+Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a flat config key map for the LLM to reference.
 
-### `contract.py` — Cross-Reference Engine & Markdown Renderer
+### `contract.py` — Cross-File Contract Checker & Markdown Renderer
 
-The contract module performs two critical jobs:
+This is the intelligence layer. It performs three contract checks:
 
-1. **`build_contract_report(parsed)`** — Cross-references all parsed data to detect broken contracts:
-   - **JS → HTML:** Checks every `getElementById` / `#id` selector in JavaScript against HTML element IDs. Emits `MISSING_HTML_ID` warnings for unmatched references.
-   - **JS → Python:** Checks every `fetch()` / `EventSource` URL in JavaScript against discovered FastAPI route paths. Uses `_route_matches()` which normalizes template expressions (`${id}` → `{param}`) and matches parameterized routes like `/items/{item_id}`. Emits `MISSING_API_ROUTE` warnings.
-   - **Python syntax:** Propagates any `PYTHON_SYNTAX_ERROR` flags.
+1. **JS DOM IDs vs. HTML IDs** — Every `getElementById` / `#id` reference in JavaScript is validated against IDs actually defined in HTML templates. Mismatches produce `MISSING_HTML_ID` warnings.
+2. **JS fetch/EventSource URLs vs. FastAPI routes** — Every API call in JavaScript is matched against Python route paths using parameterized regex matching (e.g., `/items/{item_id}` matches `/items/42`). Unmatched calls produce `MISSING_API_ROUTE` warnings.
+3. **Python syntax errors** — Propagated from `py_parser` as `PYTHON_SYNTAX_ERROR` warnings.
 
-2. **`render_markdown(parsed, contract)`** — Renders the full structured map as Markdown with sections for Contract Warnings, Python Modules (routes, classes, methods, functions with line spans), HTML elements, CSS selectors, and JavaScript references. `render_config_section()` appends the config key map.
+It then renders the full structured data into a compact Markdown document (`render_markdown`) and appends a config section (`render_config_section`).
 
 ---
 
@@ -77,63 +76,47 @@ Ansible (deploy_mapper.yml)
   └─► Creates /opt/raphael-mapper + venv
   └─► Copies source tree (main.py, contract.py, parsers/)
   └─► Installs pip dependencies (fastapi, beautifulsoup4, tinycss2, tree-sitter-javascript)
-  └─► Enables raphael-mapper.service (systemd, user=raphael, port 8003)
+  └─► Enables raphael-mapper.service (systemd, user=raphael, port=8003)
 ```
 
-### 3-Tier Pipeline Integration
+### Data Flow in the Scout & Surgeon Pipeline
 
-The mapper is **Stage 1** of the Scout & Surgeon workflow:
+The mapper is **Stage 1** of a 3-tier execution pipeline:
 
 | Stage | Host | Role |
 |---|---|---|
-| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | `mapper_client.build_repo_tarball()` packages the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns compact Markdown + structured line spans. |
-| **2 — Scout** | `z170n` (`192.168.1.103:8080`, Qwen2.5-Coder-14B) | Receives the map and user task. Identifies which files and line ranges need editing. |
-| **3 — Surgeon** | `z170n` | Applies surgical edits with deterministic syntax and cross-file contract verification before any file is modified on disk. |
+| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns compact Markdown + structured line spans. |
+| **2 — Scout** | `z170n` (`192.168.1.103:8080`, Qwen2.5-Coder-14B) | Receives the compact map and user task. Identifies which files need editing. |
+| **3 — Surgeon** | (downstream) | Applies targeted edits using the line spans and contract data. |
 
-### Data Flow (Single Request)
+### Request Lifecycle (`POST /map`)
 
-```
-Client tarball ──► POST /map
-                      │
-                      ▼
-              SHA-256 digest ──► LRU cache check
-                      │                │
-                   (miss)          (hit) ──► return cached response
-                      │
-                      ▼
-              Iterate tar members
-              Skip ignored dirs/dotfiles
-                      │
-                      ▼
-         Dispatch by extension:
-           .py   → parse_python()
-           .html → parse_html()
-           .css  → parse_css()
-           .js   → parse_js()
-           .json/.yml/.yaml → parse_config()
-                      │
-                      ▼
-         build_contract_report()
-           JS→HTML ID check
-           JS→Python route check
-           Python syntax errors
-                      │
-                      ▼
-         render_markdown() + render_config_section()
-                      │
-                      ▼
-         Store in LRU cache (evict oldest if >16)
-                      │
-                      ▼
-         Return JSON: {sha256, cache_hit, files_parsed,
-                       contract, parsed, markdown}
+1. Client streams a tarball → `main.py` reads raw bytes into memory.
+2. SHA-256 digest computed → LRU cache checked (max 16 entries, `OrderedDict`).
+3. **Cache hit:** Return stored response with `cache_hit: true`.
+4. **Cache miss:** Open tarball in-memory (`io.BytesIO`), iterate members, skip ignored paths, dispatch by extension to the correct parser.
+5. `build_contract_report()` cross-references all parsed data and generates warnings.
+6. `render_markdown()` + `render_config_section()` produce the final Markdown.
+7. Full response dict (sha256, files_parsed, contract, parsed, markdown) is cached and returned.
+
+### Response Structure
+
+```json
+{
+  "sha256": "<digest>",
+  "cache_hit": false,
+  "files_parsed": 42,
+  "contract": {
+    "defined_html_ids": [...],
+    "defined_api_routes": [...],
+    "warnings": [...]
+  },
+  "parsed": { "python": [...], "html": [...], "css": [...], "js": [...], "config": [...] },
+  "markdown": "# Repo AST & Web Contract Map\n..."
+}
 ```
 
-### Key Design Decisions
-
-- **Stateless & ephemeral:** No database. The LRU cache is in-process memory only — restarting the service clears it. This keeps the service trivially deployable and restartable.
-- **Single round-trip:** The client sends one tarball and receives everything (structured data + Markdown) in one response, minimizing network chatter across the homelab LAN.
-- **Contract warnings as guardrails:** The `MISSING_HTML_ID` and `MISSING_API_ROUTE` checks give the Scout stage immediate visibility into broken frontend-backend wiring before any edits are attempted.
+The service is entirely stateless between restarts — the in-memory cache is ephemeral, and all parsing happens on-demand per request.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:10 PM EST.*
