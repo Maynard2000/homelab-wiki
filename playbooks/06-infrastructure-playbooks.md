@@ -10,7 +10,7 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 
 | Host / Group | Key Services & Software | Purpose |
 |---|---|---|
-| **Pi-hole node** | Pi-hole v6 (FTL), Docker, Docker Compose, Tailscale, autossh, raphael-tunnel | DNS sinkhole, container host, VPN mesh, reverse tunnel |
+| **Pi-hole node** | Pi-hole v6 (FTL), Docker, Docker Compose, Tailscale, raphael-tunnel | DNS sinkhole, container host, VPN mesh, reverse tunnel |
 | **Appliance (Alpine)** | dnsmasq, iptables, openssh, python3, git, sudo, bash, curl, openssl, py3-pip, py3-virtualenv | Lightweight network appliance / edge node |
 | **z170n (GTX 1080 Ti)** | llama-server, Piper training pipeline, Python ML stack (PyTorch, librosa, faster-whisper, speechbrain, demucs, onnxruntime) | Local LLM inference & voice model training |
 | **Tier-0 Router node** | Qwen2.5-3B-Instruct Q4_K_M GGUF model, raphael-router.service (systemd) | Fast local LLM triage/routing |
@@ -30,63 +30,71 @@ Container runtime on the Pi-hole node. Hosts the `/opt/infra/docker-compose.yml`
 Zero-config WireGuard VPN mesh. Enables secure, private networking between all lab nodes regardless of physical location. IPv4 forwarding is enabled (`net.ipv4.ip_forward=1` via `/etc/sysctl.d/99-tailscale.conf`) to allow subnet routing through the Pi-hole node.
 
 ### raphael-tunnel
-A systemd-managed reverse tunnel service (via autossh) that exposes lab services to external access or centralises connectivity.
+A systemd-managed reverse SSH tunnel service. Keeps a persistent outbound connection from the Pi-hole node to a remote jump host, enabling external access to lab services without exposing inbound ports on the local network.
 
-### Raphael Tier-0 Router
-A lightweight local LLM (Qwen2.5-3B-Instruct, quantised to Q4_K_M GGUF) deployed as a systemd service (`raphael-router.service`). It performs fast triage of incoming requests, routing them to the appropriate tier or tool before heavier models engage. The model file is downloaded from Hugging Face and served locally.
+### Alpine Appliance (dnsmasq + iptables)
+A minimal Alpine Linux edge node. `dnsmasq` provides lightweight DNS/DHCP; `iptables` handles firewall rules. OpenRC services (`sshd`, `acpid`, `syslog`) are enabled at boot. The `maynard` user and `wheel` group are granted passwordless sudo for remote administration.
 
-### Alpine Appliance
-A minimal edge node running `dnsmasq` for lightweight DNS/DHCP, `iptables` for firewall rules, and `openssh` for remote access. Uses OpenRC (not systemd) for service management. The `maynard` user and `wheel` group are configured with passwordless sudo for automation.
+### Tier-0 Router (raphael-router.service)
+A systemd unit running a local Qwen2.5-3B-Instruct Q4_K_M GGUF model via llama-server. This is the fastest LLM in the cluster, used for instant triage and routing decisions before heavier Tier-1/Tier-2 models are invoked. The model is downloaded from Hugging Face and owned by user `maynard`.
 
 ### Piper Voice Training Pipeline (z170n)
-A full ML training environment on the GTX 1080 Ti node. Installs system audio dependencies (ffmpeg, espeak-ng, libsndfile), clones the Piper repository, creates an isolated Python venv at `/opt/raphael-train/.venv`, and installs the full stack: PyTorch, librosa, demucs, speechbrain, faster-whisper, onnxruntime. A base `en_US-amy-medium` checkpoint is downloaded for transfer learning. A wrapper script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
+A full ML training environment on the GTX 1080 Ti node. Installs system audio dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`), clones the Piper repository, creates an isolated Python venv at `/opt/raphael-train/.venv`, and installs the full stack: PyTorch, librosa, demucs, speechbrain, faster-whisper, onnxruntime. A base `en_US-amy-medium` checkpoint is downloaded for transfer learning. A wrapper script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
 
 ### Cluster Health
-A lightweight playbook (`cluster-health.yml`) that runs on all hosts, collecting uptime, disk usage (`df -h`), and memory usage (`free -h`) for baseline observability.
+A lightweight playbook (`cluster-health.yml`) targeting all hosts. Runs `uptime`, `df -h`, and `free -h`, then displays results via `debug` tasks. Provides baseline observability without requiring a full monitoring stack.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment Model
+### Deployment Flow
 
-All playbooks live in `~/homelab-iac/playbooks/` and are invoked via:
-
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/<playbook>.yml
+```
+~/homelab-iac/
+├── inventory.ini          # Host definitions & groups
+├── hardware/              # Hardware profiles (appliance.yaml, pihole.yaml, etc.)
+├── playbooks/
+│   ├── pihole.yml
+│   ├── appliance.yml
+│   ├── deploy_tier0_router.yml
+│   ├── deploy_raphael_train_z170n.yml
+│   ├── otterwiki.yml
+│   └── cluster-health.yml
 ```
 
-Changes are verified with `--check --diff` before live application, then committed to Git.
+All playbooks are invoked via `ansible-playbook -i ~/homelab-iac/inventory.ini <playbook>`. Changes are verified with `--check --diff` before live application, then committed to Git.
 
-### Systemd Units & Service Management
+### Ports, Services & Systemd Units
 
-| Service | Unit Name | Managed By | Enabled & Started |
-|---|---|---|---|
-| Pi-hole FTL | `pihole-FTL` | `pihole.yml` | ✅ |
-| Docker | `docker` | `pihole.yml` | ✅ |
-| Tailscale | `tailscaled` | `pihole.yml` | ✅ |
-| Reverse Tunnel | `raphael-tunnel` | `pihole.yml` | ✅ |
-| Tier-0 Router | `raphael-router.service` | `deploy_tier0_router.yml` | ✅ |
-| SSH (Appliance) | `sshd` | `appliance.yml` (OpenRC) | ✅ |
-| ACPID (Appliance) | `acpid` | `appliance.yml` (OpenRC) | ✅ |
-| Syslog (Appliance) | `syslog` | `appliance.yml` (OpenRC) | ✅ |
+| Component | Systemd Unit | Key Ports / Endpoints |
+|---|---|---|
+| Pi-hole FTL | `pihole-FTL.service` | 53 (DNS), 80 (web UI) |
+| Docker | `docker.service` | 2375/2376 (API, if exposed) |
+| Tailscale | `tailscaled.service` | 41641 (WireGuard UDP) |
+| raphael-tunnel | `raphael-tunnel.service` | Outbound reverse SSH tunnel |
+| Tier-0 Router | `raphael-router.service` | Local llama-server endpoint |
+| Appliance SSH | `sshd` (OpenRC) | 22 |
+| Appliance DNS | `dnsmasq` (OpenRC) | 53 |
 
-The Pi-hole playbook uses `ansible.builtin.systemd` with `daemon_reload: true` to ensure all four core services are enabled and running in a single loop.
+### Data Flows
 
-### Data Flows & Wiring
+1. **DNS Resolution:** Client devices → Pi-hole (port 53) → upstream DNS. Blocked domains are sinkholed; allowed domains resolve normally.
+2. **Container Stack:** Docker Compose at `/opt/infra/docker-compose.yml` orchestrates OtterWiki and other services. The playbook ensures the stack is up with `--remove-orphans` after every run.
+3. **VPN Mesh:** All nodes join the Tailscale network. The Pi-hole node has `ip_forward=1` enabled, allowing it to act as a subnet router for devices behind it.
+4. **LLM Triage Pipeline:** Incoming requests hit the Tier-0 router (Qwen2.5-3B) for fast classification. Complex requests are routed to heavier models on z170n or other nodes.
+5. **Voice Training:** Raw dataset (`/tmp/raw_dataset.zip`) is copied to z170n → extracted → processed through Piper's training scripts in the isolated venv → checkpoint saved to `/opt/raphael-train/base_ckpt/`.
+6. **OtterWiki Migration:** Data is synced via `rsync -aHAX --numeric-ids` between nodes. Ansible playbooks (`otterwiki.yml`, `pihole.yml`) are updated with the new target IP, verified with `--check --diff`, then applied. `http://wiki.home` is the canonical access point.
 
-1. **DNS Flow:** Client devices → Pi-hole (DNS sinkhole) → upstream DNS. Blocked domains never resolve.
-2. **Container Stack:** `docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans` ensures OtterWiki and other containers are always current. The playbook detects changes by checking for `Creating`, `Recreating`, or `Starting` in stderr output.
-3. **VPN Mesh:** All nodes connect via Tailscale. The Pi-hole node has `net.ipv4.ip_forward=1` enabled via `/etc/sysctl.d/99-tailscale.conf` to allow subnet routing.
-4. **Tier-0 Routing:** Incoming requests hit `raphael-router.service` (Qwen2.5-3B), which triages and routes to appropriate tiers/tools.
-5. **Training Pipeline:** `run_training.sh` on z170n pauses `llama-server`, runs Piper training in the isolated venv, then resumes inference.
-6. **OtterWiki Migration:** Data is synced via `rsync -aHAX --numeric-ids`, playbooks are updated with new host IPs, and `http://wiki.home` is verified before cleanup.
+### Idempotency & Hardware Agnosticism
 
-### Key Design Principles
+Every playbook is designed to be re-run safely. Key patterns:
 
-- **Idempotency:** Every task uses `creates`, `changed_when`, or state checks to avoid unnecessary changes.
-- **Hardware Agnosticism:** Playbooks use `ansible_facts`, UUIDs, and capability checks rather than hardcoded paths or device names.
-- **Git as Source of Truth:** All changes are committed and pushed, enabling rollback and audit.
+- **Facts over hardcoding:** Network interfaces are referenced via `ansible_default_ipv4.interface`, memory via `ansible_memtotal_mb`, and devices via `ansible_devices`.
+- **Capability checks:** GPU-dependent tasks use `command -v nvidia-smi` to detect NVIDIA hardware before proceeding.
+- **Filesystem UUIDs/labels:** Mount points and disk references use `UUID=...` rather than device paths like `/dev/sda1`.
+- **Conditional execution:** Tasks use `creates:` guards (e.g., the monotonic_align `.so` file) and `when: not ansible_check_mode` to avoid redundant work.
+- **Idempotent service management:** `systemd` and `service` modules with `enabled: true, state: started` ensure services are running without restarting them unnecessarily.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:12 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:52 PM EST.*
