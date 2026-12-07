@@ -29,61 +29,48 @@ An OpenAI-compatible inference server built from the llama.cpp repository. It se
 A CUDA-accelerated inference server running a 35B-parameter Mixture-of-Experts model quantized to IQ4_XS. Key flags: 32K context, flash attention (`-fa on`), speculative decoding via draft-MTP (`--spec-type draft-mtp`), and CPU offload for token embeddings (`-ot per_layer_token_embd=CPU`). Listens on `0.0.0.0:8080`.
 
 ### Kokoro-82M TTS (AGX Orin)
-A lightweight ONNX-based text-to-speech sidecar served via FastAPI on port `8880`. It applies a mathemat**ically fitted "Great Sage Crystalline DSP"** profile—pitch lift, pre-emphasis, multi-tap reverb, and stereo widening—stored in `raphael_dsp.json`. The server lazily loads the Kokoro model on first request and returns WAV audio.
+A lightweight ONNX-based text-to-speech sidecar served via FastAPI on port `8880`. It applies a mathemat**ically fitted "Great Sage Crystalline DSP"** profile—pitch lift, pre-emphasis, multi-tap delay gains, and stereo widening—stored in `raphael_dsp.json`. The server lazily loads the Kokoro ONNX model and synthesizes speech on demand, returning WAV audio.
 
 ### GPT-SoVITS (orin-nano)
-A voice-cloning TTS engine deployed from the RVC-Boss repository. It runs inside a dedicated Python venv at `/opt/gpt-sovits/venv` with JetPack 6 CUDA 12.6 PyTorch wheels (torch 2.8.0, torchaudio 2.8.0) compiled for aarch64. The playbook installs system audio libraries (ffmpeg, sox, libsox), locks cuDSS/cuSPARSELt runtime versions, and verifies CUDA availability at deploy time. A companion `finetune-gpt-sovits.yml` playbook stops inference services to free the Orin Nano's unified memory, then trains on verified clips in `/opt/raphael-tts-dataset/train_sage`.
+A full TTS engine cloned from the RVC-Boss repository, running in a dedicated Python venv at `/opt/gpt-sovits/venv`. It uses JetPack 6 CUDA 12.6 PyTorch wheels (torch 2.8.0, torchaudio 2.8.0) with force-locked cuDSS and cuSPARSELt runtime libraries to ensure compatibility on the Orin Nano's ARM64 architecture. A companion fine-tuning playbook (`finetune-gpt-sovits.yml`) stops inference services to free unified memory, then trains on verified Great Sage voice clips in `/opt/raphael-tts-dataset/train_sage`.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment Mechanism
+### Deployment Method
 
-Every service is deployed via **Ansible playbooks** targeting specific hosts. The playbooks follow a consistent pattern:
-
-1. **Directory provisioning** — `ansible.builtin.file` creates paths with correct ownership (`maynard:maynard`) and permissions.
-2. **Dependency installation** — `apt` for system packages, `pip` for Python venvs, `git` for source clones.
-3. **Service unit generation** — `ansible.builtin.copy` writes systemd unit files inline.
-4. **Enable & start** — `ansible.builtin.systemd` with `daemon_reload: true`, `enabled: true`, `state: started`.
-5. **Handlers** — Restart services only when unit files change (idempotent re-runs).
-
-### Ports & Network Map
-
-| Service | Node | Bind Address | Port | Protocol |
-|---------|------|-------------|------|----------|
-| Raphael Runner | ai-master | `127.0.0.1` | 8090 | HTTP (FastAPI) |
-| llama-server (Qwen2.5-Coder) | z170n | `0.0.0.0` | 8080 | HTTP (OpenAI-compat) |
-| llama-server (Qwen4-35B) | agx-orin | `0.0.0.0` | 8080 | HTTP (OpenAI-compat) |
-| Kokoro TTS | agx-orin | `0.0.0.0` | 8880 | HTTP (FastAPI) |
-| GPT-SoVITS backend | orin-nano | — | — | Internal |
+Every service is deployed via **Ansible playbooks** targeting specific host groups. The playbooks are idempotent—using `creates:` guards, `update: false` on git clones, and `state: started` with `enabled: true` on systemd units—so re-running them converges nodes to the desired state without duplication.
 
 ### Systemd Units
 
-| Unit | Scope | Node | Key Details |
-|------|-------|------|-------------|
-| `raphael.service` | User (`maynard`) | ai-master | `Restart=always`, linger enabled, `XDG_RUNTIME_DIR=/run/user/1000` |
-| `llama-server.service` | System | z170n | `After=network-online.target`, runs as `ai_user` |
-| `llama-server.service` | System | agx-orin | `After=jetson-clocks.service`, `User=maynard`, CUDA PATH/LD_LIBRARY_PATH set |
-| `raphael-tts` | System | orin-nano | Stopped during fine-tuning to free memory |
-| `gpt-sovits-backend` | System | orin-nano | Stopped during fine-tuning to free memory |
+| Service | Unit Path | Scope | User | Key Detail |
+|---------|-----------|-------|------|------------|
+| `raphael.service` | `~maynard/.config/systemd/user/raphael.service` | **User** | maynard | Linger enabled; `Restart=always`, `RestartSec=3` |
+| `llama-server.service` (z170n) | `/etc/systemd/system/llama-server.service` | System | ai_user | `After=network-online.target` |
+| `llama-server.service` (agx-orin) | `/etc/systemd/system/llama-server.service` | System | maynard | `After=network-online.target jetson-clocks.service` |
 
-### Data Flow
+The AGX Orin's llama-server depends on `jetson-clocks.service` to ensure the Jetson is in maximum-performance power mode before inference starts.
 
-```
-User → ai-master:8090 (Raphael Runner)
-         │
-         ├─→ z170n:8080 (Qwen2.5-Coder, tool-calling)
-         ├─→ agx-orin:8080 (Qwen4-35B, large context)
-         ├─→ agx-orin:8880 (Kokoro TTS → WAV)
-         └─→ orin-nano (GPT-SoVITS voice cloning)
-```
+### Port Map
 
-The Raphael Runner on ai-master acts as the orchestrator—it receives user requests and routes them to the appropriate inference backend. Chat history persists to `/mnt/raphael-state/chat_threads.json`. The `lab` and `lab-tool` shell aliases provide CLI access to the runner and tool-generation scripts respectively.
+| Node | Service | Port | Bind Address |
+|------|---------|------|--------------|
+| ai-master | Raphael Runner | 8090 | 127.0.0.1 (localhost only) |
+| z170n | llama-server | (default 8080) | — |
+| agx-orin | llama-server (Qwen4) | 8080 | 0.0.0.0 |
+| agx-orin | Kokoro TTS | 8880 | — |
+
+### Data Flows
+
+1. **User → ai-master**: The user hits the Raphael Runner web UI on port 8090 (or uses the `lab` shell alias). The runner calls downstream inference endpoints via the OpenAI-compatible API.
+2. **ai-master → z170n / agx-orin**: The runner sends chat completions to whichever llama-server is appropriate. The z170n server handles tool-calling workflows via its Jinja template; the AGX Orin handles larger-context or MoE workloads.
+3. **ai-master → agx-orin (TTS)**: For voice output, the runner calls the Kokoro sidecar on port 8880, which returns synthesized WAV audio with the fitted DSP profile applied.
+4. **orin-nano (fine-tuning)**: The `finetune-gpt-sovits.yml` playbook stops `raphael-tts` and `gpt-sovits-backend` to reclaim the Orin Nano's unified memory, runs training on isolated voice clips, then the services are restarted.
 
 ### Hardware-Agnostic Design
 
-Per the project's `SKILLS.md`, playbooks use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits. The token-efficient investigation rule mandates `grep_repo` before sequential file reads to stay within context budgets.
+Per the lab-runner skill guidelines, playbooks use `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without manual edits. The `hardware_inventory` and `discover_nodes` tools serve as the sole source of truth for live hardware specs.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 09:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:10 AM EST.*
