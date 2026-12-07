@@ -46,22 +46,22 @@ Rather than compiling llama.cpp on the Orin Nano (slow, error-prone), the playbo
 
 ### Deployment Playbook: `deploy_tier0_router.yml`
 
-The playbook runs in two phases across two hosts:
+The playbook executes in two host-targeted stages:
 
-**Phase 1 — Package from AGX Orin:**
+**Stage 1 — Package from AGX Orin:**
 
-1. Archive `/opt/llama.cpp/build/bin` on `agx-orin` into `/tmp/llama-bin-orin.tar.gz`.
-2. Fetch that archive to the Ansible control plane (`/tmp/llama-bin-orin.tar.gz`).
+1. Archive `/opt/llama.cpp/build/bin` on `agx-orin` into `/tmp/llama-bin-orin.tar.gz` (gzip format).
+2. Fetch the archive to the Ansible control plane at `/tmp/llama-bin-orin.tar.gz`.
 
-**Phase 2 — Deploy to Orin Nano:**
+**Stage 2 — Deploy to Orin Nano:**
 
-1. Create directories `/opt/llama.cpp/build` and `/opt/models` (owned by `maynard`).
+1. Create directories `/opt/llama.cpp/build` and `/opt/models` (owned by `maynard`, mode `0755`).
 2. Unarchive the precompiled binaries into `/opt/llama.cpp/build/`.
-3. Download the Qwen2.5-3B-Instruct Q4_K_M GGUF model from Hugging Face to `/opt/models/` (300-second timeout).
+3. Download the Qwen2.5-3B GGUF model from Hugging Face (`https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf`) to `/opt/models/` with a 300-second timeout.
 4. Write the `raphael-router.service` systemd unit to `/etc/systemd/system/`.
 5. Enable and start the service. A handler restarts it if the unit file changes.
 
-### Systemd Unit Breakdown
+### Systemd Unit: `raphael-router.service`
 
 ```ini
 [Unit]
@@ -84,20 +84,35 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Key flags: `--host 0.0.0.0` binds all interfaces; `--ctx-size 8192` sets the context window; `--n-gpu-layers 99` offloads all layers to GPU.
+Key flags: `--host 0.0.0.0` binds all interfaces; `--n-gpu-layers 99` offloads every layer to the Jetson GPU; `--ctx-size 8192` sets the context window.
 
-### Relationship to Other Tier-0 Services on Orin Nano
+### Relationship to Other Tier-0 Sidecars
 
-The Orin Nano also hosts three companion sidecars deployed via `migrate-tier0-to-orin-nano.yml`:
+The Orin Nano also hosts three companion sidecars deployed by `migrate-tier0-to-orin-nano.yml`:
 
 | Service | Port | Role |
 |---------|------|------|
 | `raphael-router` | 8085 | Fast triage LLM (this page) |
-| `raphael-stt` | 8001 | Speech-to-text (faster-whisper, `small.en`) |
+| `raphael-stt` | 8001 | Speech-to-text (faster-whisper `small.en`) |
 | `raphael-tts` | 8880 | Text-to-speech (Kokoro-82M ONNX) |
 | `raphael-rag` | 8002 | Retrieval-augmented generation (Qdrant on port 6333) |
 
-The router sits at the top of the request flow: incoming requests hit port 8085 first, and the router's output determines which sidecar (STT, TTS, RAG) or external model handles the task next. All services run as systemd units under user `maynard`, enabled at boot via `multi-user.target`.
+All four services run under user `maynard`, are managed by systemd, and expose `/health` endpoints for verification. The router at port 8085 is the entry point — it receives incoming requests, determines intent, and dispatches to the appropriate sidecar or escalates to a larger model on a more capable node.
+
+### Data Flow Summary
+
+```
+Client Request
+       │
+       ▼
+raphael-router (:8085)  ──triage──▶  raphael-stt (:8001)   [audio in]
+       │                                      │
+       ├──triage──▶  raphael-tts (:8880)    [audio out]
+       │                                      │
+       └──triage──▶  raphael-rag (:8002)   [knowledge lookup via Qdrant :6333]
+```
+
+The router never blocks on long-running work. It classifies, delegates, and returns — keeping perceived latency low even on resource-constrained ARM hardware.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:50 AM EST.*
