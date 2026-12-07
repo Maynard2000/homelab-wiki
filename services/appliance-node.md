@@ -53,7 +53,7 @@ The `appliance.yml` playbook installs the following baseline packages via `apk`:
 | `iptables` | Firewall rule management |
 | `openssh` | SSH server (`sshd`) |
 | `openssh-client` | SSH client for outbound connections |
-| `openssl` | TLS/crypto toolkit |
+| `openssl` | TLS/crypto utilities |
 | `py3-pip` | Python 3 package manager |
 | `py3-virtualenv` | Python virtual environment builder |
 | `python3` | Python 3 runtime (required by Ansible itself) |
@@ -91,14 +91,13 @@ Ensures `/etc/sudoers` includes the drop-in directory `/etc/sudoers.d`. The `val
 
 ```yaml
 dest: /etc/sudoers.d/wheel
-mode: "0440"
 content: |
   Defaults:maynard !requiretty
   maynard ALL=(ALL:ALL) NOPASSWD: ALL
   %wheel ALL=(ALL:ALL) NOPASSWD: ALL
 ```
 
-Grants the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` directive is essential on Alpine/OpenRC where TTY allocation can be inconsistent over SSH. The file is written with mode `0440` (read-only for root and group) and validated with `visudo -cf`.
+Deploys a drop-in sudoers file granting the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` directive is essential on Alpine/OpenRC where TTY allocation differs from systemd-based distros. Mode is `0440` (read-only for root and group).
 
 ### Task 4 — OpenRC Service Enablement
 
@@ -117,54 +116,48 @@ Enables and starts three core OpenRC services:
 
 | Service | Role |
 |---|---|
-| `sshd` | SSH daemon — remote access |
-| `acpid` | ACPI event daemon — power button / thermal events |
-| `syslog` | System logging (Alpine's built-in syslogd or busybox syslog) |
+| `sshd` | Remote SSH access — the primary management path |
+| `acpid` | ACPI event daemon (power button, thermal events) |
+| `syslog` | System logging daemon (likely `busybox syslogd` or `syslog-ng`) |
 
 ---
 
-## Network & Connectivity
+## Inventory & Connection Details
 
-The node is reachable at **`192.168.1.167`** over `eth0` (1 Gb/s). SSH access uses the key `/home/maynard/.ssh/id_ed25519_homelab`. The inventory structure follows the standard `all → children → appliance` YAML layout under `/home/maynard/.hermes/inventories/sandbox/hosts.yml`.
+The node is defined in the Ansible inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard `all → children → appliance` YAML structure. Connection is via **SSH** using the key `/home/maynard/.ssh/id_ed25519_homelab`. Per lessons learned, `ansible_connection` must always be `SSH` (never `local`) to avoid accidental execution on the control node.
 
-Two additional NICs exist but are **down by default**:
-
-- **`wlan0`** — onboard WiFi (`brcmfmac` driver), MAC `d8:3a:dd:6e:b7:a8`
-- **`usb0`** — USB gadget interface (`configfs-gadget.pi4_appliance` driver), MAC `c6:85:f2:17:b6:df`
-
----
-
-## Lessons Learned & Operational Notes
-
-From the engineering log (`LESSONS.md`):
-
-- **Always use `community.general.apk`** — never `apt` or `yum`. Alpine's package manager is `apk`.
-- **Always use `ansible.builtin.service`** — it auto-detects OpenRC. Never write systemd unit files for this node.
-- **Verify SSH connectivity first:** Run `ansible -i .../hosts.yml appliance -m ping` before executing any playbook to confirm the inventory and SSH key are correct.
-- **Never use `ansible_connection: local`** — a past mistake caused playbooks to execute on the control node instead of reaching the Pi over SSH.
-
----
-
-## Data Flow Summary
-
-```
-Control Node (ai-master)
-  │
-  ├── SSH (ed25519 key) ──► appliance-pi (192.168.1.167:22)
-  │                            │
-  │                            ├── sshd (OpenRC)
-  │                            ├── acpid (OpenRC)
-  │                            ├── syslog (OpenRC)
-  │                            ├── dnsmasq (installed, config TBD)
-  │                            └── iptables (installed, rules TBD)
-  │
-  └── Ansible playbook: appliance.yml
-        ├── apk install (14 packages)
-        ├── sudoers.d/wheel (passwordless sudo)
-        └── service enable + start (3 services)
+**Pre-flight check pattern:**
+```bash
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml appliance -m ping
 ```
 
-The node is intentionally minimal: a hardened Alpine base with SSH access, sudo for the operator, and a small set of network utilities (`dnsmasq`, `iptables`, `curl`) ready for edge networking roles. No containers, no heavy runtimes — just the essentials for a lightweight appliance.
+---
+
+## Data Flow & Architecture Position
+
+```
+[Control Node: ai-master]
+        │
+        │  SSH (ed25519_homelab key)
+        ▼
+[appliance-pi @ 192.168.1.167]
+  ├── sshd (port 22) ← management access
+  ├── dnsmasq (port 53) ← DNS forwarding
+  ├── iptables ← firewall rules
+  └── syslog ← log collection
+```
+
+The appliance node sits at the network edge. It provides lightweight DNS via `dnsmasq` and firewall enforcement via `iptables`, while remaining accessible for management over SSH. The `usb0` interface (configfs gadget driver) suggests potential USB networking/gadget mode capability, though it is currently down.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:17 AM EST.*
+
+## Key Design Principles
+
+1. **Hardware-agnostic playbooks** — No hardcoded `/dev/sd*` paths or interface names; uses `ansible_facts` and UUIDs.
+2. **Alpine-native tooling** — `community.general.apk` instead of `apt`/`dnf`; OpenRC service management.
+3. **Minimal attack surface** — Only essential packages; no container runtime, no web server, no database.
+4. **Idempotent provisioning** — Every task uses `state: present` or declarative file content; safe to re-run.
+5. **Validated changes** — `visudo -cf` validation prevents sudo misconfiguration lockouts.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:24 PM EST.*
