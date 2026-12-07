@@ -39,107 +39,60 @@ Each node has a corresponding hardware inventory file under `homelab-iac/hardwar
 
 ### `appliance.yml` — Alpine Appliance Setup
 
-This playbook targets the `appliance` host and provisions a minimal Alpine Linux node from scratch. It runs with `become: true` (root privileges).
+This playbook targets the `appliance` host and provisions it as a minimal Alpine Linux utility node. It runs with `become: true` (root privileges) and performs three key operations:
 
-**Packages installed** via `community.general.apk`:
+1. **Package installation** — Uses `community.general.apk` to install a curated baseline: `bash`, `curl`, `dnsmasq`, `dosfstools`, `e2fsprogs`, `git`, `iptables`, `openssh`, `openssl`, `py3-pip`, `py3-virtualenv`, `python3`, `sudo`, and more. The package list is defined in the `appliance_packages` variable for easy maintenance.
 
-| Package | Purpose |
-|---|---|
-| `bash` | Shell (Alpine defaults to ash) |
-| `curl` | HTTP client for downloads and health checks |
-| `dnsmasq` | Lightweight DNS forwarder / DHCP |
-| `dosfstools` | FAT filesystem utilities (SD card prep) |
-| `e2fsprogs` | ext filesystem tools |
-| `git` | Version control |
-| `iptables` | Firewall rules |
-| `openssh` / `openssh-client` | SSH server and client |
-| `openssl` | TLS/crypto utilities |
-| `py3-pip` / `py3-virtualenv` / `python3` | Python runtime for Ansible and scripts |
-| `sudo` | Privilege escalation |
+2. **Sudo configuration** — Ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive, then writes a drop-in file at `/etc/sudoers.d/wheel` granting passwordless sudo to user `maynard` and the `wheel` group. The file is validated with `visudo -cf %s` to prevent syntax errors.
 
-**Sudoers configuration:** The playbook ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive, then writes `/etc/sudoers.d/wheel` granting passwordless sudo to user `maynard` and the `wheel` group. Both files are validated with `visudo -cf %s` to prevent lockouts.
-
-**OpenRC services enabled and started:**
-
-| Service | Role |
-|---|---|
-| `sshd` | Remote access |
-| `acpid` | ACPI event handling (power button, etc.) |
-| `syslog` | System logging |
-
-Note: Alpine uses **OpenRC**, not systemd. The playbook uses `ansible.builtin.service` which auto-detects the init system.
-
----
+3. **OpenRC service enablement** — Enables and starts three essential services: `sshd` (remote access), `acpid` (power button handling), and `syslog` (system logging). Because Alpine uses OpenRC rather than systemd, the playbook uses `ansible.builtin.service` which auto-detects the init system.
 
 ### `setup-agx-orin.yml` — AGX Orin Setup
 
-This playbook configures the `agx-orin` node with two key services:
+This playbook configures the `agx-orin` node with two critical services:
 
-1. **`jetson-clocks.service`** — A custom systemd unit installed by the playbook. It manages CPU/GPU clock frequencies on the Jetson AGX Orin, ensuring the 12× Cortex-A78AE cores run at optimal frequencies. The unit is configured with `WantedBy=multi-user.target` so it starts at boot. A handler (`Enable and start jetson-clocks`) performs `daemon_reload`, enables the unit, and starts it whenever the unit file changes.
+- **`jetson-clocks.service`** — A custom systemd unit (installed via the playbook) that manages CPU/GPU clock frequencies on the Jetson AGX Orin. It's configured with `[Install] WantedBy=multi-user.target` so it starts on boot. The playbook uses a handler pattern: if the unit file changes, the handler triggers `daemon_reload`, enables the service, and starts it.
 
-2. **Docker** — The playbook ensures the Docker service is `started` and `enabled`, making the node available as a container host. This is critical for the agx-orin's role running containerized workloads on its 12-core Orin GPU platform.
+- **Docker** — Ensures the Docker engine is started and enabled via `ansible.builtin.systemd`. This allows containerized workloads on the node.
 
----
+### `fix_jetson_units.yml` — TTS Training Fix
 
-### `fix_jetson_units.yml` — TTS Training Fix on orin-nano
-
-This is a targeted remediation playbook for the `orin-nano` node. It fixes the nightly TTS (text-to-speech) training service by:
-
-1. **Creating a systemd drop-in directory** at `/etc/systemd/system/raphael-tts-nightly-train.service.d/` (mode `0755`).
-2. **Writing a compatibility override** (`torch-compat.conf`, mode `0644`) that sets the environment variable `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`. This forces GPT-SoVITS checkpoint loading to bypass a PyTorch weights-only restriction that was causing training failures.
-3. **Reloading systemd and resetting failed state** — `daemon_reload: true` picks up the new drop-in, and the service is stopped (`state: stopped`) with `failed_when: false` so the playbook doesn't error if the service wasn't previously running.
-
-The drop-in pattern means the base unit file is never modified—only the override layer changes, keeping the original service definition intact for future updates.
+A targeted remediation playbook for `orin-nano`. It creates a systemd drop-in directory at `/etc/systemd/system/raphael-tts-nightly-train.service.d/` and writes a `torch-compat.conf` file that sets the environment variable `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`. This fixes GPT-SoVITS checkpoint loading by forcing PyTorch to skip weights-only loading. After writing the drop-in, the playbook reloads systemd, stops the service (with `failed_when: false` to tolerate already-stopped states), and resets any failed state.
 
 ---
 
-## Hardware Inventory as Source of Truth
+## Hardware Inventory Design Principles
 
-The `hardware_inventory` and `discover_nodes` tooling auto-probes each node and writes structured YAML files. These files capture:
+Per the project's `SKILLS.md`, hardware inventory files and the `discover_nodes` mechanism are the **sole source of truth** for live hardware specs. Playbooks are written to be **hardware-agnostic**, relying on:
 
-| Field | Example (agx-orin) |
+| Technique | Purpose |
 |---|---|
-| `sys_vendor` | NVIDIA |
-| `product_name` | NVIDIA Jetson AGX Orin Developer Kit |
-| `bios_version` | 36.4.7-gcid-42132812 |
-| `cpu_lines` | 12 cores, Cortex-A78AE, max 2201 MHz |
-| `gpu_lines` | Orin (nvgpu), driver 540.4.0 |
-| `block_devices` | mmcblk0 with size/serial |
-| `nic_lines` | eth0 state, speed, MAC, driver |
-| `probed_utc` | 2026-12-06T08:51:43Z |
+| `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) | Dynamic hardware detection at runtime |
+| Filesystem UUIDs/labels (`UUID=...`) | Survive drive swaps without fstab edits |
+| Capability checks (`command -v nvidia-smi`) | Conditional GPU tasks that skip gracefully on non-GPU nodes |
 
-Per the lab's `SKILLS.md`, playbooks are written **hardware-agnostically**—using `ansible_facts` (like `ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits.
+This design ensures playbooks survive hardware upgrades, drive swaps, and node migrations without manual edits.
 
 ---
 
-## How It All Wires Together
+## Data Flow Summary
 
 ```
-┌─────────────────────────────────────────────────┐
-│  homelab-iac/                                   │
-│                                                 │
-│  hardware/*.yaml  ◄── auto-probed specs         │
-│       │                                         │
-│       ▼                                         │
-│  Ansible Inventory ──► playbooks/*.yml          │
-│       │                    │                    │
-│       │    ┌───────────────┼──────────────┐     │
-│       │    ▼               ▼              ▼     │
-│       │  appliance.yml  setup-agx-orin  fix_    │
-│       │  (apk + OpenRC) (systemd +      jetson  │
-│       │                  Docker)        _units   │
-│       │                               (systemd   │
-│       │                                drop-in)  │
-└───────┴─────────────────────────────────────────┘
-         │
-         ▼  SSH (become: true)
-   ┌──────────┬──────────┬───────────┬──────────┐
-   │  pihole  │ sandbox  │ appliance │ orin-nano│ agx-orin
-   │  .1.2    │  .1.99   │  .1.167  │  .1.116  │  .1.128
-   └──────────┴──────────┴───────────┴──────────┘
+Hardware Probe (auto) ──► hardware/*.yaml ──► Ansible Inventory
+                                                    │
+                                                    ▼
+                                          Playbooks (appliance.yml,
+                                          setup-agx-orin.yml,
+                                          fix_jetson_units.yml)
+                                                    │
+                                                    ▼
+                                          Target Nodes (SSH)
+                                          • apk/systemd/apk packages
+                                          • Service enablement
+                                          • Sudoers & drop-ins
 ```
 
-All playbooks run over SSH with root escalation. The hardware YAML files feed Ansible's inventory so playbooks can target hosts by hostname. The separation of concerns is clean: hardware specs live in YAML, provisioning logic lives in playbooks, and runtime fixes use systemd drop-ins rather than modifying base units.
+Each playbook targets a specific host by name, connects over SSH, and applies idempotent configuration. The hardware YAML files inform which nodes exist and what capabilities they have, but the playbooks themselves use runtime facts to remain portable.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 05:08 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 07:16 AM EST.*
