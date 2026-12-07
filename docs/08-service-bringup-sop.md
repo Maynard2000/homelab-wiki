@@ -60,16 +60,24 @@ Use the homelab's Infrastructure-as-Code repository to deploy. The playbook live
 ~/homelab-iac/playbooks/<service>.yml
 ```
 
-Run it with `--check --diff` first to preview changes without mutating the target node. This dry-run step is mandatory — it catches port conflicts, missing dependencies, and idempotency violations before they become outages.
+Run it with `--check --diff` first to preview changes without mutating node state:
+
+```bash
+ansible-playbook ~/homelab-iac/playbooks/<service>.yml --check --diff
+```
+
+Only after the dry-run output looks correct, execute the real deployment. This two-phase approach (dry-run then apply) is a hard rule — never skip the `--check` pass.
 
 ### 4. Start & Enable the Service
 
-Ensure the service is started and enabled using the appropriate init system:
+Ensure the service is started and enabled using the appropriate init system on the target node:
 
-- **systemd** — for most nodes running standard Linux distributions.
-- **OpenRC** — for lighter or non-systemd environments.
+- **systemd** — for most nodes in the cluster.
+- **OpenRC** — for lighter-weight or non-standard distros where applicable.
 
-The service unit file should be managed by the Ansible playbook, not hand-written on the node.
+```bash
+systemctl enable --now <service>
+```
 
 ### 5. Verify Service
 
@@ -77,7 +85,7 @@ Check the service status and logs to confirm it is running correctly:
 
 ```bash
 systemctl status <service>
-journalctl -u <service> -n 50
+journalctl -u <service> -n 50 --no-pager
 ```
 
 ---
@@ -86,35 +94,33 @@ journalctl -u <service> -n 50
 
 | Phase | Action |
 |---|---|
-| **Health Check** | Run a service-specific health check command (e.g., `curl` against a health endpoint, `ping`, or a custom probe script) to verify the service is functioning. |
-| **Logs** | Review service logs for errors, warnings, or unexpected restarts. |
-| **Rollback** | If issues are found, revert the deployment. Because all changes are Ansible-managed, rollback means reverting the playbook changes and re-running the playbook to restore the previous state. |
+| **Health Check** | Run a service-specific health check command (e.g., `curl` against a health endpoint, a ping, or a custom probe) to verify the service is functioning. |
+| **Logs** | Review service logs for errors or warnings. Address anything unexpected before declaring success. |
+| **Rollback** | If issues are found, roll back the service deployment and troubleshoot. Revert any config changes and re-run the Ansible playbook in reverse or from a known-good commit. |
 
 ---
 
 ## Post-Deployment Hygiene
 
-After a successful deployment, three things must happen to keep the homelab's documentation and automation in sync:
+Once the service is live and verified, close the loop:
 
-| Step | Detail |
-|---|---|
-| **Git Commit** | Commit all playbook and configuration changes to the `homelab-iac` repository. This ensures the deployment is reproducible and auditable. |
-| **Update Wiki** | Link the new runbook in `home.md` and update the `services/` section of the wiki so the service appears in the knowledge base. |
-| **Reindex** | Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index, making the new service documentation searchable. |
+1. **Git Commit** — Commit all playbook changes and any new inventory entries to the `homelab-iac` repository. This keeps the IaC source of truth in sync with reality.
+2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section so the service is discoverable.
+3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index, ensuring the new service documentation is searchable.
 
 ---
 
 ## How It All Wires Together
 
-The entire bring-up process is anchored by three components working in concert:
+The entire bring-up process is anchored in three layers:
 
-1. **`homelab-iac` repository** — The single source of truth. All Ansible playbooks (`playbooks/<service>.yml`), hardware inventory YAML files (`hardware/<node>.yaml`), and runbooks (`docs/runbooks/`) live here. Every service deployment starts and ends here.
+| Layer | Component | Role |
+|---|---|---|
+| **Source of Truth** | `~/homelab-iac` Git repo | Stores all Ansible playbooks (`playbooks/<service>.yml`), hardware inventory YAMLs (`hardware/<node>.yaml`), and runbooks (`docs/runbooks/`). |
+| **Execution** | Ansible + target node | Playbooks are executed from the control node against the target. The `--check --diff` dry-run ensures idempotency before real changes land. |
+| **Knowledge & Discovery** | `wiki_manage` + Qdrant RAG | After deployment, the wiki is updated and reindexed so the RAG system can surface runbooks and service docs for future reference. Node discovery (`discover_nodes.py`) auto-syncs new or changed nodes into the hardware inventory. |
 
-2. **Node discovery & hardware inventory** — The `discover_nodes.py` tool scans the cluster, syncs detected infrastructure, and ensures each node has a corresponding hardware spec file in `homelab-iac/hardware/`. This keeps the node inventory table above accurate and prevents deploying to a node whose specs are unknown.
-
-3. **Wiki & RAG integration** — Runbooks follow a standard structure (Purpose & Scope → Pre-Flight Checklist → Step-by-Step Procedure → Verification & Rollback → Post-Deployment Hygiene) under `runbooks/<kebab-case-name>.md`. Once published, they are indexed into Qdrant via `wiki_manage`, making them retrievable for future troubleshooting and automation.
-
-The data flow is straightforward: **discover nodes → select target → write Ansible playbook → dry-run with `--check --diff` → deploy → verify → commit to Git → update wiki → reindex**. Every step is idempotent and reversible, which is the entire point.
+Every service follows this same path: **plan → dry-run → deploy → verify → document → reindex**. No shortcuts, no snowflake servers.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:16 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:56 PM EST.*
