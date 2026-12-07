@@ -41,80 +41,73 @@ A full ML training environment on the GTX 1080 Ti. It clones the Piper repo, bui
 
 ## 3. How It Is Deployed & Wired Together
 
-### 3.1 Ansible Playbook Structure
+### 3.1 Playbook Execution Model
 
-All playbooks live under `~/homelab-iac/playbooks/`. Each targets a host group from `inventory.ini`:
+All playbooks live under `~/homelab-iac/playbooks/` and are invoked with:
 
-| Playbook | Target Hosts | Key Actions |
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/<playbook>.yml
+```
+
+Playbooks are idempotent—safe to re-run. Use `--check --diff` for dry-run validation before applying live changes.
+
+### 3.2 Pi-hole Node (`pihole.yml`)
+
+The Pi-hole playbook ensures four core systemd services are enabled and running:
+
+| Service | Unit Name | Role |
 |---|---|---|
-| `pihole.yml` | Pi-hole node | Enables `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` via systemd; runs `docker-compose up -d`; sets `net.ipv4.ip_forward=1` |
-| `appliance.yml` | Alpine appliance | Installs packages via `apk`; configures passwordless sudo for `maynard` and `wheel`; enables `sshd`, `acpid`, `syslog` via OpenRC |
-| `deploy_tier0_router.yml` | z170n | Downloads Qwen2.5-3B GGUF model; installs `raphael-router.service` systemd unit |
-| `deploy_raphael_train_z170n.yml` | z170n | Installs system deps (ffmpeg, espeak-ng, libsndfile); creates `/opt/raphael-train` venv; clones Piper repo; installs ML stack; builds `monotonic_align`; downloads base checkpoint |
-| `cluster-health.yml` | All nodes | Runs `uptime`, `df -h`, `free -h` and displays results |
+| Pi-hole FTL | `pihole-FTL` | DNS filtering engine |
+| Docker | `docker` | Container runtime |
+| Tailscale | `tailscaled` | VPN mesh daemon |
+| Reverse tunnel | `raphael-tunnel` | External connectivity via autossh |
 
-### 3.2 Systemd Units & Service Management
+After services are up, the playbook runs `docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans` to ensure the full container stack (OtterWiki, etc.) is running. It also sets `net.ipv4.ip_forward=1` via a sysctl drop-in at `/etc/sysctl.d/99-tailscale.conf` to enable Tailscale subnet routing.
 
-On the **Pi-hole node**, four core services are enabled and started via `ansible.builtin.systemd` with `daemon_reload: true`:
+### 3.3 Alpine Appliance (`appliance.yml`)
 
-- **`pihole-FTL`** — Pi-hole's DNS resolver daemon
-- **`docker`** — Container runtime
-- **`tailscaled`** — Tailscale VPN daemon
-- **`raphael-tunnel`** — Reverse SSH tunnel via autossh
+Targets the `appliance` host group. Installs baseline packages via `apk` (dnsmasq, iptables, openssh, python3, git, sudo, and utilities). Configures passwordless sudo for the `maynard` user and `wheel` group. Enables and starts OpenRC services: `sshd`, `acpid`, and `syslog`.
 
-On the **Alpine appliance**, services are managed through **OpenRC** (not systemd): `sshd`, `acpid`, and `syslog`.
+### 3.4 Tier-0 Router (`deploy_tier0_router.yml`)
 
-On **z170n**, `raphael-router.service` is installed as a custom systemd unit at `/etc/systemd/system/raphael-router.service`, configured to start after `network.target`.
+Downloads the Qwen2.5-3B-Instruct Q4_K_M GGUF model from Hugging Face to a designated model directory. Then installs a systemd unit at `/etc/systemd/system/raphael-router.service` that runs `llama-server` with the model, performing fast local triage of incoming requests.
 
-### 3.3 Docker Compose Stack
+### 3.5 Piper Training Pipeline (`deploy_raphael_train_z170n.yml`)
 
-The Pi-hole node runs a Docker Compose stack from `/opt/infra/docker-compose.yml`. The playbook invokes:
+A multi-step deployment targeting the `z170n` host:
+
+1. **System deps:** Installs ffmpeg, espeak-ng, libsndfile, python3-venv, build-essential, git via `apt`.
+2. **Directory structure:** Creates `/opt/raphael-train/` with `work/` and `base_ckpt/` subdirectories.
+3. **Dataset copy:** Pushes `raw_dataset.zip` from the control node to z170n.
+4. **Piper clone:** Clones `https://github.com/rhasspy/piper.git` into `/opt/raphael-train/piper`.
+5. **Python venv:** Creates an isolated virtualenv at `/opt/raphael-train/.venv` and installs the full ML stack (PyTorch, librosa, faster-whisper, speechbrain, demucs, onnxruntime, etc.).
+6. **Cython build:** Installs `piper-train` in editable mode and compiles the `monotonic_align` C extension.
+7. **Checkpoint download:** Fetches the `en_US-amy-medium` base checkpoint for transfer learning.
+8. **Training wrapper:** Deploys `run_training.sh` which pauses `llama-server` during training to free GPU memory, then resumes it afterward.
+
+### 3.6 Cluster Health (`cluster-health.yml`)
+
+Runs against `hosts: all`. Gathers facts, then checks system uptime (`uptime`), disk usage (`df -h`), and memory usage (`free -h`), displaying results via `debug` tasks. Provides a quick observability snapshot across the entire fleet.
+
+### 3.7 OtterWiki Migration (`migrate-otterwiki.md`)
+
+Documents the procedure for moving OtterWiki between nodes: stop the container, rsync `/opt/otterwiki/app-data/` with `--numeric-ids`, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, verify with `--check --diff`, then confirm `http://wiki.home` loads before cleaning up.
+
+### 3.8 Data Flow Summary
 
 ```
-docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans
+Internet → Pi-hole (DNS filtering) → Local network
+                                      ↓
+                              Tailscale mesh (VPN)
+                                      ↓
+         ┌────────────────────────────┼────────────────────────────┐
+         ↓                            ↓                            ↓
+   Appliance (edge)          Pi-hole node (Docker)         z170n (GPU)
+   dnsmasq/iptables          OtterWiki, services           llama-server (Tier-0)
+                             raphael-tunnel                Piper training
 ```
 
-This is idempotent—the task only registers a change when containers are actually created, recreated, or started. The stack includes **OtterWiki**, whose data lives at `/opt/otterwiki/app-data/` and whose repository is auto-committed at `sandbox:/opt/otterwiki/app-data/repository`.
-
-### 3.4 Network & Data Flow
-
-```
-Internet → Pi-hole (DNS filtering) → Local devices
-                ↓
-         Tailscale mesh (WireGuard)
-                ↓
-    ┌───────────────────────────────┐
-    │  Appliance (dnsmasq/iptables) │
-    │  z170n (llama-server, Piper)  │
-    │  OtterWiki (wiki.home)        │
-    └───────────────────────────────┘
-```
-
-- **DNS queries** hit Pi-hole first; blocked domains never resolve.
-- **Tailscale** provides private IPv4 connectivity across all nodes. Subnet routing is enabled via `net.ipv4.ip_forward=1`.
-- **raphael-tunnel** (autossh) creates a reverse tunnel for external access.
-- **OtterWiki** is accessible at `http://wiki.home` (resolved via Pi-hole DNS).
-
-### 3.5 Hardware-Agnostic Design
-
-Playbooks use Ansible `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits. The `hardware_inventory` and `discover_nodes` skills serve as the sole source of truth for live hardware specs.
-
-### 3.6 OtterWiki Migration Workflow
-
-When migrating OtterWiki to a new node:
-
-1. Stop the container on the source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
-2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
-3. Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`
-4. Verify with `ansible-playbook --check --diff`, then apply live
-5. Confirm `http://wiki.home` loads before cleaning up the old host
-
-### 3.7 Operational Discipline
-
-- **Search before reading:** Use `grep_repo` to extract matching lines across playbooks rather than reading files sequentially.
-- **Dry-run before apply:** Always run `--check --diff` before live changes.
-- **Git-sync every change:** All playbook edits are committed and pushed via `git_sync`.
-- **Budget awareness:** Monitor context telemetry (`[Pass X/Y · Context Z%]`) and stop tool calls when context exceeds 60%.
+All nodes are governed by the same IaC repo, ensuring reproducible, version-controlled infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:36 PM EST.*
