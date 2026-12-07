@@ -31,69 +31,53 @@ A 14B coding-specialist model running on a dedicated GPU. It handles single-file
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-The heavyweight. A 32B (or larger) model with 24,576-token context, Flash Attention, and `--parallel 1` for sequential deep reasoning. Used for architecture decisions, Ansible playbook authoring, multi-file refactors, and root-cause analysis. The AGX Orin's 32 GB unified memory allows the model to run without a discrete GPU. A 16 GB NVMe swapfile is provisioned for additional headroom.
+The heavyweight. A 32B (or larger) model with 24,576-token context, Flash Attention, and `--parallel 1` for sequential deep reasoning. Used for architecture decisions, Ansible playbook authoring, multi-file refactors, and root-cause analysis. The AGX Orin's 32 GB unified memory is the key enabler — it trades throughput for capacity. A 16 GB NVMe swapfile is provisioned for additional headroom.
 
-### Vision — On-Demand (`agx-orin:8082`)
+### Vision Endpoint (`agx-orin:8082`)
 
-A `Qwen2.5-VL-7B` vision-language model served via **systemd socket activation** on port `8082`. It stays dormant until a request arrives, then spins up to handle image analysis tasks. This avoids consuming RAM permanently on the already memory-constrained AGX Orin.
+An on-demand `Qwen2.5-VL-7B` instance activated via systemd socket. It only spins up when an image/vision request arrives, keeping the GPU free for text inference otherwise.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
-### A. Deployment via Ansible Playbooks
+### A. Ansible Playbooks
 
-Each tier is provisioned by a dedicated playbook in `homelab-iac/playbooks/`:
+Each tier has a dedicated playbook in `homelab-iac/playbooks/`:
 
 | Playbook | Target Host | Key Actions |
 |----------|-------------|-------------|
-| `deploy_tier0_router.yml` | `orin-nano` | Creates `/opt/llama.cpp/build` and `/opt/models` directories, unarchives precompiled ARM64 SM87 `llama-server` binaries from `/tmp/llama-bin-orin.tar.gz`, downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face (`bartowski` repo), starts `llama-server` on port `8085`. |
-| `z170n.yml` | `maynard-Z170N-Gaming-5` | Downloads `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (~9 GB) via Python `urllib` from Hugging Face, with a size-check guard (skips if file > 1 GB already exists). Notifies `Restart llama-server` handler on change. |
-| `deploy-orin-llm.yml` | `agx-orin` | Creates a 16 GB NVMe swapfile at `/swapfile` (via `fallocate`) for unified memory headroom, then deploys `llama-server` with `Qwen2.5-32B-Instruct-Q4_K_M.gguf` on port `8080` with 24,576-token context. |
+| `deploy_tier0_router.yml` | `orin-nano` | Creates `/opt/llama.cpp/build` and `/opt/models` directories, unarchives precompiled ARM64 SM87 `llama-server` binaries from `/tmp/llama-bin-orin.tar.gz`, downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from HuggingFace, starts on port `8085` |
+| `z170n.yml` | `maynard-Z170N-Gaming-5` | Downloads `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (~9 GB) via Python `urllib` from HuggingFace (bartowski repo), notifies `Restart llama-server` handler on change |
+| `deploy-orin-llm.yml` | `agx-orin` | Creates a 16 GB NVMe swapfile (`/swapfile`) for unified memory headroom, builds/deploys CUDA `llama-server` for 32B model at `/opt/llama.cpp`, serves on port `8080` with 24,576 context |
 
-All playbooks run with `become: true` (root privileges) and target directories under `/opt/llama.cpp` and `/opt/models`.
+All playbooks run with `become: true` (root), target the `maynard` user for file ownership, and store models under `/opt/models`.
 
 ### B. Request Routing & Escalation
 
 The `router_triage.py` script implements a **three-stage classification pipeline**:
 
-1. **Keyword overrides** — Explicit mentions like `@router`, `@14b`, `@32b`, `@strategist` force a tier directly, bypassing the model.
-2. **Heuristic rules** — Short prompts (≤4 words) with no known infrastructure targets default to `CHAT`. Prompts containing strategy triggers (`architect`, `refactor`, `ansible`, `playbook`, etc.) escalate to `STRATEGY`. Tool-related keywords (`hardware`, `deploy`, `restart`, `gpu`, etc.) route to `CODE`.
-3. **Model inference** — If heuristics are inconclusive, the prompt (truncated to 500 chars) is sent to the Tier-0 model at `ROUTER_URL` (`http://192.168.1.116:8085/v1/chat/completions`) with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for `CHAT`, `CODE`, or `STRATEGY`. A 2.5-second timeout ensures the router never becomes a bottleneck.
+1. **Keyword overrides** — Explicit mentions like `@router`, `@14b`, `@32b`, `@strategist`, or `@think` force a tier. Prompts ≥601 characters auto-escalate to `STRATEGY`.
+2. **Heuristic triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `playbook`, `systemd`, etc.) route to Tier-2. Tool/hardware keywords (`hardware`, `deploy`, `git`, `service`, `gpu`, etc.) route to Tier-1. Short prompts (≤4 words) with no known targets default to `CHAT`.
+3. **LLM fallback** — If heuristics are ambiguous, the prompt (truncated to 500 chars) is sent to the Tier-0 router at `ROUTER_URL` (`http://192.168.1.116:8085/v1/chat/completions`) with `max_tokens: 6` and `temperature: 0.0`. A 2.5-second timeout applies; on failure, it falls back to keyword matching.
 
 ### C. Network Topology & Endpoints
 
-From `config.py`, the client-side wiring is:
+From `config.py`, the canonical endpoints are:
 
-| Variable | Default Value | Purpose |
-|----------|---------------|---------|
-| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Tier-0 triage on `orin-nano` |
-| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` | Tier-1 fast tactician on `maynard` |
-| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` | Tier-2 deep strategist on `agx-orin` |
-| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | Vision model on `agx-orin` |
-
-All services are reachable on the local LAN. The `ai-master` node (or any client) calls the router first, then dispatches to the appropriate backend based on the classification result.
+| Service | URL | Purpose |
+|---------|-----|---------|
+| Tier-0 Router | `http://192.168.1.116:8085/v1` | Prompt classification |
+| Tier-1 (Z170N) | `http://192.168.1.103:8080/v1` | Coding tasks |
+| Tier-2 (AGX Orin) | `http://192.168.1.128:8080/v1` | Deep reasoning |
+| Vision | `http://192.168.1.128:8082/v1/chat/completions` | Image tasks |
+| STT | `http://192.168.1.116:8001/v1/audio/transcriptions` | Speech-to-text |
+| TTS | `http://192.168.1.116:8880/v1/audio/speech` | Text-to-speech |
+| RAG | `http://192.168.1.116:8002` | Retrieval-augmented generation |
 
 ### D. Service Management & Drift Detection
 
-The `profile_infra.yaml` file tracks **defined** (operator intent) vs. **detected** (machine-observed) state for each node. For example, `agx-orin` is defined to run `llama-server.service` on port `8080` with `Qwen2.5-32B`, but detection shows `Qwen4-35B-A3B-UD-IQ4_XS` actually loaded — a model upgrade that hasn't been reflected in the playbook yet. The `drift` field is currently `none` for all three inference nodes, meaning defined and detected states are aligned. Each node's systemd unit (`llama-server.service`) is set to `enabled`, ensuring the model loads on boot.
-
-### E. Data Flow Summary
-
-```
-User Prompt
-    │
-    ▼
-router_triage.py ──► Tier-0 (orin-nano:8085) ──► "CODE"
-    │                                              │
-    ▼                                              ▼
-  CHAT ──────────────────────────► Tier-0 (local reply)
-  CODE ──────────────────────────► Tier-1 (maynard:8080)
-  STRATEGY ──────────────────────► Tier-2 (agx-orin:8080)
-  Vision task ───────────────────► agx-orin:8082 (socket-activated)
-```
-
-This architecture ensures that 80%+ of casual queries never touch the 14B or 32B models, preserving GPU and unified memory resources for the work that demands them.
+The `profile_infra.yaml` file tracks **defined** (operator intent) vs. **detected** (machine-observed) state for each node. All three inference hosts report `drift: none` — defined and detected states match. Systemd units (`llama-server.service`) are enabled on both `agx-orin` and `maynard-Z170N-Gaming-5`. The profile also records loaded models at runtime: `qwen2.5-coder-14b` on Z170N and `Qwen4-35B-A3B-UD-IQ4_XS` on AGX Orin, confirming the stack is live and serving.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:14 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:21 AM EST.*
