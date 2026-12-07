@@ -39,114 +39,105 @@ Each node has a corresponding hardware inventory file under `homelab-iac/hardwar
 
 ### `appliance.yml` — Alpine Appliance Setup
 
-This playbook targets the `appliance` host and provisions a minimal Alpine Linux node from scratch. It runs with `become: true` (root privileges) and performs three key operations:
+This playbook targets the `appliance` host and provisions a minimal Alpine Linux node. It runs with `become: true` (root privileges) and performs three categories of work:
 
-**1. Baseline Package Installation**
+**1. Package Installation**
 
-Uses the `community.general.apk` module to install a curated package list:
+Uses `community.general.apk` to install a curated baseline package list:
 
 | Package | Purpose |
 |---|---|
-| `bash` | Shell (Alpine defaults to ash) |
-| `curl`, `git`, `openssh`, `openssh-client` | Networking & version control |
-| `dnsmasq` | Lightweight DNS/DHCP forwarder |
-| `dosfstools`, `e2fsprogs` | Filesystem utilities |
+| `bash` | Shell (replaces default `ash`) |
+| `curl`, `git`, `openssh`, `openssh-client` | Remote access & tooling |
+| `dnsmasq` | Lightweight DNS/DHCP |
 | `iptables` | Firewall rules |
-| `openssl` | TLS/crypto operations |
-| `python3`, `py3-pip`, `py3-virtualenv` | Python runtime for Ansible & tooling |
+| `openssl` | TLS utilities |
+| `dosfstools`, `e2fsprogs` | Filesystem tools |
+| `python3`, `py3-pip`, `py3-virtualenv` | Python runtime for Ansible & scripts |
 | `sudo` | Privilege escalation |
 
 **2. Sudoers Configuration**
 
-Ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive, then drops a file at `/etc/sudoers.d/wheel` granting passwordless sudo to the `maynard` user and the `wheel` group. The `!requiretty` default disables TTY requirement for non-interactive Ansible runs.
+Ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive, then writes `/etc/sudoers.d/wheel` granting passwordless sudo to user `maynard` and the `wheel` group. Both files are validated with `visudo -cf %s` before committing.
 
 **3. OpenRC Service Management**
 
-Enables and starts three essential services via Alpine's OpenRC init system:
+Enables and starts three essential services via the `ansible.builtin.service` module (which maps to OpenRC on Alpine):
 
-- `sshd` — Remote access
-- `acpid` — ACPI event handling (power button, etc.)
+- `sshd` — SSH daemon for remote access
+- `acpid` — ACPI event handler
 - `syslog` — System logging
 
 ---
 
-### `setup-agx-orin.yml` — AGX Orin Node Setup
+### `setup-agx-orin.yml` — AGX Orin Jetson Setup
 
-This playbook configures the `agx-orin` node with two critical services:
+Targets the `agx-orin` host. This playbook installs and configures two critical systemd services:
 
-**1. Docker Engine**
+**1. `jetson-clocks.service`**
 
-Ensures the Docker service is started and enabled at boot via systemd:
+A custom systemd unit (installed inline via the playbook) that manages CPU/GPU clock frequencies on the Jetson AGX Orin. It is configured with `[Install] WantedBy=multi-user.target` so it starts at boot. A handler (`Enable and start jetson-clocks`) performs `daemon_reload`, enables the unit, and starts it—triggered only when the unit file changes (via `notify`).
 
-```yaml
-- name: Ensure Docker service is started and enabled
-  ansible.builtin.systemd:
-    name: docker
-    state: started
-    enabled: true
-```
+**2. Docker**
 
-**2. Custom Clock Management (`jetson-clocks.service`)**
-
-Installs a custom systemd unit that manages CPU/GPU clock frequencies on the Jetson AGX Orin. The unit is configured with:
-
-```ini
-[Install]
-WantedBy=multi-user.target
-```
-
-A handler (`Enable and start jetson-clocks`) ensures the service is daemon-reloaded, enabled, and started whenever the unit file changes. This gives the node deterministic performance characteristics for reproducible workloads.
+Ensures the `docker` systemd service is `started` and `enabled`, providing container runtime capability on this node.
 
 ---
 
-### `fix_jetson_units.yml` — TTS Training Fix on Orin Nano
+### `fix_jetson_units.yml` — TTS Training Fix for Orin Nano
 
-This targeted playbook addresses a PyTorch compatibility issue on the `orin-nano` node's nightly TTS training service. It performs three steps:
+Targets `orin-nano` specifically. This is a targeted remediation playbook that fixes the nightly TTS (text-to-speech) training service:
 
-**1. Create Systemd Drop-in Directory**
+**1. Systemd Drop-in Directory**
 
-Ensures `/etc/systemd/system/raphael-tts-nightly-train.service.d/` exists with mode `0755`.
+Creates `/etc/systemd/system/raphael-tts-nightly-train.service.d/` (mode `0755`) if it doesn't already exist.
 
-**2. Deploy Environment Override**
+**2. Torch Compatibility Environment Variable**
 
-Writes a drop-in config file `torch-compat.conf` that sets:
+Writes a drop-in override file `torch-compat.conf` (mode `0644`) containing:
 
 ```ini
 [Service]
 Environment="TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1"
 ```
 
-This environment variable forces GPT-SoVITS checkpoint loading to bypass a PyTorch weights-only restriction, allowing the training pipeline to load full model checkpoints correctly.
+This environment variable forces GPT-SoVITS checkpoint loading to work correctly with the installed PyTorch version on the Jetson's ARM64 platform.
 
-**3. Reset Failed State**
+**3. Service Reset**
 
-Reloads systemd and stops the service (with `failed_when: false` to tolerate already-stopped states), clearing any previous failure flags before the next scheduled run.
+Reloads the systemd daemon, then stops `raphael-tts-nightly-train.service` (with `failed_when: false` to tolerate the service not being in a failed state). This clears any stuck state before the next scheduled run.
 
 ---
 
-## Hardware Inventory Design Principles
+## Hardware-Agnostic Design Principles
 
-Per the project's `SKILLS.md`, hardware inventory files and the `discover_nodes` mechanism are the **sole source of truth** for live hardware specs. Playbooks are written to be **hardware-agnostic**, relying on:
+Per the project's `SKILLS.md`, playbooks are written to survive hardware upgrades, drive swaps, and node migrations without edits. Key techniques:
 
-- **Ansible facts** — `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`
-- **Filesystem UUIDs/labels** — `UUID=...` references instead of device paths
-- **Capability checks** — `command -v nvidia-smi` to detect GPU availability
-
-This design ensures playbooks survive hardware upgrades, drive swaps, and node migrations without edits. The auto-probed YAML files (with `probed_utc` timestamps) capture the current state of each node's CPU topology, block devices, NIC drivers, and GPU info, feeding directly into Ansible's inventory system for dynamic host targeting.
+- **Ansible facts** — Use `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices` rather than hardcoded values.
+- **Filesystem UUIDs/labels** — Reference mounts by `UUID=...` instead of device paths like `/dev/mmcblk0p1`.
+- **Capability checks** — Guard GPU-dependent tasks with `command -v nvidia-smi` so the same playbook can run on nodes with or without GPUs.
 
 ---
 
 ## Data Flow Summary
 
 ```
-Hardware Probe → hardware/*.yaml → Ansible Inventory → Playbook Execution
-                                                        ↓
-                                              systemd / OpenRC services
-                                                        ↓
-                                              Running workloads (DNS, Docker, TTS)
+Hardware Probe (auto) ──► homelab-iac/hardware/*.yaml
+                                    │
+                                    ▼
+                          Ansible Inventory
+                                    │
+                    ┌───────────────┼───────────────┐
+                    ▼               ▼               ▼
+             appliance.yml   setup-agx-orin.yml   fix_jetson_units.yml
+                    │               │               │
+                    ▼               ▼               ▼
+            Alpine packages    jetson-clocks     systemd drop-in
+            sudoers config     Docker service    torch-compat env
+            OpenRC services    (multi-user)      service reset
 ```
 
-Each node's hardware YAML is probed periodically, loaded by Ansible as inventory variables, and consumed by targeted playbooks that configure services, packages, and system settings. The result is a fully declarative, reproducible homelab fleet.
+All playbooks live under `homelab-iac/playbooks/`, target specific hosts by hostname from inventory, and run with `become: true` for root-level system configuration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:54 AM EST.*
