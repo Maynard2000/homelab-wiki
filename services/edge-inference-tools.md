@@ -43,73 +43,58 @@ The homelab follows a **right-sized inference** philosophy documented in the IaC
 
 | Tier | Node | Use Case |
 |:---|:---|:---|
-| **Fast / Everyday** | `maynard` (GTX 1080 Ti, discrete VRAM) | High token-rate queries, tool loops, routine Q&A |
-| **Deep / Complex** | `agx-orin` (32B-class model) | Multi-file code surgery, complex planning, vision-language tasks |
+| **Fast / Everyday** | `maynard` (Z170N-Gaming-5) | High token-rate queries, tool loops, routine Q&A |
+| **Heavy / Complex** | `agx-orin` | Multi-file code surgery, complex planning, 32B-class reasoning |
 
-Everyday queries hit `maynard`'s port **8080** endpoint for speed. When the agent needs deeper reasoning or vision capabilities, it escalates to `agx-orin`. This split keeps latency low for common tasks while preserving quality for hard problems.
+Everyday queries and tool loops execute at high token rates on dedicated discrete VRAM (`z170n`), while complex planning and multi-file code surgery escalate to a 32B reasoning model (`agx-orin`). This split keeps latency low for routine work while preserving depth for hard problems.
 
-### Lab-Runner Tool Registry
+### Stage Netboot Tool (`stage_netboot.py`)
 
-The `ai-master` node hosts the **control plane**—tool registries, state management, and orchestration logic. It never stores heavy model weights or vector databases. Tools like `vision_analyze.py` and `stage_netboot.py` are Python plugins registered in the lab-runner framework, each declaring a `TOOL_NAME` and `TOOL_DESC` that the LLM agent can discover and invoke.
+A companion lab-runner plugin for provisioning bare-metal nodes. It stages hands-free netboot profiles on the PXE server, supporting:
+
+- **x86_64** — Ubuntu 24.04.5 autoinstall
+- **arm64** — Alpine 3.24.4 diskless RAM mode for Raspberry Pi 4/5
+
+It accepts a `hostname` and `arch` argument, then uses `subprocess` and `tarfile` to prepare the boot artifacts. Configuration comes from `config.py` keys: `PXE_HOST`, `PXE_HTTP_PORT`, `SSH_KEY_PATH`, and `SSH_USER`.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Data Flow: Vision Analysis
+### Node Topology
 
-```
-Agent (ai-master)
-  → vision_analyze.py reads image from disk
-  → base64-encodes the image
-  → HTTP POST to VISION_URL (agx-orin, Qwen2.5-VL-7B)
-  → Returns text analysis to agent
-```
-
-The `VISION_URL` is configured in `config.py` and points to the AGX Orin's inference endpoint. All traffic stays on the LAN or Tailscale HTTPS tunnel—no external API calls.
-
-### Data Flow: Inference Requests
-
-```
-Agent (ai-master)
-  → Fast path: HTTP to maynard:8080 (Qwen GGUF, llama.cpp)
-  → Deep path: HTTP to agx-orin (32B reasoning model)
-```
-
-The `profile_infra.yaml` inventory file confirms `maynard` is registered with its endpoint address, SSH port, and FQDN resolved from the inventory variables. The loaded model is recorded as `:8080 -> Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`.
-
-### Deployment via Ansible
-
-All worker services are provisioned declaratively via **Ansible playbooks** in `~/homelab-iac`. The playbooks are hardware-agnostic by design:
-
-- They use `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) rather than hardcoded values.
-- Filesystem references use UUIDs/labels (`UUID=...`) so drive swaps don't break configs.
-- Capability checks like `command -v nvidia-smi` detect GPU availability at runtime.
-
-This means playbooks survive hardware upgrades, drive swaps, and node migrations without edits.
-
-### Node Hardware Summary
-
-| Node | CPU | GPU | Role |
+| Tier / Role | Hostname | Hardware | Key Port |
 |:---|:---|:---|:---|
-| `ai-master` | Intel Core i5 | — | Control plane, tool registry, orchestration |
-| `maynard` (Z170N-Gaming-5) | Intel i7-6700K @ 4.00GHz | NVIDIA GTX 1080 Ti | Fast inference on port 8080 |
-| `agx-orin` | ARM (Jetson AGX Orin) | Integrated (32GB unified) | Vision-language + deep reasoning |
+| **Control Plane** | `ai-master` | Intel Core i5 | — |
+| **Fast Inference** | `maynard` | i7-6700K, GTX 1080 Ti | `:8080` |
+| **Heavy Inference / Vision** | `agx-orin` | Jetson AGX Orin (32 GB unified) | Vision endpoint |
 
-### Key Configuration Files
+### Data Flow
 
-| File | Purpose |
-|:---|:---|
-| `lab-runner/tools/vision_analyze.py` | Vision analysis plugin—reads image, base64-encodes, POSTs to `VISION_URL` |
-| `lab-runner/config.py` | Defines `VISION_URL`, `PXE_HOST`, `PXE_HTTP_PORT`, SSH credentials |
-| `homelab-iac/profile_infra.yaml` | Node inventory with hardware specs, endpoints, and loaded models |
-| `homelab-iac/README.md` | Architecture documentation and design principles |
+```
+User Query
+    │
+    ▼
+ai-master (lab-runner agent)
+    │
+    ├──► Simple query ──► maynard:8080 (Qwen GGUF, fast tokens)
+    │
+    ├──► Complex query ──► agx-orin (32B reasoning model)
+    │
+    └──► Image analysis ──► agx-orin (Qwen2.5-VL-7B via VISION_URL)
+```
+
+1. **`ai-master`** hosts the lab-runner agent and tool registry (`vision_analyze.py`, `stage_netboot.py`, etc.). It never stores heavy model weights or vector databases—it is purely orchestration.
+2. **`maynard`** serves GGUF-quantized models on port **8080**. The `profile_infra.yaml` inventory confirms the loaded model: `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`.
+3. **`agx-orin`** runs both the vision-language model (Qwen2.5-VL-7B) and the heavier reasoning model. The `vision_analyze.py` tool reaches it via the `VISION_URL` configured in `config.py`.
+
+### Infrastructure as Code
+
+All worker services are provisioned declaratively via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file serves as the node inventory, recording hardware specs, roles, and loaded models per host. Playbooks are written to be **hardware-agnostic**, using `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`) and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits.
+
+### Privacy & Network
+
+All inference traffic stays on the **LAN** or over **Tailscale HTTPS**. Voice transcription, semantic RAG search, and LLM inference run 100% locally—no external API calls. The `VISION_URL` and inference endpoints resolve to LAN or Tailscale addresses, ensuring sensitive data (screenshots, code, diagrams) never leaves the network.
 
 ---
-
-## Summary
-
-The edge inference stack is a clean separation of concerns: `ai-master` orchestrates, `maynard` handles speed, and `agx-orin` handles depth and vision. Everything is provisioned through Ansible, documented in Git, and locked to local-only networking. The vision tool is a straightforward Python plugin that bridges the agent's text-based reasoning with visual understanding—no cloud, no external dependencies, just a base64-encoded image POSTed to a local model endpoint.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:46 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:25 PM EST.*
