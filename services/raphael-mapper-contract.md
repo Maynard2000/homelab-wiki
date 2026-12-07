@@ -45,27 +45,25 @@ Uses Python's built-in `ast` module to extract:
 
 ### `parsers/web_parser.py` — HTML, CSS & JavaScript Extractor
 
-Three parser functions, each targeting a different web technology:
+Three sub-parsers using specialized libraries:
 
-| Parser | Library | Extracts |
-|---|---|---|
-| `parse_html` | BeautifulSoup | Element `id`, `class`, `data-*` attributes, `<script src>`, `<link href>` references |
-| `parse_css` | `tinycss2` | `--custom-properties` (`:root` variables), `.class`, `#id` selectors |
-| `parse_js` | `tree-sitter-javascript` | Function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, `EventSource` endpoints |
+- **HTML** (BeautifulSoup): Maps element `id="..."`, `class="..."`, `data-*` attributes, `<script src>`, and `<link href>` references.
+- **CSS** (`tinycss2`): Maps `--custom-properties` (`:root` variables), `.class`, and `#id` selectors.
+- **JavaScript** (`tree-sitter-javascript`): Maps function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, and `EventSource` endpoints.
 
 ### `parsers/config_parser.py` — Config & Data Indexer
 
-Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a structured config key map.
+Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a config key map for the contract report.
 
-### `contract.py` — Cross-File Contract Verification & Markdown Renderer
+### `contract.py` — Cross-File Contract Checker & Markdown Renderer
 
-This is the intelligence layer. It performs three contract checks:
+The contract engine performs three checks:
 
-1. **JS DOM references vs. HTML IDs** — If JavaScript calls `getElementById("foo")` but no HTML element has `id="foo"`, it emits a `MISSING_HTML_ID` warning.
-2. **JS fetch/EventSource endpoints vs. FastAPI routes** — If JavaScript calls `fetch("/api/items")` but no Python route defines that path, it emits a `MISSING_API_ROUTE` warning. URL normalization strips query params and replaces template expressions (`${id}` → `{param}`) before matching against parameterized FastAPI routes like `/items/{item_id}`.
-3. **Python syntax errors** — Surfaces any `PYTHON_SYNTAX_ERROR` from the Python parser.
+1. **JS DOM references vs. HTML IDs** — Every `getElementById` or `#id` selector in JS is validated against IDs found in HTML templates. Missing targets produce `MISSING_HTML_ID` warnings.
+2. **JS fetch/EventSource endpoints vs. FastAPI routes** — Every API call URL in JS is matched against discovered Python route paths using parameterized pattern matching (e.g., `/items/{item_id}`). Unmatched calls produce `MISSING_API_ROUTE` warnings.
+3. **Python syntax errors** — Any file that failed AST compilation surfaces as `PYTHON_SYNTAX_ERROR`.
 
-The `render_markdown()` function then produces a compact Markdown document with sections for Contract Warnings, Python Modules (routes, classes, methods with line spans), and other parsed artifacts. `render_config_section()` appends the config key map.
+The `render_markdown()` function then produces a structured Markdown document with sections for Contract Warnings, Python Modules (routes, classes, methods with line spans), and other parsed artifacts. `render_config_section()` appends the config key map.
 
 ---
 
@@ -74,50 +72,39 @@ The `render_markdown()` function then produces a compact Markdown document with 
 ### Deployment Flow
 
 ```
-Ansible (deploy_mapper.yml)
-  └─► Creates /opt/raphael-mapper + venv
-  └─► Copies source tree (main.py, contract.py, parsers/)
-  └─► Installs dependencies (FastAPI, BeautifulSoup, tinycss2, tree-sitter-javascript)
-  └─► Enables raphael-mapper.service (systemd, user=raphael, port 8003)
+homelab-iac/deploy_mapper.yml (Ansible)
+  └─► Provisions /opt/raphael-mapper on orin-nano
+      ├─ Creates Python venv
+      ├─ Copies source tree (main.py, contract.py, parsers/)
+      ├─ Installs dependencies (fastapi, beautifulsoup4, tinycss2, tree-sitter-javascript)
+      └─ Enables raphael-mapper.service (systemd, user=raphael, port=8003)
 ```
 
-### Data Flow in the Scout & Surgeon Pipeline
+### Request Data Flow (Scout & Surgeon Pipeline)
 
-The mapper is **Stage 1** of a 3-tier execution pipeline:
+```
+Stage 1 — Map (orin-nano :8003)
+  mapper_client.build_repo_tarball()
+    └─► POST /map (tarball of working dir, excluding .git/venv/__pycache__/*.log)
+        └─► Returns compact Markdown AST/Contract map + structured line spans
 
-| Stage | Host | Role |
-|---|---|---|
-| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns the compact Markdown AST/Contract map plus structured line spans. |
-| **2 — Scout** | `z170n` (`192.168.1.103:8080`, `Qwen2.5-Coder-14B`) | Receives the compact map and user task. Identifies which files and line ranges need editing. |
-| **3 — Surgeon** | (downstream) | Applies the surgical edits to disk. |
+Stage 2 — Scout (z170n :8080, Qwen2.5-Coder-14B)
+  Receives compact map + user task → identifies files/lines to edit
 
-### Request Lifecycle (`POST /map`)
-
-1. Client uploads a tarball via `UploadFile`.
-2. SHA-256 digest computed → LRU cache lookup.
-3. On miss: tarball opened in-memory (`io.BytesIO`), each file filtered by extension and skip rules, dispatched to the correct parser.
-4. All parsed results fed into `build_contract_report()` for cross-file verification.
-5. `render_markdown()` + `render_config_section()` produce the final Markdown.
-6. Full response (digest, parsed data, contract warnings, Markdown) cached and returned.
-
-### Response Structure
-
-```json
-{
-  "sha256": "<digest>",
-  "cache_hit": false,
-  "files_parsed": 42,
-  "contract": {
-    "defined_html_ids": ["app", "sidebar"],
-    "defined_api_routes": ["/health", "/map"],
-    "warnings": ["MISSING_HTML_ID: ..."]
-  },
-  "parsed": { "python": [...], "html": [...], "css": [...], "js": [...], "config": [...] },
-  "markdown": "# Repo AST & Web Contract Map\n..."
-}
+Stage 3 — Surgeon
+  Applies edits with deterministic syntax and cross-file contract verification
 ```
 
-The LRU cache (max 16 entries, `OrderedDict` with `move_to_end` on hit) ensures repeated mappings of unchanged repos return instantly without re-parsing.
+### Key Ports & Services
+
+| Service | Host | Port | Role |
+|---|---|---|---|
+| `raphael-mapper` | `orin-nano` (192.168.1.116) | `8003` | AST parsing & contract mapping |
+| Scout LLM | `z170n` (192.168.1.103) | `8080` | Code-edit planning |
+
+### Cache Behavior
+
+The in-memory LRU cache (max 16 entries, keyed by SHA-256 of the tarball bytes) means repeated mappings of unchanged repositories return instantly with `"cache_hit": true`. The cache is volatile — it resets on service restart, which is acceptable for a stateless design.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:50 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 05:58 AM EST.*
