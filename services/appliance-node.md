@@ -59,13 +59,15 @@ The `appliance.yml` playbook installs the following baseline packages via `apk`:
 | `python3` | Python 3 runtime (required by Ansible itself) |
 | `sudo` | Privilege escalation |
 
+All packages are installed with `state: present` and `update_cache: true`, ensuring the `apk` index is refreshed before every run.
+
 ---
 
-## Provisioning Playbook — `appliance.yml`
+## Provisioning Playbook: `appliance.yml`
 
-The entire node is configured by a single Ansible playbook targeting `hosts: appliance` with `become: true`. It executes three logical stages:
+The entire node is configured by a single Ansible playbook at `homelab-iac/playbooks/appliance.yml`. It targets `hosts: appliance` with `become: true` (root escalation). Here is what each task does, in execution order:
 
-### Stage 1 — Package Installation
+### Task 1 — Package Installation
 
 ```yaml
 community.general.apk:
@@ -74,24 +76,35 @@ community.general.apk:
   update_cache: true
 ```
 
-Uses the `community.general.apk` module (not `apt` or `yum`) to install all packages in one transaction. The `update_cache: true` flag ensures the `apk` index is refreshed before resolving dependencies.
+Installs all 14 baseline packages listed above. The `community.general.apk` module is the Alpine-specific equivalent of `apt` or `dnf` in Ansible.
 
-### Stage 2 — Sudoers Configuration
+### Task 2 — Sudoers Include Directory
 
-Two tasks handle privilege delegation:
-
-1. **`/etc/sudoers`** — Ensures the `#includedir /etc/sudoers.d` directive is present, validated with `visudo -cf %s` to prevent syntax errors.
-2. **`/etc/sudoers.d/wheel`** — Deploys a drop-in file granting passwordless sudo to user `maynard` and the `wheel` group:
-
-```
-Defaults:maynard !requiretty
-maynard ALL=(ALL:ALL) NOPASSWD: ALL
-%wheel ALL=(ALL:ALL) NOPASSWD: ALL
+```yaml
+ansible.builtin.lineinfile:
+  path: /etc/sudoers
+  line: "#includedir /etc/sudoers.d"
+  validate: "visudo -cf %s"
 ```
 
-The `!requiretty` directive is essential for non-interactive Ansible runs over SSH.
+Ensures `/etc/sudoers` contains the `#includedir /etc/sudoers.d` directive so that drop-in sudoers fragments in `/etc/sudoers.d/` are honored. The `validate` flag runs `visudo -cf` to syntax-check before committing, preventing lockouts from malformed rules.
 
-### Stage 3 — OpenRC Service Enablement
+### Task 3 — Passwordless Sudo for `maynard` and `wheel`
+
+```yaml
+ansible.builtin.copy:
+  dest: /etc/sudoers.d/wheel
+  mode: "0440"
+  content: |
+    Defaults:maynard !requiretty
+    maynard ALL=(ALL:ALL) NOPASSWD: ALL
+    %wheel ALL=(ALL:ALL) NOPASSWD: ALL
+  validate: "visudo -cf %s"
+```
+
+Writes a drop-in sudoers file granting the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` default disables the TTY requirement, which is essential for automated Ansible runs over SSH without a pseudo-terminal. File permissions are `0440` (read-only for root and group), as required by `sudo`.
+
+### Task 4 — OpenRC Service Enablement
 
 ```yaml
 ansible.builtin.service:
@@ -104,43 +117,54 @@ loop:
   - syslog
 ```
 
-Three services are enabled and started via OpenRC:
+Enables and starts three core OpenRC services:
 
 | Service | Role |
 |---|---|
-| `sshd` | Remote SSH access — the primary management path |
-| `acpid` | ACPI event daemon (power button, thermal events) |
-| `syslog` | System logging daemon |
+| `sshd` | SSH daemon — remote access and Ansible transport |
+| `acpid` | ACPI event daemon — handles power button and thermal events |
+| `syslog` | System logging daemon (typically `busybox syslogd` or `syslog-ng`) |
+
+The `ansible.builtin.service` module detects OpenRC on Alpine and uses `rc-service` / `rc-update` under the hood, so no systemd-specific units are involved.
 
 ---
 
 ## Network & Connectivity
 
-| Detail | Value |
-|---|---|
-| **Management IP** | `192.168.1.167` on `eth0` |
-| **SSH key** | `/home/maynard/.ssh/id_ed25519_homelab` |
-| **Connection method** | SSH (never `local` — verified in inventory) |
-| **Inventory path** | `/home/maynard/.hermes/inventories/sandbox/hosts.yml` |
-| **Inventory structure** | `all → children → sandbox / appliance` |
+The node has three network interfaces as recorded in `appliance.yaml`:
 
-The inventory uses standard YAML hierarchy. A critical lesson learned (logged 2026-11-30): the inventory must use `ansible_connection: ssh`, not `local`, to avoid executing playbooks on the control node instead of the target. The verified pre-flight check is:
+| Interface | State | Speed | MAC | Driver | Role |
+|---|---|---|---|---|---|
+| `eth0` | up | 1000 Mb/s | `d8:3a:dd:6e:b7:a7` | `bcmgenet` | Primary wired connection |
+| `wlan0` | down | n/a | `d8:3a:dd:6e:b7:a8` | `brcmfmac` | Wi-Fi (unused) |
+| `usb0` | down | n/a | `c6:85:f2:17:b6:df` | `configfs-gadget.pi4_appliance` | USB gadget (unused) |
 
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
-```
+Only `eth0` is active. The `usb0` interface uses the `configfs-gadget` driver, indicating the Pi 4 can act as a USB device (gadget mode), though it is currently down.
+
+---
+
+## Inventory & Access
+
+The node is defined in the Ansible inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` under the `appliance` group. Key connection details:
+
+- **Connection method:** SSH (never `local` — this was a documented lesson learned)
+- **SSH key:** `/home/maynard/.ssh/id_ed25519_homelab`
+- **User:** `maynard` (with passwordless sudo configured by the playbook)
+- **Verification:** Always run `ansible -i <inventory> appliance -m ping` before executing playbooks
+
+The inventory uses a standard YAML structure: `all → children → sandbox / appliance`, with each child group specifying its hosts and connection variables.
 
 ---
 
 ## Design Principles & Lessons Learned
 
-| Principle | Rationale |
-|---|---|
-| **No hardcoded hardware state** | RAM, block paths, and interface names change across swaps; use `ansible_facts` and UUIDs instead |
-| **`apk` only** | Alpine uses `apk`, not `apt`/`dnf`; the `community.general.apk` module handles this |
-| **OpenRC, not systemd** | Service units and enablement commands differ; `ansible.builtin.service` abstracts this |
-| **Hardware-agnostic playbooks** | Playbooks survive migrations by referencing capability checks (`command -v`) and fact-based conditionals |
-| **SSH-first inventory** | Always verify connection method before running playbooks to prevent local execution mistakes |
+Several engineering rules govern this node, documented in `LESSONS.md`:
+
+1. **No systemd assumptions.** All service management uses `ansible.builtin.service`, which abstracts OpenRC. Any port of playbooks from main cluster nodes must strip `systemd`-specific tasks.
+2. **Hardware-agnostic playbooks.** Never hardcode block device paths (`/dev/sd*`, `/dev/mmcblk*`), interface names, or RAM capacity. Use `ansible_facts` and UUIDs instead.
+3. **Alpine-specific modules.** Use `community.general.apk` for packages, not `ansible.builtin.package` (which may default to the wrong manager).
+4. **SSH, never local.** The inventory must specify `ansible_connection: ssh` to avoid accidental local execution on the control node.
+5. **ARM64 awareness.** Container images and binaries must support `linux/arm64` architecture.
 
 ---
 
@@ -149,19 +173,21 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 Control Node (ai-master)
   │
-  ├─ SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
+  ├── SSH (ed25519 key) ──► appliance-pi (192.168.1.167:22)
+  │                            │
+  │                            ├── sshd (OpenRC)
+  │                            ├── acpid (OpenRC)
+  │                            ├── syslog (OpenRC)
+  │                            ├── dnsmasq (installed, config TBD)
+  │                            └── iptables (installed, rules TBD)
   │
-  ├─ ansible-playbook appliance.yml
-  │     ├─ apk install (packages)
-  │     ├─ sudoers config (privilege setup)
-  │     └─ OpenRC services (sshd, acpid, syslog)
-  │
-  └─ Hardware inventory (appliance.yaml)
-        └─ Generated by hardware_inventory / discover_nodes
-           (read-only source of truth, never edited manually)
+  └── Ansible Playbook: appliance.yml
+        ├── apk install (14 packages)
+        ├── sudoers configuration
+        └── service enablement (3 services)
 ```
 
-The node is intentionally minimal: no container runtime, no reverse proxy, no application services. It provides baseline infrastructure (SSH, DNS via `dnsmasq`, firewall via `iptables`) and serves as a lightweight edge device in the cluster.
+The node is fully declarative: wipe the SD card, flash Alpine, and re-run `appliance.yml` to reproduce the exact same state. No manual steps are required beyond initial SSH key distribution.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:44 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 05:51 AM EST.*
