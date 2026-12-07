@@ -49,20 +49,14 @@ Git commits (homelab-iac / lab-runner)
 
 Key internals:
 
-- **State tracking:** The daemon records `iac_sha` and `runner_sha` (HEAD commits of both repos). On each cycle it diffs against the last known SHA to find changed files, capping the pending queue at 50 files.
-- **User-awareness:** `is_user_busy()` checks whether any active web tasks exist or whether the user has interacted within the last 20 seconds. The daemon yields when the user is active.
+- **State tracking:** The daemon stores the last-seen SHA for both `homelab-iac` and `lab-runner` repos. On each cycle it calls `git_changed_files()` to diff new commits, merging fresh file paths into a `pending_files` list (capped at 50).
+- **User-awareness:** `is_user_busy()` checks whether any active web tasks are running or the user has interacted within the last 20 seconds. The daemon yields when the user is active.
 - **Remote page listing:** `_list_remote_pages()` SSHes into the wiki host and runs `find` to enumerate all `.md` files up to 4 levels deep, giving the planner a full inventory of existing pages.
-- **Home page generation:** `_update_home()` rebuilds the wiki landing page with a timestamped table organized by "tracks" (logical groupings of related slugs), showing each topic's last verification date.
-- **Actions:** The tool supports `status`, `step` (curate one subject), `reorganize` (restructure taxonomy via `_wiki_architect`), `pause`, `resume`, and `prune`.
+- **Home page regeneration:** `_update_home()` rebuilds the wiki's `home.md` with a timestamped table of contents, organized by "tracks" stored in state.
 
 ### Migration Runbook
 
-When migrating OtterWiki between nodes, the documented procedure is:
-
-1. Stop the container on the source (`docker-compose down`) to prevent SQLite/Git corruption.
-2. Sync `/opt/otterwiki/app-data/` with `rsync -aHAX --numeric-ids`, preserving container UIDs and group permissions (`2775`).
-3. Update `hosts:` in `playbooks/otterwiki.yml` and the upstream IP in `playbooks/pihole.yml`.
-4. Verify with `ansible-playbook --check --diff` before applying.
+A documented skill exists for migrating OtterWiki between nodes: stop the container (`docker-compose down`), `rsync -aHAX --numeric-ids` the `app-data/` directory, update the `hosts:` target in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`.
 
 ---
 
@@ -85,11 +79,7 @@ When migrating OtterWiki between nodes, the documented procedure is:
 
 ### Supported Parsers
 
-The mapper includes at least a Python parser (`parsers/py_parser.py`) using the stdlib `ast` module to extract structural information from source files. The service produces three output types:
-
-1. **AST** — structural code representation for precise editing.
-2. **Web Contract Map** — endpoint/route discovery.
-3. **Config Key Map** — configuration variable extraction.
+The mapper includes a Python parser (`parsers/py_parser.py`) that uses the stdlib `ast` module to extract structure. It produces AST summaries, web contract maps, and config key maps — all returned as compact JSON that Raphael can reason over without loading full source files.
 
 ---
 
@@ -97,12 +87,12 @@ The mapper includes at least a Python parser (`parsers/py_parser.py`) using the 
 
 | Component | Host | Port | Role |
 | :--- | :--- | :--- | :--- |
-| OtterWiki | wiki host | 80 (via Caddy) | Human-readable docs |
-| raphael-mapper | orin-nano | 8003 | Code inspection |
-| raphael-rag | orin-nano | 8002 | Vector search (Qdrant on 6333) |
-| LLM inference | orin-nano | `ORIN_LLM_URL` | Synthesis for curation |
+| OtterWiki | wiki host | 80 (Docker) | Serves Markdown knowledge base |
+| raphael-mapper | `orin-nano` | `8003` | AST/code inspection for editing pipeline |
+| raphael-rag | `orin-nano` | `8002` / `6333` (Qdrant) | Semantic search over homelab knowledge |
+| LLM inference | `orin-nano` | via `ORIN_LLM_URL` | Synthesis for wiki curation |
 
-The curation pipeline queries `raphael-rag` (FastAPI on port 8002, backed by Qdrant on 6333 using `BAAI/bge-small-en-v1.5` embeddings) for context, synthesizes via the LLM, then publishes results through `wiki_write` into OtterWiki's Git-backed repository. The mapper serves a separate role: when Raphael needs to understand or edit code, it queries `raphael-mapper` on port 8003 for compact structural representations rather than raw file contents.
+The curation loop ties them together: `_wiki_planner` queries `raphael-rag` (port 8002) for context, synthesizes content via the LLM, and publishes results through `wiki_write` to OtterWiki. Meanwhile, `raphael-mapper` (port 8003) serves the code-inspection role during interactive editing sessions — a separate but complementary data flow that keeps Raphael's token usage lean.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 07:49 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:49 PM EST.*
