@@ -52,21 +52,21 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.
 | Stage | Node | Endpoint | Model | Role |
 |---|---|---|---|---|
 | **1 — Map** | `orin-nano` | `192.168.1.116:8003` | — | Packages the repo (excluding `.git`, `venv`, `__pycache__`, `*.log`) via `mapper_client.build_repo_tarball()` and streams it to `POST /map`. Returns a compact Markdown AST/Contract map plus structured line spans. |
-| **2 — Scout** | `z170n` | `192.168.1.103:8080` | `Qwen2.5-Coder-14B` | Receives the compact map and user task. Identifies only the minimal target files and line ranges (e.g., `{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}`). `mapper_client.slice_lines()` extracts numbered code slices, returning full files when ≤ 140 lines to preserve surrounding block context. |
-| **3 — Surgeon** | `agx-orin` | `192.168.1.128:8080` | `Qwen2.5-32B` | Receives the Contract Map and exact code slices. Generates verbatim `search`/`replace` hunks (`{"summary": "...", "edits": [...]}`). Includes a 1-shot automatic self-heal retry if a search block fails to match on pass 1. |
-| **4 — Sandbox Verification** | `ai-master` → `orin-nano` | — | — | `verify_and_diff_edits()` copies the repo into `/tmp/raphael_surgery_*`, applies edits using whitespace-tolerant span matching with automatic indentation alignment, and re-POSTs the patched tree to `orin-nano:8003/map`. Rejects any patch introducing a `PYTHON_SYNTAX_ERROR` and reports broken HTML/JS/FastAPI contracts. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`. |
-| **5 — Human Approval Gate** | `ai-master` | `web.py` + `static/app.js` | — | Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live repository files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading. |
+| **2 — Scout** | `z170n` | `192.168.1.103:8080` | `Qwen2.5-Coder-14B` | Receives the compact map and user task. Identifies only the minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (returning full files when ≤ 140 lines to preserve surrounding block context). |
+| **3 — Surgeon** | `agx-orin` | `192.168.1.128:8080` | `Qwen2.5-32B` | Receives the Contract Map and exact code slices. Generates verbatim `search`/`replace` hunks. Includes a 1-shot automatic self-heal retry if a search block fails to match on pass 1. |
+| **4 — Sandbox Verification** | `ai-master` → `orin-nano` | — | — | `verify_and_diff_edits()` copies the repo into `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching and automatic indentation alignment, re-POSTs the patched tree to `orin-nano:8003/map`. Rejects any patch introducing a `PYTHON_SYNTAX_ERROR` or broken HTML/JS/FastAPI contracts. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`. |
+| **5 — Human Approval Gate** | `ai-master` (web UI) | — | — | Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading. |
 
 ### Data Flow Summary
 
 ```
 User Task → lab-runner (ai-master)
   → POST /map to orin-nano:8003 (AST/Contract Map)
-  → Scout on z170n:8080 (selects minimal slices)
-  → Surgeon on agx-orin:8080 (generates search/replace edits)
+  → Scout on z170n:8080 (minimal file slices)
+  → Surgeon on agx-orin:8080 (search/replace edits)
   → Sandbox verify on ai-master (syntax + contract check)
   → Unified diff staged in .pending_tools/
-  → Human approves via web UI → files updated → registry hot-reloaded
+  → Human approves via web UI → live files patched
 ```
 
 ---
@@ -77,14 +77,13 @@ Lessons are logged in `LESSONS.md` and maintained by Raphael on `ai-master`. Key
 
 | Rule | Detail |
 |---|---|
-| **ARM64 Verification** | `sandbox-pi` is ARM64. Always verify container images support `linux/arm64`. |
-| **Alpine Init System** | `appliance-pi` runs Alpine Linux with `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`. |
-| **SSH Connection** | Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`. |
-| **Reserved Port** | Avoid port `8080` on `192.168.1.99` — a `python3` service already listens on `0.0.0.0:8080`. Use `8088` for sandbox staging. |
+| **ARM64 Images Only** | `sandbox-pi` is ARM64. Always verify container images support `linux/arm64`. |
+| **Alpine / OpenRC** | `appliance-pi` runs Alpine Linux (`apk` + OpenRC, no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`. |
+| **SSH, Never Local** | Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`. |
+| **Avoid Port 8080 on sandbox-pi** | A `python3` service already listens on `0.0.0.0:8080`. Use `8088:80` for sandbox staging. |
 | **Docker Module** | Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER`. |
-| **host_vars Precedence** | Stale `host_vars/` files override `hosts.yml`. Remove stale overrides and use `ssh-copy-id` with `/home/maynard/.ssh/id_ed25519_homelab.pub` for passwordless SSH. |
-| **Pre-Run Ping** | Always run `ansible -i <inventory> sandbox -m ping` before executing new staging playbooks. |
-| **HTTP Verification** | Verify HTTP endpoints from `ai-master` via `delegate_to: localhost` using `ansible.builtin.uri`. |
+| **host_vars Precedence** | Stale `host_vars/*.yml` files override `hosts.yml`. Remove stale overrides and verify with `ansible -i ... -m ping` before playbooks. |
+| **SSH Key** | Use `/home/maynard/.ssh/id_ed25519_homelab` for passwordless SSH to both sandbox and appliance nodes. |
 
 ---
 
@@ -92,16 +91,16 @@ Lessons are logged in `LESSONS.md` and maintained by Raphael on `ai-master`. Key
 
 ### OtterWiki Migration
 
-A planned migration of the OtterWiki instance to a new node. The runbook (`migrate-otterwiki.md`) prescribes:
+A documented runbook exists for migrating the OtterWiki instance to a new node:
 
 1. **Stop Container** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source node.
-2. **Sync Data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/` to preserve container UIDs and group permissions.
-3. **Update Playbooks** — Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
+2. **Sync Data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/`.
+3. **Update Ansible** — Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
 4. **Verify & Clean Up** — Confirm `http://wiki.home` loads pages and logins correctly, then decommission the old host.
 
-### Wiki Planner & Page Management
+### Wiki Planner & Auto-Documentation
 
-The `_wiki_planner.py` tool in `lab-runner/tools/` manages wiki page generation and RAG indexing. It defines page slugs (e.g., `runbooks/04-operations-and-roadmap.md`), associated RAG queries, source file watches, and file lists. The planner watches directories like `tools/` and `docs/` for changes and triggers reindexing via `wiki_manage` with `action="reindex"` against the Qdrant vector store.
+The `lab-runner/tools/_wiki_planner.py` script manages automated wiki page generation. It maps wiki slugs to source files and RAG queries, watching for changes in directories like `tools/` and `docs/`. The runbook page (`runbooks/04-operations-and-roadmap.md`) is auto-generated by watching `*.md` files under `IAC_DIR / "docs"` and querying the RAG index with the terms *"runbook service bringup scout surgeon future projects roadmap"*.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 06:23 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 08:37 AM EST.*
