@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 02:36 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 02:38 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *Core architecture, networking, routing, DNS, and infrastructure topology for the Raphael homelab cluster.*
@@ -43,7 +43,7 @@
 | :--- | :--- | :--- |
 | Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-07 02:11 PM EST |
 | Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-07 01:33 PM EST |
-| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-07 11:59 AM EST |
+| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-07 02:38 PM EST |
 | Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-07 12:11 PM EST |
 | RAG Reference Curation Pipeline | [`services/curate-refs-pipeline`](/services/curate-refs-pipeline) | 2026-12-07 12:17 PM EST |
 | SAGE Dataset Filtering & Finetuning Pipeline | [`services/sage-dataset-pipeline`](/services/sage-dataset-pipeline) | 2026-12-07 12:33 PM EST |
