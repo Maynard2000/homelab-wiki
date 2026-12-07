@@ -39,13 +39,15 @@ URLs are stored as base64-encoded strings in the playbook variables and decoded 
 
 ### `harvest_dataset.py` — The Batch Harvester & Slicer
 
-This Python script is the engine of the pipeline. It performs three stages:
+This Python script is the engine of the pipeline. It performs three phases:
 
-1. **Parse sources** — Reads `sources.txt`, skipping comments and blank lines, splitting each line on `|` to extract the URL and its list of time ranges.
-2. **Download raw audio** — For each URL/range pair, downloads the specified segment from YouTube into the `raw/` directory (using `subprocess` to shell out to a download tool).
-3. **Slice into WAV clips** — Runs `ffmpeg` silence detection on each raw file, cutting it into individual `raphael_NNN.wav` clips in the `wavs/` directory. Clip indices are assigned sequentially by scanning existing WAV files and picking the next available number.
+1. **Parse** — Reads `sources.txt`, splitting each line on `|` to extract the URL and its comma-separated time ranges. Comment lines (starting with `#`) and blank lines are skipped.
+2. **Download** — For each source, it invokes `yt-dlp` (via `subprocess`) to pull the specified time segment from YouTube and save it as a raw audio file into `/opt/raphael-tts/dataset/raw/`.
+3. **Slice** — Uses `ffmpeg`'s silence detection to chop each raw file into individual WAV clips, writing them sequentially into `/opt/raphael-tts/dataset/wavs/` with filenames following the pattern `raphael_NNN.wav`.
 
-The script uses an **incremental done-log** (`.sliced_raw.log`) so that re-running it skips segments that have already been processed—making it safe to run repeatedly as new sources are added.
+The script maintains a **done log** (`.sliced_raw.log`) so that re-running it skips segments that have already been processed—making the pipeline safely incremental.
+
+The `next_clip_index()` function scans the `wavs/` directory for existing `raphael_*.wav` files, extracts the highest numeric suffix via regex, and returns the next available index. This guarantees no filename collisions across runs.
 
 ---
 
@@ -59,29 +61,44 @@ The entire service is provisioned by a single Ansible playbook:
 homelab-iac/playbooks/deploy_raphael_harvester.yml
 ```
 
-| Step | Task Name | What It Does |
+**Target host:** `pi4-worker-01` (configurable via the `target_worker` variable). The playbook runs with `become: true` (root privileges) to create directories under `/opt/`.
+
+### Task Sequence
+
+| # | Task | What It Does |
 |---|---|---|
-| 1 | **Create dataset staging directories** | Creates `/opt/raphael-tts/dataset/`, `raw/`, and `wavs/` with correct ownership and `0755` permissions via a loop over `ansible.builtin.file` |
-| 2 | **Populate sources.txt** | Decodes each base64 URL variable, writes the manifest file using a heredoc, and sets ownership |
-| 3 | **Deploy harvester script** | Copies the inline Python script to `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` mode |
+| 1 | **Create dataset staging directories** | Uses `ansible.builtin.file` in a loop to create `dataset/`, `dataset/raw/`, and `dataset/wavs/` with `0755` permissions owned by `raphael_user`. |
+| 2 | **Populate `sources.txt`** | Decodes each base64 URL variable via shell (`base64 -d`), then writes a heredoc into `sources.txt` with the format `URL \| time-ranges`. Ownership is set with `chown`. |
+| 3 | **Deploy `harvest_dataset.py`** | Uses `ansible.builtin.copy` to write the Python script inline (content embedded in the playbook) to `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` mode. |
+
+### Data Flow Diagram
+
+```
+sources.txt ──parse──▶ harvest_dataset.py
+                            │
+                            ├── yt-dlp ──▶ /opt/raphael-tts/dataset/raw/
+                            │
+                            └── ffmpeg (silence detect) ──▶ /opt/raphael-tts/dataset/wavs/
+                                                              raphael_001.wav
+                                                              raphael_002.wav
+                                                              ...
+```
 
 ### Key Variables
 
 | Variable | Default | Role |
 |---|---|---|
-| `target_worker` | `pi4-worker-01` | Target host for deployment |
-| `raphael_user` | `maynard` (from `ansible_user`) | File ownership |
-| `raphael_dir` | `/opt/raphael-tts` | Root install directory |
-| `dataset_dir` | `/opt/raphael-tts/dataset` | Dataset root |
+| `target_worker` | `pi4-worker-01` | Ansible inventory host to deploy to |
+| `raphael_user` | `maynard` (from `ansible_user`) | File ownership on the worker |
+| `raphael_dir` | `/opt/raphael-tts` | Root install prefix |
+| `dataset_dir` | `/opt/raphael-tts/dataset` | Dataset root (hardcoded into the script at deploy time) |
 
-### Data Flow Summary
+### Operational Notes
 
-```
-sources.txt  ──▶  harvest_dataset.py  ──▶  raw/  ──▶  ffmpeg silence slice  ──▶  wavs/raphael_NNN.wav
-                                                                              └──▶  .sliced_raw.log (done tracking)
-```
-
-The playbook runs with `become: true` (root escalation) to create directories under `/opt/`. The script itself is self-contained—no systemd unit, no cron job, and no network port. It is invoked manually or on-demand by the operator, making it a pure batch tool rather than a persistent service.
+- **No systemd unit or cron job** is defined in this playbook—the harvester is run manually or on-demand by the operator after deployment.
+- **No network ports** are opened; this is a purely batch/CLI tool.
+- The script uses `argparse`, suggesting it accepts command-line flags (e.g., to filter sources or override paths), though the full argument definitions are beyond the truncated playbook content.
+- All external tool dependencies (`yt-dlp`, `ffmpeg`) must already be installed on `pi4-worker-01`—the playbook does not install them, implying they are managed by a separate base-provisioning playbook or pre-installed on the Alpine image.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 09:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:59 AM EST.*
