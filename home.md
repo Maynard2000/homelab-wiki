@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:54 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:57 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -34,7 +34,7 @@
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 11:14 PM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 11:16 PM EST |
 | AI & Model Deployment Playbooks | [`playbooks/05-ai-deployment-playbooks`](/playbooks/05-ai-deployment-playbooks) | 2026-12-07 12:23 AM EST |
-| RAG Data Pipeline Playbooks | [`playbooks/11-rag-data-pipeline-playbooks`](/playbooks/11-rag-data-pipeline-playbooks) | 2026-12-06 10:34 PM EST |
+| RAG Data Pipeline Playbooks | [`playbooks/11-rag-data-pipeline-playbooks`](/playbooks/11-rag-data-pipeline-playbooks) | 2026-12-07 12:57 AM EST |
 
 ## Voice & TTS Pipeline
 *Speech-to-text, text-to-speech, voice migration, TTS training, adapter servers, and the autonomous voice optimizer.*
