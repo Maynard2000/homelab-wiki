@@ -38,17 +38,11 @@ On `sandbox-pi`, containers are managed via `ansible.builtin.docker_container`. 
 
 ### GPT-SoVITS Backend
 
-The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS text-to-speech backend. After container launch, it uses `ansible.builtin.wait_for` to confirm the service is listening on `127.0.0.1:9880` with a 120-second timeout — a readiness gate that prevents downstream tasks from firing before the backend is actually available.
+The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS text-to-speech backend. After container launch, it uses `ansible.builtin.wait_for` to poll `127.0.0.1:9880` with a 120-second timeout, ensuring the service is actually listening before the play proceeds. This pattern prevents downstream tasks from firing before the backend is ready.
 
-### Hardware-Agnostic Playbook Design
+### Hardware-Aware Playbook Design
 
-Playbooks are written to survive hardware upgrades, drive swaps, and node migrations without edits. They rely on:
-
-- **Ansible facts** (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) for runtime hardware discovery.
-- **Filesystem UUIDs/labels** (`UUID=...`) instead of device paths like `/dev/sda1`.
-- **Capability checks** (`command -v nvidia-smi`) to conditionally enable GPU-dependent tasks.
-
-A `hardware_inventory` and `discover_nodes` mechanism serves as the sole source of truth for live hardware specs, keeping playbooks decoupled from physical topology.
+Playbooks are written to be **hardware-agnostic**. They rely on Ansible facts (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels (`UUID=...`), and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits. A `hardware_inventory` / `discover_nodes` mechanism serves as the sole source of truth for live hardware specs.
 
 ---
 
@@ -63,52 +57,52 @@ all
 │   └── appliance      → appliance-pi (192.168.1.167)
 ```
 
-The inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. Every playbook invocation must pass `-i` pointing to this file. The `ansible_connection` variable is set to `ssh` (never `local`) for both targets.
+The inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. Every playbook invocation must pass `-i` pointing to this file. The `ansible_connection` variable must be `ssh` — never `local` — for remote targets.
 
-### Pre-Flight Verification
+### Pre-Flight Verification Pattern
 
-Before any new playbook run, the canonical verification command is:
+Before running any new playbook, the verified working pattern is:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms SSH reachability, key authentication, and Python availability on the target. If this fails, the playbook will not run.
+This confirms SSH connectivity and that the target resolves to the correct IP (not localhost). Skipping this step has historically caused playbooks to silently execute on `ai-master` instead of the intended node.
 
-### Playbook Execution Flow
+### Platform-Specific Module Choices
 
-| Step | Mechanism | Detail |
-|---|---|---|
-| 1. Inventory load | `-i hosts.yml` | Groups `sandbox` / `appliance` resolved |
-| 2. SSH transport | `id_ed25519_homelab` | Passwordless key auth to target |
-| 3. Privilege escalation | `become: true` | Passwordless `sudo` on target |
-| 4. Package management | `community.general.apk` (Alpine) / `apt` (ARM64 Linux) | Node-specific package manager |
-| 5. Service management | `ansible.builtin.service` | OpenRC on `appliance-pi`; systemd on `sandbox-pi` |
-| 6. Container deploy | `ansible.builtin.docker_container` | `sandbox-pi` only; ARM64 images required |
-| 7. Readiness gate | `ansible.builtin.wait_for` | Port-based health check (e.g., `9880` for GPT-SoVITS) |
+| Target | Package Manager | Init System | Ansible Modules |
+|---|---|---|---|
+| `sandbox-pi` | `apt` (ARM64 Linux) | systemd | `ansible.builtin.docker_container`, `ansible.builtin.wait_for` |
+| `appliance-pi` | `apk` | OpenRC (no systemd, busybox) | `community.general.apk`, `ansible.builtin.service` |
 
-### Platform-Specific Constraints
+Container images on `sandbox-pi` must support `linux/arm64` — x86-only images will fail to pull or run.
 
-| Constraint | Node | Detail |
-|---|---|---|
-| ARM64 image requirement | `sandbox-pi` | All container images must support `linux/arm64` |
-| No systemd | `appliance-pi` | Uses OpenRC + busybox; `ansible.builtin.service` maps to OpenRC init scripts |
-| Package manager | `appliance-pi` | `apk` via `community.general.apk` module — not `apt` or `yum` |
-| Port conflicts | `sandbox-pi` | Host port `8080` is occupied by a `python3` service; avoid binding containers to it |
+### Port Bindings & Conflict Avoidance
+
+When deploying containers, host port bindings must be checked against existing services. Documented conflict: `sandbox-pi` has a `python3` process on `0.0.0.0:8080`, making host port `8080` unavailable. The GPT-SoVITS backend uses port `9880` internally, with `wait_for` confirming it is open post-deploy.
 
 ### Data Flow Summary
 
 ```
 ai-master (control node)
   │
-  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (.99)
+  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
   │       └── Docker containers, ARM64 workloads
   │
-  └── SSH (id_ed25519_homelab) ──► appliance-pi (.167)
-          └── Alpine services via OpenRC, apk packages
+  └── SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
+          └── Alpine services via apk + OpenRC
 ```
 
-All configuration flows unidirectionally from `ai-master` outward. No target node pulls configuration — Ansible pushes state on every run, making the control node the single authoritative source for desired configuration across the homelab.
+All Ansible tasks flow from `ai-master` over SSH. There is no agent-based communication — Ansible is fully push-based. Privilege escalation uses passwordless `sudo` on both targets, so no `-K` (become password) flag is needed during playbook runs.
+
+### Key Lessons Encoded
+
+| Lesson | Root Cause | Fix |
+|---|---|---|
+| Playbooks ran on wrong host | `ansible_connection: local` in `hosts.yml` and stale `host_vars` | Converted to YAML group structure; removed `host_vars/sandbox-pi.yml` |
+| Container port conflict | `python3` on `0.0.0.0:8080` | Use alternate host ports; check with `ss -tlnp` before binding |
+| ARM64 image failures | x86-only images on Raspberry Pi | Always verify `linux/arm64` support before deploying |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:35 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:00 PM EST.*
