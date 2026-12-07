@@ -48,7 +48,7 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 6. Writes a systemd unit (`/etc/systemd/system/raphael-mapper.service`) that runs `uvicorn main:app --host 0.0.0.0 --port 8003` as user `raphael`, with `Restart=always` and `RestartSec=3`.
 7. Enables and starts the service with `daemon_reload: true`.
 
-**Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file changes, ensuring zero-downtime config propagation.
+**Handlers:** `Reload systemd` (daemon reload) and `Restart raphael-mapper` (service restart), both triggered by file changes.
 
 ---
 
@@ -58,22 +58,17 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 |---|---|
 | **Target host** | `pi4-worker-01` |
 | **Install directory** | `/opt/piper` |
-| **Model** | `en_US-amy-medium.onnx` (Piper TTS) |
+| **Model** | `en_US-amy-medium.onnx` (Piper TTS voice) |
 | **Runtime** | Python `ThreadingHTTPServer` with ONNX Runtime (CPU) |
 | **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech server on the Raspberry Pi 4 worker. It uses the Piper ONNX model (`en_US-amy-medium`) with `espeak-ng` for phonemization, then applies a custom DSP chain: a +4% pitch lift for a youthful/crystalline tone, plus an 11 ms harmonic shimmer (18% wet mix) for a distinctive "Voice of the World" character. Synthesis parameters are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
+**What it does:** Deploys a custom text-to-speech HTTP server on the Raspberry Pi 4 worker. It uses the Piper ONNX model (`en_US-amy-medium`) via `onnxruntime` with CPU inference, and `espeak-ng` for IPA phonemization. The server applies a custom DSP pipeline — a +4% pitch lift for a youthful/crystalline tone and an 11 ms harmonic shimmer at 18% wet mix — to produce the signature "Raphael voice."
 
 **Deployment flow:**
 
-1. Uses `raw` module (no Python dependency on target) to escalate privileges.
-2. Sets the system clock to a fixed date for reproducibility.
-3. Writes a self-contained `server.py` to `/opt/piper/` that:
-   - Loads the ONNX model via `onnxruntime` with `CPUExecutionProvider`.
-   - Converts input text to phoneme IDs via `espeak-ng --ipa=3`.
-   - Runs inference and applies the custom DSP post-processing.
-   - Serves WAV audio over HTTP with a `/health` endpoint.
-4. The server is a single-file Python HTTP server — no systemd unit is written in this playbook (the service is managed externally or restarted manually).
+1. Uses `raw` module (no Python dependency on target) with privilege escalation via `doas`/`sudo`.
+2. Sets system date, then writes the full `server.py` to `/opt/piper/`.
+3. The server exposes a `/health` endpoint and synthesizes WAV audio from text input using tuned inference scales (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
 
 ---
 
@@ -83,16 +78,10 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 |---|---|
 | **Target host** | `orin-nano` |
 | **Model** | Qwen2.5-32B-Instruct Q4_K_M GGUF (~19.8 GB) |
-| **Runtime** | `llama-server` (llama.cpp CUDA) |
-| **Models directory** | `{{ models_dir }}` (owned by `maynard`) |
+| **Systemd unit** | `/etc/systemd/system/llama-server.service` |
+| **Dependencies** | `network-online.target`, `jetson-clocks.service` |
 
-**What it does:** Downloads a large quantized GGUF model to the AGX Orin and sets up a `llama-server` systemd service for CUDA-accelerated inference. The service is ordered after `network-online.target` and `jetson-clocks.service` (ensuring GPU clocks are configured before inference starts).
-
-**Deployment flow:**
-
-1. Ensures the models directory exists with `0755` permissions.
-2. Downloads the ~19.8 GB GGUF file via `ansible.builtin.get_url` with a 3600-second timeout.
-3. Writes `/etc/systemd/system/llama-server.service` with CUDA inference configuration.
+**What it does:** Downloads a large quantized GGUF model to a shared models directory and deploys a `llama.cpp` CUDA inference server as a systemd service. The unit is ordered after `network-online.target` and `jetson-clocks.service` (to ensure GPU clocks are set on the Jetson platform).
 
 ---
 
@@ -101,50 +90,28 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | Property | Detail |
 |---|---|
 | **Target host** | `z170n` (GTX 1080 Ti) |
-| **Runtime** | `llama-server` (llama.cpp, OpenAI-compatible) |
+| **Systemd unit** | `/etc/systemd/system/llama-server.service` |
+| **Chat template** | `qwen2.5-coder-tools.jinja` (tool-calling Jinja template) |
 
-**What it does:** Deploys a `llama-server` systemd unit on the GTX 1080 Ti workstation for OpenAI-compatible inference, and pushes a custom Jinja chat template (`qwen2.5-coder-tools.jinja`) that enables tool-calling for Qwen2.5-Coder. The template handles system prompts, tool definitions (serialized as JSON within XML tags), and multi-turn conversation formatting.
-
-**Deployment flow:**
-
-1. Writes the Jinja template to `{{ models_dir }}/qwen2.5-coder-tools.jinja` owned by `{{ ai_user }}`.
-2. Writes `/etc/systemd/system/llama-server.service` ordered after `network-online.target`.
+**What it does:** Deploys a `llama.cpp` OpenAI-compatible inference server on the GTX 1080 Ti workstation and installs a custom Jinja chat template (`qwen2.5-coder-tools.jinja`) that enables structured tool/function calling for Qwen2.5-Coder. The template is deployed to the models directory owned by the `ai_user`.
 
 ---
 
-### 5. `inspect-tts-env.yml` — Dataset Curation Script Fetch
+### 5. `inspect-tts-env.yml` — TTS Dataset Script Fetcher
 
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
 | **Source directory** | `/opt/raphael-tts-dataset` |
-| **Fetch destination** | `/tmp/orin-tts-inspect` (control node) |
+| **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node for review. This is a read-only diagnostic playbook — no changes are made on the target.
+**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node for review.
 
 ---
 
 ## Design Principles
 
-Per `lab-runner/SKILLS.md`, all playbooks follow hardware-agnostic conventions:
-
-- **Use `ansible_facts`** (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) rather than hardcoded paths or device names.
-- **Use filesystem UUIDs/labels** (`UUID=...`) for mount references.
-- **Use capability checks** (`command -v nvidia-smi`) to detect GPU availability at runtime.
-- **Search before reading:** Use `grep_repo` for cross-playbook audits rather than sequential file reads, respecting context budget telemetry.
+Playbooks follow hardware-agnostic conventions documented in `SKILLS.md`: they use Ansible `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits. The `hardware_inventory` and `discover_nodes` modules serve as the sole source of truth for live hardware specs.
 
 ---
-
-## Port & Service Summary
-
-| Service | Host | Port | Systemd Unit |
-|---|---|---|---|
-| `raphael-mapper` | `orin-nano` | `8003` | `/etc/systemd/system/raphael-mapper.service` |
-| `llama-server` (Orin) | `orin-nano` | — | `/etc/systemd/system/llama-server.service` |
-| `llama-server` (z170n) | `z170n` | — | `/etc/systemd/system/llama-server.service` |
-| Raphael TTS | `pi4-worker-01` | — | Managed externally |
-
-> **Note:** Port `8080` on `sandbox-pi` is already occupied by an existing `python3` service. Container port bindings to `8080` will fail with `address already in use`.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:28 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:07 PM EST.*
