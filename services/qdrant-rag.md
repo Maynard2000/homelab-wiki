@@ -40,71 +40,98 @@ This is a FastAPI application that acts as the brain between raw documents and Q
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/health` | GET | Returns Qdrant connectivity status |
+| `/health` | GET | Returns Qdrant connectivity status and collection info |
 | `/index` | POST | Accepts a batch of documents, chunks them, embeds them, and upserts into Qdrant |
-| `/search` | POST | Embeds a natural-language query, retrieves top-K similar chunks, deduplicates by content hash |
+| `/search` | POST | Embeds a natural-language query and returns deduplicated, ranked results |
 
-The sidecar uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` library to produce 384-dimensional embeddings. For search queries, it prepends the BGE-specific prefix `"Represent this sentence for searching relevant passages: "` to improve retrieval quality.
+**Embedding model:** `BAAI/bge-small-en-v1.5` via the `fastembed` library. This produces 384-dimensional vectors. Query embeddings are prefixed with `"Represent this sentence for searching relevant passages: "` — a requirement of the BGE model family for asymmetric retrieval.
 
-Documents are chunked into **900-character windows with 150-character overlap** to preserve context across boundaries. Each chunk is stored in Qdrant with metadata: `source` (repo name), `path` (relative file path), `text` (chunk content), and a SHA-256 content hash for deduplication.
+**Chunking strategy:** Documents are split into ~900-character chunks with 150-character overlap (`chunk_text(text, size=900, overlap=150)`). This ensures context isn't lost at chunk boundaries.
+
+**Deduplication on search:** The `/search` endpoint fetches `limit * 2` raw hits from Qdrant, then deduplicates by content hash (SHA-256, first 16 hex chars). This prevents near-identical chunks from crowding out diverse results.
 
 ### Sync Client (`sync_rag.py`)
 
-This Python tool runs on **ai-master** and is invoked by Raphael as a tool. It walks both `homelab-iac` and `lab-runner` repositories, collects all `.md`, `.yaml`, `.yml`, and `.py` files (skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`), computes a SHA-256 hash of each file's content, and compares against a local hash cache at `~/.cache/raphael_rag_hashes.json`. Only changed or new files are sent to the RAG sidecar in batches of 15 documents. This makes incremental syncs fast—typically only a handful of files change between runs.
+This runs on **ai-master** and is invoked by Raphael as a tool. It:
+
+1. Walks both `homelab-iac` and `lab-runner` repos recursively
+2. Filters to `.md`, `.yaml`, `.yml`, `.py` files (skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`)
+3. Computes a SHA-256 hash per file and compares against `~/.cache/raphael_rag_hashes.json`
+4. Sends only **changed files** to the `/index` endpoint in batches of 15
+5. Updates the local hash cache on success
+
+This incremental approach means a full sync after a small edit only re-indexes the files that actually changed.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Provisioning Flow
-
-1. **`deploy-orin-rag.yml`** (full deploy): Creates `/opt/raphael-rag/`, `/opt/raphael-rag/qdrant_storage/`, `/opt/raphael-rag/cache/`. Launches the Qdrant Docker container. Creates a Python venv at `/opt/raphael-rag/venv`. Installs `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`. Writes `server.py` inline.
-
-2. **`migrate-tier0-to-orin-nano.yml`** (consolidated deploy): Same RAG tasks plus STT/TTS sidecars in a single playbook targeting `orin-nano`.
-
-3. **`deploy_rag.yml`** (incremental update): Copies the canonical `server.py` from `files/raphael-rag/` to `/opt/raphael-rag/server.py` and restarts `raphael-rag.service` via a systemd handler.
-
-### Data Flow Diagram
+### Deployment Flow
 
 ```
-ai-master                          Orin Nano (192.168.1.116)
-┌─────────────────┐               ┌──────────────────────────────────┐
-│  sync_rag.py    │──POST /index──▶  Raphael-RAG (port 8002)        │
-│  (hash-diff)    │               │  • chunks text (900/150 overlap) │
-│                 │               │  • embeds via bge-small-en-v1.5  │
-│  homelab-iac/   │               │  • upserts to Qdrant             │
-│  lab-runner/    │               └──────────────┬───────────────────┘
-└─────────────────┘                              │ localhost:6333
-                                                ▼
-                                     ┌─────────────────────┐
-                                     │  Qdrant (Docker)     │
-                                     │  collection:          │
-                                     │  "homelab_knowledge"  │
-                                     │  384-dim, cosine      │
-                                     └─────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│  Ansible (ai-master)                                            │
+│                                                                 │
+│  deploy-orin-rag.yml ──► Orin Nano                             │
+│    1. mkdir /opt/raphael-rag/{qdrant_storage,cache}            │
+│    2. docker run raphael-qdrant (:6333)                        │
+│    3. python3 -m venv /opt/raphael-rag/venv                    │
+│    4. pip install fastapi uvicorn qdrant-client fastembed      │
+│    5. copy server.py → /opt/raphael-rag/server.py              │
+│                                                                 │
+│  deploy_rag.yml ──► Orin Nano (incremental)                    │
+│    1. copy files/raphael-rag/server.py → /opt/raphael-rag/     │
+│    2. handler: systemctl restart raphael-rag.service            │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-### Port & Service Map
+### Data Flow at Runtime
 
-| Service | Port | Protocol | Bound To |
-|---------|------|----------|----------|
-| Qdrant | `6333` | HTTP (REST) | `localhost` (container-internal) |
-| Raphael-RAG | `8002` | HTTP (FastAPI/Uvicorn) | `0.0.0.0` (reachable from ai-master) |
+```
+ai-master                              Orin Nano (192.168.1.116)
+─────────                              ──────────────────────────
+sync_rag.py                            raphael-rag.service (:8002)
+  │                                      │
+  │ POST /index                         │
+  │ {docs: [...], reset: false}  ──────►│ chunk_text() → embed() → upsert
+  │                                      │         │
+  │                                      │         ▼
+  │                                      │   Qdrant (:6333)
+  │                                      │   collection: homelab_knowledge
+  │                                      │   384-dim, cosine distance
+  │                                      │
+  │ POST /search                        │
+  │ {query: "...", limit: 5}  ────────►│ embed(query) → query_points()
+  │◄────────────────────────────────────│ deduplicate → return ranked chunks
+  │                                      │
+  │ {results: [{score, source,          │
+  │   path, text}, ...]}                │
+```
 
-The `config.py` on ai-master exposes `RAG_URL = "http://192.168.1.116:8002"` which Raphael uses for search queries. The sync tool posts to `http://192.168.1.116:8002/index`.
+### Key Configuration Values
 
-### Key Implementation Details
+| Setting | Value | Source |
+|---------|-------|--------|
+| `RAG_URL` | `http://192.168.1.116:8002` | `config.py` |
+| `ORIN_NANO_HOST` | `192.168.1.116` | `config.py` / `.env` |
+| Collection name | `homelab_knowledge` | `server.py` |
+| Embedding model | `BAAI/bge-small-en-v1.5` | `server.py` |
+| Vector dimensions | 384 | `VectorParams(size=384)` |
+| Distance metric | Cosine | `Distance.COSINE` |
+| Chunk size / overlap | 900 / 150 chars | `chunk_text()` |
+| Batch size (sync) | 15 docs per request | `sync_rag.py` |
+| Allowed extensions | `.md`, `.yaml`, `.yml`, `.py` | `sync_rag.py` |
+| Hash cache path | `~/.cache/raphael_rag_hashes.json` | `sync_rag.py` |
 
-- **Collection name**: `homelab_knowledge`
-- **Embedding model**: `BAAI/bge-small-en-v1.5` (384 dimensions)
-- **Distance metric**: Cosine
-- **Chunk size**: 900 characters, 150-character overlap
-- **Batch size for sync**: 15 documents per HTTP POST
-- **Deduplication**: SHA-256 hash (first 16 chars) of chunk text; search over-fetches at `limit * 2` then deduplicates before returning
-- **Query prefix**: `"Represent this sentence for searching relevant passages: "` (BGE best practice)
-- **Model cache**: `/opt/raphael-rag/cache` (set via `FASTEMBED_CACHE_PATH` env var)
-- **File ownership**: All files owned by `maynard:maynard`
-- **Reset capability**: The `/index` endpoint accepts `"reset": true` to wipe and rebuild the collection from scratch
+### Systemd & Process Management
+
+- **Qdrant** is managed by Docker's `--restart unless-stopped` policy — it auto-starts on boot and restarts on crash.
+- **Raphael-RAG** runs as `raphael-rag.service` under systemd. The `deploy_rag.yml` playbook restarts it via handler after updating `server.py`.
+- Both services run as user `maynard` on the Orin Nano.
+
+### Why This Architecture Works
+
+The separation of concerns is deliberate: Qdrant handles the heavy lifting of vector storage and ANN (approximate nearest neighbor) search, while the FastAPI sidecar handles the domain-specific logic (chunking, embedding, deduplication, query prefixing). The sync client on ai-master keeps the index fresh without requiring the Orin Nano to have direct access to the Git repos — it just receives HTTP POSTs with document payloads. The hash-based incremental sync means routine operations only touch a handful of files, keeping latency low even as the knowledge base grows.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:54 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:33 PM EST.*
