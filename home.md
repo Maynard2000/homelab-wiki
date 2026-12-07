@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 10:47 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-06 10:49 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and the overall infrastructure philosophy.*
@@ -42,7 +42,7 @@
 | Raphael Mapper Service | [`services/raphael-mapper`](/services/raphael-mapper) | 2026-12-06 10:20 PM EST |
 | Raphael Mapper Parser Architecture | [`services/raphael-mapper-parsers`](/services/raphael-mapper-parsers) | 2026-12-06 09:07 PM EST |
 | Raphael Mapper Contract & Orchestration | [`services/raphael-mapper-contract`](/services/raphael-mapper-contract) | 2026-12-06 09:23 PM EST |
-| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-06 08:51 PM EST |
+| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-06 10:49 PM EST |
 | Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-06 09:03 PM EST |
 | Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-06 08:56 PM EST |
 | Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-06 09:05 PM EST |
