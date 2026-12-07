@@ -43,9 +43,9 @@ A full ML training environment on the GTX 1080 Ti. It clones the Piper repo, bui
 
 ### 3.1 Ansible Playbook Structure
 
-Each service has a dedicated playbook under `~/homelab-iac/playbooks/`:
+All playbooks live under `~/homelab-iac/playbooks/`. Each targets a host group from `inventory.ini`:
 
-| Playbook | Target Host | Key Actions |
+| Playbook | Target Hosts | Key Actions |
 |---|---|---|
 | `pihole.yml` | Pi-hole node | Enables `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` via systemd; runs `docker-compose up -d`; sets `net.ipv4.ip_forward=1` |
 | `appliance.yml` | Alpine appliance | Installs packages via `apk`; configures passwordless sudo for `maynard` and `wheel`; enables `sshd`, `acpid`, `syslog` via OpenRC |
@@ -55,68 +55,66 @@ Each service has a dedicated playbook under `~/homelab-iac/playbooks/`:
 
 ### 3.2 Systemd Units & Service Management
 
-On the **Pi-hole node**, the `pihole.yml` playbook ensures four core services are enabled and started via `ansible.builtin.systemd` with `daemon_reload: true`:
+On the **Pi-hole node**, four core services are enabled and started via `ansible.builtin.systemd` with `daemon_reload: true`:
 
-- `pihole-FTL` — DNS sinkhole daemon
-- `docker` — container runtime
-- `tailscaled` — VPN mesh daemon
-- `raphael-tunnel` — reverse SSH tunnel
+- **`pihole-FTL`** — Pi-hole's DNS resolver daemon
+- **`docker`** — Container runtime
+- **`tailscaled`** — Tailscale VPN daemon
+- **`raphael-tunnel`** — Reverse SSH tunnel via autossh
 
-On **z170n**, `deploy_tier0_router.yml` installs a systemd unit at `/etc/systemd/system/raphael-router.service` that starts after `network.target` and runs the Qwen2.5-3B model for fast triage.
+On the **Alpine appliance**, services are managed through **OpenRC** (not systemd): `sshd`, `acpid`, and `syslog`.
 
-On the **Alpine appliance**, services are managed via OpenRC (not systemd). The playbook enables `sshd`, `acpid`, and `syslog` using `ansible.builtin.service`.
+On **z170n**, `raphael-router.service` is installed as a custom systemd unit at `/etc/systemd/system/raphael-router.service`, configured to start after `network.target`.
 
 ### 3.3 Docker Compose Stack
 
-The Pi-hole node hosts a Docker Compose stack at `/opt/infra/docker-compose.yml`. The `pihole.yml` playbook runs:
+The Pi-hole node runs a Docker Compose stack from `/opt/infra/docker-compose.yml`. The playbook invokes:
 
 ```
 docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans
 ```
 
-This is idempotent—it only recreates containers when the compose file changes. The stack includes **OtterWiki**, a self-hosted wiki whose data lives at `/opt/otterwiki/app-data/` and is accessible at `http://wiki.home`.
+This is idempotent—the task only registers a change when containers are actually created, recreated, or started. The stack includes **OtterWiki**, whose data lives at `/opt/otterwiki/app-data/` and whose repository is auto-committed at `sandbox:/opt/otterwiki/app-data/repository`.
 
-### 3.4 Data Flow: Tier-0 Triage → Execution
+### 3.4 Network & Data Flow
 
-The full request pipeline flows as follows:
+```
+Internet → Pi-hole (DNS filtering) → Local devices
+                ↓
+         Tailscale mesh (WireGuard)
+                ↓
+    ┌───────────────────────────────┐
+    │  Appliance (dnsmasq/iptables) │
+    │  z170n (llama-server, Piper)  │
+    │  OtterWiki (wiki.home)        │
+    └───────────────────────────────┘
+```
 
-1. **Ingress** — A request arrives at the lab (via Tailscale mesh or reverse tunnel).
-2. **Tier-0 Triage** — `raphael-router.service` on z170n runs Qwen2.5-3B-Instruct to classify the request and determine which tier or tool should handle it.
-3. **Tier-1/Tier-2 Execution** — Heavier models or tools process the request.
-4. **Tool Loop** — Results may invoke registered tools.
-5. **Git Commit/Push** — Outputs are committed to the IaC repo.
-6. **Incremental SHA-256 RAG Sync** — Changed files are synced for retrieval-augmented generation.
-7. **OtterWiki Curation** — Documentation is updated via `wiki_write` into the OtterWiki repository.
+- **DNS queries** hit Pi-hole first; blocked domains never resolve.
+- **Tailscale** provides private IPv4 connectivity across all nodes. Subnet routing is enabled via `net.ipv4.ip_forward=1`.
+- **raphael-tunnel** (autossh) creates a reverse tunnel for external access.
+- **OtterWiki** is accessible at `http://wiki.home` (resolved via Pi-hole DNS).
 
 ### 3.5 Hardware-Agnostic Design
 
-Playbooks are written to survive hardware changes. They use:
+Playbooks use Ansible `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits. The `hardware_inventory` and `discover_nodes` skills serve as the sole source of truth for live hardware specs.
 
-- **Ansible facts** (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) instead of hardcoded values.
-- **Filesystem UUIDs/labels** (`UUID=...`) for mount references.
-- **Capability checks** (`command -v nvidia-smi`) to detect GPU availability before CUDA-dependent tasks.
+### 3.6 OtterWiki Migration Workflow
 
-### 3.6 Key Ports & Network Configuration
+When migrating OtterWiki to a new node:
 
-| Service | Port / Protocol | Notes |
-|---|---|---|
-| Pi-hole FTL | 53 (UDP/TCP) | DNS queries |
-| Docker Compose (OtterWiki) | 80 (HTTP) | Served at `http://wiki.home` |
-| Tailscale | WireGuard (UDP) | VPN mesh; requires `ip_forward=1` for subnet routing |
-| raphael-tunnel | SSH (autossh) | Reverse tunnel for external access |
-| raphael-router | Local inference | systemd service on z170n |
+1. Stop the container on the source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`
+4. Verify with `ansible-playbook --check --diff`, then apply live
+5. Confirm `http://wiki.home` loads before cleaning up the old host
 
-### 3.7 Migration & Operational Procedures
+### 3.7 Operational Discipline
 
-When migrating OtterWiki to a new node, the documented procedure is:
-
-1. Stop the container on the source (`docker-compose down`).
-2. Sync data with `rsync -aHAX --numeric-ids`.
-3. Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`.
-4. Verify with `ansible-playbook --check --diff` before applying live.
-5. Confirm `http://wiki.home` loads correctly, then clean up the old host.
-
-All changes are committed to Git via `git_sync` to maintain a complete audit trail.
+- **Search before reading:** Use `grep_repo` to extract matching lines across playbooks rather than reading files sequentially.
+- **Dry-run before apply:** Always run `--check --diff` before live changes.
+- **Git-sync every change:** All playbook edits are committed and pushed via `git_sync`.
+- **Budget awareness:** Monitor context telemetry (`[Pass X/Y · Context Z%]`) and stop tool calls when context exceeds 60%.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:08 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:03 PM EST.*
