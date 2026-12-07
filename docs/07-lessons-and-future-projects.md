@@ -51,48 +51,56 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ### 3. SSH Key & `host_vars` Precedence (2026-11-30)
 
-**Problem:** Even after fixing `hosts.yml`, a leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` overrode the inventory and caused playbooks to run on `ai-master` (`192.168.1.102`) instead of the target node.
+**Problem:** Even after fixing `hosts.yml`, a leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` overrode the inventory and caused playbooks to execute on `ai-master` (`192.168.1.102`) instead of the target node.
 
 **Fix:** Removed the stale `host_vars` override and installed the public key `/home/maynard/.ssh/id_ed25519_homelab.pub` onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker are now active on `sandbox-pi`.
 
-**Verified pattern:** Both `sandbox-pi` (`192.168.1.99`) and `appliance-pi` (`192.168.1.167`) connect over passwordless SSH and execute Docker/Ansible tasks cleanly.
+**Verified pattern:** Both `sandbox-pi` and `appliance-pi` connect over passwordless SSH and execute Docker/Ansible tasks cleanly. Always audit `host_vars/` directories for stale overrides that can silently redirect execution.
 
 ---
 
 ## Quick Reference Rules
 
-These rules are distilled from the log entries and serve as a pre-flight checklist:
+These rules are distilled from the log entries above and serve as a pre-flight checklist:
 
 | Rule | Detail |
 |:---|:---|
-| ARM64 check | Every container image deployed to `sandbox-pi` must support `linux/arm64` |
-| Alpine packages | Use `community.general.apk` on `appliance-pi` — never `apt` or `yum` |
-| No systemd on Alpine | Use `ansible.builtin.service` with OpenRC on `appliance-pi` |
-| SSH connection | Always verify `ansible_connection` is `ssh`, never `local`, before running playbooks |
-| Port 8080 | Reserved on `sandbox-pi` by a `python3` service — use `8088` or higher |
-| Docker module | Use `community.docker.docker_container`, not `ansible.builtin.docker_container` |
-| Port mapping syntax | Docker port mappings follow `HOST:CONTAINER` order |
-| Pre-flight ping | Run `ansible -i ... sandbox -m ping` before any new playbook |
-| Port audit | Run `ss -tulpn` on the target node before assigning new host ports |
-| HTTP verification | Delegate `ansible.builtin.uri` checks to `localhost` (`ai-master`) for LAN reachability |
+| **ARM64 check** | Every container image deployed to `sandbox-pi` must support `linux/arm64`. |
+| **Alpine package manager** | Use `community.general.apk` (not `apt` or `yum`) on `appliance-pi`. |
+| **No systemd on Alpine** | Use `ansible.builtin.service` with OpenRC on `appliance-pi`. |
+| **SSH connection** | Inventory must use SSH (never `local`) for `192.168.1.99`. |
+| **Port 8080 reserved** | Do not bind to `8080` on `sandbox-pi`; use `8088` or higher. |
+| **Docker module** | Use `community.docker.docker_container`, not `ansible.builtin.docker_container`. |
+| **Port mapping syntax** | Docker port mappings follow `HOST:CONTAINER` order. |
+| **Pre-flight ping** | Run `ansible -i ... sandbox -m ping` before any new playbook. |
+| **host_vars audit** | Check for stale `host_vars` files that override inventory connection settings. |
+| **HTTP verification** | Delegate `uri` checks to `localhost` (`ai-master`) for LAN reachability testing. |
 
 ---
 
-## Data Flow & Deployment Wiring
+## Future Projects
 
-The deployment pipeline follows a two-stage flow:
+The file `homelab-iac/docs/future-projects.md` currently contains only a placeholder heading:
 
-1. **Prototyping on `sandbox-pi`** — Containers are built and tested on the ARM64 Raspberry Pi at `192.168.1.99`. Ansible playbooks in `homelab-iac` target the `sandbox` inventory group, SSH-ing in with the `id_ed25519_homelab` key. Docker containers are managed via `community.docker.docker_container`, and HTTP health checks are verified from `ai-master` using delegated `uri` tasks.
+```markdown
+# Future projects
+```
 
-2. **Production deployment to `appliance-pi`** — Once validated in the sandbox, services are deployed to the Alpine Linux appliance at `192.168.1.167`. This node uses `apk` for package management and OpenRC for service control. The same SSH key provides passwordless access.
-
-All infrastructure is declared as code in the `homelab-iac` repository. Playbooks are inspected and committed to Git before execution, following the Git-first IaC philosophy. The inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` with the standard `all → children → sandbox / appliance` hierarchy.
-
----
-
-## Future Roadmap
-
-The `future-projects.md` file in `homelab-iac/docs/` currently contains only a placeholder heading. No specific future projects have been documented yet. This section will be populated as new initiatives are scoped and planned.
+No content has been committed yet. This section will be populated as new initiatives are scoped and documented in the `homelab-iac` repository.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:05 PM EST.*
+
+## How It All Fits Together
+
+The lessons-learned workflow is tightly coupled to the Ansible-based IaC pipeline:
+
+1. **Inventory** at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` defines the `sandbox` and `appliance` child groups with SSH connection parameters.
+2. **Playbooks** in `homelab-iac` target these groups. Container staging runs on `sandbox-pi`; production-style deployments target `appliance-pi`.
+3. **SSH key** `/home/maynard/.ssh/id_ed25519_homelab` provides passwordless access from `ai-master` to both nodes.
+4. **Verification** is performed by delegating HTTP checks back to `ai-master` (`localhost`), confirming that deployed services are reachable across the LAN.
+5. **LESSONS.md** is committed to Git alongside playbooks, ensuring every mistake and fix is version-controlled and reviewable.
+
+This Git-first, inspect-before-execute philosophy ensures that infrastructure changes are reproducible, auditable, and free of the silent misconfigurations documented above.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:27 AM EST.*
