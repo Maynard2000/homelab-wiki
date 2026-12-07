@@ -38,32 +38,36 @@ The HTTP inference server from the llama.cpp project. It loads the GGUF model fi
 
 ### Precompiled Binary Pipeline
 
-Rather than compiling llama.cpp on the Orin Nano (slow, error-prone), the playbook builds binaries on the more powerful **AGX Orin**, archives them into `/tmp/llama-bin-orin.tar.gz`, fetches the archive to the Ansible control plane, then pushes and unpacks it on the Orin Nano. This guarantees the ARM64 SM87 instruction set is correctly targeted without wasting time on the constrained device.
+Rather than compiling llama.cpp on the Orin Nano (slow, error-prone), the playbook builds binaries on the more powerful **AGX Orin**, archives them into `/tmp/llama-bin-orin.tar.gz`, fetches the archive to the Ansible control plane, then pushes and unpacks it on the Orin Nano. This guarantees the ARM64 SM87 instruction set is correctly targeted without requiring a native build on the constrained Jetson.
+
+### Co-located Tier-0 Sidecars
+
+The Orin Nano also hosts three additional Tier-0 services deployed via `migrate-tier0-to-orin-nano.yml`:
+
+| Service | Port | Purpose |
+|---------|------|---------|
+| `raphael-stt` | 8001 | Speech-to-text using faster-whisper (`small.en`, int8) |
+| `raphael-tts` | 8880 | Text-to-speech using Kokoro-82M ONNX |
+| `raphael-rag` | 8002 | Retrieval-augmented generation API backed by Qdrant (port 6333) |
+
+These sidecars share the same Python venv at `/opt/raphael-multimodal/venv` and run under their own systemd units.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Playbook: `deploy_tier0_router.yml`
+### Deployment Flow (deploy_tier0_router.yml)
 
-The playbook runs in two stages:
+The playbook executes in two host-targeted stages:
 
-**Stage 1 — Package from AGX Orin:**
+1. **Stage 1 — Package on AGX Orin:** Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`, then fetches it to the Ansible control plane.
+2. **Stage 2 — Deploy on Orin Nano:**
+   - Creates directories `/opt/llama.cpp/build` and `/opt/models` (owned by `maynard`).
+   - Unarchives the precompiled binaries into `/opt/llama.cpp/build/`.
+   - Downloads the Qwen2.5-3B GGUF model from Hugging Face (300-second timeout).
+   - Writes the `raphael-router.service` systemd unit and enables it.
 
-1. Archive `/opt/llama.cpp/build/bin` on `agx-orin` into `/tmp/llama-bin-orin.tar.gz`.
-2. Fetch the archive to the Ansible control plane (`/tmp/llama-bin-orin.tar.gz`).
-
-**Stage 2 — Deploy to Orin Nano:**
-
-1. Create directories `/opt/llama.cpp/build` and `/opt/models` (owned by `maynard`).
-2. Unarchive the precompiled binaries into `/opt/llama.cpp/build/`.
-3. Download the Qwen2.5-3B GGUF model from Hugging Face (300-second timeout).
-4. Write the `raphael-router.service` systemd unit to `/etc/systemd/system/`.
-5. Enable and start the service.
-
-A handler (`Restart raphael-router`) fires if the unit file changes, performing a daemon-reload and restart.
-
-### Systemd Unit Breakdown
+### Systemd Unit Details
 
 ```ini
 [Unit]
@@ -77,8 +81,7 @@ WorkingDirectory=/opt/llama.cpp/build/bin
 Environment="LD_LIBRARY_PATH=/opt/llama.cpp/build/bin:/usr/local/cuda/lib64"
 ExecStart=/opt/llama.cpp/build/bin/llama-server \
   -m /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf \
-  --host 0.0.0.0 --port 8085 \
-  --ctx-size 8192 --n-gpu-layers 99
+  --host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99
 Restart=always
 RestartSec=5
 
@@ -86,29 +89,26 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Key flags: `--host 0.0.0.0` binds all interfaces; `--n-gpu-layers 99` offloads all layers to the Jetson GPU; `--ctx-size 8192` sets the context window.
-
-### Port Map (Tier-0 Services on Orin Nano)
-
-| Service | Port | Systemd Unit | Role |
-|---------|------|--------------|------|
-| **Router LLM** | 8085 | `raphael-router` | Fast triage / routing |
-| **STT (Whisper)** | 8001 | `raphael-stt` | Speech-to-text |
-| **TTS (Kokoro)** | 8880 | `raphael-tts` | Text-to-speech |
-| **RAG API** | 8002 | `raphael-rag` | Retrieval-augmented generation |
-| **Qdrant** | 6333 | (embedded) | Vector database for RAG |
+Key points: `LD_LIBRARY_PATH` ensures CUDA runtime libraries are found; `--n-gpu-layers 99` forces all layers onto the Jetson GPU; `Restart=always` with a 5-second delay provides resilience.
 
 ### Data Flow
 
 ```
-User Request → Router (8085) → triage decision
-                                  ├─→ STT (8001)   [if audio input]
-                                  ├─→ TTS (8880)   [if voice output needed]
-                                  ├─→ RAG (8002)   [if knowledge retrieval needed]
-                                  └─→ Larger model [if complex reasoning needed]
+User Request → Raphael Router (:8085)
+                    │
+        ┌───────────┼───────────┐
+        ▼           ▼           ▼
+   STT (:8001)   TTS (:8880)  RAG (:8002)
+                                  │
+                                  ▼
+                             Qdrant (:6333)
 ```
 
-The companion playbook `migrate-tier0-to-orin-nano.yml` deploys the STT, TTS, and RAG sidecars alongside the router, then decommissions them from the AGX Orin to consolidate all Tier-0 workloads on the Orin Nano. Health checks (`/health` on each port, 10 retries with 2-second delay) confirm all services are live before the migration is considered complete.
+The router receives a request, determines intent, and forwards to the appropriate sidecar. The RAG sidecar queries Qdrant for vector similarity search. All services bind to `0.0.0.0` on the Orin Nano, making them reachable across the Tailscale mesh.
+
+### Migration from AGX Orin
+
+The `migrate-tier0-to-orin-nano.yml` playbook also decommissions the STT, TTS, and RAG services from the AGX Orin (stopping and disabling their systemd units), consolidating all Tier-0 workloads onto the Orin Nano. Health checks (`/health` endpoints on ports 8001, 8880, 8002) are verified with up to 10 retries at 2-second intervals before the old services are torn down.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 00:04 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:30 PM EST.*
