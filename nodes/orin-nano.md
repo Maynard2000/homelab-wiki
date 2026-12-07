@@ -43,82 +43,50 @@ Eight services are defined, enabled, and confirmed running on this node:
 
 ### raphael-stt (Port 8001)
 
-A FastAPI server running `faster-whisper` with the `small.en` model at int8 precision. It accepts audio file uploads via `POST /v1/audio/transcriptions` and returns transcribed text. The server includes a **homelab vocabulary prompt** — a hardcoded string of domain-specific terms (Raphael, Great Sage, SeaweedFS, Orin Nano, AGX Orin, z170n, ai-master, Tailscale, FastAPI, Uvicorn, Qdrant, Ansible, Proxmox, Docker, Jellyfin, Immich) that biases Whisper's decoder toward correct homelab terminology. A `/health` endpoint reports status, node identity, and model name.
-
-- **Install root:** `/opt/raphael-multimodal/stt`
-- **Python venv:** `/opt/raphael-multimodal/venv` (shared with TTS)
-- **Key packages:** `faster-whisper`, `fastapi`, `uvicorn`, `python-multipart`, `ffmpeg`, `libsndfile1`
+A FastAPI server running `faster-whisper` with the `small.en` model at int8 precision. It accepts audio file uploads via `POST /v1/audio/transcriptions`, transcribes them, and returns text. A built-in homelab vocabulary prompt primes the model with domain-specific terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.) to improve recognition accuracy. The service runs from `/opt/raphael-multimodal/stt/` inside a shared Python venv at `/opt/raphael-multimodal/venv`.
 
 ### raphael-tts (Port 8880)
 
-A FastAPI server using **Kokoro-82M** — a compact ONNX text-to-speech model. The model file (`kokoro-v1.0.onnx`) and voice bundle (`voices-v1.0.bin`) are pre-staged and copied from the ai-master node during deployment. A custom DSP configuration (`raphael_dsp.json`) applies mathematically fitted parameters to shape the output voice:
-
-| DSP Parameter | Value | Effect |
-|---------------|-------|--------|
-| `pitch_lift` | 1.08 | Slight upward pitch shift |
-| `pre_emphasis` | 0.085 | High-frequency boost before synthesis |
-| `taps_ms` | [8.0, 15.5, 24.0] | Multi-tap delay timing |
-| `gains` | [0.315, 0.2163, 0.1275] | Per-tap amplitude scaling |
-| `stereo_ms` | 6.8 | Stereo widening offset |
-| `mse_loss` | 0.20101 | Fitting quality metric |
-
-- **Install root:** `/opt/raphael-multimodal/tts`
-- **Model dir:** `/opt/raphael-multimodal/tts/kokoro`
-- **Key packages:** `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`
+Text-to-speech powered by **Kokoro-82M** — an ONNX-exported model (`kokoro-v1.0.onnx`) with a bundled voice bank (`voices-v1.0.bin`). A custom DSP configuration (`raphael_dsp.json`) applies mathematically fitted parameters: pitch lift of 1.08, pre-emphasis at 0.085, a three-tap delay (8.0/15.5/24.0 ms), and stereo widening at 6.8 ms. The model files live under `/opt/raphael-multimodal/tts/kokoro/`.
 
 ### raphael-rag (Port 8002)
 
-The RAG API server that queries the local Qdrant instance and returns relevant context chunks to whichever LLM tier is handling the request. It runs as a uvicorn-served FastAPI app from `/opt/raphael-rag`.
-
-- **Install root:** `/opt/raphael-rag`
-- **Qdrant storage:** `/opt/raphael-rag/qdrant_storage`
-- **Cache:** `/opt/raphael-rag/cache`
+The RAG API server that queries the local Qdrant instance and returns relevant context chunks to whichever LLM tier is handling the request. It runs from `/opt/raphael-rag/` with its own cache directory at `/opt/raphael-rag/cache/`.
 
 ### qdrant (Port 6333)
 
-The Qdrant vector similarity database. Stores document embeddings on the NVMe drive at `/opt/raphael-rag/qdrant_storage`. Runs as its own systemd unit (`qdrant.service`). The RAG API on port 8002 queries this database to perform semantic retrieval.
+The vector similarity database that stores document embeddings. Its persistent storage lives at `/opt/raphael-rag/qdrant_storage/` on the NVMe drive, ensuring fast ANN lookups.
 
 ### raphael-mapper (Port 8003)
 
-An AST (Abstract Syntax Tree) repository and web contract mapper. Deployed via a dedicated Ansible playbook (`deploy_mapper.yml`) that creates a dedicated system user (`raphael`), an install directory at `/opt/raphael-mapper`, and its own Python virtual environment. It parses codebases and web structures to produce machine-readable contract maps.
+An AST (Abstract Syntax Tree) repository and web contract mapper. Deployed via a dedicated Ansible playbook (`deploy_mapper.yml`), it runs under a dedicated system user `raphael` with a nologin shell. The install directory is `/opt/raphael-mapper/` with its own isolated Python venv.
 
 ### raphael-router (Port 8085)
 
-A lightweight local LLM inference server running **Qwen2.5-3B-Instruct** quantized to Q4_K_M GGUF format. This is the node's planned role as `tier-0-fast-triage-router` — a fast first-pass model that classifies incoming requests and routes them to the appropriate heavier tier (Tier-1 on the Z170N or Tier-2 on the AGX Orin). Currently detected and running with the model loaded.
+A lightweight local LLM inference endpoint running **Qwen2.5-3B-Instruct** quantized to Q4_K_M GGUF format. This serves as the fast triage layer — quick intent classification before routing heavier work to the Tier-1 (maynard-Z170N) or Tier-2 (AGX Orin) nodes.
 
 ### otterwiki (Port 8080)
 
-A lightweight wiki engine that hosts the homelab's documentation — including this very page. Runs on port 8080.
+The wiki engine that hosts this homelab documentation. Lightweight and self-contained.
 
 ### nfs-server (Port 2049)
 
-Exports the Orin Nano's NVMe storage over NFS so other homelab nodes can mount Raphael's data directories. Uses the standard `nfs-kernel-server.service`.
+Kernel NFS server exporting the NVMe storage so other homelab nodes can mount Raphael's data directories over the network.
 
 ## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks deploy services to this node:
+All services are deployed via Ansible from the `homelab-iac` repository:
 
-**`migrate-tier0-to-orin-nano.yml`** — The main deployment playbook that:
-
-1. Installs system dependencies (`python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`)
-2. Creates the directory tree under `/opt/raphael-multimodal` and `/opt/raphael-rag`
-3. Builds a shared Python venv at `/opt/raphael-multimodal/venv`
-4. Installs all Python packages (FastAPI, uvicorn, faster-whisper, kokoro-onnx, onnxruntime, etc.)
-5. Copies pre-staged Kokoro model files from ai-master
-6. Writes the DSP configuration JSON
-7. Writes the STT server code with homelab vocabulary prompt
-8. Generates systemd unit files for `raphael-stt`, `raphael-tts`, and `raphael-rag`
-9. Enables and starts all three services
-10. Verifies health endpoints with retries (10 attempts, 2-second delay)
-11. **Decommissions** the same services from the AGX Orin (stops and disables them there)
-
-**`deploy_mapper.yml`** — A separate playbook for the AST mapper that creates a dedicated `raphael` system user and isolated venv at `/opt/raphael-mapper`.
+| Playbook | Target | What It Does |
+|----------|--------|--------------|
+| `migrate-tier0-to-orin-nano.yml` | orin-nano | Installs system deps (ffmpeg, libsndfile1, python3-venv), creates directory structure, builds shared venv, installs faster-whisper/kokoro-onnx/FastAPI, copies Kokoro model files, writes STT/TTS/RAG server code, configures systemd units, enables and starts services, then verifies health endpoints |
+| `deploy_mapper.yml` | orin-nano | Creates system user `raphael`, sets up `/opt/raphael-mapper/`, builds isolated venv, deploys the mapper service |
 
 ### Systemd Unit Pattern
 
-All three core sidecar services share an identical unit template:
+Each Python-based service follows a uniform systemd template:
 
 ```ini
 [Unit]
@@ -137,27 +105,26 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Key details:
-- **User:** `maynard` (not root) for STT/TTS/RAG services
-- **Restart policy:** `always` with 5-second backoff — ensures resilience
-- **Dependency:** `After=network.target docker.service` — starts after networking and Docker
-- **Bind:** `0.0.0.0` — listens on all interfaces, reachable at 192.168.1.116
+All services run as user `maynard`, auto-restart on failure with a 5-second backoff, and bind to all interfaces.
 
-### Data Flow
+### Health Verification
+
+After deployment, the playbook polls each service's `/health` endpoint (ports 8001, 8880, 8002) with up to 10 retries at 2-second intervals to confirm startup.
+
+### Migration from AGX Orin
+
+The same playbook includes a decommission phase targeting the AGX Orin node — it stops and disables the original STT, TTS, and RAG services there (`failed_when: false` to tolerate already-removed units), completing the migration of sensory workloads to the Orin Nano.
+
+### Data Flow Summary
 
 ```
-Audio Input → raphael-stt (:8001) → transcribed text
-                                        ↓
-                              raphael-router (:8085) → intent classification
-                                        ↓
-                              raphael-rag (:8002) → queries qdrant (:6333)
-                                        ↓
-                              context chunks → LLM tier (AGX Orin or Z170N)
-                                        ↓
-                              raphael-tts (:8880) → audio output
+Audio Input → raphael-stt (:8001) → text → LLM tier (via raphael-router :8085 or upstream)
+                                          ↕
+raphael-rag (:8002) ←→ qdrant (:6333) → context chunks → LLM
+LLM response → raphael-tts (:8880) → audio output
 ```
 
-The Orin Nano acts as the **peripheral nervous system**: it handles the sensory I/O (listening and speaking), memory retrieval (RAG), and fast triage routing, while delegating deep reasoning to the heavier GPU-equipped nodes in the homelab.
+The Orin Nano thus forms a complete sensory loop: listen → transcribe → retrieve context → infer → speak, with the router handling fast triage locally before escalating to heavier models on other nodes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:28 AM EST.*
