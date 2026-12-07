@@ -59,23 +59,23 @@ The core workload on this node. Installed under `/home/maynard/lab-runner/` with
 | Package | Role |
 |---------|------|
 | `openai` | OpenAI API client for LLM calls |
-| `fastapi` | Async web framework for the HTTP API |
-| `uvicorn` | ASGI server that runs the FastAPI app |
-| `python-dotenv` | Loads environment variables from `.env` files |
+| `fastapi` | Async web framework for the runner API |
+| `uvicorn` | ASGI server to serve the FastAPI app |
+| `python-dotenv` | Load environment variables from `.env` files |
 | `ddgs` | DuckDuckGo search integration for web queries |
 
 ### 3. Shell Aliases
 
-The playbook injects two aliases into `~maynard/.bashrc` via `blockinfile`:
+Two convenience aliases are injected into `~maynard/.bashrc` via an Ansible-managed block:
 
-| Alias | Command | Purpose |
-|-------|---------|---------|
-| `lab` | `~/lab-runner/.venv/bin/python ~/lab-runner/runner.py` | Invoke the Raphael CLI runner |
-| `lab-tool` | `~/lab-runner/.venv/bin/python ~/lab-runner/make_tool.py` | Scaffold a new tool script |
+| Alias | Command |
+|-------|---------|
+| `lab` | `~/lab-runner/.venv/bin/python ~/lab-runner/runner.py` |
+| `lab-tool` | `~/lab-runner/.venv/bin/python ~/lab-runner/make_tool.py` |
 
 ### 4. Retired Services (Explicitly Disabled)
 
-The playbook actively stops and disables five legacy user-level systemd units to prevent conflicts:
+The playbook actively stops and disables five legacy user-level systemd services to prevent conflicts:
 
 - `hermes-dashboard.service`
 - `hermes-gateway.service`
@@ -87,69 +87,82 @@ The playbook actively stops and disables five legacy user-level systemd units to
 
 ## How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Ansible Playbook Flow
 
-The entire node is provisioned by a single Ansible playbook run:
+The playbook `ai-master.yml` targets `hosts: ai-master` with `become: true` (root escalation). It runs as user `maynard` for all user-scoped tasks. The sequence:
 
-```
-homelab-iac/playbooks/ai-master.yml
-```
-
-The playbook targets `hosts: ai-master` with `become: true` (root), then drops into user context (`become_user: maynard`) for user-scoped tasks. The sequence is:
-
-1. **Install system packages** (`apt`) — ansible, git, jq, python3-venv.
-2. **Create directories** — `/home/maynard/lab-runner/`, `tools/`, and `~/.config/systemd/user/`.
-3. **Create virtualenv & install Python deps** — `pip` into `.venv` as user `maynard`.
+1. **Install system packages** — `apt` with cache refresh (3600s TTL).
+2. **Create directories** — `runner_dir`, `tools/`, and `~/.config/systemd/user/` with mode `0775`.
+3. **Create virtualenv & install pip deps** — `python3 -m venv` then `pip install` into `.venv`.
 4. **Inject shell aliases** — `blockinfile` into `.bashrc`.
 5. **Enable systemd linger** — `loginctl enable-linger maynard` so user services survive reboots without an active login session.
-6. **Deploy the Raphael systemd unit** — writes `~/.config/systemd/user/raphael.service`.
-7. **Enable & start the service** — `systemd` module with `scope: user`, `daemon_reload: true`.
-8. **Disable retired services** — ensures old Hermes/SkillClaw units stay off.
+6. **Deploy `raphael.service`** — user-level systemd unit written to `~/.config/systemd/user/raphael.service`.
+7. **Enable & start `raphael.service`** — with `daemon_reload: true`.
+8. **Disable retired services** — loop over five legacy units, setting `enabled: false` and `state: stopped`.
 
 ### Raphael Service Unit
 
-The systemd unit deployed at `~maynard/.config/systemd/user/raphael.service`:
+The systemd unit that keeps the web runner alive:
 
-| Field | Value |
-|-------|-------|
-| **Description** | Raphael Homelab Web Runner |
-| **WorkingDirectory** | `/home/maynard/lab-runner` |
-| **ExecStart** | `.venv/bin/uvicorn web:app --host 127.0.0.1 --port 8090` |
-| **Environment** | `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` |
-| **Restart** | `always`, with 3-second delay |
-| **WantedBy** | `default.target` |
+```ini
+[Unit]
+Description=Raphael Homelab Web Runner
+After=network.target
 
-Key design choices:
+[Service]
+WorkingDirectory=/home/maynard/lab-runner
+Environment="THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json"
+ExecStart=/home/maynard/lab-runner/.venv/bin/uvicorn web:app --host 127.0.0.1 --port 8090
+Restart=always
+RestartSec=3
 
-- **Binds to `127.0.0.1:8090`** — the service is localhost-only. External access would require a reverse proxy or SSH tunnel, keeping the API surface minimal.
-- **User-scoped systemd** — runs under `maynard`'s user session, not as a system service. Linger is enabled so it starts at boot.
-- **Thread persistence** — chat threads are stored at `/mnt/raphael-state/chat_threads.json`, suggesting a mounted volume or shared path for state durability.
+[Install]
+WantedBy=default.target
+```
+
+**Key details:**
+
+| Setting | Value | Meaning |
+|---------|-------|---------|
+| **Port** | `8090` | Raphael web API listens on localhost only |
+| **Bind address** | `127.0.0.1` | Not exposed externally — requires a reverse proxy or SSH tunnel |
+| **Restart policy** | `always` / 3s delay | Self-healing; crashes auto-recover |
+| **State path** | `/mnt/raphael-state/chat_threads.json` | Chat thread persistence on a mounted volume |
+| **Scope** | User-level (`scope: user`) | Runs as `maynard`, not root |
 
 ### Data Flow
 
 ```
-User (browser/CLI)
-  │
-  ▼
-raphael.service (uvicorn, 127.0.0.1:8090)
-  │
-  ├──► OpenAI API (via `openai` package) — LLM inference
-  ├──► DuckDuckGo (via `ddgs`) — web search
-  ├──► /mnt/raphael-state/chat_threads.json — thread persistence
-  └──► tools/ directory — extensible tool scripts
+User/Client
+    │
+    ▼ (localhost:8090)
+raphael.service (uvicorn → web.py FastAPI app)
+    │
+    ├──► OpenAI API (via `openai` package) — LLM inference
+    ├──► DuckDuckGo (via `ddgs`) — web search tool
+    ├──► /mnt/raphael-state/chat_threads.json — thread persistence
+    └──► /home/maynard/lab-runner/tools/ — custom tool scripts
 ```
 
-Raphael acts as an orchestrator: it receives requests via its FastAPI endpoint, calls out to LLM APIs for reasoning, uses search tools for grounding, and persists conversation state to disk. It does **not** run local inference — that work is delegated to GPU-equipped nodes like `z170n` (which runs `llama-server` on a GTX 1080 Ti, deployed via its own playbook `homelab-iac/playbooks/z170n.yml`).
+The node itself does **no local inference**. It delegates LLM calls to external APIs (OpenAI) or to other cluster nodes like `z170n` (which runs `llama-server` on port 8080 with a GTX 1080 Ti). The `ai-master` is purely an orchestration and agent-hosting layer.
 
-### Relationship to Other Nodes
+### Cluster Relationships
 
 | Node | Role | Relationship to ai-master |
-|------|------|--------------------------|
-| `ai-master` | Control plane, Raphael runner | This node — orchestrates, no GPU inference |
-| `z170n` | GPU inference node | Runs `llama-server` (GTX 1080 Ti); Raphael may call it for local LLM inference |
-| `orin-nano` | RAG/mapper node | Runs `raphael-mapper` on port 8003; hosts Qdrant RAG index |
+|------|------|---------------------------|
+| `ai-master` | Control plane, Raphael runner | — |
+| `z170n` | GPU inference (`llama-server`, GTX 1080 Ti) | Raphael can route inference here |
+| `orin-nano` | Raphael AST Repo & Web Contract Mapper (port 8003) | Separate service, deployed via `deploy_mapper.yml` |
 
-The `ai-master` node is the glue: it runs Ansible to provision everything else, hosts the Raphael agent that users interact with, and coordinates the cluster's AI capabilities without needing its own GPU.
+### Design Principles
+
+Per the project's `SKILLS.md` rules:
+
+- **Hardware-agnostic playbooks** — use `ansible_facts` and capability checks rather than hardcoded paths or interface names.
+- **No mutable hardware state in playbooks** — RAM, GPU model, and block device paths live in `~/homelab-iac/hardware/<node>.yaml` (generated by `hardware_inventory` and `discover_nodes`), not in `profile_infra.yaml` or systemd units.
+- **Token-efficient investigation** — search before reading; respect context budgets.
+
+This keeps `ai-master` resilient to hardware swaps and simplifies node migrations — the playbook adapts automatically.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:14 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:12 PM EST.*
