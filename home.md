@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:52 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:54 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -18,7 +18,7 @@
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-07 12:21 AM EST |
 | Pi 4 Worker Node | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-07 12:48 AM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-06 10:52 PM EST |
-| Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-06 10:31 PM EST |
+| Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-07 12:54 AM EST |
 | Tier-0 Router & Appliance Playbooks | [`playbooks/13-tier0-router-playbooks`](/playbooks/13-tier0-router-playbooks) | 2026-12-06 10:43 PM EST |
 | Cluster Health & Monitoring Playbooks | [`playbooks/14-cluster-health-playbooks`](/playbooks/14-cluster-health-playbooks) | 2026-12-06 10:45 PM EST |
 
