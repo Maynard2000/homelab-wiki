@@ -63,55 +63,62 @@ The inventory uses a standard YAML hierarchy (`all → children → sandbox / ap
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
+before running any new staging playbooks.
+
 ### Playbook: `sandbox_nginx.yml`
 
-The full deployment is codified in a single Ansible playbook (`sandbox_nginx.yml`) that targets `hosts: sandbox` with `become: true`. Here is the task flow:
+The deployment playbook lives in the `homelab-iac` repository and executes against the `sandbox` host group. Here is the full task flow:
 
-| # | Task | Module | Purpose |
+| Step | Task | Module | What It Does |
 |---|---|---|---|
 | 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` with `update_cache: true` |
-| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to `docker` group (`append: true`) |
+| 2 | Add user to docker group | `ansible.builtin.user` | Appends `maynard` to the `docker` group |
 | 3 | Start Docker service | `ansible.builtin.service` | Enables and starts the `docker` systemd unit |
-| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, maps `8088:80`, sets `restart_policy: unless-stopped` |
-| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | HTTP check against `http://192.168.1.99:8088`, delegated to `localhost` (`ai-master`) with 10 retries, 2s delay |
+| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, sets `restart_policy: unless-stopped` |
+| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | HTTP GET to `http://192.168.1.99:8088`, retries up to 10 times with 2-second delays |
 | 6 | Report status | `ansible.builtin.debug` | Prints the verified HTTP status code |
 
-### Key Lessons Embedded in the Playbook
+**Important implementation details:**
 
-- **Module choice matters:** `ansible.builtin.docker_container` does not exist. The correct module is `community.docker.docker_container`.
-- **Port mapping syntax:** Docker port mappings must follow `HOST:CONTAINER` format (e.g., `"8088:80"`).
-- **Reserved port `8080`:** Always run `ss -tulpn` on the target before assigning sandbox ports. A `python3` service on `sandbox-pi` already occupies `0.0.0.0:8080`.
-- **Verification from `ai-master`:** The HTTP health check uses `delegate_to: localhost` with `become: false`, meaning the check runs *on `ai-master`* and reaches across the LAN to `192.168.1.99:8088`. This validates end-to-end network reachability, not just local container health.
+- The playbook uses `community.docker.docker_container`, **not** `ansible.builtin.docker_container` (which does not exist — this was a documented mistake).
+- The HTTP verification task uses `delegate_to: localhost` with `become: false`, meaning the health check runs **from `ai-master`**, not from the Pi itself. This validates end-to-end LAN reachability rather than just local container health.
+- Port mappings follow the `HOST:CONTAINER` format (`"8088:80"`).
 
-### `host_vars` Precedence
-
-A leftover `host_vars` file in the inventory directory once caused variable conflicts. The lesson: keep `host_vars` clean and ensure inventory-level variables are the single source of truth for connection settings.
-
----
-
-## Data Flow Summary
+### Data Flow
 
 ```
 ai-master (Ansible controller)
   │
-  ├── SSH (key: id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │                                        │
-  │                                        ├── docker.io (systemd, enabled)
-  │                                        │     └── nginx_sandbox container
-  │                                        │           └── 0.0.0.0:8088 → 80 (nginx:alpine)
-  │                                        │
-  │                                        └── python3 service (pre-existing, port 8080)
+  ├── SSH (ed25519_homelab key) ──► sandbox-pi (192.168.1.99)
+  │                                    ├── docker.io (systemd)
+  │                                    │     └── nginx_sandbox container
+  │                                    │           └── :80 inside container
+  │                                    └── host port 8088 mapped
   │
-  └── HTTP check (delegate_to: localhost) ──► http://192.168.1.99:8088
+  └── HTTP GET (delegate_to: localhost) ──► 192.168.1.99:8088
+                                              (verifies LAN reachability)
 ```
 
----
+### Hardware Agnosticism
 
-## Design Principles
-
-1. **Hardware-agnostic playbooks:** Per the lab-runner skills guide, playbooks use `ansible_facts` and capability checks rather than hardcoded hardware paths or interface names, so they survive node migrations.
-2. **Sandbox-first workflow:** Test container images and port bindings on `sandbox-pi` before promoting to `appliance-pi` (which runs Alpine Linux with OpenRC — no `systemd`, uses `apk` instead of `apt`).
-3. **ARM64 gate:** Every image must support `linux/arm64`. This is enforced as a manual check during playbook design and documented in `LESSONS.md`.
+Per the homelab's Flux-Resilient Hardware rule, playbooks avoid hardcoding mutable hardware state. The `sandbox.yaml` file in `homelab-iac/hardware/` is generated by `hardware_inventory` and `discover_nodes` and serves as the sole source of truth for live specs. Playbooks reference Ansible facts (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`) and filesystem UUIDs rather than device paths or interface names, so they survive drive swaps and node migrations without edits.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:39 AM EST.*
+
+## Lessons Learned & Gotchas
+
+| Issue | Root Cause | Fix |
+|---|---|---|
+| `ansible_connection: local` in inventory | Play-level list syntax used instead of proper YAML hierarchy | Converted to `all → children → sandbox / appliance` with explicit SSH connection |
+| Port `8080` bind failure | Existing `python3` service on `0.0.0.0:8080` | Switched to port `8088`; always run `ss -tulpn` before assigning sandbox ports |
+| `ansible.builtin.docker_container` invalid | Module does not exist in `ansible.builtin` | Use `community.docker.docker_container` instead |
+| `host_vars` precedence conflict | Leftover `host_vars/` file overriding inventory settings | Clean up stale `host_vars` files when restructuring inventory |
+
+---
+
+## Summary
+
+The Sandbox Node is a lean, single-purpose ARM64 staging box. Docker runs as a systemd service, one Nginx container is deployed via Ansible on port `8088`, and all management flows through SSH from `ai-master`. The setup is intentionally minimal — its value is as a proving ground where mistakes are cheap before changes are promoted to production nodes.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:46 AM EST.*
