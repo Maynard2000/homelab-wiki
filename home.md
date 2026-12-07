@@ -1,13 +1,13 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 04:54 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 04:57 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Overview
 *Understand the overall architecture and key components of the system.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Homelab Goals & 3-Tier Architecture | [`architecture/01-overview`](/architecture/01-overview) | 2026-12-07 04:54 PM EST |
+| Homelab Goals & 3-Tier Architecture | [`architecture/01-overview`](/architecture/01-overview) | 2026-12-07 04:57 PM EST |
 | Tier-0 Capability Gate, Context Budget & RAG Pipeline | [`architecture/02-rag-and-triage`](/architecture/02-rag-and-triage) | 2026-12-07 01:23 PM EST |
 
 ## Services and Tools
