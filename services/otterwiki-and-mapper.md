@@ -49,24 +49,19 @@ Git commits (homelab-iac / lab-runner)
 
 Key internals:
 
-- **State tracking:** `_load_state()` / `_save_state()` persist the last-known HEAD SHA for both `homelab-iac` and `lab-runner`, a list of pending changed files (capped at 50), and a cursor for sequential curation.
-- **Change detection:** `_refresh_pending_commits()` calls `git_changed_files()` which runs `git log --name-only` from the stored SHA to HEAD, collecting newly touched files.
-- **RAG context:** `_wiki_planner.py`'s `query_rag()` POSTs to `RAG_URL/search` (the raphael-rag service on `orin-nano`) with a query string and `top_k`, returning up to 5 relevant snippets.
-- **LLM synthesis:** `synthesize_subject()` in `_wiki_planner.py` uses `ORIN_LLM_URL` to generate Markdown content from the RAG hits and source file excerpts.
-- **User-awareness:** `is_user_busy()` checks whether the web UI has active tasks or the user was active within the last 20 seconds, pausing background curation to avoid contention.
-- **Home page regeneration:** `_update_home()` rebuilds the wiki index page with a timestamped table of all tracked subjects, organized by taxonomy tracks.
-
-### Migration Runbook
-
-A documented skill exists for migrating OtterWiki between nodes: stop the container (`docker-compose down`), `rsync -aHAX --numeric-ids` the `app-data/` directory, update the `hosts:` field in `otterwiki.yml` and the upstream IP in `pihole.yml`, then re-deploy.
+- **State tracking:** The daemon records `iac_sha` and `runner_sha` (HEAD commits of both repos). On each cycle it calls `git_changed_files()` to diff from the last known SHA to HEAD, collecting up to 50 pending files.
+- **User-awareness:** `is_user_busy()` checks whether the web UI has active tasks or the user interacted within the last 20 seconds. If busy, the daemon yields.
+- **Remote page listing:** `_list_remote_pages()` SSHes into the wiki host and runs `find` to enumerate all `.md` files up to 4 levels deep, giving the planner a full inventory of existing pages.
+- **Home page generation:** `_update_home()` rebuilds the wiki's landing page with a timestamped table organized by "tracks" (logical groupings of related slugs), so the index stays current as pages are added or pruned.
+- **Actions:** The tool accepts `status`, `step`, `reorganize`, `pause`, `resume`, and `prune` — giving the operator fine-grained control over the background learner.
 
 ---
 
-## raphael-mapper (AST Repo & Web Contract Mapper)
+## Raphael AST Repo Mapper (`raphael-mapper`)
 
 ### What It Is
 
-`raphael-mapper` is a stateless FastAPI microservice deployed on `orin-nano` that parses source repositories on the fly into an **Abstract Syntax Tree (AST)**, **Web Contract Map**, and **Config Key Map**. It enables Raphael's **Scout & Surgeon** code-editing pipeline to inspect multi-file projects using ~1.5k–3k tokens instead of reading entire files.
+`raphael-mapper` is a stateless FastAPI microservice deployed on `orin-nano` that parses source repositories on the fly into an Abstract Syntax Tree (AST), Web Contract Map, and Config Key Map. It enables Raphael's **Scout & Surgeon** code-editing pipeline to inspect multi-file projects using ~1.5k–3k tokens instead of reading entire files.
 
 ### Deployment Details
 
@@ -81,34 +76,47 @@ A documented skill exists for migrating OtterWiki between nodes: stop the contai
 
 ### Supported Parsers
 
-1. **Python** (`parsers/py_parser.py` via stdlib `ast`): Extracts function/class definitions, imports, and decorators from `.py` files.
-2. **Web Contract checks:** Maps HTTP routes, middleware, and inter-service API calls across the codebase.
-3. **Config Key Map:** Scans for configuration variable references to trace how settings flow between services.
-
-### Role in the Editing Pipeline
-
-When Raphael needs to understand or modify code across multiple files, it queries `raphael-mapper` at `http://192.168.1.116:8003` instead of reading raw files. The mapper returns a compact structural summary (AST nodes, contract edges, config references) that fits within a small token budget, allowing the LLM to reason about code architecture without context overflow.
+1. **Python** (`parsers/py_parser.py` via stdlib `ast`): Extracts imports, class/function signatures, decorators, and module-level assignments.
+2. **Web Contract checks:** Maps HTTP routes, middleware, and inter-service call patterns.
+3. **Config Key Map:** Surfaces environment variables and configuration keys across files so Raphael can trace data flow without reading full source.
 
 ---
 
 ## How They Wire Together
 
-| Component | Host | Port | Protocol | Role |
-| :--- | :--- | :--- | :--- | :--- |
-| OtterWiki | wiki host | 80 (via Caddy reverse proxy) | HTTP | Human-readable docs |
-| raphael-mapper | orin-nano | 8003 | HTTP/REST | Code structure inspection |
-| raphael-rag | orin-nano | 8002 | HTTP/REST | Semantic search (Qdrant + FastEmbed) |
-| LLM inference | orin-nano | varies | HTTP/REST | Content synthesis |
+```
+┌─────────────────────────────────────────────────────────────┐
+│  agx-orin (lab-runner host)                                 │
+│                                                             │
+│  curate_wiki.py ──SSH──▶ wiki_write.py ──SSH──▶ wiki host  │
+│       │                                           │          │
+│       │  git_changed_files()                     │          │
+│       │  query_rag() ──HTTP──▶ raphael-rag:8002 │          │
+│       │  LLM synth ──HTTP──▶ ORIN_LLM_URL       │          │
+│       ▼                                           ▼          │
+│  _wiki_planner.py                     OtterWiki (Docker)    │
+│                                       /opt/otterwiki/        │
+│                                       app-data/repository    │
+└─────────────────────────────────────────────────────────────┘
+                          │
+                          │ HTTP :8003
+                          ▼
+┌──────────────────────────────────────────┐
+│  orin-nano (192.168.1.116)              │
+│                                          │
+│  raphael-mapper.service (FastAPI/venv)  │
+│  /opt/raphael-mapper                    │
+│  AST · Web Contract · Config Key Map    │
+└──────────────────────────────────────────┘
+```
 
-The data flow connecting them:
+**Data flow summary:**
 
-1. **Code changes** land in `homelab-iac` or `lab-runner` Git repos.
-2. **`curate_wiki`** detects changes, queries **raphael-rag** (port 8002) for context, and calls the **LLM** for synthesis.
-3. **`wiki_write`** SSHes into the wiki host and commits Markdown into OtterWiki's Git repo.
-4. **OtterWiki** serves the updated pages at `http://wiki.home`.
-5. When Raphael needs to inspect code structure during editing, it queries **raphael-mapper** (port 8003) for AST/contract summaries.
+1. **Code inspection:** When Raphael needs to understand a codebase, it calls `raphael-mapper` on port `8003`. The mapper returns a compact AST/contract summary (~1.5k–3k tokens) instead of raw file contents.
+2. **Wiki curation:** `curate_wiki` detects Git changes, queries `raphael-rag` (port `8002`) for semantic context, synthesizes prose via the LLM, then publishes via `wiki_write` over SSH.
+3. **Wiki serving:** OtterWiki's Docker container bind-mounts `/opt/otterwiki/app-data/`, reads the Git-backed Markdown repo, and serves pages at `http://wiki.home`. DNS is managed via Pi-hole with the upstream IP configured in `pihole.yml`.
 
-Both services are fully Ansible-managed, stateless at the service layer (state lives in Git and SQLite), and designed to be independently redeployable without data loss.
+Both services are fully Ansible-managed — no manual setup. Changes to either service's configuration are themselves tracked in `homelab-iac`, which means the curation pipeline can detect and document its own infrastructure changes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:18 AM EST.*
