@@ -60,40 +60,41 @@ A FastAPI server wrapping **faster-whisper** (`small.en` model, int8 quantizatio
 
 ### TTS Sidecar (`raphael-tts`)
 
-Serves text-to-speech using **Kokoro-82M** (ONNX format) with a custom DSP layer. The DSP parameters (`raphael_dsp.json`) apply pitch lift (1.08×), pre-emphasis, multi-tap reverb, and stereo widening to give the voice a distinctive character. Model weights and voice bundles are pre-staged from `ai-master`.
+Serves **Kokoro-82M** (ONNX format) with a custom DSP layer. The DSP parameters — pitch lift, pre-emphasis, multi-tap reverb, stereo width — are mathematically fitted (MSE loss 0.201) to produce the "Great Sage" voice character. Runs on port `8880`.
 
 ### RAG Sidecar (`raphael-rag`)
 
-A retrieval-augmented generation API on port `8002`, backed by a **Qdrant** vector store on port `6333`. It indexes homelab documentation and wiki pages so downstream LLM calls can ground answers in current infrastructure state.
+A retrieval-augmented generation API on port `8002`, backed by a **Qdrant** vector store on port `6333`. Storage lives at `/opt/raphael-rag/qdrant_storage` on the Orin Nano's NVMe. This is the same Qdrant instance that powers wiki re-indexing operations.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Playbook Execution Flow
+### Playbook: `appliance.yml`
 
-| Playbook | Target Host(s) | Purpose |
-|----------|---------------|---------|
-| `appliance.yml` | `appliance` | Install packages, configure sudo, enable OpenRC services |
-| `deploy_tier0_router.yml` | `agx-orin` → `orin-nano` | Package ARM64 binaries from AGX Orin, deploy router on Orin Nano |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` → `agx-orin` | Stand up STT/TTS/RAG on Orin Nano, then decommission from AGX Orin |
+Targets `hosts: appliance`. Uses `community.general.apk` to install packages, writes sudoers rules granting `maynard` and `%wheel` passwordless sudo, then enables `sshd`, `acpid`, and `syslog` via OpenRC.
 
-### Router Deployment Detail (`deploy_tier0_router.yml`)
+### Playbook: `deploy_tier0_router.yml`
 
-1. **Binary staging:** Archives `/opt/llama.cpp/build/bin` on `agx-orin`, fetches the tarball to the control plane, then unarchives it on `orin-nano` at `/opt/llama.cpp/build/`.
-2. **Model download:** Pulls the GGUF file from `huggingface.co` into `/opt/models/` (300 s timeout).
-3. **Systemd unit:** Writes `/etc/systemd/system/raphael-router.service` with `User=maynard`, `WorkingDirectory=/opt/llama.cpp/build/bin`, sets `LD_LIBRARY_PATH` to include CUDA libs, and launches `llama-server` with flags `--host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99`. `Restart=always` with a 5-second backoff ensures resilience.
-4. **Enable & start:** `daemon_reload: true`, `enabled: true`, `state: started`.
+A two-phase deployment:
 
-### Sidecar Migration Detail (`migrate-tier0-to-orin-nano.yml`)
+1. **Package phase** (on `agx-orin`): Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`, then fetches it to the control plane.
+2. **Deploy phase** (on `orin-nano`):
+   - Creates `/opt/llama.cpp/build` and `/opt/models` directories.
+   - Unarchives the precompiled ARM64 SM87 binaries.
+   - Downloads the GGUF model from `huggingface.co` (300s timeout).
+   - Writes `raphael-router.service` to `/etc/systemd/system/` with `ExecStart` pointing to `llama-server` with flags `--host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99`.
+   - Sets `LD_LIBRARY_PATH` to include both the llama build directory and `/usr/local/cuda/lib64`.
+   - Enables and starts the unit; a handler restarts it on config change.
 
-1. **System deps:** Installs `python3-venv`, `ffmpeg`, `libsndfile1`, `curl` via `apt`.
-2. **Directory tree:** Creates `/opt/raphael-multimodal/` (STT, TTS, Kokoro) and `/opt/raphael-rag/` (Qdrant storage, cache) on NVMe.
-3. **Python venv:** Isolated at `/opt/raphael-multimodal/venv` with `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-4. **Model assets:** Copies Kokoro ONNX model + voice bundle from `/tmp/kokoro-stage/` on the control plane.
-5. **Service enablement:** Enables and starts `raphael-stt`, `raphael-tts`, `raphael-rag` via systemd.
-6. **Health verification:** Polls `http://localhost:{port}/health` on each service (10 retries, 2 s delay).
-7. **Decommission:** Stops and disables the same three services on `agx-orin` (`failed_when: false` for idempotency).
+### Playbook: `migrate-tier0-to-orin-nano.yml`
+
+Two host plays:
+
+| Phase | Host | Actions |
+|-------|------|---------|
+| **Deploy** | `orin-nano` | Installs system deps (`ffmpeg`, `libsndfile1`), creates directory tree under `/opt/raphael-multimodal` and `/opt/raphael-rag`, builds a Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, `uvicorn`, copies Kokoro model files, writes DSP config and STT server code, enables `raphael-stt`, `raphael-tts`, `raphael-rag` systemd units, then **verifies health** by hitting `http://localhost:{port}/health` with 10 retries at 2s intervals. |
+| **Decommission** | `agx-orin` | Stops and disables the same three services (`raphael-stt`, `raphael-tts`, `raphael-rag`) with `failed_when: false` to tolerate already-removed units. |
 
 ### Data Flow Summary
 
@@ -101,16 +102,15 @@ A retrieval-augmented generation API on port `8002`, backed by a **Qdrant** vect
 User Request
     │
     ▼
-raphael-router (orin-nano:8085)  ──intent classification──▶  downstream handler
-    │
-    ├── audio in ──▶ raphael-stt (orin-nano:8001) ──text──▶ router/LLM
-    ├── text out ──▶ raphael-tts (orin-nano:8880) ──audio──▶ user
-    └── context lookup ──▶ raphael-rag (orin-nano:8002) ──▶ Qdrant (orin-nano:6333)
+raphael-router (port 8085, Orin Nano)
+    │  intent classification
+    ├──► Simple answer → respond directly
+    ├──► Voice input → raphael-stt (8001) → text → router
+    ├──► Voice output → raphael-tts (8880) → audio
+    └──► Knowledge query → raphael-rag (8002) → Qdrant (6333)
 ```
 
-### Hardware-Agnostic Design
-
-Per the Flux-Resilient Hardware & Playbook Rule, playbooks never hardcode mutable hardware state (block device paths, interface names, RAM specs). Live hardware facts live in `~/homelab-iac/hardware/<node>.yaml`, generated by `hardware_inventory` and `discover_nodes`. The appliance node's `appliance.yaml` inventory file records its NICs (`eth0` at 1000 Mb/s, `wlan0` down, `usb0` down) and CPU topology without baking those into playbooks.
+All sidecars and the router share the Orin Nano's NVMe storage and GPU. The AGX Orin is freed from these duties post-migration. The appliance Pi 4 remains isolated at the network edge, handling DNS/DHCP/firewall without any AI dependency.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:06 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:12 AM EST.*
