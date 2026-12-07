@@ -49,12 +49,15 @@ Git commits (homelab-iac / lab-runner)
 
 Key internals:
 
-- **State tracking:** The daemon records the last-processed SHA for both `homelab-iac` and `lab-runner` repos. On each cycle it calls `git_changed_files()` to diff new commits against the stored SHA, building a `pending_files` list (capped at 50 entries).
-- **User-awareness:** `is_user_busy()` checks whether any active web tasks are running or whether the user has been active within the last 20 seconds, pausing curation to avoid contention.
-- **Remote page listing:** `_list_remote_pages()` SSHes into the wiki host and runs `find` to enumerate all `.md` files up to 4 levels deep, giving the planner a full inventory of existing pages.
-- **Home page regeneration:** `_update_home()` rebuilds the wiki's `home.md` index page with a timestamped header, organized into tracks (sections) with tables linking each topic slug to its page.
+- **State tracking:** `_refresh_pending_commits()` compares the current `HEAD` SHA of both `homelab-iac` and `lab-runner` against stored SHAs, collecting up to 50 changed files into a `pending_files` queue.
+- **User-awareness:** `is_user_busy()` checks whether the web UI has active tasks or the user interacted within the last 20 seconds, pausing background work to avoid contention.
+- **Remote page listing:** `_list_remote_pages()` SSHes into the wiki host and runs `find` to enumerate all `.md` files up to 4 levels deep.
+- **Home page generation:** `_update_home()` rebuilds the wiki landing page with a timestamped table of all tracked subjects, organized by taxonomy tracks.
+- **Actions:** The tool accepts `status`, `step`, `reorganize`, `pause`, `resume`, and `prune` actions, plus an optional `subject` slug for targeted curation.
 
-The planner (`_wiki_planner.py`) also provides a `_service_subjects()` function that maps known service slugs to their relevant source files and RAG queries, ensuring the curation daemon knows which pages to regenerate when specific files change.
+### Migration Runbook
+
+A documented skill exists for migrating OtterWiki between nodes: stop the container (`docker-compose down`), `rsync -aHAX --numeric-ids` the app-data directory, update the `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`.
 
 ---
 
@@ -68,16 +71,16 @@ The planner (`_wiki_planner.py`) also provides a `_service_subjects()` function 
 
 | Aspect | Detail |
 | :--- | :--- |
-| **Target Host** | `orin-nano` (`ORIN_NANO_HOST="192.168.1.116"`) |
-| **Port** | `MAPPER_PORT="8003"` |
+| **Target Host** | `orin-nano` (`192.168.1.116`) |
+| **Port** | `8003` |
 | **Install Directory** | `/opt/raphael-mapper` (isolated Python `venv`) |
-| **System User** | `raphael` (unprivileged system account, `nologin`) |
+| **System User** | `raphael` (unprivileged, `nologin`) |
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 
 ### Supported Parsers
 
-The mapper includes at least a **Python parser** (`parsers/py_parser.py`) that leverages the stdlib `ast` module to extract structure from Python source files. The service also produces a Web Contract Map and Config Key Map, though full parser details beyond the Python module are not enumerated in the available documentation.
+The mapper includes at least a **Python parser** (`parsers/py_parser.py` via stdlib `ast`) that extracts structural information from Python source files. The service also produces a Web Contract Map and Config Key Map for broader project inspection.
 
 ---
 
@@ -85,32 +88,19 @@ The mapper includes at least a **Python parser** (`parsers/py_parser.py`) that l
 
 | Component | Host | Port | Role |
 | :--- | :--- | :--- | :--- |
-| **OtterWiki** | Wiki host (via `WIKI_HOST`) | 80 (Docker) | Serves Markdown knowledge base at `http://wiki.home` |
-| **raphael-mapper** | `orin-nano` (`192.168.1.116`) | `8003` | AST/contract inspection for code-editing pipeline |
-| **raphael-rag** | `orin-nano` | `8002` (FastAPI), Qdrant on `6333` | Vector search providing context to the curation pipeline |
-| **LLM (inference)** | `orin-nano` | `ORIN_LLM_URL` | Synthesizes wiki content from RAG hits + source diffs |
+| **OtterWiki** | wiki host (via `WIKI_HOST`) | 80 (HTTP) | Serves Markdown knowledge base |
+| **raphael-mapper** | `orin-nano` | `8003` | AST/contract inspection for code edits |
+| **raphael-rag** | `orin-nano` | `8002` (API), `6333` (Qdrant) | Semantic search over homelab knowledge |
+| **LLM inference** | `orin-nano` | via `ORIN_LLM_URL` | Synthesis for wiki curation |
 
-The data flow connecting these services:
+The data flow connecting them:
 
 1. **Code changes** land in `homelab-iac` or `lab-runner` Git repos.
-2. **`curate_wiki`** detects changes via `git log` diffing.
-3. **`_wiki_planner`** queries **raphael-rag** (`RAG_URL` → `orin-nano:8002/search`) for relevant context from the knowledge base.
-4. The planner synthesizes content using the LLM at `ORIN_LLM_URL`.
-5. **`wiki_write`** SSHes into the wiki host, writes the `.md` file into the Git-backed repository, and commits it.
-6. **OtterWiki** serves the updated page at `http://wiki.home`.
+2. **`_wiki_planner`** detects diffs, queries **raphael-rag** (`RAG_URL/search`) for context, and calls the **LLM** (`ORIN_LLM_URL`) for synthesis.
+3. **`wiki_write`** publishes the synthesized Markdown to OtterWiki via SSH + Git commit.
+4. **raphael-mapper** operates independently on port `8003`, invoked by Raphael's editing tools when structural code inspection is needed — it does not feed into the wiki pipeline directly but serves the Scout & Surgeon workflow.
 
-Meanwhile, **raphael-mapper** operates independently on port `8003`, providing on-demand AST analysis when Raphael's editing tools need to inspect code structure without loading full files into context.
+Both services are fully managed through Ansible playbooks in `~/homelab-iac`, ensuring reproducible deployments and configuration drift control.
 
 ---
-
-## Migration Runbook (OtterWiki)
-
-When migrating OtterWiki between nodes, the documented procedure is:
-
-1. **Stop the container** on the source (`docker-compose -f /opt/otterwiki/docker-compose.yml down`) to prevent SQLite/Git corruption.
-2. **Sync data** with `rsync -aHAX --numeric-ids` preserving container UIDs and group permissions (`2775`).
-3. **Update IaC** — change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`, then verify with `ansible-playbook ... --check --diff`.
-4. **Apply and verify** the playbook on the new node.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 06:33 AM EST.*
