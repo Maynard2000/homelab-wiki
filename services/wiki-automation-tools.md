@@ -32,37 +32,37 @@ This is the brain of the operation. It accepts six actions:
 - **`step`** — Performs a single curation pass: picks the next subject that has unmatched Git changes, reads the existing wiki page (if any), synthesizes new Markdown content via the LLM, and publishes it.
 - **`reorganize`** — Calls `optimize_taxonomy` to restructure the wiki's subject hierarchy when the infrastructure has evolved enough that the old categorization no longer fits.
 - **`pause` / `resume`** — Toggles the background curation loop on or off. When paused, no automatic steps run. When resumed, curation yields automatically when the user is chatting.
-- **`prune`** — Removes legacy or orphan pages from the wiki that no longer correspond to any subject in the manifest. It compares all remote pages against the allowed set of subject slugs (plus `home.md`) and deletes anything not in that set.
+- **`prune`** — Removes legacy or orphan pages from the wiki that no longer correspond to any subject in the manifest (except `home.md`, which is always preserved).
 
-A threading lock (`_WORK_LOCK`) ensures only one curation step or reorganization runs at a time, preventing race conditions.
+A threading lock (`_WORK_LOCK`) prevents concurrent curation steps from colliding. If a step is already running, subsequent requests are rejected with a "busy" message.
 
 ### `_wiki_planner.py` — Prompt Construction & Synthesis
 
 This module does the heavy lifting of content generation. It:
 
-1. **Detects Git changes** via `git_changed_files` and `git_head`, comparing the current state of infrastructure repos against what was last curated.
-2. **Builds a system prompt** that instructs the LLM to act as "Raphael, sole author of wiki.home" and produce a structured educational deep-dive (600–1100 words, Markdown, with headings and tables).
-3. **Assembles a user prompt** containing: the page title, a note about recent Git changes, the existing wiki page content (truncated to 2500 characters), RAG knowledge hits, and canonical Git file contents.
+1. **Detects Git changes** via `git_changed_files` and `git_head`, comparing the current HEAD against previously recorded state.
+2. **Builds a system prompt** that instructs the LLM to act as "Raphael, sole author of wiki.home" and produce a 600–1100 word Markdown deep-dive covering what is installed, what each component does, and how it is wired together — strictly grounded in the provided RAG snippets and Git files.
+3. **Assembles the user prompt** with four context blocks: the page title, recent Git change notes, the existing wiki page content (truncated to 2500 characters), and RAG knowledge hits plus canonical Git file contents.
 4. **Calls `synthesize_subject`** which sends the assembled prompt to the LLM and returns the generated Markdown.
 
-The module also defines `IAC_DIR` and `RUNNER_DIR` — the local paths to the infrastructure-as-code and lab-runner repositories that are scanned for changes.
+It also exports `IAC_DIR` and `RUNNER_DIR` path constants used to locate the relevant Git repositories.
 
 ### `_wiki_architect.py` — Taxonomy Management
 
-This module handles the structural organization of the wiki:
+Provides two key functions:
 
-- **`load_manifest`** — Reads the subject manifest (a list of subjects, each with a `slug`, `title`, and `watch` patterns) that defines what pages should exist.
-- **`optimize_taxonomy`** — Analyzes whether the current subject hierarchy still fits the infrastructure and restructures it if needed. This is called automatically during a `step` action if there are unmatched pending files, or manually via the `reorganize` action.
+- **`load_manifest`** — Reads the subject manifest (a list of wiki subjects, each with a `slug`, `title`, and `watch` list of file patterns).
+- **`optimize_taxonomy`** — Restructures the subject hierarchy when the infrastructure has grown or changed significantly, ensuring the wiki's categorization stays aligned with reality.
 
-### `wiki_read.py` / `wiki_write.py` / `wiki_manage.py` — Wiki I/O
+### `wiki_manage.py`, `wiki_read.py`, `wiki_write.py` — Wiki I/O
 
-These three modules handle the actual reading and writing of wiki pages:
+These three modules handle the actual read/write operations against the OtterWiki instance:
 
-- **`wiki_read_run(page=...)`** — Fetches the current Markdown content of a wiki page. Returns `"Page not found"` if the page doesn't exist yet.
-- **`wiki_write_run(page=..., content=...)`** — Publishes or updates a wiki page. Returns a string starting with `"Published"` on success.
-- **`wiki_manage_run(action="delete", src=...)`** — Deletes a page from the wiki. Used by the `prune` action to clean up orphans.
+- `wiki_read_run(page=...)` fetches existing page content (returns `"Page not found"` if the page doesn't exist yet).
+- `wiki_write_run(page=..., content=...)` publishes or updates a page (returns `"Published..."` on success).
+- `wiki_manage_run(action="delete", src=...)` deletes orphan pages during prune operations.
 
-All three communicate with the wiki host over SSH using the credentials defined in `config.py`.
+All three connect to the wiki host using the SSH credentials defined in `config.py`.
 
 ---
 
@@ -71,59 +71,74 @@ All three communicate with the wiki host over SSH using the credentials defined 
 ### Data Flow (Single `step` Action)
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  curate_wiki.py  (action: "step")                               │
-│                                                                 │
-│  1. Acquire _WORK_LOCK                                          │
-│  2. Check for unmatched pending files → maybe optimize_taxonomy │
-│  3. _pick_next_subject(subjects, state, pending, slug)          │
-│  4. wiki_read_run(page=slug)  ──SSH──▶  OtterWiki              │
-│  5. Match pending files against subject's `watch` patterns      │
-│  6. synthesize_subject(target, existing, matched_changes)       │
-│     └─ builds system + user prompt                             │
-│     └─ calls LLM (RAG context + Git diffs + existing page)     │
-│  7. Append curation footer with timestamp                      │
-│  8. wiki_write_run(page=slug, content=md) ──SSH──▶ OtterWiki   │
-│  9. Update state: last_curated[slug], remove curated files     │
-│  10. _update_home(subjects, state)                             │
-│  11. Release _WORK_LOCK                                        │
-└─────────────────────────────────────────────────────────────────┘
+Git repos (IAC_DIR, RUNNER_DIR)
+        │
+        ▼
+  git_changed_files() ──► pending file list
+        │
+        ▼
+  _pick_next_subject() ──► target subject (slug + watch patterns)
+        │
+        ▼
+  wiki_read_run() ──► existing Markdown (or empty string)
+        │
+        ▼
+  synthesize_subject(target, existing, matched_changes)
+        │  ┌─────────────────────────────────┐
+        │  │ System prompt: "You are Raphael"│
+        │  │ User prompt: title + diff +     │
+        │  │ existing page + RAG hits +      │
+        │  │ canonical Git files             │
+        │  └─────────────────────────────────┘
+        ▼
+  wiki_write_run() ──► published page + footer timestamp
+        │
+        ▼
+  _save_state() ──► updates last_curated timestamp,
+                     removes curated files from pending
+        │
+        ▼
+  _update_home() ──► refreshes the wiki home page index
 ```
 
 ### State Management
 
-The tool maintains a persistent state dictionary (`st`) that tracks:
+The tool maintains a persistent state dictionary (saved via `_save_state`) that tracks:
 
 - **`paused`** — Boolean flag for the background loop.
-- **`last_curated`** — A dict mapping each subject slug to the UTC timestamp of its last curation.
-- **`pending_files`** — A list of file paths from Git repos that haven't yet been incorporated into any wiki page.
+- **`last_curated`** — A dict mapping each subject slug to its last curation timestamp (UTC).
+- **`pending_files`** — The list of Git-changed files not yet consumed by any curation step.
 
-State is persisted via `_save_state(st)` between actions, allowing the background loop to pick up where it left off.
+### Concurrency Control
 
-### Concurrency & Safety
+A `threading.Lock` (`_WORK_LOCK`) ensures only one curation step or reorganize operation runs at a time. Both the `step` and `reorganize` actions acquire this lock non-blockingly; if it's already held, the action returns immediately with a "busy" message rather than queuing.
 
-A `threading.Lock` (`_WORK_LOCK`) is used with non-blocking acquisition. If a step or reorganize is already in progress, subsequent requests are rejected with a "busy" message rather than queuing. This prevents duplicate LLM calls or conflicting writes.
+### Pruning Logic
 
-### The `prune` Action
+During a `prune` action, the tool lists all remote wiki pages via `_list_remote_pages()`, compares them against the allowed set (all manifest subject slugs plus `home.md`), and deletes any page not in that set using `wiki_manage_run(action="delete")`.
 
-When invoked, `prune` lists all remote wiki pages via `_list_remote_pages()`, builds the allowed set from the current manifest slugs plus `home.md`, and deletes any page not in that set using `wiki_manage_run(action="delete")`. This keeps the wiki clean when subjects are removed from the manifest.
+### Footer & Attribution
 
-### The `reorganize` Action
+Every curated page receives a footer appended by the orchestrator:
 
-This acquires the work lock, calls `optimize_taxonomy(st)` to restructure the subject hierarchy, reloads the manifest, saves state, and returns a summary. It's useful after major infrastructure changes that shift how services are categorized.
+```markdown
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2025-01-15 14:30 UTC.*
+```
 
-### LLM Prompt Structure
-
-The system prompt enforces strict grounding — the LLM must use only facts from the provided RAG snippets and Git files, never invent details. The user prompt is assembled from four context blocks:
-
-| Block | Source |
-|---|---|
-| Page title & Git change note | Subject manifest + `git_changed_files` |
-| Existing wiki page (≤2500 chars) | `wiki_read_run` |
-| RAG knowledge hits | Vector search against indexed repo content |
-| Canonical Git files | Direct file reads from `IAC_DIR` / `RUNNER_DIR` |
-
-This ensures every generated page is grounded in actual infrastructure state rather than hallucinated content.
+This provides clear provenance for each wiki page's content and timestamp.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:37 AM EST.*
+
+## Summary Table
+
+| Action | What Happens | Key Modules Involved |
+|---|---|---|
+| `step` | Pick next subject → read existing page → synthesize via LLM → publish → update state | `curate_wiki`, `_wiki_planner`, `wiki_read`, `wiki_write` |
+| `reorganize` | Restructure subject taxonomy, reload manifest | `_wiki_architect`, `curate_wiki` |
+| `prune` | Delete orphan pages not in manifest | `wiki_manage` |
+| `pause` / `resume` | Toggle background loop flag in state | `curate_wiki` |
+| `status` | Report paused state and last-curated timestamps | `curate_wiki` |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:44 PM EST.*
