@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that serves as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
+`raphael-mapper` is a stateless FastAPI microservice that acts as the inspection engine for Raphael's **Scout & Surgeon** code-editing pipeline. It accepts tarball uploads of entire source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
 
 ## Deployment & Service Specs
 
@@ -40,11 +40,11 @@ Uses Python's stdlib `ast` module to parse `.py` files. It extracts:
 - **Classes** with inheritance bases, method signatures (sync/async), argument lists, return types, and exact `start_line`–`end_line` spans.
 - **Top-level functions** with the same metadata.
 - **FastAPI routes** by inspecting decorators for HTTP method calls (`@app.get`, `@router.post`, etc.), capturing the method, path, router owner, handler name, and line number.
-- **Syntax errors** — if a file fails `ast.parse`, the error is captured as `PYTHON_SYNTAX_ERROR` with the offending line number and message.
+- **Syntax errors** — if `ast.parse` fails, the file is flagged with `PYTHON_SYNTAX_ERROR` including the line number and message.
 
 ### Web Parser (`parsers/web_parser.py`)
 
-Handles three languages via specialized libraries:
+Handles three web technologies using specialized libraries:
 
 | Language | Library | Extracts |
 |---|---|---|
@@ -52,49 +52,57 @@ Handles three languages via specialized libraries:
 | **CSS** | `tinycss2` | `--custom-properties` (`:root` variables), `.class` selectors, `#id` selectors |
 | **JavaScript** | `tree-sitter-javascript` | Function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, `EventSource` endpoints |
 
-The JS parser uses tree-sitter for robust AST walking, extracting DOM ID references and fetch/EventSource URLs with line numbers for contract cross-referencing.
+The JavaScript parser uses tree-sitter for robust AST walking, extracting DOM queries and network call URLs with their line numbers.
 
 ### Config Parser (`parsers/config_parser.py`)
 
-Indexes top-level keys from configuration files:
+A lightweight parser for configuration and data files:
 
-- **JSON files** — parses the document and extracts top-level dictionary keys.
-- **YAML/other** — line-by-line scan for `key:` patterns at the top indentation level, skipping comments. Returns up to 40 keys with line numbers.
+- **JSON files** — Parses the file and extracts top-level keys.
+- **YAML/other** — Line-by-line scan for top-level `key: value` patterns (non-indented, non-comment lines containing a colon), recording the key name and line number.
+- Returns the file path, total line count, and up to 40 top-level keys.
 
 ### Contract Engine (`contract.py`)
 
-The contract builder cross-references parsed results to detect mismatches:
+The contract module cross-references parsed results to detect frontend–backend mismatches:
 
-1. **HTML ID ↔ JS DOM references** — flags `MISSING_HTML_ID` when JavaScript queries an element ID that doesn't exist in any HTML template.
-2. **JS fetch/EventSource ↔ FastAPI routes** — flags `MISSING_API_ROUTE` when a frontend call targets a URL with no matching backend route. Uses parameterized matching (e.g., `/items/{item_id}` matches `/items/42`).
-3. **Python syntax errors** — surfaces any `PYTHON_SYNTAX_ERROR` from the parser.
+1. **HTML ID validation** — Every `getElementById` or `#id` selector in JavaScript is checked against the set of defined HTML `id` attributes. Missing IDs produce `MISSING_HTML_ID` warnings.
+2. **API route validation** — Every `fetch()` or `EventSource` URL in JavaScript is matched against discovered FastAPI route paths (including parameterized routes like `/items/{item_id}`). Unmatched endpoints produce `MISSING_API_ROUTE` warnings.
+3. **Python syntax errors** — Any file that failed AST compilation is surfaced as a `PYTHON_SYNTAX_ERROR` warning.
 
-The `render_markdown` function produces a compact symbol map with contract warnings at the top, followed by per-module sections listing routes, classes, methods, and functions with line ranges — optimized for LLM context windows.
+The `render_markdown` function then produces a compact Markdown document with sections for contract warnings, Python modules (routes, classes, methods with line ranges), and other parsed metadata — optimized for direct injection into an LLM context window.
 
 ## Data Flow
 
 ```
 Tarball Upload → main.py (extract, skip ignored dirs)
-    ├── .py files → py_parser.py → classes, functions, routes, syntax errors
-    ├── .html files → web_parser.parse_html → ids, classes, scripts, stylesheets
-    ├── .css files → web_parser.parse_css → vars, selectors
-    ├── .js files → web_parser.parse_js → functions, dom_ids, fetches
-    └── config files → config_parser.py → top_keys
-         ↓
-    contract.py → build_contract_report (cross-reference warnings)
-         ↓
-    Response JSON: { contract, parsed, markdown }
+    ├── .py files       → py_parser.py   → classes, functions, routes
+    ├── .html files     → web_parser.py  → ids, classes, scripts, stylesheets
+    ├── .css files      → web_parser.py  → vars, selectors
+    ├── .js files       → web_parser.py  → functions, DOM queries, fetches
+    └── config files    → config_parser.py → top-level keys
+         │
+         ▼
+    contract.py → build_contract_report() → cross-reference warnings
+         │
+         ▼
+    contract.py → render_markdown() → LLM-ready summary
+         │
+         ▼
+    JSON Response { contract, parsed, markdown }
 ```
 
 ## Key Dependencies
 
-| Package | Purpose |
+| Package | Role |
 |---|---|
-| `fastapi` | HTTP framework and request handling |
+| `fastapi` | Web framework & request handling |
 | `beautifulsoup4` | HTML parsing |
 | `tinycss2` | CSS parsing |
 | `tree-sitter` + `tree-sitter-javascript` | JavaScript AST parsing |
 | `uvicorn` | ASGI server (implied by FastAPI deployment) |
 
+The service is entirely self-contained in `/opt/raphael-mapper` with its own virtual environment, ensuring no dependency conflicts with other services on `orin-nano`.
+
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 07:49 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:08 AM EST.*
