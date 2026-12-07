@@ -50,45 +50,40 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
   - CUDA stack: `cuda-libraries-12-6`, `libcudnn9-cuda-12`, `cuda-cupti-12-6`
 - Clones the GPT-SoVITS repository from `https://github.com/RVC-Boss/GPT-SoVITS.git`.
 - Pulls JetPack 6 wheels from a custom release (`jp6-cu126`) for CUDA 12.6 compatibility on the Orin Nano.
-- Sets up a Python virtual environment at `/opt/gpt-sovits/venv`.
-- References an adapter directory at `/opt/raphael-multimodal/tts` for integration with the broader Raphael multimodal stack.
 
 **Key variables:**
 
-| Variable | Value |
-|---|---|
-| `sovits_root` | `/opt/gpt-sovits` |
-| `sovits_venv` | `/opt/gpt-sovits/venv` |
-| `adapter_dir` | `/opt/raphael-multimodal/tts` |
-| `gh_proto` | `https` |
-| `gh_domain` | `github.com` |
-| `sovits_repo_url` | `https://github.com/RVC-Boss/GPT-SoVITS.git` |
-| `jp6_wheels_base` | `https://github.com/nicolofranceschi/jetson-wheels/releases/download/jp6-cu126` |
+| Variable | Value | Purpose |
+|---|---|---|
+| `sovits_root` | `/opt/gpt-sovits` | Installation root |
+| `sovits_venv` | `/opt/gpt-sovits/venv` | Python virtual environment |
+| `adapter_dir` | `/opt/raphael-multimodal/tts` | Adapter integration path |
+| `gh_proto` / `gh_domain` | `https` / `github.com` | GitHub clone protocol |
+| `jp6_wheels_base` | `…/nicolofranceschi/jetson-wheels/releases/download/jp6-cu126` | Prebuilt wheel source |
+
+**Systemd unit:** `gpt-sovits-backend` (referenced in the fine-tuning playbook's stop loop).
 
 ---
 
 ### 3. `finetune-gpt-sovits.yml`
 
-**What it does:** Fine-tunes the GPT-SoVITS v2 model on verified "Great Sage" voice clips, running on the Orin Nano.
+**What it does:** Fine-tunes a GPT-SoVITS v2 model on verified "Great Sage" voice clips, running on the Orin Nano.
 
 **Key actions:**
 
-- **Stops inference services** (`raphael-tts` and `gpt-sovits-backend`) to free the Orin Nano's unified memory for training — a critical step given the shared memory architecture on Jetson devices.
-- Ensures the training directory exists at `/opt/raphael-tts-dataset/train_sage` with owner `maynard`, group `maynard`, mode `0755`.
+- **Stops inference services** (`raphael-tts` and `gpt-sovits-backend`) to free the Orin Nano's unified memory for training. This is critical — the Jetson shares RAM between GPU and CPU, so inference processes must be halted before training begins.
+- Ensures the training directory exists at `/opt/raphael-tts-dataset/train_sage`, owned by user `maynard`.
 - References an isolated clips directory at `/opt/raphael-tts-dataset/isolated` as the source of verified voice samples.
 
 **Key variables:**
 
-| Variable | Value |
-|---|---|
-| `sovits_venv` | `/opt/gpt-sovits/venv` |
-| `train_dir` | `/opt/raphael-tts-dataset/train_sage` |
-| `iso_dir` | `/opt/raphael-tts-dataset/isolated` |
+| Variable | Value | Purpose |
+|---|---|---|
+| `sovits_venv` | `/opt/gpt-sovits/venv` | Python venv for training |
+| `train_dir` | `/opt/raphael-tts-dataset/train_sage` | Training output directory |
+| `iso_dir` | `/opt/raphael-tts-dataset/isolated` | Source of isolated voice clips |
 
-**Services stopped during training:**
-
-- `raphael-tts`
-- `gpt-sovits-backend`
+**Ownership note:** This playbook uses `maynard` as the file owner (not `raphael_user`), indicating a distinct user context for training operations.
 
 ---
 
@@ -102,54 +97,64 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 ```
 {{ dataset_dir }}/
-├── raw/
-└── wavs/
+├── raw/       # Raw audio captures
+└── wavs/      # Processed WAV files
 ```
 
-- All directories are owned by `{{ raphael_user }}`, group `{{ raphael_user }}`, mode `0755`.
+- All directories are owned by `{{ raphael_user }}` with mode `0755`.
+
+This playbook is purely structural — it prepares the filesystem for downstream harvesting and processing steps but does not install software or start services.
 
 ---
 
 ## How It All Wires Together
 
+### Data Flow
+
 ```
-┌─────────────────────────────────────────────────────────┐
-│                    homelab-iac repo                      │
-│                                                         │
-│  deploy_raphael_tts_ubuntu.yml ──► Ubuntu nodes         │
-│       └─ /opt/piper/server.py :8880                     │
-│       └─ systemd: raphael-tts                           │
-│                                                         │
-│  deploy-gpt-sovits.yml ──► orin-nano                    │
-│       └─ /opt/gpt-sovits/venv                          │
-│       └─ CUDA 12.6 + cuDNN 9                           │
-│                                                         │
-│  finetune-gpt-sovits.yml ──► orin-nano                  │
-│       └─ stops raphael-tts + gpt-sovits-backend         │
-│       └─ trains on /opt/raphael-tts-dataset/            │
-│                                                         │
-│  deploy_raphael_harvester.yml ──► worker nodes          │
-│       └─ dataset_dir/{raw,wavs}                         │
-└─────────────────────────────────────────────────────────┘
+Worker Nodes                    Orin Nano
+─────────────                   ─────────
+harvester playbook              deploy-gpt-sovits.yml
+  → creates raw/ wavs/            → installs GPT-SoVITS + CUDA deps
+  → audio captured                  → serves via gpt-sovits-backend
+       │                                ▲
+       ▼                                │
+  clips transferred ──────────► finetune-gpt-sovits.yml
+                                   → stops inference services
+                                   → trains on train_sage/
+                                   → outputs fine-tuned model
 ```
 
-**Data flow summary:**
+### Service Lifecycle on Orin Nano
 
-1. **Harvester** playbooks create staging directories (`raw/`, `wavs/`) on worker nodes where audio clips are collected.
-2. **Fine-tuning** playbook consumes verified clips from `/opt/raphael-tts-dataset/isolated` and trains on the Orin Nano, stopping inference services to reclaim unified memory.
-3. **Deployment** playbooks stand up the inference servers — Piper on Ubuntu (CPU, port 8880) and GPT-SoVITS on the Orin Nano (GPU-accelerated via CUDA 12.6).
-4. The `raphael-tts` systemd unit is shared across both the Ubuntu deployment and the fine-tuning playbook, indicating the same service name runs on the Orin Nano after GPT-SoVITS is configured.
+1. **Deploy phase:** `deploy-gpt-sovits.yml` installs everything and starts `gpt-sovits-backend`.
+2. **Idle/inference phase:** Both `raphael-tts` (Piper) and `gpt-sovits-backend` run, serving TTS requests.
+3. **Training phase:** `finetune-gpt-sovits.yml` stops both services, runs training, then services must be manually restarted (or re-deployed).
 
----
+### Port Summary
 
-## Quick Reference: Ports & Paths
-
-| Service | Host | Port | Root Path |
+| Service | Port | Protocol | Health Check |
 |---|---|---|---|
-| Raphael TTS (Piper) | Ubuntu nodes | `8880` | `/opt/piper/` |
-| GPT-SoVITS | `orin-nano` | — | `/opt/gpt-sovits/` |
-| Training data | `orin-nano` | — | `/opt/raphael-tts-dataset/` |
-| Multimodal adapter | `orin-nano` | — | `/opt/raphael-multimodal/tts` |
+| `raphael-tts` (Piper) | `8880` | HTTP | `GET /health` → 200 |
+| `gpt-sovits-backend` | *(not specified in snippets)* | — | — |
+
+### Privilege Model
+
+All playbooks run with `become: true` (root escalation). File ownership varies:
+
+- **`raphael_user`** — used by the TTS deploy and harvester playbooks for service-owned files.
+- **`maynard`** — used by the fine-tuning playbook for training data directories.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:57 PM EST.*
+
+## Quick Reference: Running Order
+
+For a full environment build from scratch:
+
+1. `deploy_raphael_harvester.yml` — prepare worker node storage
+2. `deploy_raphael_tts_ubuntu.yml` — bring up Piper TTS on Ubuntu nodes
+3. `deploy-gpt-sovits.yml` — install GPT-SoVITS on Orin Nano
+4. `finetune-gpt-sovits.yml` — train custom voice model (run after clips are harvested and transferred)
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:29 PM EST.*
