@@ -58,11 +58,9 @@ Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a Conf
 
 Cross-references all parsed data to produce:
 - **Defined HTML IDs** vs. **JavaScript references** (detects broken DOM bindings)
-- **Defined CSS selectors** vs. **HTML usage** (detects dead styles)
-- **Defined API routes** vs. **JavaScript `fetch()` calls** (detects missing endpoints)
-- Contract warnings for any mismatches
-
-Also provides `render_markdown()` and `render_config_section()` to produce a high-density symbol and line-range map formatted for LLM context injection.
+- **Defined API routes** and contract warnings
+- **`render_markdown()`** — High-density symbol and line-range map formatted for LLM context injection
+- **`render_config_section()`** — Appends config key summaries to the Markdown output
 
 ---
 
@@ -72,63 +70,52 @@ Also provides `render_markdown()` and `render_config_section()` to produce a hig
 
 The service is deployed via the Ansible playbook `~/homelab-iac/deploy_mapper.yml`, which:
 
-1. Creates the isolated install directory at `/opt/raphael-mapper`
-2. Sets up a dedicated Python `venv` with all dependencies (FastAPI, BeautifulSoup, `tinycss2`, `tree-sitter-javascript`)
-3. Registers the systemd unit `raphael-mapper.service` running under the unprivileged `raphael` user (`nologin` shell)
-4. Binds the service to port `8003` on `orin-nano`
+1. Creates the `raphael` system user (unprivileged, `nologin` shell)
+2. Sets up `/opt/raphael-mapper` with an isolated Python `venv`
+3. Installs the application code and dependencies
+4. Registers and enables `raphael-mapper.service` as a systemd unit on port `8003`
 
 ### Request Lifecycle (Data Flow)
+
+The mapper sits in **Stage 1** of the 3-tier Scout & Surgeon pipeline:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │  Stage 1 — Map (orin-nano :8003)                                │
 │                                                                 │
-│  mapper_client.build_repo_tarball()                            │
-│    → packages working dir (excludes .git, venv, __pycache__)   │
-│    → streams tarball to POST /map                              │
-│                                                                 │
-│  main.py receives tarball:                                     │
-│    1. SHA-256 digest computed → cache lookup (LRD, max 16)     │
-│    2. Tar extracted in-memory (io.BytesIO, no disk writes)     │
-│    3. Files dispatched by extension to parsers:                │
-│       .py → parse_python()                                     │
-│       .html/.htm → parse_html()                                │
-│       .css → parse_css()                                       │
-│       .js → parse_js()                                         │
-│       .json/.yml/.yaml → parse_config()                        │
-│    4. build_contract_report() cross-references all parsers     │
-│    5. render_markdown() + render_config_section() → LLM output │
-│    6. Response cached by digest (OrderedDict, LRU eviction)    │
-│                                                                 │
-│  Returns: {sha256, cache_hit, files_parsed, contract,          │
-│            parsed, markdown}                                    │
+│  mapper_client.build_repo_tarball()                             │
+│    → packages working dir (excludes .git, venv, __pycache__)    │
+│    → streams tarball to POST /map                               │
+│    → returns compact Markdown AST/Contract map + line spans     │
 └─────────────────────────────────────────────────────────────────┘
           │
           ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Stage 2 — Scout (z170n :8080, Qwen2.5-Coder-14B)             │
-│  Receives compact Markdown map + user task, identifies edits    │
+│  Stage 2 — Scout (z170n :8080 — Qwen2.5-Coder-14B)             │
+│    → receives compact map + user task                           │
+│    → identifies omissions and generates surgical edits          │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### Key Design Decisions
+### Internal Processing (`POST /map`)
 
-| Decision | Rationale |
-|---|---|
-| **Stateless, in-memory tarball processing** | No disk I/O; safe for ephemeral containers; no leftover artifacts |
-| **LRU cache (max 16 entries, SHA-256 keyed)** | Avoids re-parsing identical repos during iterative editing sessions |
-| **Extension-based dispatch** | Simple routing; skips irrelevant files (`.md`, `.txt`, binaries) |
-| **`IGNORE_DIRS` filter** | Skips `.git`, `__pycache__`, `venv`, `node_modules`, dotfiles — keeps parse scope tight |
-| **Unprivileged `raphael` user** | Limits blast radius; service has no shell access |
+When a tarball arrives at `/map`:
 
-### Port & Network Summary
+1. **Deduplication** — The raw bytes are SHA-256 hashed. If the digest exists in `_CACHE` (an `OrderedDict` capped at 16 entries), the cached response is returned immediately with `cache_hit: true`.
+2. **Tarball Extraction** — The archive is opened in memory (`io.BytesIO`). Files are iterated; directories matching `IGNORE_DIRS` (`.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`) or dot-prefixed paths are skipped.
+3. **Extension Routing** — Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are processed. Each is dispatched to the appropriate parser.
+4. **Contract Assembly** — `build_contract_report(parsed)` cross-references all parsed results.
+5. **Markdown Rendering** — `render_markdown()` + `render_config_section()` produce the LLM-ready output.
+6. **Response** — Returns `{sha256, cache_hit, files_parsed, contract, parsed, markdown}`. The response is stored in `_CACHE`; oldest entries are evicted when the cache exceeds 16 items.
+
+### Key Ports & Network
 
 | Service | Host | Port | Role |
 |---|---|---|---|
 | `raphael-mapper` | `orin-nano` (192.168.1.116) | `8003` | AST/Contract mapping |
-| `Qwen2.5-Coder-14B` | `z170n` (192.168.1.103) | `8080` | Scout (code analysis) |
+| `Qwen2.5-Coder-14B` | `z170n` (192.168.1.103) | `8080` | Scout LLM inference |
 
-The mapper is the **first stage** of the 3-tier Scout & Surgeon pipeline. It produces the compact token-efficient representation that downstream LLM stages consume, eliminating the need to feed entire source files into context windows.
+The mapper is called by `mapper_client.py` (in `~/lab-runner`) which packages the live working directory and streams it over HTTP. The mapper itself is stateless — it holds no persistent database and relies entirely on the in-memory LRU cache for repeated identical requests.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:33 PM EST.*
