@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:18 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:21 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -15,7 +15,7 @@
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-06 10:38 PM EST |
 | Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-07 12:16 AM EST |
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-07 12:18 AM EST |
-| Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-06 09:58 PM EST |
+| Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-07 12:21 AM EST |
 | Pi 4 Worker Node | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-06 10:25 PM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-06 10:52 PM EST |
 | Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-06 10:31 PM EST |
