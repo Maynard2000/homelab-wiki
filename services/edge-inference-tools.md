@@ -39,64 +39,77 @@ This means the agent can debug error messages from screenshots, interpret networ
 
 ### Tiered Inference Strategy
 
-The homelab uses a **speed-vs-depth** routing model:
+The homelab follows a **right-sized inference** philosophy documented in the IaC README:
 
 | Tier | Node | Use Case |
 |:---|:---|:---|
-| **Fast / Everyday** | `maynard` (GTX 1080 Ti, discrete VRAM) | High-token-rate queries, tool loops, routine Q&A |
+| **Fast / Everyday** | `maynard` (GTX 1080 Ti, discrete VRAM) | High token-rate queries, tool loops, routine Q&A |
 | **Deep / Complex** | `agx-orin` (32B-class model) | Multi-file code surgery, complex planning, vision-language tasks |
 
-Everyday queries hit `maynard`'s port 8080 endpoint for low-latency responses. When the agent detects a task requiring deeper reasoning—multi-step planning, architectural decisions, or vision analysis—it escalates to the AGX Orin's larger model.
+Everyday queries hit `maynard`'s port **8080** endpoint for speed. When the agent needs deeper reasoning or vision capabilities, it escalates to `agx-orin`. This split keeps latency low for common tasks while preserving quality for hard problems.
 
-### Supporting Tools
+### Lab-Runner Tool Registry
 
-The lab-runner tool registry also includes utilities like `stage_netboot.py`, which stages hands-free PXE netboot profiles (Ubuntu 24.04.5 autoinstall for x86_64, Alpine 3.24.4 diskless RAM mode for Raspberry Pi 4/5 arm64). While not inference-related, it demonstrates the same plugin architecture: a Python script with a `TOOL_NAME`, `TOOL_DESC`, and a `main` function that the agent can invoke.
+The `ai-master` node hosts the **control plane**—tool registries, state management, and orchestration logic. It never stores heavy model weights or vector databases. Tools like `vision_analyze.py` and `stage_netboot.py` are Python plugins registered in the lab-runner framework, each declaring a `TOOL_NAME` and `TOOL_DESC` that the LLM agent can discover and invoke.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Node Topology
-
-From `homelab-iac/profile_infra.yaml`, the `maynard-Z170N-Gaming-5` node is registered with:
-
-- **CPU:** Intel Core i7-6700K @ 4.00GHz
-- **Accelerator:** NVIDIA GeForce GTX 1080 Ti
-- **Arch:** x86_64
-- **Loaded model:** `:8080 -> Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-
-The inference endpoint is resolved via `${INVENTORY.maynard-Z170N-Gaming-5.ip}` and exposed on SSH port and FQDN from the inventory. The model is served on **port 8080** using a GGUF-format quantized model split across two shards.
-
-### Provisioning via Ansible
-
-All worker services are provisioned declaratively via Ansible playbooks in `~/homelab-iac`. The IaC repository is the **control plane**—it manages tool registries and state but never stores heavy model weights or vector databases. Playbooks are written to be **hardware-agnostic**, using `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks like `command -v nvidia-smi` so they survive hardware upgrades and node migrations without edits.
-
-### Data Flow Summary
+### Data Flow: Vision Analysis
 
 ```
 Agent (ai-master)
-  │
-  ├─► vision_analyze.py ──► VISION_URL (agx-orin, Qwen2.5-VL-7B)
-  │       [base64 image → JSON request → text response]
-  │
-  ├─► Fast inference ──► maynard:8080 (Qwen4-35B GGUF, GTX 1080 Ti)
-  │       [everyday queries, tool loops]
-  │
-  └─► Deep reasoning ──► agx-orin (32B model)
-          [complex planning, multi-file surgery]
+  → vision_analyze.py reads image from disk
+  → base64-encodes the image
+  → HTTP POST to VISION_URL (agx-orin, Qwen2.5-VL-7B)
+  → Returns text analysis to agent
 ```
 
-All traffic stays on the LAN or Tailscale HTTPS tunnel. No external API calls are made for inference or vision tasks. The `config.py` module on `ai-master` holds the endpoint URLs (`VISION_URL`, `PXE_HOST`, etc.), keeping the tool scripts themselves portable and configuration-driven.
+The `VISION_URL` is configured in `config.py` and points to the AGX Orin's inference endpoint. All traffic stays on the LAN or Tailscale HTTPS tunnel—no external API calls.
 
-### Key Design Principles
+### Data Flow: Inference Requests
 
-| Principle | Implementation |
+```
+Agent (ai-master)
+  → Fast path: HTTP to maynard:8080 (Qwen GGUF, llama.cpp)
+  → Deep path: HTTP to agx-orin (32B reasoning model)
+```
+
+The `profile_infra.yaml` inventory file confirms `maynard` is registered with its endpoint address, SSH port, and FQDN resolved from the inventory variables. The loaded model is recorded as `:8080 -> Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`.
+
+### Deployment via Ansible
+
+All worker services are provisioned declaratively via **Ansible playbooks** in `~/homelab-iac`. The playbooks are hardware-agnostic by design:
+
+- They use `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) rather than hardcoded values.
+- Filesystem references use UUIDs/labels (`UUID=...`) so drive swaps don't break configs.
+- Capability checks like `command -v nvidia-smi` detect GPU availability at runtime.
+
+This means playbooks survive hardware upgrades, drive swaps, and node migrations without edits.
+
+### Node Hardware Summary
+
+| Node | CPU | GPU | Role |
+|:---|:---|:---|:---|
+| `ai-master` | Intel Core i5 | — | Control plane, tool registry, orchestration |
+| `maynard` (Z170N-Gaming-5) | Intel i7-6700K @ 4.00GHz | NVIDIA GTX 1080 Ti | Fast inference on port 8080 |
+| `agx-orin` | ARM (Jetson AGX Orin) | Integrated (32GB unified) | Vision-language + deep reasoning |
+
+### Key Configuration Files
+
+| File | Purpose |
 |:---|:---|
-| **Local-first privacy** | All inference runs on-LAN; no cloud APIs |
-| **Hardware-agnostic IaC** | Ansible facts, UUIDs, capability checks |
-| **Right-sized inference** | Fast VRAM for routine, 32B for depth |
-| **Plugin architecture** | Python tools with `TOOL_NAME`/`TOOL_DESC` registry |
-| **Git-committed state** | Playbooks inspected and committed before execution |
+| `lab-runner/tools/vision_analyze.py` | Vision analysis plugin—reads image, base64-encodes, POSTs to `VISION_URL` |
+| `lab-runner/config.py` | Defines `VISION_URL`, `PXE_HOST`, `PXE_HTTP_PORT`, SSH credentials |
+| `homelab-iac/profile_infra.yaml` | Node inventory with hardware specs, endpoints, and loaded models |
+| `homelab-iac/README.md` | Architecture documentation and design principles |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:39 AM EST.*
+
+## Summary
+
+The edge inference stack is a clean separation of concerns: `ai-master` orchestrates, `maynard` handles speed, and `agx-orin` handles depth and vision. Everything is provisioned through Ansible, documented in Git, and locked to local-only networking. The vision tool is a straightforward Python plugin that bridges the agent's text-based reasoning with visual understanding—no cloud, no external dependencies, just a base64-encoded image POSTed to a local model endpoint.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:46 PM EST.*
