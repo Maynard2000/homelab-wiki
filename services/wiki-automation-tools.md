@@ -34,30 +34,37 @@ This is the brain of the operation. It accepts six actions:
 - **`pause` / `resume`** — Toggles the background curation loop on or off. When paused, no automatic steps run. When resumed, curation yields automatically when the owner is chatting.
 - **`prune`** — Deletes legacy or orphan pages from the wiki that no longer correspond to any subject in the manifest (except `home.md`, which is always preserved).
 
-A threading lock (`_WORK_LOCK`) ensures only one curation step or reorganization runs at a time, preventing conflicting writes.
+A threading lock (`_WORK_LOCK`) ensures only one curation step or reorganization runs at a time. If a second request arrives while one is in progress, it is rejected with a "busy" message.
 
 ### `_wiki_planner.py` — Prompt Construction & Synthesis
 
 This module does the heavy lifting of content generation. It:
 
-1. **Detects Git changes** via `git_changed_files` and `git_head`, scanning the infrastructure-as-code directory (`IAC_DIR`) and the runner directory (`RUNNER_DIR`).
-2. **Builds a system prompt** that instructs the LLM to act as "Raphael, sole author of wiki.home," producing an educational deep-dive (600–1100 words) grounded strictly in provided RAG snippets and Git files.
-3. **Assembles a user prompt** containing the page title, a diff note summarizing recent changes, the existing wiki page content (truncated to 2500 characters), RAG knowledge hits, and canonical Git file contents.
+1. **Detects Git changes** via `git_changed_files` and `git_head`, comparing the current HEAD against the last curated state to identify which files have been modified.
+2. **Builds a system prompt** that instructs the LLM to act as "Raphael, sole author of wiki.home" and produce a 600–1100 word Markdown deep-dive covering what is installed, what each component does, and how it is wired together — strictly grounded in the provided RAG snippets and Git files.
+3. **Assembles the user prompt** from four context blocks: the page title, recent Git change notes, the existing wiki page content (truncated to 2500 characters), RAG knowledge hits, and canonical Git file contents.
 4. **Calls `synthesize_subject`** which sends the assembled prompt to the LLM and returns the generated Markdown.
+
+It also exports `IAC_DIR` and `RUNNER_DIR` path constants used to locate the infrastructure-as-code and runner repositories for Git diffing.
 
 ### `_wiki_architect.py` — Taxonomy Management
 
-Provides `load_manifest` to read the subject manifest (a list of subjects with slugs, titles, and watch patterns) and `optimize_taxonomy` to restructure the wiki's categorization when the infrastructure has evolved. This is called automatically during a `step` if unmatched pending files exist, or manually via the `reorganize` action.
+This module handles the structural organization of the wiki:
 
-### `wiki_read.py` / `wiki_write.py` / `wiki_manage.py` — Wiki I/O
+- **`load_manifest`** — Reads the subject manifest (a list of subjects, each with a `slug`, `title`, and `watch` patterns) that defines which wiki pages should exist.
+- **`optimize_taxonomy`** — Analyzes the current subject list against recent changes and restructures the hierarchy if the infrastructure has evolved enough that the old categorization no longer fits. This is called automatically during a `step` if unmatched pending files exist, or manually via the `reorganize` action.
 
-These three modules handle all read/write operations against the remote OtterWiki instance:
+### `wiki_manage.py`, `wiki_read.py`, `wiki_write.py` — Wiki I/O
 
-- `wiki_read_run(page=...)` fetches existing page content (returns `"Page not found"` if absent).
-- `wiki_write_run(page=..., content=...)` publishes or updates a page, returning `"Published"` on success.
-- `wiki_manage_run(action="delete", src=...)` deletes pages during pruning.
+These three modules provide the low-level interface to OtterWiki:
 
-All three connect to the wiki host using SSH credentials from `config.py`.
+- **`wiki_manage.py`** exposes a `run` function that handles create, read, and delete operations against the wiki repository (`WIKI_REPO`).
+- **`wiki_read.py`** reads the current Markdown content of a given page by slug.
+- **`wiki_write.py`** publishes (creates or overwrites) a page with new content, returning a "Published" confirmation on success.
+
+### `config.py` — Connection Details
+
+A simple configuration module holding three constants: `SSH_KEY_PATH`, `SSH_USER`, and `WIKI_HOST`. These are imported by the other modules to establish SSH connectivity to the wiki host.
 
 ---
 
@@ -66,70 +73,46 @@ All three connect to the wiki host using SSH credentials from `config.py`.
 ### Data Flow (Single `step` Action)
 
 ```
-Git repos (IAC_DIR, RUNNER_DIR)
+Git Repos (IAC_DIR, RUNNER_DIR)
         │
         ▼
   git_changed_files() ──► pending file list
         │
         ▼
-  _pick_next_subject() ──► matches subject by "watch" patterns
+  _pick_next_subject() ──► matches pending files to subject "watch" patterns
         │
         ▼
   wiki_read_run() ──► existing page Markdown (or empty)
         │
         ▼
   synthesize_subject() ──► LLM call with system + user prompt
+        │                    (RAG context + Git diffs + existing page)
+        ▼
+  wiki_write_run() ──► publishes updated page to OtterWiki
         │
         ▼
-  wiki_write_run() ──► publishes updated page + curation footer
+  _save_state() ──► records last_curated timestamp, clears matched pending files
         │
         ▼
-  _save_state() ──► records timestamp in last_curated dict
-        │
-        ▼
-  _update_home() ──► refreshes the wiki home page index
+  _update_home() ──► refreshes the home.md index page
 ```
 
-### State Management
+### Concurrency & State
 
-The tool maintains a persistent state dictionary (`st`) that tracks:
-
-- **`paused`** — boolean flag for the background loop.
-- **`last_curated`** — a dict mapping each subject slug to its last curation timestamp (UTC).
-- **`pending_files`** — the list of Git-changed files not yet processed by any subject.
-
-State is persisted via `_save_state(st)` after every successful operation.
-
-### Concurrency & Safety
-
-A `_WORK_LOCK` (threading lock) prevents overlapping curation steps. If a step or reorganize is already running, subsequent calls return immediately with a "busy" message rather than queuing.
-
-### Curation Footer
-
-Every published page receives an automatic footer:
-
-```
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2025-01-15 14:30 UTC.*
-```
-
-This provides provenance and timestamps for every wiki page.
+- A `_WORK_LOCK` (threading lock) prevents overlapping curation steps. The `step` and `reorganize` actions both acquire this lock non-blockingly; if it's already held, the action returns immediately with a "busy" message.
+- Curation state (paused flag, `last_curated` timestamps per subject, `pending_files` list) is persisted via `_save_state` and `_load_state`, allowing the tool to resume across invocations.
 
 ### Pruning Logic
 
-The `prune` action lists all remote pages, compares them against the allowed set (all manifest subject slugs plus `home.md`), and deletes any page not in that set. This keeps the wiki clean as subjects are retired or renamed.
+When the `prune` action runs, it lists all remote wiki pages via `_list_remote_pages()`, compares them against the set of allowed slugs from the current manifest (plus `home.md`), and deletes any orphans using `wiki_manage_run(action="delete")`. This keeps the wiki clean as subjects are retired or renamed.
 
-### Configuration
+### LLM Prompt Structure
 
-Connection details live in `config.py`:
+The system prompt enforces strict grounding: the LLM must use only the provided RAG snippets and Git files, never invent details, and output raw Markdown starting with `# <Title>`. The user prompt delivers four context blocks — page title, Git change notes, existing wiki content (capped at 2500 chars), and RAG knowledge hits — giving the model everything it needs to produce an accurate, updated page.
 
-| Variable | Purpose |
-|---|---|
-| `SSH_KEY_PATH` | Path to the SSH private key for wiki host access |
-| `SSH_USER` | Username for SSH connection |
-| `WIKI_HOST` | Hostname/IP of the OtterWiki instance |
+### Footer & Attribution
 
-The tool runs entirely on `agx-orin` and communicates with the wiki over SSH, using the `wiki_manage.py` module's `WIKI_REPO` constant to identify the remote repository path.
+Every curated page receives an automated footer: `*Curated by Raphael (agx-orin) from Git + RAG on <timestamp>.*` — making it clear which pages are machine-generated and when they were last updated.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:04 AM EST.*
