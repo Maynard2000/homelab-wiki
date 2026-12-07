@@ -56,18 +56,17 @@ Uses Python's stdlib `ast` module to extract:
 
 ### `parsers/config_parser.py` — Config & Data Indexer
 
-Indexes top-level keys in JSON files (via `json.loads`) and YAML-like config files (by scanning for `key:` patterns at column zero, skipping comments and indented lines). Returns the file path, line count, and up to 40 top-level keys with line numbers.
+Indexes top-level keys from JSON files (via `json.loads`) and YAML-like config files (by scanning for `key:` patterns at the start of lines, skipping comments and indented lines). Returns the file path, line count, and up to 40 top-level keys with line numbers.
 
-### `contract.py` — Cross-File Contract Validator & Markdown Renderer
+### `contract.py` — Contract Report Builder & Markdown Renderer
 
-This is the glue that turns raw parse results into actionable intelligence:
+This module cross-references parsed data to detect mismatches:
 
-1. **`build_contract_report(parsed)`** performs three cross-reference checks:
-   - **MISSING_HTML_ID**: Every `getElementById` / `querySelector` call in JavaScript is checked against the set of `id` attributes found in HTML templates.
-   - **MISSING_API_ROUTE**: Every `fetch()` or `EventSource` URL in JavaScript is matched against the set of FastAPI route paths extracted from Python. Parameterized routes (e.g., `/items/{item_id}`) are handled via regex matching.
-   - **PYTHON_SYNTAX_ERROR**: Any Python file that failed AST compilation is surfaced.
+- **`MISSING_HTML_ID`**: JavaScript `getElementById` or `#id` selectors referencing IDs not found in any HTML template.
+- **`MISSING_API_ROUTE`**: JavaScript `fetch()` or `EventSource` calls targeting URLs with no matching FastAPI route (with support for parameterized route matching like `/items/{item_id}`).
+- **`PYTHON_SYNTAX_ERROR`**: Any Python file that failed AST compilation.
 
-2. **`render_markdown(parsed, contract)`** produces a compact Markdown document with sections for Contract Warnings, Python Modules (routes, classes, methods, functions), HTML elements, CSS selectors, JavaScript references, and Config keys — all with line numbers.
+The `render_markdown()` function produces a compact Markdown document summarizing all parsed modules, routes, classes, functions, and contract warnings—this is the output consumed by Raphael's pipeline.
 
 ---
 
@@ -75,19 +74,15 @@ This is the glue that turns raw parse results into actionable intelligence:
 
 ### Ansible Playbook (`deploy_mapper.yml`)
 
-The playbook targets `orin-nano` with `become: true` and executes these tasks in order:
+The playbook targets `orin-nano` with `become: true` and executes these steps in order:
 
-| Step | Task | Detail |
-|------|------|--------|
-| 1 | Create system user | `raphael` user, system account, `nologin` shell, no home directory |
-| 2 | Create install directory | `/opt/raphael-mapper` owned by `raphael`, mode `0755` |
-| 3 | Create Python venv | `python3 -m venv /opt/raphael-mapper/venv` (idempotent via `creates` guard) |
-| 4 | Install dependencies | All seven packages installed into the venv via `ansible.builtin.pip` |
-| 5 | Deploy app files | Copies `files/raphael-mapper/` to `/opt/raphael-mapper/`, mode `0644` |
-| 6 | Install systemd unit | Writes `/etc/systemd/system/raphael-mapper.service` |
-| 7 | Enable & start | `systemctl enable --now raphael-mapper` with `daemon_reload` |
-
-Handlers: file changes trigger a service restart; unit file changes trigger a systemd daemon reload followed by a restart.
+1. **Create system user** `raphael` (system account, no login shell, no home directory).
+2. **Create install directory** `/opt/raphael-mapper` owned by `raphael`.
+3. **Create Python venv** at `/opt/raphael-mapper/venv`.
+4. **Install dependencies** into the venv via `ansible.builtin.pip`.
+5. **Copy application files** from `files/raphael-mapper/` to the install directory (notifies restart handler).
+6. **Install systemd unit** at `/etc/systemd/system/raphael-mapper.service` (notifies reload + restart).
+7. **Enable and start** the service.
 
 ### Systemd Unit
 
@@ -109,27 +104,27 @@ RestartSec=3
 WantedBy=multi-user.target
 ```
 
-Key points: runs as the unprivileged `raphael` user, binds to all interfaces on port `8003`, and auto-restarts on failure with a 3-second backoff.
+The service binds to all interfaces on port **8003**, runs as the unprivileged `raphael` user, and auto-restarts on failure with a 3-second delay.
 
 ### Data Flow
 
 ```
-Client (Raphael Scout)
+Client (Raphael pipeline)
   │  POST /map  (multipart tarball upload)
   ▼
 main.py (FastAPI on :8003)
   │  Extract tarball → skip ignored dirs
   │  Dispatch each file by extension:
   │    .py  → py_parser.parse_python()
-  │    .html/.htm → web_parser.parse_html()
+  │    .html → web_parser.parse_html()
   │    .css → web_parser.parse_css()
   │    .js  → web_parser.parse_js()
-  │    .json/.yaml/.yml/.toml/.ini/.env/.cfg → config_parser.parse_config()
+  │    .json/.yaml/.yml/.toml/.ini/.env → config_parser.parse_config()
   ▼
 contract.build_contract_report()
-  │  Cross-reference JS DOM queries ↔ HTML IDs
+  │  Cross-reference JS DOM refs ↔ HTML IDs
   │  Cross-reference JS fetch/EventSource ↔ Python routes
-  │  Surface Python syntax errors
+  │  Collect syntax errors
   ▼
 contract.render_markdown()
   │  Produce compact Markdown summary
@@ -137,7 +132,7 @@ contract.render_markdown()
 JSON response (parsed AST + contract warnings + rendered Markdown)
 ```
 
-The service is entirely stateless — each request is self-contained. The LRU cache (16 entries, keyed by SHA-256 of the uploaded tarball) is the only in-memory state, providing a fast path for repeated scans of the same repository without re-parsing.
+The LRU cache (16 entries, keyed by SHA-256 of the uploaded tarball) ensures repeated submissions of the same repo skip re-parsing entirely.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 09:23 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:30 AM EST.*
