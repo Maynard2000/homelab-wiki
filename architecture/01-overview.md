@@ -24,39 +24,38 @@ The architecture promotes five core principles:
 | **Tier-2: Deep Strategist** | `agx-orin` | — | NVIDIA Jetson AGX Orin (32 GB Unified RAM) | `Qwen2.5-32B-Instruct` via `llama-server` (`:8080`, Flash Attention, `--parallel 1`); Vision `Qwen2.5-VL-7B` on-demand (`:8082`) |
 | **Edge & Gateway** | `pihole` | `192.168.1.x` | Raspberry Pi 4/5 | Pi-hole DNS/DHCP/TFTP/PXE, Caddy reverse proxy, Tailscale Serve HTTPS gateway |
 | **Sandbox** | `sandbox-pi` | `192.168.1.99` | Raspberry Pi | Ansible staging & smoke-test target |
-| **Family Pi** | `family-pi` | `192.168.1.x` | Raspberry Pi 5 (8 GB) + USB SSD | Consolidated Docker services, stateful databases (PostgreSQL/Immich) |
+| **Family Pi** | `family-pi` | `192.168.1.x` | Raspberry Pi 5 (8 GB) + USB SSD | Stateful databases (PostgreSQL/Immich), Docker services |
 
 ---
 
 ## What Each Service Does in Plain English
 
-### Control Plane (`ai-master`)
+### Control Plane — `ai-master`
 
-The brain that routes everything. A custom Python + FastAPI application (`~/lab-runner/web.py`) listens on port **8090** and handles incoming prompts from the web UI. It never loads model weights itself. Instead, it selects the appropriate inference tier, forwards requests, and manages tool registries and state. It also serves as the Ansible controller node and Git workspace (`/home/maynard/homelab-iac`).
+The brain that never touches a GPU. A custom Python/FastAPI application (`~/lab-runner/web.py`) listens on port **8090** and handles all request routing, tool registry lookups, and state management. When a user sends a prompt via the web UI at `raphael.home`, the control plane decides which inference tier should handle it. It also serves as the Ansible controller node, executing playbooks from the Git workspace at `/home/maynard/homelab-iac`.
 
-### Tier-0: Sensory & Memory Hub (`orin-nano`)
+### Tier-0 — Sensory & Memory Hub (`orin-nano`)
 
-This node handles all non-text I/O:
+This Jetson Orin Nano handles everything that isn't text generation:
 
-| Service | Port | Engine | Purpose |
-|:---|:---|:---|:---|
-| **STT** | `:8001` | `faster-whisper` (`small.en`) | Transcribes voice audio with a homelab vocabulary prompt |
-| **TTS** | `:8880` | `Kokoro-82M` + Great Sage crystalline stereo DSP | Speech synthesis with a fitted voice profile |
-| **RAG Embedding** | `:8002` | `FastEmbed` (`BAAI/bge-small-en-v1.5`) | Generates vector embeddings for semantic search |
-| **Qdrant Vector DB** | `:6333` | Qdrant on NVMe | Stores and queries embeddings for retrieval-augmented generation |
-| **Mapper** | `:8003` | — | Topology/mapping service |
+| Service | Port | What It Does |
+|:---|:---|:---|
+| **STT** | `:8001` | Runs `faster-whisper` with the `small.en` model and a custom homelab vocabulary prompt. Converts voice audio to text. |
+| **TTS** | `:8880` | Runs `Kokoro-82M` with a fitted "Great Sage crystalline stereo DSP" for speech synthesis. |
+| **RAG** | `:8002` / `:6333` | Embeds documents using `FastEmbed` (`BAAI/bge-small-en-v1.5`) and stores vectors in `Qdrant` on NVMe. Port 6333 is the Qdrant API; 8002 is the embedding/search wrapper. |
+| **Mapper** | `:8003` | Spatial topology mapping service. |
 
-### Tier-1: Fast Tactician (`z170n`)
+### Tier-1 — Fast Tactician (`z170n`)
 
-Runs `Qwen2.5-Coder-14B-Instruct` via `llama-server` on port **8080** with a 24,576-token context window and `q8_0` KV cache quantization. The GTX 1080 Ti's ~484 GB/s bandwidth delivers high token rates for rapid coding, tool-calling loops, log compression, and scouting code slices. This is the default inference path for everyday queries.
+A dedicated discrete-GPU box running `Qwen2.5-Coder-14B-Instruct` via `llama-server` on port **8080** with a 24,576-token context window and `q8_0` KV cache quantization. This is the default path for rapid coding, tool-calling loops, log compression, and scouting code slices. The GTX 1080 Ti's ~484 GB/s bandwidth delivers high token throughput for everyday queries.
 
-### Tier-2: Deep Strategist (`agx-orin`)
+### Tier-2 — Deep Strategist (`agx-orin`)
 
-Runs `Qwen2.5-32B-Instruct` via `llama-server` on port **8080** with Flash Attention enabled and `--parallel 1`. This handles complex architecture decisions, root-cause diagnostics, and multi-file code surgery. An on-demand `Qwen2.5-VL-7B` vision model is available on port **8082** via a systemd socket activation pattern (starts only when requested).
+The AGX Orin runs `Qwen2.5-32B-Instruct` via `llama-server` on port **8080** with Flash Attention enabled and `--parallel 1` (single concurrent request to maximize context depth). This tier handles complex architecture decisions, root-cause diagnostics, and multi-file code surgery. A vision model (`Qwen2.5-VL-7B`) is available on-demand via a systemd socket on port **8082**.
 
 ### Edge & Gateway (`pihole`)
 
-The Raspberry Pi handles DNS resolution (Pi-hole), DHCP, TFTP/PXE boot serving for diskless workers, Caddy as a reverse proxy, and Tailscale Serve for HTTPS gateway access from mobile devices (trusted PWA with microphone access).
+The Raspberry Pi runs **Pi-hole** for DNS, DHCP, and TFTP/PXE boot services (via `pihole-FTL`), **Caddy** as a reverse proxy, and **Tailscale Serve** for HTTPS gateway access from mobile devices (trusted PWA with microphone access). A `cloudflared` tunnel provides `http2` connectivity. Worker Pis boot via PXE from this node with no SD cards required (directive DIR-003).
 
 ---
 
@@ -64,37 +63,38 @@ The Raspberry Pi handles DNS resolution (Pi-hole), DHCP, TFTP/PXE boot serving f
 
 ### Configuration & Environment
 
-All service endpoints are defined in `config.py` using environment variables with sensible defaults. Key wiring:
+All service endpoints are defined in `config.py` using environment variables with sensible defaults. Key connection points:
 
 | Variable | Default Target | Purpose |
 |:---|:---|:---|
 | `LLM_HOST` / `LLM_PORT` | `127.0.0.1:8080` | Local LLM endpoint (on inference nodes) |
 | `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` | Tier-1 fast inference |
 | `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` | Tier-2 deep reasoning |
-| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | Vision model |
+| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` | On-demand vision |
 | `STT_URL` | `http://192.168.1.116:8001/v1/audio/transcriptions` | Speech-to-text |
 | `TTS_URL` | `http://192.168.1.116:8880/v1/audio/speech` | Text-to-speech |
-| `RAG_URL` | `http://192.168.1.116:8002` | Embedding/RAG service |
-| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Router endpoint |
-| `MAPPER_URL` | `http://192.168.1.116:8003` | Topology mapper |
+| `RAG_URL` | `http://192.168.1.116:8002` | Semantic search |
+| `MAPPER_URL` | `http://192.168.1.116:8003` | Spatial topology |
+| `ROUTER_URL` | `http://192.168.1.116:8085/v1` | Router service |
 
 ### Request Flow (End-to-End)
 
-1. **Input arrives** at `ai-master:8090` via the web UI (`raphael.home`) as text, images, or voice audio.
-2. **Voice is transcribed** asynchronously by forwarding audio to `orin-nano:8001` (`faster-whisper`).
-3. **Tier selection** (`_get_active_llm`) routes the prompt:
-   - **Tier-1** (`z170n:8080`) for fast tool-calling loops and everyday queries.
-   - **Tier-2** (`agx-orin:8080`) for complex planning and multi-file code surgery.
-4. **RAG context** is retrieved from `orin-nano:8002` (FastEmbed + Qdrant) to augment prompts with relevant knowledge.
-5. **Responses** may be synthesized to speech via `orin-nano:8880` (Kokoro-82M TTS).
+1. **Input arrives** at `ai-master:8090` via the web UI (`raphael.home`) as text, images, or voice.
+2. **Voice** is forwarded asynchronously to `orin-nano:8001` for transcription.
+3. **Tier selection** (`_get_active_llm`) routes to Tier-1 (`z170n`) for fast tool loops or Tier-2 (`agx-orin`) for complex reasoning.
+4. **RAG context** is retrieved from `orin-nano:8002` to augment prompts with relevant documents.
+5. **Response** flows back through the control plane to the user; TTS output is generated on `orin-nano:8880` if voice reply is requested.
 
 ### Deployment Methodology
 
-All worker node deployments are performed exclusively through **Ansible playbooks** in `~/homelab-iac`, verified with `--check --diff` before apply (per directive DIR-007). IP addresses and ports are referenced as inventory variables, never hardcoded literals (DIR-006). Worker Pis boot via PXE from `pihole-pi` with no SD cards required (DIR-003). The VLAN toggle on the core switch remains OFF so all cluster nodes communicate freely at Layer 2 (DIR-004).
+All worker node deployments are performed exclusively through **Ansible playbooks** in `~/homelab-iac`, verified with `--check --diff` before apply (directive DIR-007). IP addresses and ports are referenced as inventory variables, never hardcoded literals (DIR-006). The VLAN toggle on the core switch remains OFF so all cluster nodes communicate freely at Layer 2 (DIR-004). Stateful databases stay on local USB SSDs on `family-pi` (DIR-001), while bulk media uses SeaweedFS S3/Filer (DIR-002).
 
-### Storage Architecture
+### Active Projects
 
-Stateful databases (PostgreSQL/Immich, SQLite metadata) stay on local USB SSDs attached to `family-pi` (DIR-001). Bulk media and objects are stored on the SeaweedFS S3/Filer endpoint (DIR-002), with diskless workers serving as volume nodes in the planned SeaweedFS NAS project.
+| ID | Project | Status | Notes |
+|:---|:---|:---|:---|
+| PRJ-001 | Homelab AI Cluster | In Progress | Tiered inference topology across ai-master, z170n, and agx-orin |
+| PRJ-002 | SeaweedFS NAS | Planned | Master/Filer/Volume/S3 on 10G SFP+ node; diskless workers as volume nodes |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 06:16 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 08:32 AM EST.*
