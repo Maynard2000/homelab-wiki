@@ -65,29 +65,33 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ### Playbook: `sandbox_nginx.yml`
 
-The deployment playbook runs against the `sandbox` host group with `become: true` (root privileges). Here is the task flow:
+The full deployment is codified in a single Ansible playbook (`sandbox_nginx.yml`) that runs against the `sandbox` host group with `become: true`. Here is the task flow:
 
-| # | Task | Module | Purpose |
+| # | Task | Module | What It Does |
 |---|---|---|---|
 | 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` with `update_cache: true` |
-| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to `docker` group (`append: true`) |
-| 3 | Start Docker service | `ansible.builtin.service` | Enables and starts the `docker` systemd unit |
-| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, restart policy `unless-stopped` |
+| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to the `docker` group (`append: true`) |
+| 3 | Start Docker service | `ansible.builtin.service` | Starts and enables the `docker` systemd unit |
+| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, sets `restart_policy: unless-stopped` |
 | 5 | Wait for Nginx to respond | `ansible.builtin.uri` | HTTP GET to `http://192.168.1.99:8088`, expects status `200`, retries up to 10 times with 2-second delay |
-| 6 | Report status | `ansible.builtin.debug` | Prints verification result |
+| 6 | Report status | `ansible.builtin.debug` | Prints the verified HTTP status code |
 
-**Important detail on Task 5:** The HTTP check uses `delegate_to: localhost` with `become: false`. This means the health check fires from `ai-master` (the control node) over the LAN, not from the Pi itself. This verifies **end-to-end network reachability** — confirming that the container is actually accessible from other machines on the network, not just locally.
+**Important detail on Task 5:** The HTTP check uses `delegate_to: localhost` with `become: false`. This means the verification request originates from `ai-master` (the control node), not from the sandbox itself. This validates **end-to-end LAN reachability** — confirming that the container is not just running locally but is actually accessible across the network.
 
-### Module Gotchas Discovered
+### Module Correctness Lessons
 
-Two Ansible module mistakes were caught and corrected during sandbox bring-up:
+Two module-level mistakes were caught and corrected during sandbox bring-up:
 
-1. **`ansible.builtin.docker_container` does not exist.** The correct fully-qualified collection name is `community.docker.docker_container`. Using the `builtin` namespace would fail at parse time.
-2. **Docker port mappings must use `HOST:CONTAINER` syntax** (e.g., `"8088:80"`), not `CONTAINER:HOST`.
+1. **`ansible.builtin.docker_container` does not exist.** The correct fully-qualified collection name is `community.docker.docker_container`. Using the `ansible.builtin` namespace would fail at parse time.
+2. **Docker port mappings must use `HOST:CONTAINER` format.** The playbook correctly specifies `"{{ host_port }}:{{ container_port }}"` (i.e., `8088:80`), not the reverse.
 
-### Port Reservation Rules
+### Port Reservation Discipline
 
-Before assigning any new container port on `sandbox-pi`, run `ss -tulpn` to check for conflicts. The lessons-learned log records that port `8080` is permanently reserved by a `python3` service on this node. Port `8088` is the designated sandbox staging port.
+Before assigning any new port on `192.168.1.99`, the established practice is to run `ss -tulpn` on the node to check for existing listeners. Port `8080` is permanently reserved on this node due to the `python3` service. The lessons-learned log codifies this as a standing rule.
+
+### `host_vars` Precedence
+
+A leftover `host_vars` file in the sandbox inventory directory once caused variable precedence conflicts. The lesson: always audit the full inventory directory tree (`hosts.yml`, `group_vars/`, `host_vars/`) when modifying connection settings, because `host_vars` values override inventory-level definitions.
 
 ---
 
@@ -96,36 +100,27 @@ Before assigning any new container port on `sandbox-pi`, run `ss -tulpn` to chec
 ```
 ai-master (control node)
   │
-  ├─ SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │                                ├─ docker.io (systemd)
-  │                                ├─ nginx_sandbox container
-  │                                │    └─ 0.0.0.0:8088 → container:80
-  │                                └─ python3 service on :8080 (pre-existing)
+  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
+  │       │
+  │       ├── docker.io (systemd, enabled on boot)
+  │       │       └── nginx_sandbox container
+  │       │             └── listens on 0.0.0.0:8088 → container:80
+  │       │
+  │       └── python3 service (pre-existing, binds 0.0.0.0:8080)
   │
-  └─ HTTP check (delegate_to: localhost) ──► 192.168.1.99:8088
-                                              (verifies LAN reachability)
+  └── HTTP GET (delegate_to: localhost) ──► 192.168.1.99:8088
+          └── Verifies HTTP 200 from nginx_sandbox
 ```
 
 ---
 
-## Lessons Learned & Operational Rules
+## Key Takeaways
 
-| Rule | Detail |
-|---|---|
-| **ARM64 only** | Every container image must support `linux/arm64`. |
-| **Never use `ansible_connection: local`** | Always SSH to `.99`; verify inventory before running playbooks. |
-| **Avoid port 8080** | Reserved by `python3` on `sandbox-pi`. Use `8088` for staging. |
-| **Use `community.docker.docker_container`** | Not `ansible.builtin.docker_container`. |
-| **Check ports first** | Run `ss -tulpn` before assigning new host ports. |
-| **Verify from control node** | Delegate HTTP checks to `localhost` (`ai-master`) to confirm LAN reachability. |
-| **Hardware-agnostic playbooks** | Use `ansible_facts` and capability checks rather than hardcoded device paths or interface names, so playbooks survive hardware changes. |
-| **`host_vars` precedence** | Leftover `host_vars` files can override inventory settings — clean them up when restructuring inventories. |
+- **ARM64 only:** Every image must have an `linux/arm64` manifest.
+- **Never use port 8080** on this node — it is occupied by a `python3` service.
+- **Use `community.docker.docker_container`**, not `ansible.builtin.docker_container`.
+- **Always verify SSH connectivity** (`ansible -m ping`) before running playbooks.
+- **HTTP checks are delegated to `ai-master`** to prove LAN-level reachability, not just local container health.
 
 ---
-
-## Relationship to Production
-
-The sandbox is intentionally lightweight — a single test container on a single port. Its purpose is to validate that a container image, port mapping, and Ansible task pattern work correctly on ARM64 hardware before those changes are promoted to `appliance-pi` (`192.168.1.167`), which runs Alpine Linux with OpenRC (no systemd) and uses `apk` for package management. The playbook patterns, port conventions, and verification steps proven on the sandbox become the template for production deployments.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:26 PM EST.*
