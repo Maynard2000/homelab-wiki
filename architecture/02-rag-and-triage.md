@@ -27,105 +27,110 @@ The `classify_tier()` function uses a cascading decision chain:
 3. **Strategy keyword triggers** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd" → STRATEGY
 4. **Short-prompt heuristic** — If the prompt is ≤ 4 words and contains no known target identifiers (hostnames like `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `pi4-worker-01`, `cluster`, `all`, or file extensions `.py`, `.yml`, `.md`, `.json`, `.js`, `.html`) → CHAT
 5. **Tool keyword triggers** — "hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "log", "restart", "deploy", "git", "discover", "service", "node", "gpu", "display", "result", "detail", "show", "output", "list" → CODE
-6. **LLM fallback** — If no keyword matches, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's OpenAI-compatible endpoint (`ROUTER_URL/chat/completions`) with `max_tokens: 6`, `temperature: 0.0`, and a 2.5-second timeout. The response is parsed for the first occurrence of CHAT, CODE, or STRATEGY.
-7. **Final fallback** — If the LLM call fails or returns an unparseable result, the function re-checks strategy triggers and defaults to **CODE**.
+6. **LLM fallback** — If no keyword matches, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's OpenAI-compatible endpoint (`ROUTER_URL/chat/completions`) with `max_tokens: 6`, `temperature: 0.0`, and a 2.5-second timeout. The response is scanned for the first occurrence of CHAT, CODE, or STRATEGY.
+7. **Final default** — If the LLM call fails or returns nothing useful, the function falls back to a second check of strategy triggers; if none match, it defaults to **CODE**.
 
-### Key Design Decisions
+### Key Implementation Details
 
-- **Zero-latency fast path**: Steps 1–5 are pure string matching—no network calls—so most prompts are classified in microseconds.
-- **Deterministic LLM call**: `temperature: 0.0` and `max_tokens: 6` ensure the fallback model returns a single word with no variance.
-- **Graceful degradation**: The `try/except` around the HTTP call means a router outage never blocks request handling; the function falls through to the final heuristic.
+- **No external dependencies** — uses only `json`, `urllib.request`, and the `ROUTER_URL` from `config.py`.
+- **System prompt** — a concise instruction (`TRIAGE_SYSTEM`) tells the 3B model to reply with exactly one word.
+- **Fail-safe** — the entire LLM call is wrapped in a `try/except` that silently passes on any error, ensuring the classifier never blocks a request.
 
 ---
 
-## 2. Incremental RAG Indexing Pipeline (`sync_rag.py`)
+## 2. Tool Execution Loop
 
 ### What It Does
 
-`sync_rag.py` keeps the Qdrant vector database on **orin-nano** in sync with the canonical Git repositories (`homelab-iac` and `lab-runner`). It performs **incremental updates**—only files whose content has changed since the last sync are re-indexed.
+Once a tier is assigned, the request is handed to the appropriate model, which may invoke **tools** to perform real actions on the homelab. The tool loop is the bridge between LLM reasoning and infrastructure execution.
+
+### Tool Registry & Wiki Planner
+
+The `_wiki_planner.py` module defines a structured catalog of wiki-generation tasks. Each entry specifies:
+
+| Field | Purpose |
+|-------|---------|
+| `slug` | Output page path (e.g., `tools/03-tool-registry.md`) |
+| `title` | Human-readable page title |
+| `rag_query` | Semantic search query to pull relevant context from Qdrant |
+| `files` | Canonical source files to include verbatim |
+| `watch` | File/directory globs that trigger regeneration on change |
+| `extra_context` | Dynamically generated context (e.g., full tool table, triage source code) |
+
+This planner watches key files (`router_triage.py`, `web.py`, `sync_rag.py`, `git_sync.py`, `tools/`) and regenerates wiki pages when they change, keeping documentation in lockstep with code.
+
+### Tool Context (`_wiki_context.py`)
+
+The `_wiki_context.py` module assembles context blocks for wiki generation. It pulls in the extracted tool catalog and the full source of `router_triage.py`, then feeds them alongside RAG query results into the generation prompt. This ensures generated pages are grounded in actual source code, not hallucinated.
+
+---
+
+## 3. Incremental RAG Indexing Pipeline (`sync_rag.py`)
+
+### What It Does
+
+The RAG sync tool keeps a **Qdrant** vector database on `orin-nano` (port **8002**) up to date with the latest content from two canonical Git repositories: `homelab-iac` and `lab-runner`. It is designed to be **incremental**—only changed files are re-indexed.
 
 ### How It Works
 
 | Step | Detail |
 |------|--------|
-| **Source collection** | Recursively walks `~/homelab-iac` and `~/lab-runner`, collecting files with extensions `.md`, `.yaml`, `.yml`, `.py`. Skips directories: `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`. Also skips `inventory.json` and `static/sw.js`. |
-| **Hash comparison** | Each file's text is SHA-256 hashed (first 16 hex chars). Hashes are persisted to `~/.cache/raphael_rag_hashes.json`. On subsequent runs, only files whose digest differs from the cache are queued for indexing. |
-| **Batch upsert** | Changed documents are sent in batches of 15 to `http://{ORIN_NANO_HOST}:8002/index` via POST with a JSON payload `{"docs": [...], "reset": bool}`. The first batch carries `reset: true` if a full rebuild was requested. |
-| **Cache update** | After successful indexing, the new hash map is written to disk, ensuring the next run only processes files changed since then. |
+| **Source collection** | Recursively walks both repos, collecting files with extensions `.md`, `.yaml`, `.yml`, `.py`. Skips directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`. Also skips `inventory.json` and `static/sw.js`. |
+| **Hash comparison** | Each file's text is SHA-256 hashed (first 16 hex chars). Hashes are cached in `~/.cache/raphael_rag_hashes.json`. On subsequent runs, only files whose hash differs from the cache are queued for indexing. |
+| **Batch upsert** | Changed docs are sent in batches of **15** to `http://{ORIN_NANO_HOST}:8002/index` via HTTP POST. The first batch includes a `reset: true` flag if a full rebuild is requested. |
+| **Cache update** | After successful indexing, the hash cache is written back to disk. |
+| **Reset mode** | Passing `reset=True` forces a full re-index regardless of hash state. |
 
-### Reset vs. Incremental
+### Return Messages
 
-- **Incremental** (`reset=False`, default): Only changed files are sent. Returns a summary like *"RAG sync complete: updated 3 changed doc(s) (12 chunks; 47 unchanged)."*
-- **Full reset** (`reset=True`): The first batch includes `"reset": true`, instructing the Qdrant endpoint to wipe the collection before inserting. Useful after schema changes or embedding model upgrades.
-
-### Wiring
-
-```
-sync_rag.run()
-  ├── reads ~/homelab-iac/**/*.{md,yaml,yml,py}
-  ├── reads ~/lab-runner/**/*.{md,yaml,yml,py}
-  ├── compares SHA-256 digests against ~/.cache/raphael_rag_hashes.json
-  └── POSTs batches → http://{ORIN_NANO_HOST}:8002/index
-```
+- **No changes:** `"RAG up-to-date: 0 changed files (N checked)."`
+- **Success:** `"RAG sync complete: updated X changed doc(s) (Y chunks; Z unchanged)."`
+- **Failure:** `"RAG sync failed: <exception>"`
 
 ---
 
-## 3. Git Sync & RAG Coupling (`git_sync.py`)
+## 4. Git Sync & RAG Coupling (`git_sync.py`)
 
 ### What It Does
 
-`git_sync.py` is a tool that stages, commits, and pushes changes in either the `lab-runner` (aliased as "raphael") or `homelab-iac` repository. Crucially, **after a successful push it automatically triggers `sync_rag.run(reset=False)`**, ensuring the vector index reflects the just-pushed state.
+The `git_sync` tool stages, commits, and pushes changes in one of two allowed repos (`lab-runner` or `homelab-iac`). Critically, **it automatically triggers an incremental RAG sync** after a successful push.
 
-### Execution Flow
-
-1. Validates the repo name against `ALLOWED_REPOS` (`raphael` → `~/lab-runner`, `homelab-iac` → `~/homelab-iac`).
-2. Runs `git add .` in the target directory.
-3. Checks `git diff --cached --quiet`—if no staged changes exist, returns early.
-4. Commits with the provided message (default: "Update via Raphael").
-5. Pushes with a 15-second timeout.
-6. Calls `sync_rag_run(reset=False)` to incrementally update the RAG index.
-7. Returns a combined status string including the push output and RAG sync result.
-
-### Why This Coupling Matters
-
-Without this hook, the RAG index would drift behind the canonical source. Every write operation through Raphael's tool loop automatically propagates to the knowledge base, eliminating manual re-indexing.
-
----
-
-## 4. Wiki Planner Integration (`_wiki_planner.py`)
-
-The wiki planner defines structured page-generation tasks. Each entry specifies:
-
-- A **slug** (output page path), **title**, and **RAG query** for retrieval.
-- A list of **source files** to include as context.
-- A **watch list** of files that, when changed, should trigger regeneration.
-
-For example, the triage/tool-loop page watches `router_triage.py`, `web.py`, `sync_rag.py`, and `git_sync.py`—meaning any edit to those files flags the wiki page for refresh.
-
----
-
-## 5. End-to-End Data Flow
+### Data Flow
 
 ```
-User Prompt
-    │
-    ▼
-classify_tier()  ──► CHAT / CODE / STRATEGY
-    │
-    ▼
-Downstream Model (3B / 14B / 32B)
-    │
-    ▼  (if tool call needed)
-Tool Execution (e.g., git_sync, sync_rag, SSH, etc.)
-    │
-    ▼  (git_sync triggers)
-sync_rag.run()  ──► Qdrant on orin-nano:8002
-    │
-    ▼
-Knowledge base updated for next retrieval
+User prompt → classify_tier() → model tier
+                                    ↓
+                              tool invocation (e.g., git_sync)
+                                    ↓
+                         git add → commit → push
+                                    ↓
+                         sync_rag.run(reset=False)
+                                    ↓
+                    Qdrant on orin-nano:8002 updated
 ```
 
-This closed loop ensures Raphael's answers are always grounded in the latest infrastructure state, while the triage classifier keeps latency low by routing simple queries to the fastest model.
+### Allowed Repos
+
+| Key | Path |
+|-----|------|
+| `raphael` | `~/lab-runner` |
+| `homelab-iac` | `~/homelab-iac` |
+
+The tool validates that the target directory exists and contains a `.git` folder before proceeding. It uses `subprocess.run` with `check=True` for each git command, and a 15-second timeout on push.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:04 AM EST.*
+
+## 5. Wiring Summary
+
+| Component | File | Network / Port | Key Dependency |
+|-----------|------|---------------|----------------|
+| Triage classifier | `router_triage.py` | `ROUTER_URL` (OpenAI-compat) | `config.py` |
+| RAG indexer | `sync_rag.py` | `orin-nano:8002` | `config.py` (`ORIN_NANO_HOST`) |
+| Git sync | `git_sync.py` | Git remote | `sync_rag.py` (imported) |
+| Wiki planner | `_wiki_planner.py` | — | Watches source files for changes |
+| Wiki context | `_wiki_context.py` | — | Tool catalog + triage source |
+
+The architecture is deliberately minimal: no message queues, no databases beyond Qdrant, no external orchestrators. Each component is a plain Python module with a `run()` function, wired together by direct imports and HTTP calls. The incremental hash cache ensures RAG sync is fast enough to run inline after every git push, keeping the knowledge base fresh without manual intervention.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:11 AM EST.*
