@@ -56,33 +56,35 @@ Uses Python's stdlib `ast` module to extract:
 
 ### `parsers/config_parser.py` — Config & Data Indexer
 
-Indexes top-level keys from JSON files (via `json.loads`) and YAML-like config files (by scanning for `key:` patterns at the start of lines, skipping comments and indented lines). Returns the file path, line count, and up to 40 top-level keys with line numbers.
+For `.json` files, it parses the document and lists top-level keys. For other config formats (YAML, `.env`, etc.), it scans line-by-line for `key: value` patterns at the top level (no leading whitespace, not a comment), recording the key name and line number. Output is capped at 40 keys per file.
 
 ### `contract.py` — Contract Report Builder & Markdown Renderer
 
 This module cross-references parsed data to detect mismatches:
 
-- **`MISSING_HTML_ID`**: JavaScript `getElementById` or `#id` selectors referencing IDs not found in any HTML template.
-- **`MISSING_API_ROUTE`**: JavaScript `fetch()` or `EventSource` calls targeting URLs with no matching FastAPI route (with support for parameterized route matching like `/items/{item_id}`).
-- **`PYTHON_SYNTAX_ERROR`**: Any Python file that failed AST compilation.
+- **MISSING_HTML_ID**: JavaScript `getElementById` or `#id` selectors that reference IDs not present in any HTML template.
+- **MISSING_API_ROUTE**: JavaScript `fetch()` or `EventSource` calls whose URL doesn't match any discovered FastAPI route (with parameterized route matching via regex).
+- **PYTHON_SYNTAX_ERROR**: Any Python file that failed AST compilation.
 
-The `render_markdown()` function produces a compact Markdown document summarizing all parsed modules, routes, classes, functions, and contract warnings—this is the output consumed by Raphael's pipeline.
+It also renders a full Markdown report (`render_markdown`) containing all parsed modules, classes, functions, routes, and warnings—this is the compact output consumed by the Scout & Surgeon pipeline.
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Playbook (`deploy_mapper.yml`)
+### Ansible Playbook Flow (`deploy_mapper.yml`)
 
-The playbook targets `orin-nano` with `become: true` and executes these steps in order:
+The playbook targets `orin-nano` with `become: true` and executes these tasks in order:
 
-1. **Create system user** `raphael` (system account, no login shell, no home directory).
+1. **Create system user** `raphael` (system account, nologin shell, no home directory).
 2. **Create install directory** `/opt/raphael-mapper` owned by `raphael`.
-3. **Create Python venv** at `/opt/raphael-mapper/venv`.
-4. **Install dependencies** into the venv via `ansible.builtin.pip`.
-5. **Copy application files** from `files/raphael-mapper/` to the install directory (notifies restart handler).
-6. **Install systemd unit** at `/etc/systemd/system/raphael-mapper.service` (notifies reload + restart).
-7. **Enable and start** the service.
+3. **Create Python venv** at `/opt/raphael-mapper/venv` (idempotent via `creates` check).
+4. **Install pip dependencies** into the venv (all seven packages listed above).
+5. **Copy application files** from `files/raphael-mapper/` in the repo to the install directory.
+6. **Write systemd unit** to `/etc/systemd/system/raphael-mapper.service`.
+7. **Enable and start** the service with `daemon_reload: true`.
+
+Handlers restart the service on file changes and reload systemd on unit changes.
 
 ### Systemd Unit
 
@@ -115,14 +117,14 @@ Client (Raphael pipeline)
 main.py (FastAPI on :8003)
   │  Extract tarball → skip ignored dirs
   │  Dispatch each file by extension:
-  │    .py  → py_parser.parse_python()
+  │    .py   → py_parser.parse_python()
   │    .html → web_parser.parse_html()
-  │    .css → web_parser.parse_css()
-  │    .js  → web_parser.parse_js()
-  │    .json/.yaml/.yml/.toml/.ini/.env → config_parser.parse_config()
+  │    .css  → web_parser.parse_css()
+  │    .js   → web_parser.parse_js()
+  │    .json/.yaml/.env → config_parser.parse_config()
   ▼
 contract.build_contract_report()
-  │  Cross-reference JS DOM refs ↔ HTML IDs
+  │  Cross-reference JS DOM queries ↔ HTML IDs
   │  Cross-reference JS fetch/EventSource ↔ Python routes
   │  Collect syntax errors
   ▼
@@ -132,7 +134,7 @@ contract.render_markdown()
 JSON response (parsed AST + contract warnings + rendered Markdown)
 ```
 
-The LRU cache (16 entries, keyed by SHA-256 of the uploaded tarball) ensures repeated submissions of the same repo skip re-parsing entirely.
+The LRU cache (keyed by SHA-256 of the uploaded tarball) ensures that repeated submissions of the same repository snapshot return instantly without re-parsing.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 11:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:09 PM EST.*
