@@ -41,68 +41,79 @@ Installs system dependencies via `apt`, creates a Python venv at `/opt/piper/ven
 
 ### GPT-SoVITS Engine (`deploy-gpt-sovits.yml`)
 
-Installs CUDA 12.6 libraries, cuDNN 9, build tools (`cmake`, `build-essential`, `libopenblas-dev`), and audio libraries (`ffmpeg`, `sox`) on the Orin Nano. Clones the GPT-SoVITS repository and sets up a Python venv at `/opt/gpt-sovits/venv`. Deploys a **FastAPI adapter** (`tts_adapter_server.py`) on **port 8880** that translates Kokoro-compatible HTTP requests into GPT-SoVITS inference calls. The original Kokoro `server.py` is backed up before replacement. Two systemd services are managed:
-
-- **`gpt-sovits-backend`** — the core GPT-SoVITS inference server (port **9880**).
-- **`raphael-tts`** — the FastAPI adapter on port 8880.
+Installs CUDA 12.6 libraries, cuDNN 9, build tools (`cmake`, `build-essential`, `libopenblas-dev`), and audio libraries (`ffmpeg`, `sox`) on orin-nano. Clones the GPT-SoVITS repository, sets up a Python venv, and installs Jetson-specific wheels from `nicolofranceschi/jetson-wheels`. Deploys a **FastAPI adapter** (`tts_adapter_server.py`) on **port 8880** that translates Kokoro-compatible API requests into GPT-SoVITS inference calls. The original Kokoro `server.py` is backed up before replacement. Two systemd services are managed: `gpt-sovits-backend` (the inference engine on port **9880**) and `raphael-tts` (the adapter).
 
 ### Fine-Tuning Pipeline (`finetune-gpt-sovits.yml`)
 
-Stops both inference services to free the Orin Nano's unified memory, then runs `run_sage_finetune.py` which performs dataset preparation and FP32 fine-tuning (SoVITS + GPT stages). After training completes, restarts both services with the new weights and waits for port 9880 to confirm the backend is healthy.
+Stops both inference services to free the Orin Nano's unified memory, then runs `run_sage_finetune.py` which performs dataset preparation and FP32 fine-tuning (both SoVITS and GPT stages) using verified clips from `/opt/raphael-tts-dataset/isolated/`. After training completes, restarts both services and waits for port 9880 to open (120-second timeout). The async task runs up to 30 minutes (`async: 1800`).
 
 ### Autonomous Nightly Optimizer (`nightly-tts-train.yml`)
 
-Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`. Configures a **systemd oneshot service** (`raphael-tts-nightly-train.service`) triggered by a timer at **03:00 AM daily**. The optimizer script can:
-
-- Evaluate current synthesis quality against stored references.
-- Retrain on verified clips and promote improved weights.
-- Restart `gpt-sovits-backend` via passwordless sudo (scoped to only the two TTS services).
-
-The nightly trainer (`nightly_tts_trainer.py`) manages state in `/opt/raphael-tts-dataset/nightly_eval/` with `state.json` and `history.jsonl` for tracking weight versions and evaluation scores.
+Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`. Configures a **systemd oneshot service** (`raphael-tts-nightly-train.service`) triggered by a **daily timer at 03:00 AM**. The optimizer script evaluates current output quality, decides whether retraining is warranted, runs the fine-tuning pipeline, and promotes improved weights. A sudoers rule at `/etc/sudoers.d/raphael-tts-train` grants the `maynard` user passwordless `systemctl` control over only the two TTS services.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Playbook-to-Node Mapping
+### Playbook Inventory
 
-| Playbook | Target Host | Key Paths |
-|----------|-------------|-----------|
-| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | `/opt/raphael-tts/` |
-| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | `/opt/piper/`, `/opt/raphael-tts/` |
-| `deploy-gpt-sovits.yml` | orin-nano | `/opt/gpt-sovits/`, `/opt/raphael-multimodal/tts/` |
-| `finetune-gpt-sovits.yml` | orin-nano | `/opt/raphael-tts-dataset/train_sage/` |
-| `nightly-tts-train.yml` | orin-nano | `/opt/raphael-tts-dataset/train_sage/` |
+| Playbook | Target Host | Key Actions |
+|----------|-------------|-------------|
+| `deploy_raphael_tts_alpine.yml` | pi4-worker-01 | `apk` install, model download, script deploy |
+| `deploy_raphael_tts_ubuntu.yml` | thinkpad-p53 | `apt` install, venv + `onnxruntime-gpu`, HTTP server deploy |
+| `deploy-gpt-sovits.yml` | orin-nano | CUDA/cuDNN install, repo clone, venv, adapter deploy, systemd start |
+| `finetune-gpt-sovits.yml` | orin-nano | Stop services → FP32 train → restart services |
+| `nightly-tts-train.yml` | orin-nano | Deploy optimizer script, sudoers rule, systemd timer |
 
 ### Ports and Services
 
 | Service | Port | Node | Protocol |
 |---------|------|------|----------|
-| GPT-SoVITS backend | 9880 | orin-nano | HTTP (internal) |
-| Raphael TTS adapter (FastAPI) | 8880 | orin-nano | HTTP (Kokoro-compatible) |
-| Piper HTTP server | (default) | thinkpad-p53 | HTTP |
+| `raphael-tts` (FastAPI adapter) | 8880 | orin-nano | HTTP |
+| `gpt-sovits-backend` | 9880 | orin-nano | HTTP |
+| Piper `server.py` | (default HTTP) | thinkpad-p53 | HTTP |
 
-### Systemd Units (orin-nano)
+### Systemd Units on orin-nano
 
 | Unit | Type | Trigger |
 |------|------|---------|
-| `gpt-sovits-backend` | service | Manual / restart by optimizer |
-| `raphael-tts` | service | Manual / restart by optimizer |
-| `raphael-tts-nightly-train.service` | oneshot | Timer at 03:00 daily |
-| `raphael-tts-nightly-train.timer` | timer | Enabled and started |
+| `gpt-sovits-backend` | long-running | `multi-user.target` |
+| `raphael-tts` | long-running | `multi-user.target` |
+| `raphael-tts-nightly-train.service` | oneshot | timer at 03:00 daily |
 
 ### Data Flow
 
-1. **Client request** hits the FastAPI adapter on port 8880 (Kokoro-compatible format).
-2. Adapter forwards to `gpt-sovits-backend` on port 9880 for neural inference.
-3. Nightly optimizer evaluates output, optionally retrains, writes new weights to `/opt/gpt-sovits/custom_weights/`, updates `tts_infer.yaml`, and restarts the backend.
-4. Alpine and Ubuntu nodes serve as lightweight fallback or batch synthesis endpoints using the same Amy voice model via ONNX Runtime.
+```
+User Request
+    │
+    ├─► pi4-worker-01 (CPU-only Piper, direct script invocation)
+    │
+    ├─► thinkpad-p53 (GPU Piper HTTP server, CUDA inference)
+    │
+    └─► orin-nano :8880 (FastAPI adapter)
+            │
+            └─► orin-nano :9880 (GPT-SoVITS backend)
+                    │
+                    └─► Custom weights from /opt/gpt-sovits/custom_weights/
+                            ▲
+                            │ (promoted by nightly optimizer at 03:00)
+```
 
-### Security and Permissions
+### Key Paths on orin-nano
 
-- All files owned by user `maynard`.
-- Sudoers rule at `/etc/sudoers.d/raphael-tts-train` grants passwordless `systemctl` only for `gpt-sovits-backend` and `raphael-tts` (start/stop/restart).
-- Model URLs are base64-encoded in playbooks to prevent terminal/clipboard path stripping.
+| Path | Contents |
+|------|----------|
+| `/opt/gpt-sovits/` | Engine root (repo, venv, configs) |
+| `/opt/gpt-sovits/custom_weights/` | Production model weights |
+| `/opt/gpt-sovits/custom_weights/backup_prev/` | Previous weight backup |
+| `/opt/raphael-tts-dataset/isolated/` | Verified source audio clips |
+| `/opt/raphael-tts-dataset/train_sage/` | Training scripts and working directory |
+| `/opt/raphael-tts-dataset/nightly_eval/` | Evaluation state and history logs |
+| `/opt/raphael-multimodal/tts/` | FastAPI adapter (`server.py`) |
+
+### Environment and Dependencies
+
+All GPU-dependent processes on orin-nano require an explicit `LD_LIBRARY_PATH` covering NVIDIA CUDA 12.6, cuDNN, cuSPARSELt, and cuDSS library paths. The nightly optimizer service sets this in its systemd unit `Environment=` directive. The fine-tuning playbook exports it inline before invoking the training script. Python 3.10 is the interpreter across all venvs.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:18 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:41 AM EST.*
