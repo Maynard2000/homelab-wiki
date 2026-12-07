@@ -54,7 +54,7 @@ The `appliance.yml` playbook installs the following baseline packages via `apk`:
 | `openssh` | SSH server (`sshd`) |
 | `openssh-client` | SSH client for outbound connections |
 | `openssl` | TLS/crypto toolkit |
-| `py3-pip` | Python 3 package installer |
+| `py3-pip` | Python 3 package manager |
 | `py3-virtualenv` | Python virtual environment builder |
 | `python3` | Python 3 runtime (required by Ansible itself) |
 | `sudo` | Privilege escalation |
@@ -85,9 +85,9 @@ ansible.builtin.lineinfile:
   validate: "visudo -cf %s"
 ```
 
-Ensures `/etc/sudoers` includes the drop-in directory `/etc/sudoers.d`. The `validate` flag runs `visudo -cf` to syntax-check before committing, preventing lockouts from malformed rules.
+Ensures `/etc/sudoers` includes the drop-in directory `/etc/sudoers.d`. The `validate` flag runs `visudo -cf` to syntax-check before committing, preventing lockouts from bad rules.
 
-### Task 3 — Passwordless Sudo for `maynard`
+### Task 3 — Passwordless Sudo for `maynard` and `wheel`
 
 ```yaml
 dest: /etc/sudoers.d/wheel
@@ -98,7 +98,7 @@ content: |
   %wheel ALL=(ALL:ALL) NOPASSWD: ALL
 ```
 
-Grants the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` directive is essential on Alpine/OpenRC where TTY allocation can be inconsistent over SSH. The file is written with mode `0440` (read-only for root and group), the standard for sudoers drop-ins.
+Grants the `maynard` user and the `wheel` group full passwordless sudo. The `!requiretty` directive is essential on Alpine/OpenRC where TTY allocation can be inconsistent over SSH. The file is written with mode `0440` (read-only for root and group) and validated with `visudo -cf`.
 
 ### Task 4 — OpenRC Service Enablement
 
@@ -113,38 +113,35 @@ loop:
   - syslog
 ```
 
-Enables and starts three core services via OpenRC:
+Enables and starts three core OpenRC services:
 
 | Service | Role |
 |---|---|
-| `sshd` | Remote SSH access — the primary management channel |
-| `acpid` | ACPI event daemon (power button, thermal events) |
-| `syslog` | System logging (Alpine's built-in syslogd/busybox syslog) |
+| `sshd` | SSH daemon — remote access |
+| `acpid` | ACPI event daemon — power button / thermal events |
+| `syslog` | System logging (Alpine's built-in syslogd or busybox syslog) |
 
 ---
 
 ## Network & Connectivity
 
-The node is reachable at **`192.168.1.167`** over `eth0` (1 Gb/s). Ansible connects via SSH using the key `/home/maynard/.ssh/id_ed25519_homelab`. The inventory structure follows the standard `all → children → appliance` hierarchy.
+The node is reachable at **`192.168.1.167`** over `eth0` (1 Gb/s). SSH access uses the key `/home/maynard/.ssh/id_ed25519_homelab`. The inventory structure follows the standard `all → children → appliance` YAML layout under `/home/maynard/.hermes/inventories/sandbox/hosts.yml`.
 
-**Verified pattern:** Before running any playbook, confirm connectivity:
+Two additional NICs exist but are **down by default**:
 
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml appliance -m ping
-```
-
-The `ansible_connection` must be `ssh` (never `local`) to avoid accidental execution on the control node.
+- **`wlan0`** — onboard WiFi (`brcmfmac` driver), MAC `d8:3a:dd:6e:b7:a8`
+- **`usb0`** — USB gadget interface (`configfs-gadget.pi4_appliance` driver), MAC `c6:85:f2:17:b6:df`
 
 ---
 
-## Key Constraints & Lessons Learned
+## Lessons Learned & Operational Notes
 
 From the engineering log (`LESSONS.md`):
 
-- **No `systemd`:** All service management uses OpenRC. Playbooks must use `community.general.apk` for packages and `ansible.builtin.service` for service state — never `systemd`-specific modules.
-- **ARM64 architecture:** Container images (if ever deployed) must support `linux/arm64`.
-- **Hardware-agnostic design:** Never hardcode block device paths (`/dev/sd*`), interface names, or RAM capacity. Use `ansible_facts` and UUIDs so the playbook survives hardware swaps.
-- **Reserved port `8080`:** On the sibling `sandbox-pi`, port `8080` is occupied by a `python3` service. If services are later added to `appliance-pi`, verify port availability before binding.
+- **Always use `community.general.apk`** — never `apt` or `yum`. Alpine's package manager is `apk`.
+- **Always use `ansible.builtin.service`** — it auto-detects OpenRC. Never write systemd unit files for this node.
+- **Verify SSH connectivity first:** Run `ansible -i .../hosts.yml appliance -m ping` before executing any playbook to confirm the inventory and SSH key are correct.
+- **Never use `ansible_connection: local`** — a past mistake caused playbooks to execute on the control node instead of reaching the Pi over SSH.
 
 ---
 
@@ -155,17 +152,19 @@ Control Node (ai-master)
   │
   ├── SSH (ed25519 key) ──► appliance-pi (192.168.1.167:22)
   │                            │
-  │                            ├── sshd (OpenRC) — remote access
-  │                            ├── syslog (OpenRC) — system logs
-  │                            ├── acpid (OpenRC) — power/thermal events
-  │                            ├── dnsmasq — DNS/DHCP (installed, config TBD)
-  │                            └── iptables — firewall rules
+  │                            ├── sshd (OpenRC)
+  │                            ├── acpid (OpenRC)
+  │                            ├── syslog (OpenRC)
+  │                            ├── dnsmasq (installed, config TBD)
+  │                            └── iptables (installed, rules TBD)
   │
-  └── Ansible playbook (appliance.yml)
-        └── apk install → sudoers config → service enable
+  └── Ansible playbook: appliance.yml
+        ├── apk install (14 packages)
+        ├── sudoers.d/wheel (passwordless sudo)
+        └── service enable + start (3 services)
 ```
 
-The node is intentionally minimal: a hardened SSH endpoint with basic networking tools, ready for targeted service additions without the bloat of a full cluster node.
+The node is intentionally minimal: a hardened Alpine base with SSH access, sudo for the operator, and a small set of network utilities (`dnsmasq`, `iptables`, `curl`) ready for edge networking roles. No containers, no heavy runtimes — just the essentials for a lightweight appliance.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 07:59 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 10:17 AM EST.*
