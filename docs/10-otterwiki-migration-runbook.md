@@ -37,69 +37,78 @@ The playbook automates the full lifecycle:
 1. **Installs `docker-compose-v2`** via apt if not already present.
 2. **Creates the directory structure** (`/opt/otterwiki` and `/opt/otterwiki/app-data`) with the correct ownership (`maynard:maynard`) and setgid permissions (`2775`).
 3. **Writes the `docker-compose.yml`** to disk. If the file content changes, a handler fires to force-recreate the container.
-4. **Ensures Docker is enabled and running** as a systemd service.
+4. **Ensures Docker is enabled and running** via systemd.
 5. **Brings the stack up** with `docker compose up -d --remove-orphans`.
-6. **Enforces ownership recursively** on `app-data` to prevent permission drift.
+6. **Enforces ownership** recursively on the app-data directory to prevent drift.
 
-### Pi-hole Integration
+### Pi-hole Dependency
 
-Pi-hole handles DNS resolution for `wiki.home`, pointing it at the orin-nano node's IP address. The upstream IP is configured in `~/homelab-iac/playbooks/pihole.yml`. If the wiki ever migrates to a different node, that playbook must be updated with the new target IP to keep DNS resolution intact.
+The `pihole.yml` playbook contains an upstream IP reference that points to the node running OtterWiki. If OtterWiki migrates to a new host, the upstream IP in `pihole.yml` must be updated to match, ensuring DNS resolution for `wiki.home` continues to work.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Flow
-
-The full deployment is driven by a single Ansible command:
-
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml
-```
-
-The playbook targets `hosts: orin-nano` with `become: true` (root privileges). It runs tasks sequentially:
-
-| Step | Task | Mechanism |
-|---|---|---|
-| 1 | Install `docker-compose-v2` | `ansible.builtin.apt` with `cache_valid_time: 3600` |
-| 2 | Create `/opt/otterwiki` and `app-data` | `ansible.builtin.file` loop, mode `2775` |
-| 3 | Write `docker-compose.yml` | `ansible.builtin.copy` with inline content |
-| 4 | Enable and start Docker | `ansible.builtin.systemd` |
-| 5 | Bring stack up | `ansible.builtin.command` (`docker compose up -d --remove-orphans`) |
-| 6 | Enforce ownership | `ansible.builtin.file` with `recurse: true` |
-
-A **handler** named `Recreate OtterWiki container` fires only when the compose file content changes (step 3). It runs `docker compose up -d --force-recreate`, ensuring the container picks up any configuration changes without manual intervention.
-
 ### Data Flow
 
 ```
-User/Tool → http://wiki.home:8080 → Docker port map → container:80
-                                                        ↓
-                                              /app-data/repository (Git-backed)
-                                                        ↑
-                                              bind mount from /opt/otterwiki/app-data
+User / wiki_write tool
+        │
+        ▼
+  http://wiki.home:8080
+        │
+        ▼ (Pi-hole DNS resolves wiki.home → orin-nano IP)
+  orin-nano host port 8080
+        │
+        ▼ (Docker port mapping)
+  otterwiki container port 80
+        │
+        ▼ (bind mount)
+  /opt/otterwiki/app-data  ←→  /app-data (container)
+        │
+        ▼
+  /app-data/repository (Git-backed Markdown pages)
 ```
 
-All wiki content lives on the host filesystem at `/opt/otterwiki/app-data`. The container writes to this path via the bind mount, and the data survives container recreation, image updates, and host reboots. The `wiki_write` tool (used by Raphael) commits directly into this repository, making every knowledge-base edit traceable through Git history.
+### Port and Network Wiring
+
+| Layer | Detail |
+|---|---|
+| **DNS** | Pi-hole resolves `wiki.home` to the orin-nano node IP |
+| **Host port** | `8080` on orin-nano |
+| **Container port** | `80` inside the OtterWiki container |
+| **Mapping** | `8080:80` in `docker-compose.yml` |
+
+### Systemd and Process Management
+
+Docker itself runs as a systemd service on orin-nano (`docker.service`, enabled and started by the playbook). The OtterWiki container is managed by Docker's restart policy (`unless-stopped`), not by a dedicated systemd unit. When the host reboots, systemd starts Docker, which in turn starts the OtterWiki container automatically.
+
+### Ansible Handler: Container Recreation
+
+The playbook includes a handler called `Recreate OtterWiki container`. It fires only when the `docker-compose.yml` file content changes (detected by the `copy` module's checksum). The handler runs:
+
+```bash
+docker compose -f /opt/otterwiki/docker-compose.yml up -d --force-recreate
+```
+
+This ensures that any change to ports, volumes, environment variables, or the image tag takes effect immediately without manual intervention.
 
 ### Migration Procedure
 
-The runbook at `homelab-iac/docs/runbooks/migrate-otterwiki.md` documents a four-step migration if the wiki needs to move to a different node:
+The homelab has a documented four-step runbook for migrating OtterWiki between nodes:
 
-1. **Stop the container** on the source node with `docker-compose -f /opt/otterwiki/docker-compose.yml down` to prevent SQLite or Git corruption from a live copy.
-2. **Sync data** with `rsync -aHAX --numeric-ids` to preserve UIDs, ACLs, and the setgid permissions on the target.
-3. **Update Ansible** — change `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `--check --diff`.
-4. **Verify and clean up** — confirm `http://wiki.home` loads pages and logins correctly before decommissioning the old host.
-
-### Port and Network Summary
-
-| Component | Listens On | Purpose |
+| Step | Action | Command |
 |---|---|---|
-| OtterWiki container | `80` (internal) | Web UI and API |
-| Host port mapping | `8080` | Exposed to LAN via Pi-hole DNS |
-| Pi-hole | DNS (53) | Resolves `wiki.home` → orin-nano IP |
+| **1** | Stop container on source | `docker-compose -f /opt/otterwiki/docker-compose.yml down` |
+| **2** | Sync data to target | `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/` |
+| **3** | Update Ansible | Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff` |
+| **4** | Verify and clean up | Confirm `http://wiki.home` loads pages and logins correctly, then decommission old host |
 
-No reverse proxy or TLS termination is configured — the wiki is served over plain HTTP on the local network, which is appropriate for a trusted homelab environment.
+The `rsync -aHAX --numeric-ids` flags are critical: they preserve hard links, ACLs, extended attributes, and numeric UID/GID mappings so the container's internal user (UID 1000) retains access to the data on the new host. Stopping the container before sync prevents SQLite or Git corruption from in-flight writes.
+
+### Integration with Raphael Tooling
+
+The `wiki_write` tool writes Markdown pages directly into the OtterWiki Git repository at `/opt/otterwiki/app-data/repository`. The `_wiki_planner.py` module references OtterWiki as a target for automated documentation generation, using slugs like `services/otterwiki-and-mapper.md`. The `wiki_search` and `wiki_read` tools query the same repository for knowledge retrieval, making OtterWiki the single source of truth for homelab documentation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 07:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 10:11 PM EST.*
