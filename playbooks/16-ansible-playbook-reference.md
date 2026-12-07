@@ -38,15 +38,21 @@ On `sandbox-pi`, containers are managed via `ansible.builtin.docker_container`. 
 
 ### GPT-SoVITS Backend
 
-The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS text-to-speech backend. After container launch, it uses `ansible.builtin.wait_for` to poll `127.0.0.1:9880` with a 120-second timeout, ensuring the service is actually listening before the play proceeds. This pattern prevents downstream tasks from failing against a not-yet-ready endpoint.
+The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS (voice synthesis) backend container. After container launch, it uses `ansible.builtin.wait_for` to poll `127.0.0.1:9880` with a 120-second timeout, ensuring the service is actually listening before the play proceeds. This is the canonical pattern for service-readiness gating in the homelab's playbooks.
 
-### Hardware-Aware Playbook Design
+### Hardware-Agnostic Playbook Design
 
-Playbooks are written to be **hardware-agnostic**. They rely on Ansible gathered facts (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels (`UUID=...`), and runtime capability checks (`command -v nvidia-smi`) rather than hardcoded hardware assumptions. This means playbooks survive drive swaps, node migrations, and hardware upgrades without manual edits.
+Playbooks are written to survive hardware upgrades, drive swaps, and node migrations without edits. They rely on:
+
+- **Ansible facts** — `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices` — for runtime hardware discovery.
+- **Filesystem UUIDs/labels** — `UUID=...` references instead of device paths like `/dev/sda1`.
+- **Capability checks** — e.g., `command -v nvidia-smi` to detect GPU availability before enabling GPU-dependent tasks.
+
+A `hardware_inventory` and `discover_nodes` mechanism serves as the sole source of truth for live hardware specs, keeping playbooks decoupled from physical topology.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It Is Deployed and Wired Together
 
 ### Inventory Structure
 
@@ -65,36 +71,43 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 This confirms SSH connectivity and correct `ansible_connection` before any state-changing tasks execute.
 
-### Playbook Execution Flow
+### Platform-Specific Package & Service Management
 
-| Step | Mechanism | Detail |
-|---|---|---|
-| **1. Inventory load** | `-i hosts.yml` | Ansible parses the YAML group tree; resolves host IPs and connection variables. |
-| **2. SSH transport** | `id_ed25519_homelab` | Control node authenticates to target via Ed25519 key; no password prompt. |
-| **3. Privilege escalation** | Passwordless `sudo` | Tasks requiring root execute without interactive input. |
-| **4. Module dispatch** | Built-in / community modules | `ansible.builtin.docker_container` for containers; `community.general.apk` for Alpine packages; `ansible.builtin.service` for OpenRC services. |
-| **5. Readiness gate** | `ansible.builtin.wait_for` | Polls a host:port pair (e.g., `127.0.0.1:9880`) with a timeout before proceeding. |
-
-### Platform-Specific Module Choices
-
-| Target | Package Manager | Init System | Key Modules |
+| Target | Package Manager | Init System | Ansible Modules |
 |---|---|---|---|
-| `sandbox-pi` (ARM64 Linux) | System default | systemd | `ansible.builtin.docker_container`, `ansible.builtin.wait_for` |
-| `appliance-pi` (Alpine) | `apk` | OpenRC (no systemd, busybox userland) | `community.general.apk`, `ansible.builtin.service` |
+| `sandbox-pi` | `apt` (Debian/ARM64) | systemd | `ansible.builtin.apt`, `ansible.builtin.systemd` |
+| `appliance-pi` | `apk` (Alpine) | OpenRC | `community.general.apk`, `ansible.builtin.service` |
 
-### Port & Conflict Awareness
+`sandbox-pi` is ARM64 — all container images must support `linux/arm64`. `appliance-pi` runs busybox userland with no `systemd`, so service management uses OpenRC via `ansible.builtin.service`.
 
-Before binding container ports on `sandbox-pi`, verify no host service already occupies the target port. Documented conflict: `python3` on `0.0.0.0:8080` blocks Docker port mappings to host `8080`. The GPT-SoVITS backend uses port `9880` internally, which has no known conflict.
+### Data Flow & Execution Path
 
-### Lessons-Driven Safeguards
+1. **Control node** (`ai-master`) reads inventory from `hosts.yml`.
+2. **SSH transport** — Ansible connects to each target using `/home/maynard/.ssh/id_ed25519_homelab`.
+3. **Privilege escalation** — passwordless `sudo` allows tasks to run as root without prompts.
+4. **Playbook execution** — tasks run on the remote node (never locally, unless explicitly targeted).
+5. **Readiness gates** — `wait_for` modules confirm service ports are open before downstream tasks proceed.
 
-The engineering log (`homelab-iac/docs/LESSONS.md`) codifies three standing rules:
+### Known Port Conflicts on `sandbox-pi`
 
-1. **Always verify `ansible_connection` is SSH** (never `local`) before running playbooks against `192.168.1.99`.
-2. **Always verify container images support `linux/arm64`** before deploying to `sandbox-pi`.
-3. **Use `community.general.apk` and `ansible.builtin.service`** on `appliance-pi` — never assume `systemd` or `apt` availability.
+| Port | Occupied By | Impact |
+|---|---|---|
+| `8080` | `python3` service on `0.0.0.0:8080` | Container port bindings to host `8080` fail with `address already in use` |
+| `9880` | GPT-SoVITS backend | Dedicated to voice synthesis; polled by `wait_for` during deploy |
 
-These rules exist because each one maps to a real failure that was debugged and resolved. The inventory fix, the stale `host_vars` removal, and the port conflict discovery are all documented with root cause and verified fix so the same mistakes don't recur.
+### Investigation & Debugging Workflow
+
+When auditing across multiple playbooks or source files, the established pattern is to **search before reading whole files** — use `grep_repo` first to extract matching lines and context rather than sequentially reading every file. This token-efficient approach prevents context budget exhaustion during multi-file investigations.
+
+### Lessons Learned (Operational Guardrails)
+
+| Date | Issue | Fix |
+|---|---|---|
+| 2026-11-30 | `hosts.yml` used play-level list syntax + `ansible_connection: local` | Converted to standard YAML `all → children` structure with SSH |
+| 2026-11-30 | Stale `host_vars/sandbox-pi.yml` overrode `hosts.yml` | Removed stale override; re-deployed SSH key via `ssh-copy-id` |
+| 2026-11-30 | Container port `8080` conflict on `sandbox-pi` | Identified `python3` service occupying port; must select alternate host port |
+
+These guardrails are codified in `/homelab-iac/docs/LESSONS.md` and must be consulted before any new deployment to either target node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:28 AM EST.*
