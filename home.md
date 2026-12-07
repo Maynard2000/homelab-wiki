@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 00:02 UTC · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 00:04 UTC · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and the overall infrastructure philosophy.*
@@ -55,7 +55,7 @@
 | Nightly TTS Trainer Service | [`services/nightly-tts-trainer`](/services/nightly-tts-trainer) | 2026-12-07 00:02 UTC |
 | Service Deep-Dive: OtterWiki & AST Repo Mapper | [`services/otterwiki-and-mapper`](/services/otterwiki-and-mapper) | 2026-12-06 22:26 UTC |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-06 23:15 UTC |
-| Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | 2026-12-06 22:07 UTC |
+| Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | 2026-12-07 00:04 UTC |
 
 ## Playbooks & Deployment
 *Ansible playbooks, deployment procedures, migration guides, and infrastructure automation references.*
