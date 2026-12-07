@@ -36,48 +36,45 @@ This playbook deploys a batch audio harvester to the Alpine-based Raspberry Pi 4
 
 The source URLs are decoded from base64 at runtime and point to specific YouTube videos containing Great Sage dialogue episodes. The playbook targets `pi4-worker-01` by default (overridable via `target_worker`), runs with `become: true`, and uses the `maynard` user by default.
 
-**Source URLs configured (base64-decoded):**
+**Source URLs configured in the playbook:**
 
-| Variable | Decoded URL |
-|----------|-------------|
-| `ep1_url_b64` | `youtube.com/watch?v=aNJeqk_J6xY` |
-| `raphael_s2_clip_b64` | `youtube.com/watch?v=UQCQR5IYYqs=` |
-| `ep2_url_b64` | `youtube.com/watch?v=kjgpvdc20Ow=` |
-| `s1_full_url_b64` | `youtube.com/watch?v=O5PERIDGduY=` |
-
-The harvester script also accepts a `--sources` argument pointing to a file of URLs (`SOURCES_FILE` default), allowing batch processing beyond the hardcoded variables.
+| Variable | Base64-encoded YouTube URL |
+|----------|---------------------------|
+| `ep1_url_b64` | `aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g/dj1hTkplcWtfSjZ4WQ==` |
+| `raphael_s2_clip_b64` | `aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g/dj1VUUNBUjVJWVlxcz0=` |
+| `ep2_url_b64` | `aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g/dj1ramdwdmRjMjBPdz0=` |
+| `s1_full_url_b64` | `aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g/dj1PNVBFUklER2R1WT0=` |
 
 ### Curation Pipeline (`curate-raphael-refs.yml`)
 
 This playbook runs on `orin-nano` and performs the heavy-lift audio processing:
 
-1. **Deploys** `curate_refs.py` to `{{ dataset_root }}` (`/opt/raphael-tts-dataset/`) with mode `0755`, owned by `maynard`.
-2. **Executes** the script via the curator virtual environment (`{{ curator_venv }}/bin/python3`).
-3. **Displays** the top 5 curated Great Sage reference clips from stdout for immediate review.
+1. **Deploys** `curate_refs.py` to `{{ dataset_root }}` with mode `0755`, owned by `maynard`
+2. **Executes** the script via the curator virtual environment (`{{ curator_venv }}/bin/python3`)
+3. **Displays** the top 5 curated Great Sage reference clips from stdout
 
-The curation script performs vocal stem isolation, denoising, 32 kHz normalization, and speech-to-text transcription in sequence.
+The curation script performs vocal stem isolation, denoising, 32 kHz normalization, and speech-to-text transcription in a single pass.
 
 ### Content Filter (`filter_pure_sage.py`)
 
-This script operates on three directories under `/opt/raphael-tts-dataset/`:
+This script operates on three directories on `orin-nano`:
 
-| Directory | Role |
-|-----------|------|
-| `raw/` | Input — raw harvested clips |
-| `isolated/` | Intermediate — vocal-isolated stems |
-| `pure_sage/` | Output — clips confirmed as Great Sage dialogue |
+| Directory | Path | Role |
+|-----------|------|------|
+| Raw | `/opt/raphael-tts-dataset/raw` | Input clips from harvester |
+| Isolated | `/opt/raphael-tts-dataset/isolated` | Post vocal-isolation clips |
+| Pure Sage | `/opt/raphael-tts-dataset/pure_sage` | Final output — only Great Sage dialogue |
 
-It uses two regex patterns to classify transcribed text:
+It uses two regex patterns to classify speech:
 
-- **`SAGE_START_RE`** — Matches lines beginning with Great Sage's characteristic phrases: *"notice", "answer", "confirmed", "understood", "report", "warning", "affirmative", "negative", "request confirmed", "acquisition", "analysis", "announcement", "unique skill", "extra skill", "skills", "attained", "creating", "deletion of data", "receiving thought", "judging from", "signs of life", "the magic of", "the energy has", "it appears"*.
+- **`SAGE_START_RE`** — matches lines beginning with Great Sage's characteristic phrases: *"notice", "answer", "confirmed", "understood", "report", "warning", "affirmative", "negative", "request confirmed", "acquisition", "analysis", "announcement", "unique skill", "extra skill", "skills", "attained", "creating", "deletion of data", "receiving thought", "judging from", "signs of life", "the magic of", "the energy has", "it appears"*
+- **`RIMURU_NOISE_RE`** — rejects clips containing Rimuru's casual speech patterns: *"i'm", "i've", "gonna", "wanna", "heck", "crap", "dude", "yeah", "hey", "whoa", "oh no", "can't", "don't", "awesome", "freaking", "slime", "baldi", "p-ha", "shabam", "uh-huh", "huh"*
 
-- **`RIMURU_NOISE_RE`** — Rejects clips containing Rimuru's casual speech patterns: *"i'm", "i've", "i'll", "gonna", "wanna", "heck", "dude", "yeah", "hey", "whoa", "awesome", "slime", "baldi", "p-ha", "shabam"*, etc.
-
-A clip passes the filter only if it matches `SAGE_START_RE` at the beginning **and** does not match `RIMURU_NOISE_RE` anywhere. The script uses `numpy` for audio analysis and `wave` for WAV file handling, with a `transcribe_words()` function for speech recognition on each clip.
+The script uses `numpy`, `wave`, `subprocess`, and `shutil` for audio manipulation and transcription.
 
 ### Inspection Playbook (`inspect-tts-env.yml`)
 
-A lightweight diagnostic playbook that targets `orin-nano`, fetches `curate_refs.py` and `filter_pure_sage.py` from `/opt/raphael-tts-dataset/` to `/tmp/orin-tts-inspect/` on the control node, and makes them available for code review without SSH-ing into the worker.
+A lightweight diagnostic playbook that targets `orin-nano`, fetches `curate_refs.py` and `filter_pure_sage.py` from `/opt/raphael-tts-dataset/` to `/tmp/orin-tts-inspect/` on the control node, and flattens the directory structure for easy review.
 
 ---
 
@@ -86,62 +83,42 @@ A lightweight diagnostic playbook that targets `orin-nano`, fetches `curate_refs
 ### Deployment Flow
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  Control Node (homelab-iac repo)                                │
-│                                                                 │
-│  deploy_raphael_harvester.yml ──► pi4-worker-01 (Alpine)       │
-│  curate-raphael-refs.yml ──────► orin-nano                     │
-│  inspect-tts-env.yml ──────────► orin-nano (fetch only)        │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│  Control Node (homelab-iac repo)                                    │
+│                                                                     │
+│  deploy_raphael_harvester.yml ──► pi4-worker-01 (Alpine)           │
+│  curate-raphael-refs.yml ──────► orin-nano                         │
+│  inspect-tts-env.yml ──────────► orin-nano (fetch only)            │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **Stage 1 — Harvest:** `deploy_raphael_harvester.yml` pushes the harvester script to `pi4-worker-01` at `/opt/raphael-tts/`. Running the script downloads YouTube audio and produces silence-delimited clips in `/opt/raphael-tts/dataset/`.
+### Data Flow
 
-2. **Stage 2 — Curation:** `curate-raphael-refs.yml` deploys `curate_refs.py` to `orin-nano` and executes it. The script processes raw audio through isolation, denoising, normalization (to 32 kHz), and STT transcription, producing curated reference clips.
+1. **Harvest** — `deploy_raphael_harvester.yml` pushes the harvester script to `pi4-worker-01:/opt/raphael-tts/`. The script decodes base64 YouTube URLs, downloads audio, and silence-slices it into clips stored in `/opt/raphael-tts/dataset/`.
 
-3. **Stage 3 — Filtering:** `filter_pure_sage.py` runs on `orin-nano`, reading from `raw/` and `isolated/`, writing confirmed Great Sage clips to `pure_sage/`.
+2. **Transfer** — Raw clips are moved to `orin-nano:/opt/raphael-tts-dataset/raw/` for processing (the Pi 4 lacks the compute for vocal isolation).
 
-4. **Inspection:** `inspect-tts-env.yml` pulls scripts back to the control node for review at any time.
+3. **Curate** — `curate-raphael-refs.yml` runs `curate_refs.py` on `orin-nano` via the curator venv. This performs vocal stem isolation, denoising, normalization to 32 kHz, and STT transcription. Output lands in `/opt/raphael-tts-dataset/isolated/`.
+
+4. **Filter** — `filter_pure_sage.py` reads isolated clips, transcribes them, applies the two regex filters, and copies only Great Sage dialogue into `/opt/raphael-tts-dataset/pure_sage/`. These are the final Piper TTS training references.
+
+5. **Inspect** — `inspect-tts-env.yml` pulls the scripts back to the control node for code review without modifying the remote state.
 
 ### Key Configuration Details
 
-| Setting | Value | Notes |
-|---------|-------|-------|
-| Harvester target host | `pi4-worker-01` | Overridable via `target_worker` var |
-| Curation target host | `orin-nano` | Hardcoded in playbook |
-| Privilege escalation | `become: true` (harvester), `become: false` (curation execution) | Curation runs as `maynard` |
-| Audio output sample rate | 32 kHz | Applied during normalization |
-| Silence threshold | −26.0 dB | Configurable via `--noise-db` |
-| Clip length bounds | 1.8 s – 11.0 s | Configurable via `--min-len` / `--max-len` |
-| File ownership | `maynard:maynard` | Applied to deployed scripts |
-| Script permissions | `0755` | Executable by all |
-
-### Data Flow Summary
-
-```
-YouTube URLs (base64 vars)
-        │
-        ▼
-  pi4-worker-01: /opt/raphael-tts/dataset/   ← raw sliced clips
-        │
-        │  (transfer to orin-nano)
-        ▼
-  orin-nano: /opt/raphael-tts-dataset/raw/
-        │
-        ▼
-  curate_refs.py → isolation → denoise → normalize (32kHz) → STT
-        │
-        ▼
-  orin-nano: /opt/raphael-tts-dataset/isolated/
-        │
-        ▼
-  filter_pure_sage.py (regex gate)
-        │
-        ▼
-  orin-nano: /opt/raphael-tts-dataset/pure_sage/   ← final training set
-```
+| Setting | Value |
+|---------|-------|
+| Harvester target host | `pi4-worker-01` (default, overridable) |
+| Curation host | `orin-nano` |
+| Privilege escalation | `become: true` on harvester; `become: false` on curation execution |
+| User/ownership | `maynard` on both hosts |
+| Audio normalization target | 32 kHz |
+| Silence detection threshold | −26.0 dB |
+| Minimum clip length | 1.8 s |
+| Maximum clip length | 11.0 s |
+| Minimum silence gap for cut | 0.30 s |
 
 The pipeline is entirely playbook-driven — no cron jobs or systemd timers are referenced in the available configuration. Each stage is invoked manually or via scheduled Ansible runs from the control node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 23:37 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 09:03 PM EST.*
