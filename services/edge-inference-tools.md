@@ -39,78 +39,80 @@ This means the agent can debug error messages from screenshots, interpret networ
 
 ### Tiered Inference Strategy
 
-The homelab follows a deliberate **speed-vs-depth** routing philosophy:
+The homelab uses a **right-sized inference** approach documented in the IaC README:
 
-| Tier | Node | Hardware | Use Case |
-|:---|:---|:---|:---|
-| **Fast / Everyday** | `maynard` (Z170N-Gaming-5) | Intel i7-6700K + GTX 1080 Ti | High token-rate queries, tool loops, routine chat |
-| **Heavy / Reasoning** | `agx-orin` | Jetson AGX Orin (32B-class models) | Complex planning, multi-file code surgery, vision-language tasks |
+| Tier | Node | Use Case |
+|:---|:---|:---|
+| **Fast / Everyday** | `maynard` (GTX 1080 Ti, discrete VRAM) | High token-rate queries, tool loops, routine completions |
+| **Deep / Complex** | `agx-orin` (32B-class model) | Multi-file code surgery, complex planning, vision-language tasks |
 
-Everyday queries and tool loops execute at high token rates on dedicated discrete VRAM (`maynard`), while complex planning and multi-file code surgery escalate to a 32B reasoning model (`agx-orin`). This keeps latency low for routine work while reserving the AGX Orin's larger context and multimodal capabilities for tasks that genuinely need them.
+Everyday queries and tool loops execute at high token rates on dedicated discrete VRAM (`z170n`), while complex planning and multi-file code surgery escalate to a 32B reasoning model (`agx-orin`). This keeps latency low for routine work while reserving the AGX Orin's larger context and multimodal capabilities for tasks that genuinely need them.
 
 ### Lab-Runner Tool Registry
 
-The `ai-master` control plane hosts a registry of Python-based tool plugins that the LLM agent can invoke. Each tool follows a consistent pattern:
+The `lab-runner` on `ai-master` hosts a collection of Python-based tool plugins that the LLM agent can invoke. Each tool follows a consistent pattern:
 
-- A `TOOL_NAME` constant (e.g., `"vision_analyze"`, `"stage_netboot"`).
-- A `TOOL_DESC` string describing arguments and purpose.
-- Standard Python imports for I/O (`io`, `json`, `base64`, `urllib.request`, `subprocess`, `pathlib`).
-- Configuration pulled from a shared `config.py` module (endpoints, paths, credentials).
+- A `TOOL_NAME` constant (e.g., `"vision_analyze"`, `"stage_netboot"`)
+- A `TOOL_DESC` string describing arguments and purpose
+- Standard Python imports for I/O (`pathlib`, `io`, `json`, `urllib.request`, `subprocess`)
 
-Other tools in the registry include `stage_netboot.py` (stages hands-free PXE netboot profiles for x86_64 Ubuntu 24.04.5 and arm64 Alpine 3.24.4) and hardware discovery tools like `hardware_inventory` and `discover_nodes`, which serve as the sole source of truth for live hardware specs.
+These tools are **not** heavy services themselves—they are lightweight orchestrators that call out to inference endpoints, PXE servers, or other infrastructure. The `ai-master` node is explicitly designated as the **control plane**, handling tool registries and state management but never heavy model weights or vector databases.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Network & Endpoints
+### Network Topology & Ports
 
-| Service | Node | Port / Endpoint | Protocol |
+| Service | Endpoint | Port | Protocol |
 |:---|:---|:---|:---|
-| Fast inference (GGUF) | `maynard` | `:8080` | HTTP (LAN / Tailscale) |
-| Vision model (Qwen2.5-VL-7B) | `agx-orin` | `VISION_URL` (from `config.py`) | HTTP JSON |
-| PXE staging | PXE server | `PXE_HTTP_PORT` (from `config.py`) | HTTP |
+| Fast inference (maynard) | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` | **8080** | HTTP (llama.cpp API) |
+| Vision model (agx-orin) | Configured via `VISION_URL` in `config.py` | — | HTTPS via Tailscale |
+| PXE staging server | `PXE_HOST` / `PXE_HTTP_PORT` | — | HTTP |
 
-All traffic stays on the LAN or is tunneled via **Tailscale HTTPS**—no external API calls are made for inference, vision, or transcription.
+All inter-node communication stays on the LAN or over **Tailscale HTTPS**, ensuring no traffic leaves the private network.
 
-### Infrastructure as Code
+### Deployment via Ansible
 
-All worker services are provisioned declaratively via **Ansible playbooks** stored in `~/homelab-iac`. The `profile_infra.yaml` file defines each node's registered state, endpoint addresses, hardware specs, and roles. For `maynard`, the profile records:
+All worker services are provisioned declaratively via **Ansible playbooks** stored in `~/homelab-iac`. The `profile_infra.yaml` file defines each node's registered status, endpoint address, SSH port, FQDN, hardware specs (CPU, memory, accelerator, OS, init system, Docker availability), and roles. Playbooks are written to be **hardware-agnostic**, using:
 
-- **Architecture:** `x86_64`
-- **CPU:** Intel Core i7-6700K @ 4.00GHz
-- **Accelerator:** NVIDIA GeForce GTX 1080 Ti
-- **Loaded models:** `:8080 → Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`)
+- Filesystem UUIDs/labels (`UUID=...`)
+- Capability checks (`command -v nvidia-smi`)
 
-Playbooks are written to be **hardware-agnostic**, using Ansible `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits.
+This ensures playbooks survive hardware upgrades, drive swaps, and node migrations without edits.
 
-### Data Flow Summary
+### Data Flow: Vision Analysis End-to-End
 
 ```
-User Query
-    │
-    ▼
-ai-master (Control Plane)
-    │
-    ├── Simple query ──► maynard:8080 (GTX 1080 Ti, fast tokens)
-    │
-    ├── Complex reasoning ──► agx-orin (32B model)
-    │
-    └── Image/vision task ──► vision_analyze.py
-                                │
-                                ├─ Reads image → base64 encode
-                                ├─ POST JSON → VISION_URL (agx-orin)
-                                └─ Returns text analysis
+Agent (ai-master)
+  → calls vision_analyze(image_path, question)
+    → reads image from local disk
+    → base64-encodes it
+    → POSTs JSON to VISION_URL (agx-orin, Qwen2.5-VL-7B)
+    ← receives textual analysis
+  ← returns result to agent context
 ```
 
-The `ai-master` node acts as the **control plane**—it manages tool registries and state but never stores heavy model weights or vector databases. Inference work is delegated to the appropriate worker node based on task complexity, and all results flow back through the control plane to the user.
+### Data Flow: Fast Inference
 
-### Key Design Principles
+```
+Agent (ai-master)
+  → routes routine query to maynard:8080
+    → llama.cpp serves Qwen4-35B-A3B-UD-IQ4_XS GGUF
+    ← streams tokens back
+  ← result returned to agent
+```
 
-1. **Local-first privacy:** Voice transcription, DSP speech synthesis, semantic RAG search, and LLM inference all run 100% locally.
-2. **Reproducible IaC:** All worker services are provisioned via Ansible and inspected/committed to Git before execution.
-3. **Right-sized inference:** Speed vs. depth is matched to task requirements—no single node tries to do everything.
-4. **Hardware-agnostic playbooks:** Capability checks and fact-based configuration ensure playbooks survive hardware changes.
+### Infrastructure as Code Discipline
+
+The `homelab-iac` repository is inspected and committed to Git **before** execution, providing full auditability. The `lab-runner` itself lives on `ai-master` and handles orchestration—tool registries, state management, and agent coordination—while never storing model weights locally. Model files (GGUF shards, vision model weights) reside on their respective inference nodes (`maynard`, `agx-orin`) and are loaded at service start time.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:52 PM EST.*
+
+## Summary
+
+The edge inference stack is a clean separation of concerns: `ai-master` orchestrates, `maynard` handles speed, and `agx-orin` handles depth and vision. All communication is local-first, all provisioning is declarative via Ansible, and all tool plugins follow a uniform Python interface that the LLM agent can discover and invoke autonomously.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:59 AM EST.*
