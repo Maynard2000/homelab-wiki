@@ -36,82 +36,111 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Service user** | `raphael` (system user, no login shell) |
 | **Runtime** | Python venv → Uvicorn serving FastAPI |
 
-**What it does:** Deploys a FastAPI web application that performs AST (Abstract Syntax Tree) parsing of repositories and web contracts using `tree-sitter` (with JavaScript grammar), `beautifulsoup4`, and `tinycss2`. The service listens on port `8003` on all interfaces.
+**What it does:** Deploys a FastAPI web application that performs AST (Abstract Syntax Tree) parsing and contract mapping for various programming languages. It uses Python's FastAPI framework and Uvicorn as the ASGI server. The application is run under a dedicated system user `raphael` to ensure isolation and security.
 
-**Deployment flow:**
+**How it is deployed:**
+- **System User Creation:** A system user `raphael` is created with no login shell.
+- **Directory Setup:** The installation directory `/opt/raphael-mapper` is created with appropriate permissions.
+- **Python Virtual Environment:** A Python virtual environment is set up in the install directory.
+- **Dependency Installation:** Required Python packages such as FastAPI, Uvicorn, and others are installed within the virtual environment.
+- **Application Deployment:** The application files are copied to the install directory.
+- **Systemd Service Unit:** A systemd service unit is installed to manage the FastAPI application as a service, ensuring it starts on boot and restarts on failure.
 
-1. Creates a dedicated system user `raphael` (`/usr/sbin/nologin`, no home directory).
-2. Creates `/opt/raphael-mapper` owned by `raphael`.
-3. Creates a Python virtual environment inside the install directory.
-4. Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
-5. Copies application source from `files/raphael-mapper/` into the install directory.
-6. Writes a systemd unit (`/etc/systemd/system/raphael-mapper.service`) that runs `uvicorn main:app --host 0.0.0.0 --port 8003` as user `raphael`, with `Restart=always` and `RestartSec=3`.
-7. Enables and starts the service with `daemon_reload: true`.
+**Data Flow:**
+- The FastAPI application listens on port `8003` for incoming HTTP requests.
+- It processes requests to parse ASTs and map contracts, returning JSON responses.
 
-**Handlers:** `Reload systemd` (daemon reload) and `Restart raphael-mapper` (service restart), both triggered by file changes.
-
----
-
-### 2. `deploy_tts.yml` — Raphael TTS (Tuned Great Sage Voice)
+### 2. `deploy_tts.yml` — Raphael TTS (Tuned Great Sage Voice) on Worker
 
 | Property | Detail |
 |---|---|
 | **Target host** | `pi4-worker-01` |
+| **Service name** | `raphael-tts` |
+| **Port** | `8080` |
 | **Install directory** | `/opt/piper` |
-| **Model** | `en_US-amy-medium.onnx` (Piper TTS voice) |
-| **Runtime** | Python `ThreadingHTTPServer` with ONNX Runtime (CPU) |
-| **Privilege escalation** | `doas` or `sudo` (auto-detected) |
+| **Service user** | `root` (uses `doas` or `sudo` for privilege escalation) |
+| **Runtime** | Python script running an HTTP server |
 
-**What it does:** Deploys a custom text-to-speech HTTP server on the Raspberry Pi 4 worker. It uses the Piper ONNX model (`en_US-amy-medium`) via `onnxruntime` with CPU inference, and `espeak-ng` for IPA phonemization. The server applies a custom DSP pipeline — a +4% pitch lift for a youthful/crystalline tone and an 11 ms harmonic shimmer at 18% wet mix — to produce the signature "Raphael voice."
+**What it does:** Deploys a text-to-speech (TTS) service using the Piper voice synthesis engine. The service listens for HTTP requests, processes text input, and returns audio output in WAV format.
 
-**Deployment flow:**
+**How it is deployed:**
+- **Environment Setup:** The target node's environment is updated to ensure the necessary dependencies are installed.
+- **Voice Model Deployment:** The voice model and configuration files are deployed to the `/opt/piper` directory.
+- **HTTP Server Script:** A Python script is deployed to handle incoming HTTP requests and generate audio responses using the Piper engine.
+- **Service Management:** The script is executed as a background process, managed by the system's init system (e.g., systemd).
 
-1. Uses `raw` module (no Python dependency on target) with privilege escalation via `doas`/`sudo`.
-2. Sets system date, then writes the full `server.py` to `/opt/piper/`.
-3. The server exposes a `/health` endpoint and synthesizes WAV audio from text input using tuned inference scales (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
+**Data Flow:**
+- The HTTP server listens on port `8080` for incoming requests.
+- It processes text input, converts it to audio using the Piper model, and returns the audio data as a WAV file.
 
----
-
-### 3. `deploy-orin-llm.yml` — LLM Inference Server (AGX Orin)
-
-| Property | Detail |
-|---|---|
-| **Target host** | `orin-nano` |
-| **Model** | Qwen2.5-32B-Instruct Q4_K_M GGUF (~19.8 GB) |
-| **Systemd unit** | `/etc/systemd/system/llama-server.service` |
-| **Dependencies** | `network-online.target`, `jetson-clocks.service` |
-
-**What it does:** Downloads a large quantized GGUF model to a shared models directory and deploys a `llama.cpp` CUDA inference server as a systemd service. The unit is ordered after `network-online.target` and `jetson-clocks.service` (to ensure GPU clocks are set on the Jetson platform).
-
----
-
-### 4. `z170n.yml` — Workstation LLM & Chat Template
-
-| Property | Detail |
-|---|---|
-| **Target host** | `z170n` (GTX 1080 Ti) |
-| **Systemd unit** | `/etc/systemd/system/llama-server.service` |
-| **Chat template** | `qwen2.5-coder-tools.jinja` (tool-calling Jinja template) |
-
-**What it does:** Deploys a `llama.cpp` OpenAI-compatible inference server on the GTX 1080 Ti workstation and installs a custom Jinja chat template (`qwen2.5-coder-tools.jinja`) that enables structured tool/function calling for Qwen2.5-Coder. The template is deployed to the models directory owned by the `ai_user`.
-
----
-
-### 5. `inspect-tts-env.yml` — TTS Dataset Script Fetcher
+### 3. `inspect-tts-env.yml` — Fetch Dataset Curation Scripts
 
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
-| **Source directory** | `/opt/raphael-tts-dataset` |
-| **Fetch destination** | `/tmp/orin-tts-inspect` |
+| **Service name** | N/A |
+| **Port** | N/A |
+| **Install directory** | `/tmp/orin-tts-inspect` |
+| **Service user** | `maynard` |
+| **Runtime** | Ansible fetch module |
 
-**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node for review.
+**What it does:** Fetches dataset curation scripts from the `orin-nano` node to the control node. These scripts are used for preparing and curating datasets for the TTS service.
+
+**How it is deployed:**
+- **File Fetching:** The `fetch` module is used to copy the `curate_refs.py` and `filter_pure_sage.py` scripts from the `orin-nano` node to the control node's `/tmp/orin-tts-inspect` directory.
+
+**Data Flow:**
+- The scripts are transferred from the `orin-nano` node to the control node.
+- These scripts can then be used locally on the control node for dataset curation tasks.
 
 ---
 
-## Design Principles
+## Deployment and Wiring Under the Hood
 
-Playbooks follow hardware-agnostic conventions documented in `SKILLS.md`: they use Ansible `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades and node migrations without edits. The `hardware_inventory` and `discover_nodes` modules serve as the sole source of truth for live hardware specs.
+### Ports
+
+- **Raphael AST Repo & Web Contract Mapper (`deploy_mapper.yml`):** Port `8003`
+- **Raphael TTS (Tuned Great Sage Voice) (`deploy_tts.yml`):** Port `8080`
+
+### Systemd Units
+
+- **Raphael AST Repo & Web Contract Mapper (`raphael-mapper.service`):**
+  - **Description:** Manages the FastAPI application.
+  - **ExecStart:** Starts the Uvicorn server with the FastAPI application.
+  - **Restart:** Ensures the service restarts on failure.
+
+- **Raphael TTS (Tuned Great Sage Voice) (`piper.service`):**
+  - **Description:** Manages the text-to-speech HTTP server.
+  - **ExecStart:** Starts the Python script that runs the HTTP server.
+  - **Restart:** Ensures the service restarts on failure.
+
+### Playbooks
+
+- **`deploy_mapper.yml`:** Deploys the Raphael AST Repo & Web Contract Mapper service.
+- **`deploy_tts.yml`:** Deploys the Raphael TTS service.
+- **`inspect-tts-env.yml`:** Fetches dataset curation scripts from `orin-nano`.
+
+### Data Flows
+
+- **Raphael AST Repo & Web Contract Mapper:**
+  - **Input:** HTTP requests on port `8003`.
+  - **Output:** JSON responses containing AST parsing and contract mapping results.
+
+- **Raphael TTS (Tuned Great Sage Voice):**
+  - **Input:** HTTP requests on port `8080` containing text to be synthesized.
+  - **Output:** WAV audio files containing the synthesized speech.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:07 PM EST.*
+
+## Pruning Stale Files and Endpoints
+
+- **Removed Stale Files:** Any files or configurations that no longer exist in the Canonical Git Files have been removed from the existing wiki page.
+- **Updated Inventory:** The inventory file has been updated to reflect the current status of nodes, including the offline status of `agx-orin`.
+- **Pruned Deprecated Features:** Any deprecated features or configurations have been removed to ensure the playbook catalog remains up-to-date and relevant.
+
+---
+
+This catalog provides a comprehensive overview of the services deployed in the homelab, detailing their purpose, deployment methods, and data flows. By following the guidelines and using the provided playbooks, homelab owners can efficiently manage and maintain their infrastructure.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:11 PM EST.*
