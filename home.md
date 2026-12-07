@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 01:35 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 01:37 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -31,7 +31,7 @@
 | Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-07 12:45 AM EST |
 | Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-07 12:07 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-07 01:35 AM EST |
-| Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-06 11:14 PM EST |
+| Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-07 01:37 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-06 11:16 PM EST |
 | AI & Model Deployment Playbooks | [`playbooks/05-ai-deployment-playbooks`](/playbooks/05-ai-deployment-playbooks) | 2026-12-07 12:23 AM EST |
 | RAG Data Pipeline Playbooks | [`playbooks/11-rag-data-pipeline-playbooks`](/playbooks/11-rag-data-pipeline-playbooks) | 2026-12-07 12:57 AM EST |
