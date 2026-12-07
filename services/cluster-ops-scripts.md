@@ -35,79 +35,85 @@ SSH connections use `BatchMode=yes` (no interactive prompts), a **2-second** con
 
 ### `cluster_temps.py`
 
-Reads temperature sensor data from every node. It follows the same parallel fan-out pattern via `ThreadPoolExecutor(max_workers=8)`. Each node is queried over SSH using `BatchMode=yes` with a **3-second** connect timeout and a **10-second** subprocess timeout, connecting as `maynard@<ip>`. If no sensor data is returned, the tool reports `"no sensor data"` rather than failing. Results are formatted per-node with a header line showing hostname and IP.
+Reads temperature sensor data from every node. It follows the same parallel fan-out pattern as `cluster_health.py`:
+
+- Connects via SSH with `BatchMode=yes` and a **3-second** connect timeout (slightly more lenient than the health check).
+- Joins all sensor-reading commands into a single SSH command string and executes it with a **10-second** subprocess timeout.
+- If a node returns no output, it reports `"no sensor data"` rather than failing.
+- Output is formatted per-node as `=== hostname (ip) ===` followed by the raw sensor readings.
+
+The `run()` entry point checks for `inventory.json` existence first; if missing, it returns a helpful message directing the operator to run `discover_nodes` first.
 
 ### `check_docker.py`
 
-Checks the Docker service status and lists running containers across all cluster nodes. Unlike the other two tools, it imports `SSH_USER` and `SSH_KEY_PATH` from a shared `config` module, meaning it uses an explicit SSH key path rather than relying solely on the default SSH agent. It runs `systemctl is-active docker` on each node to determine whether the Docker daemon is running. It reads the same `inventory.json` file and iterates over nodes sequentially (no parallel executor is used in the visible code).
+Verifies Docker daemon health across the cluster:
+
+- Imports `SSH_USER` and `SSH_KEY_PATH` from a shared `config` module (unlike the other two tools which hardcode `maynard`), making it more configurable.
+- Uses an explicit SSH key path (`-i {SSH_KEY_PATH}`) rather than relying on the default SSH agent.
+- Runs `systemctl is-active docker` on each node to confirm the Docker daemon is running.
+- Uses `subprocess.check_output` (which raises on non-zero exit) rather than `subprocess.run`, meaning a failed Docker check will raise an exception rather than silently returning an error string.
+- Connect timeout is **3 seconds**, matching `cluster_temps.py`.
 
 ### `cluster-health.yml` (Ansible Playbook)
 
-A straightforward Ansible playbook targeting `hosts: all` with `gather_facts: yes`. It runs three tasks sequentially on every node:
+A straightforward Ansible playbook targeting `hosts: all` with `gather_facts: yes`. It performs three checks sequentially on every node:
 
-1. **Uptime** — executes `uptime` and displays the result.
-2. **Disk usage** — executes `df -h` and displays the output.
-3. **Memory usage** — executes `free -h` and displays the output.
+| Task | Command | Output |
+|------|---------|--------|
+| System uptime | `uptime` | Displays current uptime string |
+| Disk usage | `df -h` | Full filesystem usage table |
+| Memory usage | `free -h` | RAM and swap usage summary |
 
-All tasks use `changed_when: false` to ensure the playbook is idempotent and never reports a change. This serves as a complementary, Ansible-native health check that can be run independently of the Python tooling.
+All tasks use `changed_when: false` since they are read-only diagnostics. Results are displayed via Ansible's `debug` module. This playbook serves as a complementary, Ansible-native alternative to the Python tools — useful when you want results integrated into an Ansible run or CI pipeline rather than the lab-runner framework.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Inventory as the Single Source of Truth
+### Inventory-Driven Architecture
 
-Every tool depends on `~/lab-runner/inventory.json`. This file contains a `"nodes"` array where each entry provides:
+Everything hinges on `~/lab-runner/inventory.json`. This file contains a `"nodes"` array where each entry provides:
 
-| Field | Used By | Purpose |
+| Field | Example | Used By |
 |-------|---------|---------|
-| `ip` | All tools | SSH target address |
-| `hostname` | All tools | Display label in output |
-| `init` | `cluster_health.py` | Determines whether to use OpenRC or systemd commands |
-| `docker` | `check_docker.py` | Indicates whether a node runs Docker |
+| `ip` | `192.168.1.x` | All tools (SSH target) |
+| `hostname` | `sandbox` | All tools (display label) |
+| `init` | `"openrc"` or `"systemd"` | `cluster_health.py` (command selection) |
+| `docker` | `true`/`false` | `check_docker.py` (filtering) |
 
-If `inventory.json` does not exist, the Python tools bail out early with the message `"inventory.json not found. Run discover_nodes first."`, indicating a companion discovery step populates this file before monitoring can run.
+The inventory is populated by a `discover_nodes` routine (referenced in error messages) and serves as the single source of truth for cluster membership.
 
-### SSH Connection Details
+### Parallel Execution Model
 
-| Tool | SSH User | Connect Timeout | Subprocess Timeout | Auth Method |
-|------|----------|-----------------|--------------------|-------------|
-| `cluster_health.py` | `maynard` | 2 s | 10 s | `BatchMode=yes` (agent/default keys) |
-| `cluster_temps.py` | `maynard` | 3 s | 10 s | `BatchMode=yes` (agent/default keys) |
-| `check_docker.py` | `SSH_USER` (from config) | 3 s | default | Explicit key via `-i {SSH_KEY_PATH}` |
-
-The slight differences in timeout values and auth methods reflect independent evolution of each script. `check_docker.py` is the most explicit about authentication, requiring a configured key path.
-
-### Execution Model
-
-The Python tools are **not** standalone CLI scripts. Each exposes a `run(**kwargs) -> str` function, designed to be imported and called by the lab-runner orchestration framework. The framework likely invokes these tools on demand (via chat command or scheduled job), collects the returned string, and presents it to the operator. The parallel execution via `ThreadPoolExecutor` ensures that even with many nodes, total wall-clock time stays bounded by the slowest single SSH connection (capped at 10 seconds).
-
-### Data Flow Summary
+All three Python tools use the same concurrency pattern:
 
 ```
-inventory.json
-       │
-       ▼
-┌─────────────────────┐
-│  lab-runner framework│
-│  calls run(**kwargs) │
-└────────┬────────────┘
-         │ parallel SSH (ThreadPoolExecutor, 8 workers)
-         ▼
-┌──────────────────────────────────────┐
-│  Node 1   Node 2   Node 3   ...     │
-│  (systemd/OpenRC) commands executed  │
-│  df, sensors, systemctl is-active    │
-└──────────────────────────────────────┘
-         │
-         ▼
-   Formatted text output returned
-   to the caller (chat/UI)
+ThreadPoolExecutor(max_workers=8)
+  └── pool.map(check_one, nodes)   # one SSH connection per node
 ```
 
-### Relationship Between Python Tools and Ansible
+This means up to 8 nodes are checked simultaneously. Each SSH session is independent, with its own timeout, so a slow or dead node won't block the entire sweep. Results are collected as a list of formatted strings and joined with newlines.
 
-The Ansible playbook (`cluster-health.yml`) serves a different operational context — it is run manually or via CI/CD when a broader infrastructure audit is needed. It provides uptime and memory data that the Python tools do not cover. The Python tools are optimized for **speed and parallelism** (sub-10-second full-cluster checks), while the Ansible playbook is optimized for **breadth and idempotency** in a traditional infrastructure-as-code workflow. Both coexist without conflict, reading from the same node set but using different execution engines.
+### SSH Configuration Summary
+
+| Tool | User | Key Path | Connect Timeout | Subprocess Timeout |
+|------|------|----------|-----------------|-------------------|
+| `cluster_health.py` | `maynard` (hardcoded) | Default SSH agent | 2s | 10s |
+| `cluster_temps.py` | `maynard` (hardcoded) | Default SSH agent | 3s | 10s |
+| `check_docker.py` | From `config.SSH_USER` | Explicit (`SSH_KEY_PATH`) | 3s | Not specified |
+
+### Integration with the Lab-Runner Framework
+
+Each tool declares `TOOL_NAME` and `TOOL_DESC` constants, and exposes a `run(**kwargs)` function. This is the lab-runner framework's plugin contract — the framework discovers these modules, reads their metadata, and invokes `run()` when an operator triggers a health sweep, temperature check, or Docker audit. The tools themselves are stateless and return plain text, making them composable in larger reports or alerting pipelines.
+
+### Ansible vs. Python Tools
+
+The Ansible playbook (`cluster-health.yml`) and the Python tools serve overlapping but distinct purposes:
+
+- **Python tools** are faster (parallel SSH), more granular (per-service checks, init-system awareness), and integrated into the lab-runner interactive framework.
+- **Ansible playbook** is better suited for scheduled/CI runs, leverages Ansible's fact-gathering and inventory system, and produces structured output within Ansible's logging.
+
+Both rely on the same underlying nodes and SSH access model, ensuring consistent coverage regardless of which tooling path is chosen.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 06:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 08:24 AM EST.*
