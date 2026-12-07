@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 03:35 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 04:05 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *Core architecture, networking, routing, DNS, and infrastructure topology for the Raphael homelab cluster.*
@@ -8,7 +8,7 @@
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Homelab Goals & 3-Tier Architecture | [`architecture/01-overview`](/architecture/01-overview) | 2026-12-07 01:21 PM EST |
-| Triage, Tool Loop & Incremental RAG Pipeline | [`architecture/02-rag-and-triage`](/architecture/02-rag-and-triage) | 2026-12-07 01:23 PM EST |
+| Tier-0 Capability Gate, Context Budget & RAG Pipeline | [`architecture/02-rag-and-triage`](/architecture/02-rag-and-triage) | 2026-12-07 04:05 PM EST |
 | Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | 2026-12-07 03:16 PM EST |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-07 01:30 PM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-07 02:25 PM EST |
