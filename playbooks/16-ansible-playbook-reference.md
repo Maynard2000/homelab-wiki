@@ -38,76 +38,66 @@ On `sandbox-pi`, containers are managed via `ansible.builtin.docker_container`. 
 
 ### GPT-SoVITS Backend
 
-The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS (voice synthesis) backend container. After container launch, it uses `ansible.builtin.wait_for` to poll `127.0.0.1:9880` with a 120-second timeout, ensuring the service is actually listening before the play proceeds. This is the canonical pattern for service-readiness gating in the homelab's playbooks.
+The `deploy-gpt-sovits.yml` playbook deploys a GPT-SoVITS TTS backend container. After launching the container, it uses `ansible.builtin.wait_for` to poll `127.0.0.1:9880` with a 120-second timeout, ensuring the service is actually listening before the play proceeds. This pattern prevents downstream tasks from firing against a not-yet-ready service.
 
-### Hardware-Agnostic Playbook Design
+### Appliance-Pi Package Management
 
-Playbooks are written to survive hardware upgrades, drive swaps, and node migrations without edits. They rely on:
-
-- **Ansible facts** — `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices` — for runtime hardware discovery.
-- **Filesystem UUIDs/labels** — `UUID=...` references instead of device paths like `/dev/sda1`.
-- **Capability checks** — e.g., `command -v nvidia-smi` to detect GPU availability before enabling GPU-dependent tasks.
-
-A `hardware_inventory` and `discover_nodes` mechanism serves as the sole source of truth for live hardware specs, keeping playbooks decoupled from physical topology.
+`appliance-pi` runs Alpine Linux with OpenRC (no `systemd`) and a busybox userland. Playbooks targeting this node use `community.general.apk` for package installation and `ansible.builtin.service` for service management — the correct modules for OpenRC-based systems.
 
 ---
 
-## 3. How It Is Deployed and Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Inventory Structure
 
 ```
 all
-├── children
-│   ├── sandbox        → sandbox-pi (192.168.1.99)
-│   └── appliance      → appliance-pi (192.168.1.167)
+ └── children
+      ├── sandbox    → sandbox-pi (192.168.1.99)
+      └── appliance  → appliance-pi (192.168.1.167)
 ```
 
-The inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. Every playbook invocation must pass `-i` pointing to this file. The verified pre-flight check before any new playbook run:
+The inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. Every playbook invocation must pass `-i` pointing to this file. The `ansible_connection` variable must be set to `ssh` (the default when a remote host is defined) — never `local`.
+
+### Pre-Flight Verification Pattern
+
+Before running any new playbook against a target, the verified working pattern is:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms SSH connectivity and correct `ansible_connection` before any state-changing tasks execute.
+This confirms SSH connectivity, correct host resolution, and that no stale `host_vars` overrides are redirecting execution to the wrong machine.
 
-### Platform-Specific Package & Service Management
+### Playbook Execution Flow
 
-| Target | Package Manager | Init System | Ansible Modules |
+1. **Control node** (`ai-master`) reads the inventory and resolves the target host.
+2. **SSH transport** connects to the target using `/home/maynard/.ssh/id_ed25519_homelab`.
+3. **Tasks execute** on the remote node with passwordless `sudo` for privilege escalation.
+4. **Service readiness** is confirmed via `wait_for` tasks (e.g., port polling) before dependent tasks run.
+
+### Hardware-Agnostic Playbook Design
+
+Playbooks are written to survive hardware upgrades and node migrations without edits. They rely on:
+
+| Technique | Purpose |
+|---|---|
+| `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) | Dynamic hardware discovery at runtime |
+| Filesystem UUIDs/labels (`UUID=...`) | Stable mount references regardless of device naming |
+| Capability checks (`command -v nvidia-smi`) | Conditional task execution based on available hardware |
+
+### Port Conflict Awareness
+
+When deploying containers on `sandbox-pi`, always verify that the desired host port is not already bound. The documented failure case: a `python3` service on `0.0.0.0:8080` blocked container port mapping to host `8080`. The GPT-SoVITS backend uses port `9880` to avoid this conflict.
+
+### Platform-Specific Module Selection
+
+| Target | Init System | Package Module | Service Module |
 |---|---|---|---|
-| `sandbox-pi` | `apt` (Debian/ARM64) | systemd | `ansible.builtin.apt`, `ansible.builtin.systemd` |
-| `appliance-pi` | `apk` (Alpine) | OpenRC | `community.general.apk`, `ansible.builtin.service` |
+| `sandbox-pi` | systemd (ARM64 Linux) | `ansible.builtin.package` / `apt` | `ansible.builtin.systemd` |
+| `appliance-pi` | OpenRC (Alpine) | `community.general.apk` | `ansible.builtin.service` |
 
-`sandbox-pi` is ARM64 — all container images must support `linux/arm64`. `appliance-pi` runs busybox userland with no `systemd`, so service management uses OpenRC via `ansible.builtin.service`.
-
-### Data Flow & Execution Path
-
-1. **Control node** (`ai-master`) reads inventory from `hosts.yml`.
-2. **SSH transport** — Ansible connects to each target using `/home/maynard/.ssh/id_ed25519_homelab`.
-3. **Privilege escalation** — passwordless `sudo` allows tasks to run as root without prompts.
-4. **Playbook execution** — tasks run on the remote node (never locally, unless explicitly targeted).
-5. **Readiness gates** — `wait_for` modules confirm service ports are open before downstream tasks proceed.
-
-### Known Port Conflicts on `sandbox-pi`
-
-| Port | Occupied By | Impact |
-|---|---|---|
-| `8080` | `python3` service on `0.0.0.0:8080` | Container port bindings to host `8080` fail with `address already in use` |
-| `9880` | GPT-SoVITS backend | Dedicated to voice synthesis; polled by `wait_for` during deploy |
-
-### Investigation & Debugging Workflow
-
-When auditing across multiple playbooks or source files, the established pattern is to **search before reading whole files** — use `grep_repo` first to extract matching lines and context rather than sequentially reading every file. This token-efficient approach prevents context budget exhaustion during multi-file investigations.
-
-### Lessons Learned (Operational Guardrails)
-
-| Date | Issue | Fix |
-|---|---|---|
-| 2026-11-30 | `hosts.yml` used play-level list syntax + `ansible_connection: local` | Converted to standard YAML `all → children` structure with SSH |
-| 2026-11-30 | Stale `host_vars/sandbox-pi.yml` overrode `hosts.yml` | Removed stale override; re-deployed SSH key via `ssh-copy-id` |
-| 2026-11-30 | Container port `8080` conflict on `sandbox-pi` | Identified `python3` service occupying port; must select alternate host port |
-
-These guardrails are codified in `/homelab-iac/docs/LESSONS.md` and must be consulted before any new deployment to either target node.
+This distinction is critical — using `systemd` modules on `appliance-pi` will fail because systemd is not present. The inventory group structure (`sandbox` vs. `appliance`) allows playbooks to branch on group membership and apply the correct modules per node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:28 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 05:35 AM EST.*
