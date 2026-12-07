@@ -56,9 +56,9 @@ This is a `llama.cpp`-based server that exposes an OpenAI-compatible API on port
 
 The node is managed through the `homelab-iac` repository using Ansible playbooks. Based on the playbook patterns visible in the repo (e.g., `deploy-orin-llm.yml`), the deployment follows this structure:
 
-1. **Inventory Registration** — The node is registered in `profile_infra.yaml` with its endpoint (IP `192.168.1.103`, SSH port, FQDN) and hardware specs. The hardware YAML (`maynard-z170n-gaming-5.yaml`) is probed and stored in `homelab-iac/hardware/`.
+1. **Inventory Registration**: The node is registered in `profile_infra.yaml` with its endpoint details (IP `192.168.1.103`, SSH port, FQDN) and hardware specs captured in `hardware/maynard-z170n-gaming-5.yaml`.
 
-2. **Systemd Unit** — A systemd service unit is deployed via Ansible template. Based on the `deploy-orin-llm.yml` playbook pattern, the unit file looks like:
+2. **Systemd Unit**: A systemd service unit is templated and deployed via Ansible. Based on the `deploy-orin-llm.yml` playbook pattern, the unit file is structured as:
 
 ```ini
 [Service]
@@ -84,38 +84,45 @@ Restart=always
 RestartSec=5
 ```
 
-3. **Key Flags Explained:**
+3. **Key Flags Explained**:
+   - `--host 0.0.0.0` — binds to all interfaces, making the API reachable at `192.168.1.103:8080`
+   - `-ngl 99` — offloads all layers to GPU (the GTX 1080 Ti handles the full model)
+   - `-ctk q8_0` / `-ctv q8_0` — quantizes key/value cache tensors to 8-bit for VRAM savings
+   - `-fa on` — enables flash attention for faster inference
+   - `--parallel 1` — single concurrent request slot
+   - `--metrics` — exposes Prometheus-style metrics
+   - `Restart=always` / `RestartSec=5` — systemd auto-restarts on crash after 5 seconds
 
-| Flag | Purpose |
-|---|---|
-| `--host 0.0.0.0` | Binds to all interfaces, making the API reachable on the LAN |
-| `--port 8080` | Serves the OpenAI-compatible API on port 8080 |
-| `-ngl 99` | Offloads all (99) layers to GPU — full GPU inference |
-| `-c {{ context_size }}` | Sets the context window size |
-| `-ctk q8_0 -ctv q8_0` | Quantizes key/value cache tensors to 8-bit for VRAM savings |
-| `-fa on` | Enables flash attention for faster inference |
-| `--parallel 1` | Single parallel slot (one request at a time) |
-| `--slots --metrics` | Enables slot tracking and Prometheus-style metrics |
-| `Restart=always` | Auto-restarts on crash; 5-second delay between restarts |
-
-4. **CUDA Dependency** — The service runs with CUDA libraries at `/usr/local/cuda/lib64` and the CUDA binary path prepended to `$PATH`. This is required for GPU offloading on the GTX 1080 Ti.
-
-5. **Service Lifecycle** — After the unit file is written, Ansible runs `daemon_reload` and then enables + starts the service so it persists across reboots (`WantedBy=multi-user.target`).
+4. **CUDA Environment**: The service runs with CUDA libraries at `/usr/local/cuda/lib64` and the CUDA binary path prepended to `$PATH`, ensuring GPU acceleration is available.
 
 ### Data Flow
 
 ```
 Client Request → 192.168.1.103:8080 → llama-server (systemd)
-    → loads qwen2.5-coder-14b GGUF from models_dir
-    → all layers offloaded to GTX 1080 Ti (11 GB VRAM)
-    → response streamed back over HTTP
+                                          ↓
+                                   GTX 1080 Ti (11 GB VRAM)
+                                   qwen2.5-coder-14b (Q4)
+                                          ↓
+                                   Response → Client
 ```
 
-The node is a straightforward single-service inference endpoint. No reverse proxy, no container runtime, no additional middleware — just `llama-server` bound directly to the network.
+### Drift Monitoring
 
-### Drift Status
+The `profile_infra.yaml` tracks three states for this node:
 
-The `profile_infra.yaml` records **drift: none** for this node. The defined service (llama-server on the templated port, state: enabled) matches the detected reality (llama-server on port 8080, state: running, model: qwen2.5-coder-14b). The node is healthy and aligned with operator intent.
+| State | Value |
+|---|---|
+| **Defined** (intent) | `llama-server` on port 8080, state: enabled |
+| **Detected** (reality) | `llama-server` on port 8080, state: running, model: `qwen2.5-coder-14b` |
+| **Drift** | **None** — intent and reality are aligned |
+
+The hardware probe data (`maynard-z170n-gaming-5.yaml`) was last refreshed on **2026-12-06T09:15:41Z**, confirming all components are detected and healthy.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:32 AM EST.*
+
+## Summary
+
+This is a lean, purpose-built inference node. One GPU, one model, one port. The GTX 1080 Ti's 11 GB VRAM comfortably holds the Qwen 2.5 Coder 14B at Q4 quantization with KV-cache compression. The systemd unit ensures the service survives reboots and crashes, while Ansible manages the full lifecycle from hardware inventory through service deployment. The planned `code-scout` role suggests this node will continue serving as the homelab's fast, code-focused inference endpoint.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 06:40 AM EST.*
