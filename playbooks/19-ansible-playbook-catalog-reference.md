@@ -34,6 +34,8 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 **Service port:** `8880`
 
+**Systemd unit:** `raphael-tts` — enabled and restarted via `daemon_reload: true`.
+
 ---
 
 ### 2. `deploy-gpt-sovits.yml`
@@ -49,7 +51,7 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 - Clones the GPT-SoVITS repository from `https://github.com/RVC-Boss/GPT-SoVITS.git`.
 - Pulls JetPack 6 wheels from a custom release (`jp6-cu126`) for CUDA 12.6 compatibility on the Orin Nano.
 - Sets up a Python virtual environment at `/opt/gpt-sovits/venv`.
-- Configures an adapter directory at `/opt/raphael-multimodal/tts` for integration with the broader multimodal pipeline.
+- References an adapter directory at `/opt/raphael-multimodal/tts` for integration with the broader Raphael multimodal stack.
 
 **Key variables:**
 
@@ -58,63 +60,96 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 | `sovits_root` | `/opt/gpt-sovits` |
 | `sovits_venv` | `/opt/gpt-sovits/venv` |
 | `adapter_dir` | `/opt/raphael-multimodal/tts` |
+| `gh_proto` | `https` |
+| `gh_domain` | `github.com` |
+| `sovits_repo_url` | `https://github.com/RVC-Boss/GPT-SoVITS.git` |
+| `jp6_wheels_base` | `https://github.com/nicolofranceschi/jetson-wheels/releases/download/jp6-cu126` |
 
 ---
 
 ### 3. `finetune-gpt-sovits.yml`
 
-**What it does:** Fine-tunes a GPT-SoVITS v2 model using verified voice clips from the "Great Sage" persona dataset.
+**What it does:** Fine-tunes the GPT-SoVITS v2 model on verified "Great Sage" voice clips, running on the Orin Nano.
 
 **Key actions:**
 
-- **Stops inference services** (`raphael-tts` and `gpt-sovits-backend`) to free the Orin Nano's unified memory for training. This is critical — the Orin Nano shares memory between GPU and CPU, so inference workloads must be paused.
-- Ensures the training directory exists at `/opt/raphael-tts-dataset/train_sage` (owned by user `maynard`).
-- References an isolated clips directory at `/opt/raphael-tts-dataset/isolated` as the source of verified training audio.
+- **Stops inference services** (`raphael-tts` and `gpt-sovits-backend`) to free the Orin Nano's unified memory for training — a critical step given the shared memory architecture on Jetson devices.
+- Ensures the training directory exists at `/opt/raphael-tts-dataset/train_sage` with owner `maynard`, group `maynard`, mode `0755`.
+- References an isolated clips directory at `/opt/raphael-tts-dataset/isolated` as the source of verified voice samples.
 
-**Operational note:** This playbook is destructive to running services. It should only be run during maintenance windows, and inference services must be manually restarted afterward (or via a companion playbook).
+**Key variables:**
+
+| Variable | Value |
+|---|---|
+| `sovits_venv` | `/opt/gpt-sovits/venv` |
+| `train_dir` | `/opt/raphael-tts-dataset/train_sage` |
+| `iso_dir` | `/opt/raphael-tts-dataset/isolated` |
+
+**Services stopped during training:**
+
+- `raphael-tts`
+- `gpt-sovits-backend`
 
 ---
 
 ### 4. `deploy_raphael_harvester.yml`
 
-**What it does:** Prepares the directory structure on worker nodes for audio dataset harvesting.
+**What it does:** Creates dataset staging directories on worker nodes for audio harvesting pipelines.
 
 **Key actions:**
 
-- Creates a staged directory tree under `{{ dataset_dir }}` with subdirectories:
-  - `raw/` — for unprocessed audio captures
-  - `wavs/` — for normalized WAV files ready for training
-- All directories are owned by `{{ raphael_user }}` with mode `0755`.
+- Creates a directory tree under `{{ dataset_dir }}` with the following structure:
+
+```
+{{ dataset_dir }}/
+├── raw/
+└── wavs/
+```
+
+- All directories are owned by `{{ raphael_user }}`, group `{{ raphael_user }}`, mode `0755`.
 
 ---
 
-## How It All Fits Together
+## How It All Wires Together
 
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                    homelab-iac repo                      │
 │                                                         │
-│  deploy_raphael_harvester.yml                           │
-│       │                                                 │
-│       ▼  (stages raw audio)                            │
-│  finetune-gpt-sovits.yml                               │
-│       │                                                 │
-│       ▼  (produces fine-tuned model)                   │
-│  deploy-gpt-sovits.yml  ──── inference engine          │
-│  deploy_raphael_tts_ubuntu.yml ── lightweight TTS      │
+│  deploy_raphael_tts_ubuntu.yml ──► Ubuntu nodes         │
+│       └─ /opt/piper/server.py :8880                     │
+│       └─ systemd: raphael-tts                           │
+│                                                         │
+│  deploy-gpt-sovits.yml ──► orin-nano                    │
+│       └─ /opt/gpt-sovits/venv                          │
+│       └─ CUDA 12.6 + cuDNN 9                           │
+│                                                         │
+│  finetune-gpt-sovits.yml ──► orin-nano                  │
+│       └─ stops raphael-tts + gpt-sovits-backend         │
+│       └─ trains on /opt/raphael-tts-dataset/            │
+│                                                         │
+│  deploy_raphael_harvester.yml ──► worker nodes          │
+│       └─ dataset_dir/{raw,wavs}                         │
 └─────────────────────────────────────────────────────────┘
 ```
 
-The harvester collects raw voice data. The fine-tuning playbook trains a custom voice model on that data. The deployment playbooks then stand up the inference servers (either Piper for lightweight CPU inference or GPT-SoVITS for higher-quality GPU inference) to serve synthesized speech via HTTP.
+**Data flow summary:**
+
+1. **Harvester** playbooks create staging directories (`raw/`, `wavs/`) on worker nodes where audio clips are collected.
+2. **Fine-tuning** playbook consumes verified clips from `/opt/raphael-tts-dataset/isolated` and trains on the Orin Nano, stopping inference services to reclaim unified memory.
+3. **Deployment** playbooks stand up the inference servers — Piper on Ubuntu (CPU, port 8880) and GPT-SoVITS on the Orin Nano (GPU-accelerated via CUDA 12.6).
+4. The `raphael-tts` systemd unit is shared across both the Ubuntu deployment and the fine-tuning playbook, indicating the same service name runs on the Orin Nano after GPT-SoVITS is configured.
 
 ---
 
-## Conventions
+## Quick Reference: Ports & Paths
 
-- **Privilege escalation:** All playbooks targeting `orin-nano` use `become: true`.
-- **Ownership:** Files are owned by either `{{ raphael_user }}` or `maynard` depending on the service context.
-- **Idempotency:** Systemd tasks use `daemon_reload: true` and `state: restarted` to ensure clean re-deploys.
-- **Health verification:** Deployment playbooks include retry loops against health endpoints before exiting successfully.
+| Service | Host | Port | Root Path |
+|---|---|---|---|
+| Raphael TTS (Piper) | Ubuntu nodes | `8880` | `/opt/piper/` |
+| GPT-SoVITS | `orin-nano` | — | `/opt/gpt-sovits/` |
+| Training data | `orin-nano` | — | `/opt/raphael-tts-dataset/` |
+| Multimodal adapter | `orin-nano` | — | `/opt/raphael-multimodal/tts` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:53 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:57 PM EST.*
