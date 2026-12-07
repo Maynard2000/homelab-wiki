@@ -30,73 +30,87 @@ This is a **lab-runner plugin** that lets the LLM agent "see" images. When the a
 
 Under the hood, the tool:
 
-1. Reads the image file from disk.
+1. Reads the image file from disk via `pathlib.Path`.
 2. Encodes it as **base64** (via Python's `base64` and `io` modules).
-3. Sends a JSON request to the **VISION_URL** endpoint (configured in `config.py`), which points to the Qwen2.5-VL-7B model running on `agx-orin`.
+3. Sends a JSON request to the **`VISION_URL`** endpoint (configured in `config.py`), which points to the Qwen2.5-VL-7B model running on `agx-orin`.
 4. Returns the model's textual analysis back to the agent.
 
 This means the agent can debug error messages from screenshots, interpret network diagrams, or read handwritten notes—all without any cloud API.
 
 ### Tiered Inference Strategy
 
-The homelab uses a **speed-vs-depth routing** model:
+The homelab follows a deliberate **speed-vs-depth** routing philosophy:
 
-- **Fast tier (`maynard` / Z170N):** Dedicated discrete VRAM (GTX 1080 Ti) handles everyday queries and tool loops at high token rates. This is the workhorse for routine interactions.
-- **Deep tier (`agx-orin`):** Complex planning tasks, multi-file code surgery, and vision-language work escalate to the 32B reasoning model on the AGX Orin. This node trades raw speed for depth of understanding.
+| Tier | Node | Hardware | Use Case |
+|:---|:---|:---|:---|
+| **Fast / Everyday** | `maynard` (Z170N-Gaming-5) | Intel i7-6700K + GTX 1080 Ti | High token-rate queries, tool loops, routine chat |
+| **Heavy / Reasoning** | `agx-orin` | Jetson AGX Orin (32B-class models) | Complex planning, multi-file code surgery, vision-language tasks |
 
-### Supporting Infrastructure
+Everyday queries and tool loops execute at high token rates on dedicated discrete VRAM (`maynard`), while complex planning and multi-file code surgery escalate to a 32B reasoning model (`agx-orin`). This keeps latency low for routine work while reserving the AGX Orin's larger context and multimodal capabilities for tasks that genuinely need them.
 
-The `homelab-iac` repository provisions all worker services declaratively via **Ansible playbooks**. The AGX Orin's model serving is tracked in `profile_infra.yaml`, which records registered nodes, hardware specs, endpoints, and loaded models. The lab-runner's `SKILLS.md` enforces that hardware specs come from `hardware_inventory` and `discover_nodes` as the sole source of truth—no hardcoded values.
+### Lab-Runner Tool Registry
+
+The `ai-master` control plane hosts a registry of Python-based tool plugins that the LLM agent can invoke. Each tool follows a consistent pattern:
+
+- A `TOOL_NAME` constant (e.g., `"vision_analyze"`, `"stage_netboot"`).
+- A `TOOL_DESC` string describing arguments and purpose.
+- Standard Python imports for I/O (`io`, `json`, `base64`, `urllib.request`, `subprocess`, `pathlib`).
+- Configuration pulled from a shared `config.py` module (endpoints, paths, credentials).
+
+Other tools in the registry include `stage_netboot.py` (stages hands-free PXE netboot profiles for x86_64 Ubuntu 24.04.5 and arm64 Alpine 3.24.4) and hardware discovery tools like `hardware_inventory` and `discover_nodes`, which serve as the sole source of truth for live hardware specs.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Network & Ports
+### Network & Endpoints
 
-| Service | Node | Port | Protocol |
+| Service | Node | Port / Endpoint | Protocol |
 |:---|:---|:---|:---|
-| LLM Inference (fast) | `maynard` | **8080** | HTTP (llama.cpp server) |
-| Vision / Heavy Inference | `agx-orin` | Configured via `VISION_URL` | HTTP over LAN/Tailscale |
-| SSH Management | All nodes | Standard SSH | SSH |
+| Fast inference (GGUF) | `maynard` | `:8080` | HTTP (LAN / Tailscale) |
+| Vision model (Qwen2.5-VL-7B) | `agx-orin` | `VISION_URL` (from `config.py`) | HTTP JSON |
+| PXE staging | PXE server | `PXE_HTTP_PORT` (from `config.py`) | HTTP |
 
-All traffic stays on the **LAN** or routes through **Tailscale HTTPS** for remote access. No external API calls are made for inference or vision tasks.
-
-### Configuration Flow
-
-```
-lab-runner/
-├── config.py              ← Defines VISION_URL, PXE_HOST, SSH credentials
-├── tools/
-│   ├── vision_analyze.py  ← Vision plugin (calls agx-orin)
-│   └── stage_netboot.py   ← PXE provisioning tool
-├── SKILLS.md              ← Agent skill definitions & rules
-```
-
-The `config.py` module centralizes endpoint URLs. `vision_analyze.py` imports `VISION_URL` from it, making the vision endpoint configurable without touching tool code.
+All traffic stays on the LAN or is tunneled via **Tailscale HTTPS**—no external API calls are made for inference, vision, or transcription.
 
 ### Infrastructure as Code
 
-All services are provisioned via **Ansible playbooks** in `~/homelab-iac`. Key principles from the codebase:
+All worker services are provisioned declaratively via **Ansible playbooks** stored in `~/homelab-iac`. The `profile_infra.yaml` file defines each node's registered state, endpoint addresses, hardware specs, and roles. For `maynard`, the profile records:
 
-- **Hardware-agnostic playbooks:** Use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so playbooks survive hardware upgrades and node migrations without edits.
-- **Declarative state:** `profile_infra.yaml` tracks each node's registration status, hardware specs, roles, and loaded models. The `maynard` node entry shows its full hardware profile (i7-6700K, GTX 1080 Ti, x86_64) and its active model on port 8080.
-- **Git-first workflow:** Playbooks are inspected and committed to Git before execution, ensuring reproducibility.
+- **Architecture:** `x86_64`
+- **CPU:** Intel Core i7-6700K @ 4.00GHz
+- **Accelerator:** NVIDIA GeForce GTX 1080 Ti
+- **Loaded models:** `:8080 → Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+
+Playbooks are written to be **hardware-agnostic**, using Ansible `ansible_facts` (e.g., `ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`), filesystem UUIDs/labels, and capability checks (`command -v nvidia-smi`) so they survive hardware upgrades, drive swaps, and node migrations without edits.
 
 ### Data Flow Summary
 
 ```
-User Query → ai-master (lab-runner agent)
-                │
-                ├─ Routine query → maynard:8080 (fast inference, GTX 1080 Ti)
-                │
-                ├─ Complex reasoning → agx-orin (32B model)
-                │
-                └─ Image analysis → agx-orin (Qwen2.5-VL-7B via VISION_URL)
-                     └── base64-encoded image + question → JSON response
+User Query
+    │
+    ▼
+ai-master (Control Plane)
+    │
+    ├── Simple query ──► maynard:8080 (GTX 1080 Ti, fast tokens)
+    │
+    ├── Complex reasoning ──► agx-orin (32B model)
+    │
+    └── Image/vision task ──► vision_analyze.py
+                                │
+                                ├─ Reads image → base64 encode
+                                ├─ POST JSON → VISION_URL (agx-orin)
+                                └─ Returns text analysis
 ```
 
-The agent on `ai-master` orchestrates everything, routing each request to the appropriate node based on task complexity. The result is a fully local, privacy-preserving inference stack that scales from quick lookups to deep multi-step reasoning without any cloud dependency.
+The `ai-master` node acts as the **control plane**—it manages tool registries and state but never stores heavy model weights or vector databases. Inference work is delegated to the appropriate worker node based on task complexity, and all results flow back through the control plane to the user.
+
+### Key Design Principles
+
+1. **Local-first privacy:** Voice transcription, DSP speech synthesis, semantic RAG search, and LLM inference all run 100% locally.
+2. **Reproducible IaC:** All worker services are provisioned via Ansible and inspected/committed to Git before execution.
+3. **Right-sized inference:** Speed vs. depth is matched to task requirements—no single node tries to do everything.
+4. **Hardware-agnostic playbooks:** Capability checks and fact-based configuration ensure playbooks survive hardware changes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:41 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 11:52 PM EST.*
