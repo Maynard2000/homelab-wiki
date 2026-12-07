@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 11:12 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 11:14 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *System overview, node hardware, networking, DNS, reverse proxy, and the Tier0 router that ties the cluster together.*
@@ -73,7 +73,7 @@
 | :--- | :--- | :--- |
 | Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | 2026-12-07 10:47 AM EST |
 | Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | 2026-12-07 10:49 AM EST |
-| Lessons Learned & Future Roadmap | [`docs/07-lessons-and-future-projects`](/docs/07-lessons-and-future-projects) | 2026-12-07 09:07 AM EST |
+| Lessons Learned & Future Roadmap | [`docs/07-lessons-and-future-projects`](/docs/07-lessons-and-future-projects) | 2026-12-07 11:14 AM EST |
 | Service Bring-Up Standard Operating Procedure | [`docs/08-service-bringup-sop`](/docs/08-service-bringup-sop) | 2026-12-07 09:09 AM EST |
 | Scout & Surgeon AST Code-Editing Workflow | [`docs/09-scout-and-surgeon-workflow`](/docs/09-scout-and-surgeon-workflow) | 2026-12-07 09:12 AM EST |
 | OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-07 09:14 AM EST |
