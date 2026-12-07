@@ -39,46 +39,50 @@ If the profile file is missing or malformed, the service silently falls back to 
 
 ### Weight Synchronizer (`sync_backend_weights`)
 
-Before each synthesis request, the adapter checks whether the GPT or SoVITS model weights referenced in the profile have changed since the last request. If a new weight path is detected and the file exists on disk, it calls the GPT-SoVITS backend's `/set_gpt_weights` or `/set_sovits_weights` HTTP endpoints to hot-swap the model. This means you can update model weights on disk and the adapter will pick them up on the next request without restarting either service. A module-level `_loaded_weights` dict tracks what's currently loaded so redundant swaps are skipped.
+Before each synthesis request, the adapter checks whether the GPT or SoVITS model weights referenced in the profile have changed since the last request. If a new weight path is detected and the file exists on disk, it calls the GPT-SoVITS backend's `/set_gpt_weights` or `/set_sovits_weights` HTTP endpoints to hot-swap the model. This means you can update the voice model on disk without restarting either service. A module-level `_loaded_weights` dict tracks the last-known paths to avoid redundant calls.
 
 ### Cadence Normalizer (`normalize_sage_cadence`)
 
-A lightweight regex pass that cleans up incoming text before synthesis. It collapses whitespace and rewrites leading keywords like "Notice.", "Confirmed.", "Warning." into comma-separated forms ("Notice, …") so the TTS model produces natural-sounding speech without staccato pauses.
+A lightweight regex pass that:
+1. Collapses all whitespace runs into single spaces.
+2. Rewrites leading "announcement" prefixes (e.g., `Notice.`, `Confirmed.`, `Warning.`) from a period-separated form to a comma-separated form (`Notice, …`). This nudges the synthesis model toward a more natural prosodic break at the start of each utterance.
 
 ### Synthesis Endpoint (`POST /v1/audio/speech`)
 
-The main entry point. It accepts a `SpeechRequest` (Pydantic model) with fields:
+The main handler. It accepts a `SpeechRequest` Pydantic model:
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `input` | `str` | required | Text to synthesize |
-| `voice` | `str` | `"great_sage"` | Voice profile selector |
+| `input` | `str` | *(required)* | Text to synthesize |
+| `voice` | `str` | `"great_sage"` | Voice identifier |
 | `response_format` | `str` | `"wav"` | Output format |
-| `speed` | `float \| None` | `None` | Overrides profile speed if set |
-| `stream` | `bool` | `True` | Enable streaming response |
+| `speed` | `float \| None` | `None` | Overrides profile `speed_factor` if set |
+| `stream` | `bool` | `True` | Enable chunked streaming |
 
-The handler normalizes the text, loads the voice profile, syncs weights, then builds a JSON payload for the GPT-SoVITS backend at `http://{BACKEND_HOST}:{BACKEND_PORT}/tts`. The payload includes all sampling parameters, the reference audio path, and a `streaming_mode` flag. Streaming is enabled unless the voice is `"great_sage_dsp"` (a special non-streaming DSP variant).
+Processing flow:
 
-### Streaming Proxy (`_stream_backend_chunks`)
-
-When streaming is active, the adapter opens a connection to the backend's `/tts` endpoint and yields 4096-byte chunks as they arrive, wrapping them in a `StreamingResponse`. This gives the client audio data incrementally rather than waiting for the full clip.
+1. **Normalize** the input text via `normalize_sage_cadence`.
+2. **Load** the voice profile.
+3. **Sync weights** — hot-swap if changed.
+4. **Build payload** for the GPT-SoVITS backend, including `text`, `ref_audio_path`, `prompt_text`, sampling params, `speed_factor`, `text_split_method: "cut1"`, `batch_size: 2`, `parallel_infer: True`, and `media_type: "wav"`.
+5. **Dispatch** — if streaming is requested (and voice is not `great_sage_dsp`), the adapter sends the payload to `http://{BACKEND_HOST}:{BACKEND_PORT}/tts` and streams 4096-byte chunks back to the client via `StreamingResponse`. Otherwise it collects the full response and returns it as a single `Response`.
 
 ### Health Endpoint (`GET /health`)
 
-Returns a JSON status object reporting the node name, engine version, active voice, reference audio filename, and current GPT/SoVITS weight filenames (or "default" if unset). Useful for monitoring and readiness probes.
+Returns a JSON status object reporting the node name (`orin-nano`), engine (`gpt-sovits-v2-streaming`), active voice, reference audio basename, and current GPT/SoVITS weight filenames. Useful for uptime monitoring and quick sanity checks.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Deployment via Ansible
+### Deployment
 
-The playbook `deploy_tts.yml` targets the `pi4-worker-01` host. It uses a `raw` task (no Python dependency on the target) that escalates privileges via `doas` or `sudo`, sets the system clock, and writes the server script to disk. The playbook also provisions a secondary Piper TTS server at `/opt/piper/server.py` using ONNX Runtime for lightweight fallback synthesis.
+The Ansible playbook `deploy_tts.yml` targets `pi4-worker-01`. It uses a `raw` task with privilege escalation (`doas` or `sudo`) to write configuration files and restart the service. The playbook is idempotent in the sense that it overwrites files at known paths and restarts the process.
 
 ### Network Topology
 
 ```
-Client (OpenAI-compatible)
+Client (OpenAI TTS SDK)
   │
   ▼  POST /v1/audio/speech
 TTS Adapter (FastAPI, Orin Nano)
@@ -87,41 +91,27 @@ TTS Adapter (FastAPI, Orin Nano)
 GPT-SoVITS v2 Backend
 ```
 
-The adapter and backend communicate over localhost HTTP on port **9880**. The adapter itself listens on whatever port the FastAPI/uvicorn process is bound to (not hardcoded in the script — set at the systemd or process level).
+The adapter and backend communicate over **localhost HTTP** on port **9880** by default. Both `SOVITS_HOST` and `SOVITS_PORT` are configurable via environment variables, allowing the backend to run on a different host if needed.
 
-### Data Flow — Request Lifecycle
+### Data Flow Summary
 
-1. **Client** sends `POST /v1/audio/speech` with JSON body matching `SpeechRequest`.
-2. **Adapter** normalizes text via `normalize_sage_cadence`.
-3. **Adapter** loads voice profile from disk (or falls back to defaults).
-4. **Adapter** calls `sync_backend_weights` — if weight paths changed, it hot-swaps via the backend's weight endpoints.
-5. **Adapter** constructs the full synthesis payload (text, reference audio, sampling params, streaming flag).
-6. **Adapter** forwards the payload to `http://{SOVITS_HOST}:{SOVITS_PORT}/tts`.
-7. **Backend** synthesizes audio and responds (streamed or buffered).
-8. **Adapter** relays the audio back to the client as a `StreamingResponse` or a single `Response` with WAV content.
+| Step | Direction | Protocol | Detail |
+|---|---|---|---|
+| 1 | Client → Adapter | HTTP POST | OpenAI-compatible `/v1/audio/speech` request |
+| 2 | Adapter → Backend | HTTP POST | `/tts` with full synthesis payload (JSON body) |
+| 3 | Adapter → Backend | HTTP GET | `/set_gpt_weights` or `/set_sovits_weights` (conditional, on weight change) |
+| 4 | Backend → Adapter | HTTP chunked | 4096-byte audio chunks (streaming mode) |
+| 5 | Adapter → Client | HTTP response | `StreamingResponse` or full `Response` with WAV body |
 
-### Environment Variables
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `SOVITS_HOST` | `127.0.0.1` | GPT-SoVITS backend hostname |
-| `SOVITS_PORT` | `9880` | GPT-SoVITS backend port |
-
-### Key File Paths on Disk
+### Key File Paths
 
 | Path | Role |
 |---|---|
 | `/opt/gpt-sovits/custom_weights/best_voice_profile.json` | Runtime voice profile (overridable) |
 | `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json` | DSP post-processing config |
 | `/opt/raphael-tts-dataset/train_sage/wavs/sage_0026_trim.wav` | Reference audio for voice cloning |
-| `/opt/piper/server.py` | Lightweight Piper TTS fallback server |
-| `/opt/piper/voices/en_US-amy-medium.onnx` | Piper ONNX voice model |
+
+The adapter is designed to be resilient: missing profile files, weight-sync failures, and empty inputs are all handled gracefully with appropriate HTTP error codes (400 for empty text, 502 for weight-sync failures) rather than unhandled exceptions.
 
 ---
-
-## Summary
-
-The TTS Adapter Server is a thin but resilient middleware layer. It decouples clients from the specifics of the GPT-SoVITS engine, handles graceful fallbacks (missing profiles, weight sync failures), and adds voice-character normalization so the "Great Sage" persona sounds consistent. Deployment is fully automated via Ansible, and the entire stack runs locally on the Orin Nano with no external network dependencies for synthesis.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 07:13 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 09:32 AM EST.*
