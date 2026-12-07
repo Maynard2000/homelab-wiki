@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 01:47 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 01:49 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *Core architecture, networking, routing, DNS, and infrastructure topology for the Raphael homelab cluster.*
@@ -52,7 +52,7 @@
 | Service Deep-Dive: 3-Tier llama-server Inference Backends | [`services/llama-inference-servers`](/services/llama-inference-servers) | 2026-12-07 01:40 PM EST |
 | Edge Inference Deployment Patterns | [`services/edge-inference-deployment`](/services/edge-inference-deployment) | 2026-12-07 01:00 PM EST |
 | Edge Inference & Vision Tools | [`services/edge-inference-tools`](/services/edge-inference-tools) | 2026-12-07 12:46 PM EST |
-| AI & Model Deployment Playbooks | [`playbooks/05-ai-deployment-playbooks`](/playbooks/05-ai-deployment-playbooks) | 2026-12-07 11:10 AM EST |
+| AI & Model Deployment Playbooks | [`playbooks/05-ai-deployment-playbooks`](/playbooks/05-ai-deployment-playbooks) | 2026-12-07 01:49 PM EST |
 | RAG Data Pipeline Playbooks | [`playbooks/11-rag-data-pipeline-playbooks`](/playbooks/11-rag-data-pipeline-playbooks) | 2026-12-07 11:44 AM EST |
 | Data Curation & Dataset Playbooks | [`playbooks/15-data-curation-playbooks`](/playbooks/15-data-curation-playbooks) | 2026-12-07 11:57 AM EST |
 | Deployment Playbook Reference | [`playbooks/17-deployment-playbook-reference`](/playbooks/17-deployment-playbook-reference) | 2026-12-07 12:20 PM EST |
