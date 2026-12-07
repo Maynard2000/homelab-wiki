@@ -2,13 +2,13 @@
 
 ## Overview
 
-The **Lab Runner** is a Python-based automation toolkit that lives at `~/lab-runner/` on the control-plane machine. It provides a collection of modular tools that allow the AI assistant (Raphael) to inspect, monitor, and manage the homelab cluster programmatically. Each tool is a self-contained Python module with a standard interface: a `TOOL_NAME`, a `TOOL_DESC`, and a `run(**kwargs)` entry point. The tools are orchestrated by a central **router/triage** system (`router_triage.py`) that classifies incoming requests and dispatches them to the appropriate tool.
+The **Lab Runner** is a Python-based automation toolkit deployed at `~/lab-runner/` on the control-plane machine. It provides a collection of modular tools that allow the AI assistant (Raphael) to inspect, monitor, and manage the homelab cluster programmatically. Each tool is a self-contained Python module exposing a standard interface: a `TOOL_NAME` string, a `TOOL_DESC` string, and a `run(**kwargs)` entry point. A central **router/triage** system (`router_triage.py`) classifies incoming requests and dispatches them to the correct tool.
 
 ---
 
 ## (1) What Is Installed and Configured
 
-The Lab Runner suite is deployed as a directory tree under `~/lab-runner/` with the following structure:
+The suite lives as a directory tree under `~/lab-runner/`:
 
 | Path | Purpose |
 |------|---------|
@@ -21,8 +21,15 @@ The Lab Runner suite is deployed as a directory tree under `~/lab-runner/` with 
 | `~/lab-runner/tools/sync_rag.py` | Synchronizes documentation into the RAG (Qdrant) vector store |
 | `~/lab-runner/tools/git_sync.py` | Keeps the wiki and documentation in sync with Git |
 | `~/lab-runner/tools/_wiki_planner.py` | Plans and generates wiki pages from live sources |
+| `~/lab-runner/tools/read_inventory.py` | Reads and returns the Markdown inventory file |
+| `~/lab-runner/tools/cluster_health.py` | Role-aware health check across all nodes |
+| `~/lab-runner/tools/cluster_temps.py` | Temperature sensor sweep across all nodes |
 
-The suite depends on **SSH access** to all cluster nodes (using the `maynard` user account with `BatchMode=yes` for non-interactive connections) and **Python 3** with standard library modules (`concurrent.futures`, `subprocess`, `json`, `pathlib`).
+**Dependencies:**
+
+- **SSH access** to all cluster nodes using the `maynard` user account with `BatchMode=yes` for non-interactive, key-based connections.
+- **Python 3** with standard library modules: `concurrent.futures`, `subprocess`, `json`, `pathlib`.
+- No systemd units, Docker containers, or cron jobs are associated with the Lab Runner itself — it is invoked on demand by Raphael's tool loop.
 
 ---
 
@@ -32,97 +39,128 @@ The suite depends on **SSH access** to all cluster nodes (using the `maynard` us
 
 **Purpose:** Lists all known cluster machines with their IPs, operating systems, hardware specs, RAM, and GPUs.
 
-**How it works:** Reads the file `~/lab-runner/inventory.md` and returns its contents as a string. If the file doesn't exist, it tells the user to run `discover_nodes` first. This is the simplest tool — a pure file read with no network calls.
+**How it works:** Reads `~/lab-runner/inventory.md` and returns its contents as a plain string. If the file doesn't exist, it returns a message instructing the user to run `discover_nodes` first. This is the simplest tool — a pure file read with no network calls.
+
+```python
+TOOL_NAME = "read_inventory"
+TOOL_DESC = "List all known cluster machines, their IPs, OS, hardware, RAM, and GPUs from inventory.json."
+```
 
 ### `cluster_health`
 
 **Purpose:** Runs a fast, role-aware health check across all cluster nodes.
 
 **How it works:**
+
 1. Reads `~/lab-runner/inventory.json` to get the list of nodes.
-2. For each node, determines the init system:
-   - If `init` is `"openrc"` (Alpine-based nodes), it runs `rc-status --crashed`.
-   - Otherwise (systemd-based nodes), it runs `systemctl --failed --no-legend`.
-3. It also checks disk usage across `/`, `/boot`, `/boot/efi`, and `/boot/firmware`, filtering out `tmpfs` and `devtmpfs` entries and deduplicating by filesystem.
-4. All checks are joined into a single command string and executed over SSH as `maynard@<ip>` with a 10-second timeout and a 3-second connect timeout.
-5. Results are collected concurrently using a `ThreadPoolExecutor` with up to 8 workers, then concatenated into a single report.
+2. For each node, determines the init system and selects the appropriate failed-service check:
+   - **OpenRC nodes** (e.g., Alpine/Gentoo): runs `rc-status --crashed`
+   - **systemd nodes** (most others): runs `systemctl --failed --no-legend`
+3. Appends a disk-usage check: `df -hP / /boot /boot/efi /boot/firmware` filtered to remove tmpfs/devtmpfs entries and deduplicate by filesystem.
+4. SSHes into each node as `maynard@<ip>` with a 3-second connect timeout and 10-second total timeout.
+5. Returns combined stdout+stderr per node, formatted with a header showing hostname and IP.
 
 ### `cluster_temps`
 
-**Purpose:** Gathers temperature sensor data from every node in the cluster.
+**Purpose:** Sweeps temperature sensors across all cluster nodes simultaneously.
 
-**How it works:** Uses the same SSH pattern as `cluster_health` — connecting to each node as `maynard@<ip>` with `BatchMode=yes` and a 3-second connect timeout. It runs sensor-reading commands, captures stdout/stderr, and falls back to `"no sensor data"` if nothing is returned. Results are formatted per-host with a header like `=== hostname (ip) ===` and collected in parallel via `ThreadPoolExecutor(max_workers=8)`.
+**How it works:**
+
+1. Reads `~/lab-runner/inventory.json` for the node list.
+2. Uses a `ThreadPoolExecutor` with **8 max workers** to SSH into nodes in parallel.
+3. Each node check runs sensor commands and returns output or `"no sensor data"` if nothing is found.
+4. Results are joined with newlines and returned as a single string.
 
 ### `sync_rag`
 
-**Purpose:** Synchronizes documentation files into the Qdrant vector store so that RAG queries can retrieve up-to-date information.
-
-**How it works:** Referenced in the wiki planner's subject definitions alongside `router_triage.py` and `git_sync.py` as part of the "Triage, Tool Loop & Incremental RAG Pipeline." It watches for changes to key files and pushes updated content into Qdrant embeddings.
+**Purpose:** Synchronizes documentation files into the Qdrant vector store so Raphael can retrieve them via semantic search.
 
 ### `git_sync`
 
-**Purpose:** Keeps the wiki and documentation in sync with a Git repository, ensuring version control and remote backup of all documentation.
-
-**How it works:** Paired with `sync_rag.py` in the pipeline — documentation changes are committed to Git and then indexed into the vector store.
+**Purpose:** Keeps the wiki and documentation directories in sync with a Git repository, ensuring version history and remote backups.
 
 ### `_wiki_planner`
 
-**Purpose:** Plans and generates wiki pages by discovering subjects, mapping them to source files, and querying the RAG store for relevant context.
+**Purpose:** Plans and generates wiki pages by discovering subjects, querying the RAG store, and watching source files for changes. It defines a structured list of wiki page subjects, each with:
 
-**How it works:** The `discover_subjects()` function returns a list of subject dictionaries, each containing:
 - A **slug** (output file path, e.g., `architecture/01-overview.md`)
-- A **title** (e.g., "Homelab Goals & 3-Tier Architecture")
-- A **rag_query** string used to search the vector store for relevant context
-- A list of **source files** to watch (from `IAC_DIR` and `RUNNER_DIR`)
-- A **watch** list of filenames to monitor for changes
+- A **title**
+- A **rag_query** string for semantic retrieval
+- A list of **source files** to read
+- A list of **watch** patterns for change detection
 
-The planner also includes an `_tool_table()` helper that generates a complete tool registry table from `router_triage.py`.
+Known planned subjects include:
+
+| Slug | Title |
+|------|-------|
+| `architecture/01-overview.md` | Homelab Goals & 3-Tier Architecture |
+| `architecture/02-rag-and-triage.md` | Triage, Tool Loop & Incremental RAG Pipeline |
+| `tools/03-tool-registry.md` | Raphael Tool Registry |
+| `runbooks/04-operations-and-roadmap.md` | Operational Runbooks & Future Roadmap |
 
 ---
 
 ## (3) How It Is Deployed and Wired Together
 
-### SSH Connectivity Layer
+### Deployment Model
 
-Every network-touching tool uses the same SSH invocation pattern:
+The Lab Runner is **not** a long-running service. It has no systemd unit, no Docker container, and no scheduled job. It is a collection of Python modules invoked on-demand by Raphael's tool loop when a user request requires cluster interaction.
+
+### SSH Wiring
+
+All network-touching tools share a common SSH pattern:
 
 ```
-ssh -o BatchMode=yes -o ConnectTimeout=3 maynard@<ip> "<commands>"
+ssh -o BatchMode=yes -o ConnectTimeout=3 maynard@<node_ip> "<commands>"
 ```
 
-- **`BatchMode=yes`** prevents interactive password prompts — the connection must succeed via key-based auth or fail immediately.
-- **`ConnectTimeout=3`** ensures a 3-second ceiling on connection establishment.
-- **`subprocess.run(..., timeout=10)`** caps total execution time at 10 seconds per node.
-
-### Concurrency Model
-
-Tools that fan out across nodes use `concurrent.futures.ThreadPoolExecutor` with `max_workers=8`. Each node check runs in its own thread, and results are collected via `pool.map()`, then joined into a single string output. This keeps the full-cluster health check fast even with many nodes.
+- **User:** `maynard`
+- **Auth:** Key-based (no password prompts; `BatchMode=yes` ensures failure rather than hanging)
+- **Timeouts:** 3-second connect timeout, 10-second execution timeout
+- **Concurrency:** `concurrent.futures.ThreadPoolExecutor` with up to 8 parallel workers
 
 ### Data Flow
 
 ```
-inventory.json  ──►  cluster_health / cluster_temps  ──►  SSH to nodes  ──►  results
-inventory.md    ──►  read_inventory                  ──►  (file read only)
-source files    ──►  _wiki_planner                   ──►  RAG query + file watch
-docs            ──►  sync_rag                        ──►  Qdrant vector store
-docs            ──►  git_sync                        ──►  Git remote
+User Request
+    │
+    ▼
+router_triage.py  ──classifies──►  selects tool module
+    │
+    ▼
+tool.run(**kwargs)
+    │
+    ├── reads inventory.json / inventory.md
+    ├── SSHes to nodes (maynard@ip)
+    └── returns result string
+    │
+    ▼
+Raphael formats response to user
 ```
 
-### Tool Interface Contract
+### Wiki & RAG Pipeline
 
-Every tool module exports three things:
+The `_wiki_planner.py` tool connects the Lab Runner to the documentation system:
 
-| Export | Type | Purpose |
-|--------|------|---------|
-| `TOOL_NAME` | `str` | Unique identifier for routing |
-| `TOOL_DESC` | `str` | Human-readable description used by the triage system |
-| `run(**kwargs)` | function | Entry point that accepts keyword arguments and returns a string result |
+1. **Discovery:** `discover_subjects()` returns a structured list of planned wiki pages with associated source files and RAG queries.
+2. **Source files** are read from paths under `IAC_DIR` (infrastructure-as-code directory) and `RUNNER_DIR` (the `~/lab-runner/` directory itself).
+3. **RAG queries** are sent to the Qdrant vector store (populated by `sync_rag.py`) to retrieve relevant context.
+4. **Watch patterns** allow incremental regeneration when source files change.
+5. **`git_sync.py`** ensures the generated wiki pages are committed and pushed, maintaining version history.
 
-The `router_triage.py` dispatcher reads these exports to classify incoming requests and route them to the correct tool. The wiki planner's `tools/03-tool-registry.md` subject specifically watches `router_triage.py` to keep the tool registry table current.
+### Key Configuration Points
 
-### Wiki Planning Pipeline
+| Setting | Value | Location |
+|---------|-------|----------|
+| SSH user | `maynard` | Hardcoded in tool modules |
+| SSH batch mode | `yes` | `-o BatchMode=yes` flag |
+| Connect timeout | 3 seconds | `-o ConnectTimeout=3` |
+| Execution timeout | 10 seconds | `subprocess.run(..., timeout=10)` |
+| Thread pool size | 8 workers | `ThreadPoolExecutor(max_workers=8)` |
+| Inventory path | `~/lab-runner/inventory.json` | `INV_JSON` constant |
+| Inventory markdown | `~/lab-runner/inventory.md` | `INV_MD` constant |
 
-The `_wiki_planner` connects the tool suite to the documentation system. It maps subjects to source files across two directories — `IAC_DIR` (infrastructure-as-code) and `RUNNER_DIR` (the lab runner itself) — and uses RAG queries to pull relevant context from Qdrant. The subjects cover architecture overviews, the triage/RAG pipeline, the tool registry, and operational runbooks, ensuring the wiki stays synchronized with the live state of the cluster.
+The entire suite is self-contained, requires no external package installations beyond Python 3's standard library, and operates entirely through SSH and local file reads.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:27 PM EST.*
