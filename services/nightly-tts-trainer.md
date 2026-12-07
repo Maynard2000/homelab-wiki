@@ -32,26 +32,26 @@ The script executes a multi-stage pipeline in a single run:
 
 1. **State tracking** — Reads `state.json` to determine the current epoch count for both model stages (S1 and S2). Each night increments the epoch by one, enabling incremental fine-tuning rather than training from scratch.
 
-2. **Audio preparation** — Raw isolated clips in `/opt/raphael-tts-dataset/isolated` are trimmed and normalized via `ffmpeg`: a high-pass filter at 80 Hz removes low-frequency rumble, silence is stripped from both ends, and the output is resampled to 32 kHz mono PCM. The function returns the duration of each clip in seconds.
+2. **Audio preparation** — Raw isolated clips in `/opt/raphael-tts-dataset/isolated` are trimmed and normalized via `ffmpeg`: a high-pass filter at 80 Hz removes low-frequency rumble, silence is stripped from both ends, and the output is resampled to 32 kHz mono PCM. The resulting duration (in seconds) is returned for logging.
 
-3. **S1 training (semantic/token model)** — The script loads the base config `s1longer-v2.yaml`, patches it with the current epoch count, batch size of 2, full 32-bit precision, and paths to the semantic TSV and phoneme text files. It writes a custom config (`s1_raphael.yaml`) and invokes the GPT-SoVITS training entry point using the GPT-SoVITS venv. Output checkpoints land in `/opt/gpt-sovits/custom_weights` as `.ckpt` files.
+3. **S1 training (text-to-semantic)** — The script loads the upstream YAML config `s1longer-v2.yaml`, overrides key fields (epochs, batch size 2, precision `32-true`, pretrained checkpoint path, semantic/phoneme TSV paths), writes a custom `s1_raphael.yaml`, and invokes the GPT-SoVITS training entry point using the GPT-SoVITS venv. Output logs land in `logs_s1/` and weights are saved to the custom weights directory.
 
-4. **S2 training (VITS acoustic model)** — Similarly, a JSON config is loaded, patched with the new epoch count, fp16 disabled, GPU pinned to device 0, and pretrained generator/discriminator paths set. The script writes `s2_raphael.json` and launches the S2 trainer. Output weights are `.pth` files in the same custom-weights directory.
+4. **S2 training (semantic-to-speech)** — Similarly, the S2 JSON config is loaded, patched with the current epoch count, batch size 2, fp16 disabled, GPU 0, pretrained generator/discriminator paths, and output directories. A custom `s2_raphael.json` is written and the S2 trainer is invoked. Weights (`.pth`) are saved to the custom weights directory.
 
-5. **Evaluation** — After training, the script identifies the latest S1 and S2 weight files by modification time, writes a `tts_infer.yaml` pointing to them, and starts the `gpt-sovits-backend` service. It then sends HTTP requests to `127.0.0.1:9880` with three benchmark prompts, generating candidate WAVs. Each candidate is compared against a reference clip using MFCC (Mel-frequency cepstral coefficients) profile similarity — 20 MFCCs, mean and standard deviation concatenated, L2-normalized, then cosine-similarity scored.
+5. **Model evaluation** — After training, the script locates the latest S1 `.ckpt` and S2 `.pth` files by modification time. It writes a temporary `tts_infer.yaml` pointing to these weights and the required BERT/HuBERT pretrained models, then starts the `gpt-sovits-backend` service. It sends HTTP requests to `127.0.0.1:9880` with three benchmark prompts, using a verified reference clip as the voice reference. Each generated WAV is compared against the reference using MFCC profile similarity (20 coefficients, mean + std concatenated and L2-normalized).
 
-6. **Promotion or rollback** — If the evaluation passes quality thresholds, the new weights are promoted. The script restarts the `raphael-tts` service to pick up the new model. Previous weights are backed up to `backup_prev/`. A JSON record (timestamp, epoch counts, promotion status, and metrics) is appended to `history.jsonl`.
+6. **Promotion or rollback** — If the evaluation metrics pass, the new weights are promoted to production and the `raphael-tts` service is restarted. If they fail, the previous weights from `backup_prev` are restored. Either way, a JSON record (timestamp, epoch counts, promotion status, metrics) is appended to `history.jsonl`.
 
 ### Supporting Services
 
 | Service | Role |
 |---|---|
-| **`gpt-sovits-backend`** | The inference server that loads the current weights and serves TTS requests on port 9880. The trainer stops/starts it around evaluation and promotion. |
-| **`raphael-tts`** | The production TTS delivery service. Restarted only after successful weight promotion. |
+| **`gpt-sovits-backend`** | The inference server that loads GPT-SoVITS weights and exposes a TTS API on port 9880. Started/stopped by the trainer during evaluation and promotion. |
+| **`raphael-tts`** | The production-facing TTS service that serves synthesized speech using the current promoted weights. Restarted after weight promotion to pick up new models. |
 
 ### Sudoers Rule
 
-The file `/etc/sudoers.d/raphael-tts-train` grants user `maynard` passwordless `sudo` access to exactly six `systemctl` commands — start, stop, and restart for both `gpt-sovits-backend` and `raphael-tts`. This is the minimum privilege needed for the trainer to cycle services without full root access.
+The file `/etc/sudoers.d/raphael-tts-train` grants user `maynard` passwordless execution of exactly six `systemctl` commands — start, stop, and restart for both `gpt-sovits-backend` and `raphael-tts`. This is the minimum privilege needed for the trainer to manage service lifecycle without granting full root access.
 
 ---
 
@@ -59,68 +59,38 @@ The file `/etc/sudoers.d/raphael-tts-train` grants user `maynard` passwordless `
 
 ### Ansible Playbook (`nightly-tts-train.yml`)
 
-The playbook targets `orin-nano` with `become: true` and performs four tasks in sequence:
+The playbook targets `orin-nano` with `become: true` and performs four tasks in order:
 
 1. **Cleanup** — Removes the deprecated `nightly_tts_trainer.py` from the train directory.
-2. **Deploy script** — Copies `autonomous_voice_optimizer.py` from the repo's `files/` directory to `/opt/raphael-tts-dataset/train_sage/`, owned by `maynard`, mode `0755`.
+2. **Deploy script** — Copies `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`, owned by `maynard`, mode `0755`.
 3. **Sudoers** — Writes the sudoers drop-in with `visudo` validation to prevent syntax errors.
-4. **Systemd unit** — Creates the `oneshot` service unit with `User=maynard`, sets `LD_LIBRARY_PATH` to include CUDA 12.6 and NVIDIA library paths (cudss, cusparselt, CUPTI), and points `ExecStart` at the GPT-SoVITS venv Python interpreter running the trainer script with unbuffered output (`-u`).
-5. **Timer activation** — Reloads the systemd daemon and ensures `raphael-tts-nightly-train.timer` is enabled and started.
+4. **Systemd unit + timer** — Writes the service file, reloads the systemd daemon, and enables/starts the timer.
 
-### Data Flow Diagram
+### Systemd Unit Details
+
+The service unit is a `oneshot` type running as user `maynard` from the train directory. It sets `LD_LIBRARY_PATH` to include CUDA 12.6 libraries, NVIDIA cuDSS/cuSPARSELT paths, and the aarch64 NVIDIA driver path — all required for PyTorch GPU operations on the Orin Nano's ARM architecture. The `ExecStart` line invokes the GPT-SoVITS venv's Python 3 with the `-u` flag (unbuffered output, so logs stream to journald in real time).
+
+### Data Flow Summary
 
 ```
-[03:00 Timer fires]
-       │
-       ▼
-raphael-tts-nightly-train.service (oneshot, user=maynard)
-       │
-       ▼
-autonomous_voice_optimizer.py
-       │
-       ├─► ffmpeg trim/normalize ──► /opt/raphael-tts-dataset/train_sage/wavs/
-       │
-       ├─► S1 train (GSV venv) ──► custom_weights/raphael_sage-e*.ckpt
-       │
-       ├─► S2 train (GSV venv) ──► custom_weights/raphael_sage_e*.pth
-       │
-       ├─► write tts_infer.yaml ──► GPT_SoVITS/configs/
-       │
-       ├─► sudo systemctl start gpt-sovits-backend
-       │
-       ├─► HTTP POST 127.0.0.1:9880 (benchmark prompts)
-       │         │
-       │         ▼
-       │   candidate WAVs ──► MFCC comparison vs. reference
-       │
-       ├─► [pass] promote weights, sudo systemctl start raphael-tts
-       │   [fail] keep previous weights
-       │
-       └─► append record to history.jsonl
+isolated/ (raw clips)
+  → ffmpeg trim/normalize → wavs/ (training corpus)
+  → S1 training → logs_s1/ + .ckpt weights
+  → S2 training → logs_s2/ + .pth weights
+  → inference test via HTTP :9880 → candidate WAVs
+  → MFCC comparison → pass/fail decision
+  → promote or rollback weights in custom_weights/
+  → restart raphael-tts (production)
+  → append record to history.jsonl
 ```
 
-### Key Ports and Paths
+### Port and Network Map
 
-| Item | Value |
-|---|---|
-| Inference API port | `9880` (localhost) |
-| S1 config source | `GPT_SoVITS/configs/s1longer-v2.yaml` |
-| S2 config source | JSON base config (loaded at runtime) |
-| Inference config written to | `GPT_SoVITS/configs/tts_infer.yaml` |
-| State file | `/opt/raphael-tts-dataset/nightly_eval/state.json` |
-| History log | `/opt/raphael-tts-dataset/nightly_eval/history.jsonl` |
-| CUDA version | 12.6 (aarch64) |
-| Experiment name | `raphael_sage` |
+| Port | Service | Direction |
+|---|---|---|
+| **9880** | `gpt-sovits-backend` (inference API) | Localhost only — trainer sends HTTP POST requests for evaluation |
 
-### Benchmark Prompts
-
-The evaluation uses three fixed English-language prompts designed to stress-test different phonetic patterns:
-
-1. *"Notice, power distribution across all cluster nodes is stable. No anomalies detected."*
-2. *"Confirmed, analysis of the storage array is complete. Data integrity verified at one hundred percent."*
-3. *"Answer, thermal limits on all worker nodes remain well below threshold."*
-
-These are synthesized each night and scored against a verified reference clip (from the `VERIFIED_CLIPS` dictionary) using MFCC cosine similarity, ensuring the model hasn't degraded in intelligibility or timbre consistency.
+No external ports are exposed. All communication is loopback (`127.0.0.1`).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 22:05 UTC.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 00:02 UTC.*
