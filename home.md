@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 01:35 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 01:38 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *Core architecture, networking, routing, DNS, and infrastructure topology for the Raphael homelab cluster.*
@@ -84,7 +84,7 @@
 | Raphael Mapper Main Orchestrator | [`services/raphael-mapper-main`](/services/raphael-mapper-main) | 2026-12-07 01:11 PM EST |
 | Raphael Mapper Parser Architecture | [`services/raphael-mapper-parsers`](/services/raphael-mapper-parsers) | 2026-12-07 12:15 PM EST |
 | Raphael Mapper Contract & Orchestration | [`services/raphael-mapper-contract`](/services/raphael-mapper-contract) | 2026-12-07 12:31 PM EST |
-| Service Deep-Dive: OtterWiki & AST Repo Mapper | [`services/otterwiki-and-mapper`](/services/otterwiki-and-mapper) | 2026-12-07 10:58 AM EST |
+| Service Deep-Dive: OtterWiki & AST Repo Mapper | [`services/otterwiki-and-mapper`](/services/otterwiki-and-mapper) | 2026-12-07 01:38 PM EST |
 | Wiki Automation & Curation Tools | [`services/wiki-automation-tools`](/services/wiki-automation-tools) | 2026-12-07 12:44 PM EST |
 | Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | 2026-12-07 01:26 PM EST |
 | Lab Runner Tool Suite | [`tools/lab-runner-tools`](/tools/lab-runner-tools) | 2026-12-07 12:55 PM EST |
