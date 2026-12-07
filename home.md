@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:51 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 12:53 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Operations
 *Core architecture, networking, node inventory, DNS, monitoring, and operational runbooks for the homelab cluster.*
@@ -23,7 +23,7 @@
 | Infrastructure & Service Playbooks | [`playbooks/06-infrastructure-playbooks`](/playbooks/06-infrastructure-playbooks) | 2026-12-07 11:12 AM EST |
 | Tier-0 Router & Appliance Playbooks | [`playbooks/13-tier0-router-playbooks`](/playbooks/13-tier0-router-playbooks) | 2026-12-07 11:53 AM EST |
 | Cluster Health & Monitoring Playbooks | [`playbooks/14-cluster-health-playbooks`](/playbooks/14-cluster-health-playbooks) | 2026-12-07 11:55 AM EST |
-| Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | Queued |
+| Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | 2026-12-07 12:53 PM EST |
 
 ## Hardware Nodes
 *Physical node profiles, hardware specs, and node-specific deployment playbooks for every machine in the cluster.*
