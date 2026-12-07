@@ -41,108 +41,88 @@ The suite depends on **SSH access** to all cluster nodes (using the `maynard` us
 **How it works:**
 1. Reads `~/lab-runner/inventory.json` to get the list of nodes.
 2. For each node, determines the init system:
-   - If the node uses **OpenRC** (e.g., Alpine/Gentoo-based systems), it runs `rc-status --crashed` to find failed services.
-   - Otherwise, it runs `systemctl --failed --no-legend` to find failed systemd units.
-3. It also checks disk usage across `/`, `/boot`, `/boot/efi`, and `/boot/firmware` using `df -hP`, filtering out tmpfs and devtmpfs entries and deduplicating by filesystem.
-4. Results are collected per-node and returned as a combined report.
-
-This tool is **init-system aware**, meaning it correctly handles heterogeneous clusters where some nodes run OpenRC and others run systemd.
+   - If `init` is `"openrc"` (Alpine-based nodes), it runs `rc-status --crashed`.
+   - Otherwise (systemd-based nodes), it runs `systemctl --failed --no-legend`.
+3. It also checks disk usage across `/`, `/boot`, `/boot/efi`, and `/boot/firmware`, filtering out `tmpfs` and `devtmpfs` entries and deduplicating by filesystem.
+4. All checks are joined into a single command string and executed over SSH as `maynard@<ip>` with a 10-second timeout and a 3-second connect timeout.
+5. Results are collected concurrently using a `ThreadPoolExecutor` with up to 8 workers, then concatenated into a single report.
 
 ### `cluster_temps`
 
-**Purpose:** Reads temperature sensor data from all cluster nodes simultaneously.
+**Purpose:** Gathers temperature sensor data from every node in the cluster.
 
-**How it works:**
-1. Reads `~/lab-runner/inventory.json` for the node list.
-2. Uses a `ThreadPoolExecutor` with up to **8 workers** to SSH into each node in parallel.
-3. Each SSH connection uses `BatchMode=yes` and a `ConnectTimeout=3` seconds, connecting as `maynard@<ip>`.
-4. If a node returns no sensor data, it reports `"no sensor data"`.
-5. Results are formatted as `=== hostname (ip) ===` followed by the raw sensor output.
-
-This is a fast, parallel thermal monitoring tool designed for quick cluster-wide temperature checks.
+**How it works:** Uses the same SSH pattern as `cluster_health` — connecting to each node as `maynard@<ip>` with `BatchMode=yes` and a 3-second connect timeout. It runs sensor-reading commands, captures stdout/stderr, and falls back to `"no sensor data"` if nothing is returned. Results are formatted per-host with a header like `=== hostname (ip) ===` and collected in parallel via `ThreadPoolExecutor(max_workers=8)`.
 
 ### `sync_rag`
 
-**Purpose:** Synchronizes documentation files into the **Qdrant** vector database so that the RAG (Retrieval-Augmented Generation) pipeline can search over them.
+**Purpose:** Synchronizes documentation files into the Qdrant vector store so that RAG queries can retrieve up-to-date information.
 
-**How it works:** Referenced in the wiki planner as a key component of the triage and RAG pipeline. It watches files like `router_triage.py`, `web.py`, and `git_sync.py` for changes and keeps the vector store up to date.
+**How it works:** Referenced in the wiki planner's subject definitions alongside `router_triage.py` and `git_sync.py` as part of the "Triage, Tool Loop & Incremental RAG Pipeline." It watches for changes to key files and pushes updated content into Qdrant embeddings.
 
 ### `git_sync`
 
-**Purpose:** Keeps the wiki and documentation repository in sync with Git, ensuring that changes are committed and pushed.
+**Purpose:** Keeps the wiki and documentation in sync with a Git repository, ensuring version control and remote backup of all documentation.
+
+**How it works:** Paired with `sync_rag.py` in the pipeline — documentation changes are committed to Git and then indexed into the vector store.
 
 ### `_wiki_planner`
 
-**Purpose:** An internal planning module that discovers which wiki subjects need to be generated or updated. It defines a list of subjects, each with:
-- A **slug** (file path for the wiki page)
-- A **title**
-- A **rag_query** (search terms to pull relevant context)
-- A list of **source files** to read
-- A list of **watch** files that trigger regeneration on change
+**Purpose:** Plans and generates wiki pages by discovering subjects, mapping them to source files, and querying the RAG store for relevant context.
 
-The planner currently tracks these subjects:
+**How it works:** The `discover_subjects()` function returns a list of subject dictionaries, each containing:
+- A **slug** (output file path, e.g., `architecture/01-overview.md`)
+- A **title** (e.g., "Homelab Goals & 3-Tier Architecture")
+- A **rag_query** string used to search the vector store for relevant context
+- A list of **source files** to watch (from `IAC_DIR` and `RUNNER_DIR`)
+- A **watch** list of filenames to monitor for changes
 
-| Slug | Title |
-|------|-------|
-| `architecture/01-overview.md` | Homelab Goals & 3-Tier Architecture |
-| `architecture/02-rag-and-triage.md` | Triage, Tool Loop & Incremental RAG Pipeline |
-| `tools/03-tool-registry.md` | Raphael Tool Registry |
-| `runbooks/04-operations-and-roadmap.md` | Operational Runbooks & Future Roadmap |
+The planner also includes an `_tool_table()` helper that generates a complete tool registry table from `router_triage.py`.
 
 ---
 
 ## (3) How It Is Deployed and Wired Together
 
+### SSH Connectivity Layer
+
+Every network-touching tool uses the same SSH invocation pattern:
+
+```
+ssh -o BatchMode=yes -o ConnectTimeout=3 maynard@<ip> "<commands>"
+```
+
+- **`BatchMode=yes`** prevents interactive password prompts — the connection must succeed via key-based auth or fail immediately.
+- **`ConnectTimeout=3`** ensures a 3-second ceiling on connection establishment.
+- **`subprocess.run(..., timeout=10)`** caps total execution time at 10 seconds per node.
+
+### Concurrency Model
+
+Tools that fan out across nodes use `concurrent.futures.ThreadPoolExecutor` with `max_workers=8`. Each node check runs in its own thread, and results are collected via `pool.map()`, then joined into a single string output. This keeps the full-cluster health check fast even with many nodes.
+
 ### Data Flow
 
 ```
-User Request
-    │
-    ▼
-router_triage.py  ──classifies──►  Tool Selection
-    │                                  │
-    │         ┌──────────────────────┤
-    │         ▼                      ▼
-    │   read_inventory        cluster_health
-    │         │                      │
-    │         ▼                      ▼
-    │   inventory.md          SSH to nodes
-    │                         (maynard@ip)
-    │
-    │         ┌──────────────────────┤
-    │         ▼                      ▼
-    │   cluster_temps          sync_rag / git_sync
-    │         │                      │
-    │         ▼                      ▼
-    │   SSH parallel           Qdrant / Git
-    │   (ThreadPool x8)
-    │
-    ▼
-Wiki Pages (generated by _wiki_planner)
+inventory.json  ──►  cluster_health / cluster_temps  ──►  SSH to nodes  ──►  results
+inventory.md    ──►  read_inventory                  ──►  (file read only)
+source files    ──►  _wiki_planner                   ──►  RAG query + file watch
+docs            ──►  sync_rag                        ──►  Qdrant vector store
+docs            ──►  git_sync                        ──►  Git remote
 ```
-
-### Key Wiring Details
-
-| Aspect | Detail |
-|--------|--------|
-| **SSH User** | `maynard` on all cluster nodes |
-| **SSH Options** | `BatchMode=yes`, `ConnectTimeout=3` |
-| **Parallelism** | `ThreadPoolExecutor(max_workers=8)` for temperature checks |
-| **Timeouts** | 10-second subprocess timeout per node |
-| **Inventory Source** | `inventory.json` (structured) and `inventory.md` (human-readable) |
-| **Init Detection** | Per-node `init` field in inventory determines OpenRC vs. systemd |
-| **Wiki Generation** | `_wiki_planner.py` watches source files and regenerates pages when changes are detected |
-| **RAG Backend** | Qdrant vector database, synced via `sync_rag.py` |
 
 ### Tool Interface Contract
 
-Every tool module exposes three things:
+Every tool module exports three things:
 
-1. **`TOOL_NAME`** — a string identifier (e.g., `"read_inventory"`, `"cluster_health"`)
-2. **`TOOL_DESC`** — a human-readable description used by the triage router to decide which tool to invoke
-3. **`run(**kwargs) -> str`** — the entry point that executes the tool and returns results as a string
+| Export | Type | Purpose |
+|--------|------|---------|
+| `TOOL_NAME` | `str` | Unique identifier for routing |
+| `TOOL_DESC` | `str` | Human-readable description used by the triage system |
+| `run(**kwargs)` | function | Entry point that accepts keyword arguments and returns a string result |
 
-This uniform interface allows `router_triage.py` to dynamically select and invoke any tool based on the user's request, forming a **tool loop** where the AI can chain multiple tool calls together to answer complex questions about the cluster.
+The `router_triage.py` dispatcher reads these exports to classify incoming requests and route them to the correct tool. The wiki planner's `tools/03-tool-registry.md` subject specifically watches `router_triage.py` to keep the tool registry table current.
+
+### Wiki Planning Pipeline
+
+The `_wiki_planner` connects the tool suite to the documentation system. It maps subjects to source files across two directories — `IAC_DIR` (infrastructure-as-code) and `RUNNER_DIR` (the lab runner itself) — and uses RAG queries to pull relevant context from Qdrant. The subjects cover architecture overviews, the triage/RAG pipeline, the tool registry, and operational runbooks, ensuring the wiki stays synchronized with the live state of the cluster.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:51 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 12:55 PM EST.*
