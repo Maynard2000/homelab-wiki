@@ -41,63 +41,82 @@ A full ML training environment on the GTX 1080 Ti. It clones the Piper repo, bui
 
 ## 3. How It Is Deployed & Wired Together
 
-### Playbook Structure & Execution
+### 3.1 Ansible Playbook Structure
 
-All playbooks live under `~/homelab-iac/playbooks/` and are invoked with:
+Each service has a dedicated playbook under `~/homelab-iac/playbooks/`:
 
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/<playbook>.yml
+| Playbook | Target Host | Key Actions |
+|---|---|---|
+| `pihole.yml` | Pi-hole node | Enables `pihole-FTL`, `docker`, `tailscaled`, `raphael-tunnel` via systemd; runs `docker-compose up -d`; sets `net.ipv4.ip_forward=1` |
+| `appliance.yml` | Alpine appliance | Installs packages via `apk`; configures passwordless sudo for `maynard` and `wheel`; enables `sshd`, `acpid`, `syslog` via OpenRC |
+| `deploy_tier0_router.yml` | z170n | Downloads Qwen2.5-3B GGUF model; installs `raphael-router.service` systemd unit |
+| `deploy_raphael_train_z170n.yml` | z170n | Installs system deps (ffmpeg, espeak-ng, libsndfile); creates `/opt/raphael-train` venv; clones Piper repo; installs ML stack; builds `monotonic_align`; downloads base checkpoint |
+| `cluster-health.yml` | All nodes | Runs `uptime`, `df -h`, `free -h` and displays results |
+
+### 3.2 Systemd Units & Service Management
+
+On the **Pi-hole node**, the `pihole.yml` playbook ensures four core services are enabled and started via `ansible.builtin.systemd` with `daemon_reload: true`:
+
+- `pihole-FTL` — DNS sinkhole daemon
+- `docker` — container runtime
+- `tailscaled` — VPN mesh daemon
+- `raphael-tunnel` — reverse SSH tunnel
+
+On **z170n**, `deploy_tier0_router.yml` installs a systemd unit at `/etc/systemd/system/raphael-router.service` that starts after `network.target` and runs the Qwen2.5-3B model for fast triage.
+
+On the **Alpine appliance**, services are managed via OpenRC (not systemd). The playbook enables `sshd`, `acpid`, and `syslog` using `ansible.builtin.service`.
+
+### 3.3 Docker Compose Stack
+
+The Pi-hole node hosts a Docker Compose stack at `/opt/infra/docker-compose.yml`. The `pihole.yml` playbook runs:
+
+```
+docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans
 ```
 
-Before any live apply, changes are validated with `--check --diff` to preview idempotent deltas.
+This is idempotent—it only recreates containers when the compose file changes. The stack includes **OtterWiki**, a self-hosted wiki whose data lives at `/opt/otterwiki/app-data/` and is accessible at `http://wiki.home`.
 
-### Pi-hole Node (`pihole.yml`)
+### 3.4 Data Flow: Tier-0 Triage → Execution
 
-The Pi-hole playbook ensures four core systemd services are enabled and running:
+The full request pipeline flows as follows:
 
-| Service | Unit Name | Role |
+1. **Ingress** — A request arrives at the lab (via Tailscale mesh or reverse tunnel).
+2. **Tier-0 Triage** — `raphael-router.service` on z170n runs Qwen2.5-3B-Instruct to classify the request and determine which tier or tool should handle it.
+3. **Tier-1/Tier-2 Execution** — Heavier models or tools process the request.
+4. **Tool Loop** — Results may invoke registered tools.
+5. **Git Commit/Push** — Outputs are committed to the IaC repo.
+6. **Incremental SHA-256 RAG Sync** — Changed files are synced for retrieval-augmented generation.
+7. **OtterWiki Curation** — Documentation is updated via `wiki_write` into the OtterWiki repository.
+
+### 3.5 Hardware-Agnostic Design
+
+Playbooks are written to survive hardware changes. They use:
+
+- **Ansible facts** (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`, `ansible_devices`) instead of hardcoded values.
+- **Filesystem UUIDs/labels** (`UUID=...`) for mount references.
+- **Capability checks** (`command -v nvidia-smi`) to detect GPU availability before CUDA-dependent tasks.
+
+### 3.6 Key Ports & Network Configuration
+
+| Service | Port / Protocol | Notes |
 |---|---|---|
-| Pi-hole FTL | `pihole-FTL` | DNS engine |
-| Docker | `docker` | Container runtime |
-| Tailscale | `tailscaled` | VPN mesh daemon |
-| Reverse tunnel | `raphael-tunnel` | External connectivity |
+| Pi-hole FTL | 53 (UDP/TCP) | DNS queries |
+| Docker Compose (OtterWiki) | 80 (HTTP) | Served at `http://wiki.home` |
+| Tailscale | WireGuard (UDP) | VPN mesh; requires `ip_forward=1` for subnet routing |
+| raphael-tunnel | SSH (autossh) | Reverse tunnel for external access |
+| raphael-router | Local inference | systemd service on z170n |
 
-After services are up, the playbook runs `docker-compose -f /opt/infra/docker-compose.yml up -d --remove-orphans` to bring the full container stack online. It also sets `net.ipv4.ip_forward=1` via `ansible.posix.sysctl` writing to `/etc/sysctl.d/99-tailscale.conf`, enabling Tailscale subnet routing.
+### 3.7 Migration & Operational Procedures
 
-### Appliance (`appliance.yml`)
+When migrating OtterWiki to a new node, the documented procedure is:
 
-Targets the `appliance` host group. Uses `community.general.apk` (Alpine package manager) to install a minimal set of packages: `dnsmasq`, `iptables`, `openssh`, `python3`, `git`, `sudo`, and supporting tools. Configures passwordless sudo for `maynard` and the `wheel` group via `/etc/sudoers.d/wheel`. Enables OpenRC services: `sshd`, `acpid`, `syslog`.
+1. Stop the container on the source (`docker-compose down`).
+2. Sync data with `rsync -aHAX --numeric-ids`.
+3. Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`.
+4. Verify with `ansible-playbook --check --diff` before applying live.
+5. Confirm `http://wiki.home` loads correctly, then clean up the old host.
 
-### Tier-0 Router (`deploy_tier0_router.yml`)
-
-Downloads the Qwen2.5-3B-Instruct Q4_K_M GGUF model from Hugging Face to a configurable `model_dir`, owned by user `maynard`. Then installs a systemd unit at `/etc/systemd/system/raphael-router.service` that starts after `network.target`. This service runs `llama-server` locally for fast triage.
-
-### Piper Training Pipeline (`deploy_raphael_train_z170n.yml`)
-
-A multi-step pipeline targeting the `z170n` host:
-
-1. **System deps** — installs `ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`, `python3-venv`, etc. via `apt`.
-2. **Directory structure** — creates `/opt/raphael-train/` with `work/` and `base_ckpt/` subdirectories.
-3. **Dataset copy** — transfers `raw_dataset.zip` from the control node.
-4. **Clone Piper** — `git clone` from `github.com/rhasspy/piper` (master branch).
-5. **Python venv** — creates `/opt/raphael-train/.venv` and installs the full ML stack: `numpy`, `scipy`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`.
-6. **Build Cython extension** — runs `build_monotonic_align.sh` to compile `core.so` (idempotent via `creates:` guard).
-7. **Download checkpoint** — fetches `en_US-amy-medium` base checkpoint via base64-encoded URL.
-8. **Deploy runner script** — writes `run_training.sh` that pauses `llama-server` during training to free GPU memory, then resumes it afterward.
-
-### Cluster Health (`cluster-health.yml`)
-
-Runs on `hosts: all`. Gathers facts, then executes `uptime`, `df -h`, and `free -h` on every node, displaying results via `debug` tasks. Read-only—no changes made.
-
-### OtterWiki Migration (`migrate-otterwiki.md`)
-
-Documents the procedure for moving OtterWiki between nodes: stop the container, `rsync -aHAX --numeric-ids` the app-data directory, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, verify with `--check --diff`, then confirm `http://wiki.home` loads before cleaning up the old host.
-
-### Design Principles
-
-- **Hardware-agnostic playbooks:** Use `ansible_facts` (`ansible_default_ipv4.interface`, `ansible_memtotal_mb`), filesystem UUIDs, and capability checks (`command -v nvidia-smi`) so playbooks survive hardware swaps without edits.
-- **Idempotency:** Every task uses `creates:`, `changed_when:`, or state-based modules to ensure repeated runs produce no unintended changes.
-- **Git as source of truth:** All playbook changes are committed and pushed via `git_sync` before and after application.
+All changes are committed to Git via `git_sync` to maintain a complete audit trail.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-06 08:08 PM EST.*
