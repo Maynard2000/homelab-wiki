@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 02:05 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-07 02:07 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Cluster Architecture & Networking
 *Core architecture, networking, routing, DNS, and infrastructure topology for the Raphael homelab cluster.*
@@ -32,7 +32,7 @@
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-07 12:24 PM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-07 12:26 PM EST |
 | Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-07 11:41 AM EST |
-| Ansible Playbook Catalog | [`playbooks/09-ansible-playbook-catalog`](/playbooks/09-ansible-playbook-catalog) | 2026-12-07 11:28 AM EST |
+| Ansible Playbook Catalog | [`playbooks/09-ansible-playbook-catalog`](/playbooks/09-ansible-playbook-catalog) | 2026-12-07 02:07 PM EST |
 | Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | 2026-12-07 12:08 PM EST |
 | Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | 2026-12-07 12:57 PM EST |
 
