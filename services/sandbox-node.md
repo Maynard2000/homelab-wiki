@@ -63,75 +63,59 @@ The inventory uses a standard YAML hierarchy (`all → children → sandbox / ap
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
+before running any new staging playbooks.
+
 ### Playbook: `sandbox_nginx.yml`
 
-The deployment is driven by a single Ansible playbook (`sandbox_nginx.yml`) that targets `hosts: sandbox` with `become: true`. Here is the full task flow:
+The deployment playbook (`sandbox_nginx.yml`) targets `hosts: sandbox` with `become: true` and executes five tasks in sequence:
 
-| # | Task | Module | What It Does |
+| # | Task | Module | Purpose |
 |---|---|---|---|
 | 1 | Ensure Docker is installed | `ansible.builtin.package` | Installs `docker.io` with `update_cache: true` |
-| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to the `docker` group (`append: true`) |
-| 3 | Start Docker service | `ansible.builtin.service` | Ensures `docker` is `started` and `enabled` (survives reboot) |
-| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, starts it with port mapping `8088:80`, sets `restart_policy: unless-stopped` |
-| 5 | Wait for Nginx to respond | `ansible.builtin.uri` | HTTP GET to `http://192.168.1.99:8088`, expects status `200`, retries up to 10 times with 2-second delays |
-| 6 | Report status | `ansible.builtin.debug` | Prints the verified HTTP status code |
+| 2 | Add user to docker group | `ansible.builtin.user` | Adds `maynard` to `docker` group (`append: true`) |
+| 3 | Start Docker service | `ansible.builtin.service` | Ensures `docker` is `started` and `enabled` (systemd) |
+| 4 | Run Nginx container | `community.docker.docker_container` | Pulls `nginx:alpine`, maps `8088:80`, sets `restart_policy: unless-stopped` |
+| 5 | Verify HTTP response | `ansible.builtin.uri` | Polls `http://192.168.1.99:8088` from `localhost` (delegated), retries up to 10× with 2 s delay |
 
-**Important detail on Task 5:** The HTTP check uses `delegate_to: localhost` with `become: false`. This means the verification request is sent *from `ai-master`* (the Ansible control node) over the LAN to `192.168.1.99:8088`, not from the Pi itself. This validates true end-to-end network reachability rather than just a local loopback check.
+**Important module note:** The container task uses `community.docker.docker_container`, **not** `ansible.builtin.docker_container` (which does not exist). This was a documented mistake in the lessons-learned log.
 
-### Module Gotchas Discovered
+### Verification Flow
 
-Two critical lessons were logged during initial deployment:
+The final verification task is **delegated to `localhost`** (`ai-master`) with `become: false`. This means the HTTP check originates from the control node across the LAN, confirming end-to-end reachability rather than just a local loopback test. The task registers `nginx_status`, retries until it receives HTTP `200`, and then prints a debug message confirming the container is live.
 
-1. **`ansible.builtin.docker_container` does not exist.** The correct fully-qualified collection name is `community.docker.docker_container`. Using the wrong namespace causes an immediate playbook failure.
-2. **Docker port mappings must use `HOST:CONTAINER` syntax** (e.g., `"8088:80"`), not the reverse.
+### Port Reservation Rules
 
-### Port Reservation Map
-
-| Port | Status on `sandbox-pi` | Notes |
+| Port | Status on `sandbox-pi` | Reason |
 |---|---|---|
-| `8080` | **Occupied** | `python3` service binds `0.0.0.0:8080` — do not reuse |
-| `8088` | **Allocated** | `nginx_sandbox` container (host `8088` → container `80`) |
+| `8080` | **Occupied** | `python3` service binds `0.0.0.0:8080` |
+| `8088` | **Available — in use by `nginx_sandbox`** | Chosen as safe alternative |
 
-Before assigning new sandbox ports, always run `ss -tulpn` on the node to check for conflicts.
+Before assigning any new sandbox port, run `ss -tulpn` on the node to check for conflicts. This is a standing rule in the lessons-learned file.
 
-### `host_vars` Precedence
-
-A leftover `host_vars/` directory under the sandbox inventory path caused variable override issues during early setup. The lesson: keep `host_vars` clean and ensure no stale files shadow inventory-level or group-level variables.
-
----
-
-## Data Flow Summary
+### Data Flow Summary
 
 ```
-ai-master (Ansible control node)
+ai-master (control node)
   │
-  ├── SSH (key: id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │       │
-  │       ├── systemd: docker.service (enabled, started)
-  │       │       │
-  │       │       └── nginx_sandbox container
-  │       │             ├── image: nginx:alpine (ARM64)
-  │       │             ├── listens on container port 80
-  │       │             └── mapped to host port 8088
-  │       │
-  │       └── python3 service (port 8080 — pre-existing)
-  │
-  └── HTTP GET (delegate_to: localhost) ──► 192.168.1.99:8088
-          └── Verifies HTTP 200 from nginx_sandbox
+  │  SSH (id_ed25519_homelab)
+  ▼
+sandbox-pi (192.168.1.99)
+  ├── systemd: docker.service (enabled, started)
+  ├── Docker Engine (docker.io)
+  │     └── nginx_sandbox container
+  │           ├── image: nginx:alpine (linux/arm64)
+  │           ├── port mapping: 8088 → 80
+  │           └── restart: unless-stopped
+  └── python3 service (port 8080 — pre-existing)
 ```
 
----
+### Key Lessons Encoded in This Node
 
-## Key Rules for Working with This Node
-
-| Rule | Reason |
-|---|---|
-| All container images must support `linux/arm64` | Pi 4 is ARM64; x86 images will not run |
-| Never use port `8080` | Occupied by `python3` service |
-| Always verify `ansible_connection: ssh` in inventory | `local` would execute on `ai-master`, not the Pi |
-| Use `community.docker.docker_container`, not `ansible.builtin.docker_container` | The built-in namespace does not contain this module |
-| Run `ansible -m ping` before new playbooks | Confirms SSH connectivity and inventory correctness |
-| Check `ss -tulpn` before assigning ports | Prevents `address already in use` failures |
+1. **ARM64 image compatibility** — always verify `linux/arm64` support before pulling.
+2. **SSH, never local** — inventory must use `ansible_connection: ssh` to avoid accidental local execution.
+3. **Port hygiene** — check `ss -tulpn` before binding; `8080` is reserved.
+4. **Correct module names** — use `community.docker.docker_container`, not `ansible.builtin.docker_container`.
+5. **Delegated verification** — HTTP checks run from `ai-master` via `delegate_to: localhost` to confirm LAN-level reachability.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 05:54 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 08:01 AM EST.*
