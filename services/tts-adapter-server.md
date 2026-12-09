@@ -32,78 +32,64 @@ Reads a JSON file from disk and merges it over a hardcoded `DEFAULT_PROFILE`. Th
 | Parameter | Default Value | Purpose |
 |---|---|---|
 | `ref_audio_path` | `sage_0026_trim.wav` | Reference audio for voice cloning |
-| `prompt_text` | *"Confirmed, analysis complete…"* | Seed text matching reference audio |
-| `top_k` | `5` | Sampling parameter for synthesis |
+| `prompt_text` | *"Confirmed, analysis complete…"* | Seed text for prosody matching |
+| `top_k` | `5` | Sampling top-k for synthesis |
 | `top_p` | `0.85` | Nucleus sampling threshold |
 | `temperature` | `0.55` | Creativity/randomness control |
 | `speed_factor` | `1.06` | Slight speed-up for natural cadence |
 
-If the profile file exists on disk, its keys override the defaults. This allows runtime voice changes without code edits.
+If the profile file exists on disk, its keys override the defaults. This allows runtime voice changes without redeployment.
 
 ### Weight Synchronizer (`sync_backend_weights`)
 
-Before each synthesis call, the adapter checks whether the GPT or SoVITS weight paths in the profile have changed since the last request. If a new weight file is detected on disk, it calls the GPT-SoVITS backend's `/set_gpt_weights` or `/set_sovits_weights` endpoint via HTTP GET with a `weights_path` query parameter. This hot-swaps model weights without restarting either service.
+Before each synthesis request, the adapter checks whether the GPT or SoVITS weight paths in the profile have changed since the last call. If so, it issues HTTP GET requests to the GPT-SoVITS backend's `/set_gpt_weights` and `/set_sovits_weights` endpoints (on `127.0.0.1:9880`) to hot-swap model weights. A local `_loaded_weights` dict tracks state to avoid redundant calls.
 
 ### Cadence Normalizer (`normalize_sage_cadence`)
 
-Applies regex-based text cleanup to match the Great Sage's speech patterns:
+Applies regex-based text cleanup:
 
-- Collapses multiple whitespace into single spaces.
-- Converts leading keywords like `Notice.`, `Confirmed.`, `Warning.` into comma-separated form (`Notice, …`) for smoother prosody.
+- Collapses whitespace.
+- Converts leading status words (e.g., "Notice.", "Confirmed.") into comma-separated form ("Notice, …") to produce smoother speech prosody.
 
 ### Synthesis Endpoint (`POST /v1/audio/speech`)
 
-Accepts a `SpeechRequest` (Pydantic model) with fields:
-
-- `input` — text to synthesize
-- `voice` — defaults to `"great_sage"`
-- `response_format` — defaults to `"wav"`
-- `speed` — optional override
-- `stream` — defaults to `True`
-
-The handler normalizes the text, syncs weights, then proxies the request to the GPT-SoVITS backend at `127.0.0.1:9880`. When `stream=True`, it returns a `StreamingResponse` that yields 4096-byte chunks from the backend. Otherwise it buffers the full response and returns a single `audio/wav` payload.
+Accepts a `SpeechRequest` (input text, voice, format, speed, stream flag), normalizes the text, syncs weights, then proxies the request to the GPT-SoVITS backend. When `stream=True`, it yields 4 KB chunks via `StreamingResponse`; otherwise it buffers the full WAV response.
 
 ### Health Endpoint (`GET /health`)
 
-Returns a JSON status object including the node name, engine version, active voice profile, and current weight filenames. Used by the deployment playbook for post-deploy verification.
+Returns a JSON status object including the node name, engine version, active voice profile, and current weight filenames — used by the deployment playbook's health-check task.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Deployment Playbook
+### Deployment Pipeline
 
-The service is deployed via **`deploy-orin-kokoro.yml`**, an Ansible playbook targeting the Orin Nano. Key tasks:
+The service is deployed via the Ansible playbook **`deploy-orin-kokoro.yml`**, which:
 
-1. Writes the `tts_adapter_server.py` source to disk.
+1. Writes the Python server file to the Orin Nano.
 2. Restarts the `raphael-tts` systemd unit.
-3. Polls `http://localhost:<tts_port>/health` (up to 5 retries, 1s delay) until HTTP 200 is returned.
-4. Prints the health JSON for confirmation.
+3. Polls `http://localhost:<tts_port>/health` (up to 5 retries, 1 s delay) until a `200` is returned.
 
-### Systemd Unit
+### Network & Ports
 
-The service runs as **`raphael-tts`** — a systemd unit that manages the FastAPI process lifecycle (start, restart, stop). The playbook uses `ansible.builtin.systemd` with `state: restarted` to apply changes.
+| Service | Listen Address | Role |
+|---|---|---|
+| TTS Adapter (FastAPI) | `0.0.0.0:<tts_port>` | Client-facing API |
+| GPT-SoVITS v2 Backend | `127.0.0.1:9880` | Synthesis engine |
 
-### Network Topology
+The adapter communicates with the backend exclusively over loopback, keeping synthesis traffic off the network.
 
-```
-Client → Orin Nano :<tts_port> → GPT-SoVITS v2 @ 127.0.0.1:9880
-```
+### Data Flow
 
-The adapter listens on a configurable port (set via environment or playbook variable `tts_port`). It communicates with the GPT-SoVITS backend over loopback, keeping inference traffic local to the Orin Nano.
+1. **Client** → `POST /v1/audio/speech` (OpenAI-compatible JSON body).
+2. **Adapter** normalizes text, loads/merges voice profile, syncs weights to backend.
+3. **Adapter** → `127.0.0.1:9880` (GPT-SoVITS inference).
+4. **Backend** returns audio bytes → adapter streams or buffers → **Client** receives WAV.
 
 ### Legacy Retirement
 
-The `migrate-raphael-voice.yml` playbook explicitly targets `pi4-worker-01` to stop and disable the old `raphael-tts` service there, ensuring no duplicate TTS instances remain in the cluster.
-
-### Environment Variables
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `SOVITS_HOST` | `127.0.0.1` | Backend synthesis host |
-| `SOVITS_PORT` | `9880` | Backend synthesis port |
-
-These allow the adapter to be pointed at a remote GPT-SoVITS instance if needed, though the default configuration keeps everything on-node.
+The `migrate-raphael-voice.yml` playbook targets `pi4-worker-01` and runs `systemd: name=raphael-tts, state=stopped, enabled=false` to permanently decommission the old instance. The `ignore_unreachable: true` flag ensures the playbook succeeds even if the node is offline.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:32 AM EST.*
