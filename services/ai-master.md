@@ -36,62 +36,64 @@ The core service is **Raphael**, a Python web application serving as the homelab
 | `fastapi` 0.165 + `uvicorn` 0.55 | Async web framework & ASGI server |
 | `openai` 3.61 | Client library for LLM API calls |
 | `pywebpush` 2.5 + `py-vapid` 1.9 | Web Push notification delivery |
-| `httpx2` 2.17 / `aiohttp` 3.14 | Async HTTP for inter-node comms |
+| `httpx2` 2.17 + `aiohttp` 3.14 | Async HTTP client for API routing |
 | `pydantic` 2.14 | Request/response schema validation |
+| `python-dotenv` 1.2 | Environment variable loading |
+| `lxml` 6.2 + `requests` 2.34 | HTML parsing & sync HTTP |
 | `ddgs` 9.16 | DuckDuckGo search integration |
-| `lxml` 6.2 | HTML/XML parsing for tool results |
 | `opentelemetry-api` 1.45 | Observability / tracing hooks |
-
-All versions are pinned in `ai-master-requirements.txt` and installed into an isolated Python venv.
 
 ## Deployment & Wiring
 
 ### Ansible Playbook: `deploy_ai_master.yml`
 
-The node is provisioned via an Ansible playbook targeting the `control` host group. The playbook performs these steps in order:
+The entire control plane is provisioned via a single Ansible playbook targeting the `control` host group. Here's how it wires together:
 
-1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
-2. **Python venv** — creates `~/lab-runner/.venv`
-3. **Dependencies** — copies `ai-master-requirements.txt` into `~/lab-runner/` and pip-installs all pinned packages
-4. **Systemd unit** — deploys a user-level systemd service at `~/.config/systemd/user/raphael-web.service`
-5. **State drop-in** — adds `~/.config/systemd/user/raphael-web.service.d/state.conf` with the `THREADS_STORE_PATH` environment variable
-6. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without an active login session
-7. **Start** — reloads user systemd, enables and starts `raphael-web.service`
+1. **System packages** — Installs `python3-venv`, `python3-pip`, `git`, `ansible`, and `openssh-client` via apt.
+2. **Python venv** — Creates a virtual environment at `~/lab-runner/.venv`.
+3. **Pinned dependencies** — Copies `ai-master-requirements.txt` into the app directory and installs all packages into the venv.
+4. **Systemd user service** — Deploys `raphael-web.service` as a **user-level** systemd unit (not system-wide), ensuring it runs under the logged-in user's context.
 
 ### Service Configuration
 
-The `raphael-web.service` unit runs:
+The `raphael-web.service` unit is configured as follows:
 
-```
-ExecStart=<venv>/bin/uvicorn web:app --host <node-ip> --port 8090
-```
-
-Key details:
-
-- **Port:** `8090` — all inbound API traffic hits this port
-- **Restart policy:** `always` with a 3-second delay
 - **Working directory:** `~/lab-runner`
+- **ExecStart:** `~/lab-runner/.venv/bin/uvicorn web:app --host <node-IP> --port 8090`
+- **Restart policy:** `always` with a 3-second delay
 - **Environment:** `PYTHONUNBUFFERED=1` for real-time log streaming
-- **State path:** `/mnt/raphael-state/chat_threads.json` (injected via drop-in)
-- **Shutdown timeout:** 3 seconds (`TimeoutStopSec=3`)
+- **State drop-in:** A separate `state.conf` sets `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and `TimeoutStopSec=3`
+
+### Persistence Across Reboots
+
+The playbook runs `loginctl enable-linger` for the deploying user, which allows user-level systemd services to start automatically at boot without an active login session. The service is then enabled and started immediately via `systemctl --user`.
+
+### Network & Port Summary
+
+| Service | Port | Protocol |
+|---------|------|----------|
+| Raphael Web UI + API | 8090 | HTTP (Uvicorn) |
+
+The service binds to the node's LAN IP (`192.168.1.102`) on port **8090**, making it reachable from other homelab nodes and client devices on the local network.
 
 ### Data Flow
 
 ```
-User Browser ──▶ ai-master:8090 (Raphael/FastAPI)
-                      │
-                      ├──▶ z170n:8080 (llama.cpp, Qwen2.5-Coder-14B, GTX 1080 Ti)
-                      ├──▶ thinkpad-p53 (TTS/Piper, en_US-amy-medium voice)
-                      └──▶ Web Push (pywebpush → browser subscriptions)
+Client Browser
+      │
+      ▼ (port 8090)
+┌─────────────────────┐
+│  Raphael (ai-master) │
+│  FastAPI / Uvicorn   │
+│                     │
+│  • Chat threads ────┼──▶ /mnt/raphael-state/chat_threads.json
+│  • Tool harness ────┼──▶ 4-zone KV cache (in-process)
+│  • Web Push ────────┼──▶ pywebpush → browser VAPID endpoint
+│  • LLM routing ─────┼──▶ openai client → z170n:8080 (llama.cpp)
+└─────────────────────┘
 ```
 
-- **Inference requests** are routed via the `openai` client library to worker nodes exposing OpenAI-compatible endpoints.
-- **TTS requests** go to the Raphael TTS pipeline deployed on `thinkpad-p53` via `deploy_raphael_tts_ubuntu.yml`.
-- **Chat threads** persist to a JSON file on local NVMe, making the node stateless in compute but stateful in conversation history.
-
-### Downstream Worker: `z170n`
-
-The primary inference worker runs **llama.cpp** compiled for CUDA architecture 61 (Pascal), serving `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` on port `8080` with a 24,576-token context window. Models are stored at `/home/maynard/ai-stack/models/`.
+Raphael acts as a **stateless orchestrator**: it holds no model weights and no GPU. All inference requests are forwarded via the OpenAI-compatible client library to downstream GPU workers (e.g., `z170n` running llama.cpp on port 8080 with a 24K context window). Tool execution results are cached in a 4-zone KV cache managed in-process, and conversation threads persist to a JSON file on disk.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:59 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:05 AM EST.*
