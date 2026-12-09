@@ -50,9 +50,15 @@ Port `8080` was originally attempted but failed with `address already in use` be
 
 ### Ansible Inventory
 
-The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure (`all → children → sandbox / appliance`). SSH connectivity uses the key `/home/maynard/.ssh/id_ed25519_homelab`.
+The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML hierarchy (`all → children → sandbox / appliance`). SSH is the connection method, authenticated with the key `/home/maynard/.ssh/id_ed25519_homelab`. An earlier misconfiguration used `ansible_connection: local`, which would have executed tasks on `ai-master` instead of remotely on `sandbox-pi`—this was corrected early.
 
-> **Lesson learned:** The inventory originally used `ansible_connection: local`, which risked executing playbooks locally on `ai-master` instead of SSH-ing to `.99`. This was corrected to enforce SSH. Always verify with `ansible -i ... sandbox -m ping` before running new playbooks.
+**Verified pre-flight check:**
+
+```bash
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
+```
+
+Always run this before executing any new staging playbook.
 
 ### Playbook: `sandbox_nginx.yml`
 
@@ -61,9 +67,9 @@ The deployment playbook runs against the `sandbox` host group with `become: true
 1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present with `update_cache: true`.
 2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
 3. **Start Docker service** — `ansible.builtin.service` sets `docker` to `started` and `enabled: true` (systemd unit).
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, maps `8088:80`, and sets `restart_policy: unless-stopped`.
-5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay, expecting HTTP 200.
-6. **Report status** — `ansible.builtin.debug` outputs the final verification result.
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, maps host port `8088` to container port `80`, and sets `restart_policy: unless-stopped`.
+5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay until HTTP 200 is returned.
+6. **Report status** — `ansible.builtin.debug` prints the final verification result.
 
 ### Data Flow Summary
 
@@ -75,23 +81,16 @@ sandbox-pi (192.168.1.99)
   ├── systemd: docker.service (enabled, started)
   ├── Docker Engine (docker.io)
   │     └── nginx_sandbox container
-  │           └── port 8088 → 80 (nginx:alpine)
-  └── python3 service (port 8080 — pre-existing, untouched)
+  │           └── :8088 → :80 (nginx:alpine)
+  └── python3 service (pre-existing, :8080)
 ```
 
-### Key Ports
+### Key Lessons Encoded
 
-- **8088** — Nginx sandbox container (host → container 80)
-- **8080** — Reserved by an existing `python3` service; do not bind containers here
-
----
-
-## Lessons Learned & Guardrails
-
-- **ARM64 only:** Always verify container images support `linux/arm64` before deploying.
-- **SSH, never local:** Inventory must use SSH connection to `192.168.1.99`, never `ansible_connection: local`.
-- **Port conflicts:** Port `8080` is occupied by a `python3` service. Use `8088` or another free port for sandbox containers.
-- **Pre-flight ping:** Run `ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping` before any new staging playbook to confirm connectivity.
+- **Port conflicts matter:** Always check for existing listeners before binding container ports. The `python3` service on `:8080` is a known blocker.
+- **ARM64 only:** Verify image architecture compatibility before pulling.
+- **SSH, never local:** Inventory must use SSH connection to `192.168.1.99`, not `local`.
+- **Pre-flight ping:** Always validate connectivity with `ansible -m ping` before running playbooks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:28 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:34 PM EST.*
