@@ -56,52 +56,45 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other registered host in the inventory.
+- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other homelab host.
 
 ### Phase 2 — Raphael Runner
 
-The `raphael-web` service is deployed as a systemd unit (`raphael-web.service`), enabled at boot, and bound to port **8090**. It serves the web dashboard that operators use to monitor lab health, trigger orchestrations, and interact with the AI stack.
+The `raphael-web` service is deployed as a systemd unit (`raphael-web.service`), configured to start on boot and listen on port **8090**. This provides the web-based dashboard for lab operations.
 
 ---
 
-## How It Wires Together
+## How It Is Wired Together
 
 ### Network Position
 
-`ai-master` sits at `192.168.1.102` on the lab's Gigabit Ethernet segment. It communicates with all other nodes via SSH (standard port 22) to execute Ansible playbooks. Its only inbound service port is **8090** for the Raphael web UI.
+`ai-master` sits at `192.168.1.102` on the lab's Gigabit Ethernet segment. It acts as the **Ansible control node**, SSH-ing into every other registered node to apply configuration. Its network interface (`eno1`) is a standard Intel I219-V at 1000 Mb/s—sufficient for orchestration traffic but not designed for bulk data transfer.
 
 ### Orchestration Flow
 
-1. **Inventory source:** `~/homelab-iac/inventory.json` defines every registered node and its endpoint details (IP, SSH port, FQDN).
-2. **Playbook execution:** `ai-master` runs playbooks from `~/homelab-iac/playbooks/` targeting specific hosts (e.g., `playbooks/z170n.yml` for the inference node, `playbooks/ai-master.yml` for itself).
-3. **Service deployment pattern:** Each target node receives its service via Ansible—files are copied, systemd units are templated, and services are started/enabled.
-4. **Verification:** Post-deployment, the service status and logs are checked. Health checks confirm the service is running.
+1. **Inventory source:** `~/homelab-iac/inventory.json` defines all nodes and their endpoints.
+2. **Playbook execution:** `ai-master` runs playbooks from `~/homelab-iac/playbooks/` targeting each node by hostname.
+3. **Service bring-up SOP:** Per the runbook, services are deployed by creating the service directory on the target node, applying the relevant Ansible playbook, starting the service via systemd, and verifying health.
 
-### Relationship to Inference Nodes
+### Relationship to Other Nodes
 
-`ai-master` does **not** run any LLM inference. The inference workloads live on:
+| Node | IP | Role |
+|------|----|------|
+| `ai-master` | `192.168.1.102` | Control plane / orchestrator |
+| `maynard-Z170N-Gaming-5` | *(inventory)* | Tier-1 inference (GTX 1080 Ti) |
+| `agx-orin` | *(inventory)* | Tier-2 edge AI (Jetson AGX Orin) |
 
-- `maynard-Z170N-Gaming-5` — GTX 1080 Ti, runs `llama-server` on port 8080
-- `agx-orin` — Jetson AGX Orin, runs `llama-server` on port 8080
-
-`ai-master` orchestrates their configuration but routes no model traffic through itself.
+`ai-master` does **not** run `llama-server` or any inference workload. It delegates all GPU work to the nodes above. Its only user-facing service is `raphael-web` on port 8090.
 
 ### Drift Status
 
-Per `profile_infra.yaml`, `ai-master` reports **zero drift**—defined roles and detected roles are in perfect alignment. The node is active, stable, and requires no remediation.
+Per `profile_infra.yaml`, `ai-master` reports **zero drift**—defined roles and detected roles are in perfect alignment. No models are loaded on this node (`loaded_models: []`), confirming it is purely a control-plane host.
 
 ---
 
-## Recent Changes
+## Summary
 
-Recent commits touching this node's ecosystem include:
-
-- **Orchestrator enhancements:** 4-zone KV cache architecture, thread lifecycle management, and context-aware tool gating (`350d283`)
-- **Harness hardening:** Consecutive tool parse/lint errors capped at 2 retries (`44e802c`)
-- **Wiki guard:** Centralized path/markdown linting with mobile table enforcement (`c1c32d0`, `5c1e1ca`)
-- **Inventory refresh:** Discovered node inventory state updated (`258626f`)
-
-These changes reflect ongoing refinement of the orchestration layer that `ai-master` executes, rather than modifications to the node's own service footprint.
+`ai-master` is the brain, not the muscle. It runs Ansible, hosts the Raphael dashboard on port 8090, and keeps every other node in the lab configured correctly. With 16 GB RAM, a 6-core i5-8500T, and no GPU, it is intentionally minimal—doing exactly one job well.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:41 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:48 AM EST.*
