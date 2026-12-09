@@ -40,97 +40,74 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 - `-ctk q8_0` / `-ctv q8_0` — quantized key/value cache tensors
 - `-fa on` — flash attention enabled
 - `--spec-type draft-mtp` — speculative decoding with multi-token prediction
-- `-ot per_layer_token_embd=CPU` — offload token embedding layer to CPU
+- `-ot per_layer_token_embd=CPU` — token embedding layer pinned to CPU
 - `--load-mode mmap` / `--lazy-mode on` — memory-mapped lazy loading
 
-### Ports & Systemd
+### Service Wiring
 
-| Service | Port | Unit |
-|---|---|---|
-| llama-server (32B) | 8080 | `llama-server.service` |
-| llama-server (Qwen4) | 8080 | `llama-server.service` |
+Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service`:
 
-Both playbooks write the same systemd unit to `/etc/systemd/system/llama-server.service`. The unit:
+- **User:** `maynard`
+- **Port:** `8080` (binds `0.0.0.0`)
+- **Context:** 24576 tokens (32B) or 32768 tokens (Qwen4)
+- **Restart policy:** `always`, 5-second delay
+- **Dependency:** starts after `network-online.target` and `jetson-clocks.service`
 
-- Runs as `maynard:maynard`
-- Sets `LD_LIBRARY_PATH=/usr/local/cuda/lib64`
-- Depends on `network-online.target` and `jetson-clocks.service`
-- Restarts automatically on failure (`Restart=always`, 5-second delay)
-- Context size: 24576 (32B) or 32768 (Qwen4)
-
-### Data Flow
-
-```
-User request → llama-server :8080 → CUDA inference on Orin GPU
-                                   → GGUF model from /opt/models/
-                                   → 16 GB NVMe swap for overflow
-```
+The Qwen4 playbook sets `model_entry_file` to the first shard (`00001-of-00002.gguf`); llama.cpp automatically loads the second shard.
 
 ---
 
-## RAG Knowledge Base — Qdrant + FastEmbed
+## RAG Stack — Qdrant + FastEmbed
 
 ### What Gets Installed
 
-**`deploy-orin-rag.yml`** sets up a two-component RAG stack on `agx-orin`:
+**`deploy-orin-rag.yml`** sets up a two-tier retrieval system on the AGX Orin's NVMe:
 
-1. **Qdrant** — vector database running in a Docker container named `raphael-qdrant`, with persistent storage mounted at `/opt/raphael-rag/qdrant_storage`
-2. **RAG API** — a FastAPI server using `fastembed` (BAAI/bge-small-en-v1.5, 384-dim) for embeddings and `qdrant-client` for vector search
-
-### Ports & Endpoints
-
-| Component | Port | Path |
-|---|---|---|
-| Qdrant | 6333 | REST API |
-| RAG API | 8002 | FastAPI/Uvicorn |
+1. **Qdrant** runs as a Docker container (`raphael-qdrant`) with persistent storage mounted at `/opt/raphael-rag/qdrant_storage`. It listens on port **6333**.
+2. **RAG API** is a FastAPI/Uvicorn server in a Python venv at `/opt/raphael-rag/venv`, listening on port **8002**. It uses `BAAI/bge-small-en-v1.5` (384-dim, cosine distance) via FastEmbed for on-device embedding.
 
 ### Data Flow
 
-```
-Document ingest → RAG API :8002 → FastEmbed (local ONNX)
-                                  → Qdrant :6333 (upsert vectors)
-
-Query → RAG API :8002 → embed query → cosine search in Qdrant
-                                       → return top-k chunks
-```
-
-The collection is named `homelab_knowledge` with cosine distance. The embedding model cache lives at `/opt/raphael-rag/cache`.
+- Documents are indexed via `POST /index` with source, path, text, and metadata fields.
+- Semantic search via `POST /search` supports filtering by source, status, project, and target hardware.
+- The collection `homelab_knowledge` is auto-created on first run.
+- Embedding cache lives at `/opt/raphael-rag/cache`.
 
 ---
 
-## Text-to-Speech — Kokoro-82M
+## TTS — Kokoro-82M + DSP
 
 ### What Gets Installed
 
-**`deploy-orin-kokoro.yml`** deploys a Kokoro-82M ONNX TTS engine with a custom DSP post-processing layer called "Great Sage Crystalline DSP."
+**`deploy-orin-kokoro.yml`** deploys a text-to-speech sidecar at `/opt/raphael-multimodal/tts/`:
 
-- Installs `kokoro-onnx` and `soundfile` into the multimodal venv at `/opt/raphael-multimodal/venv`
-- Downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` from GitHub releases
-- Writes fitted DSP parameters (`raphael_dsp.json`) with pitch lift, pre-emphasis, and multi-tap reverb
+- **Model:** Kokoro-82M ONNX (`kokoro-v1.0.onnx`) + voices bundle (`voices-v1.0.bin`)
+- **DSP:** Fitted "Great Sage Crystalline" parameters in `raphael_dsp.json` (pitch lift 1.08, pre-emphasis 0.085, 3-tap reverb, stereo width 6.8 ms)
+- **Dependencies:** `kokoro-onnx`, `soundfile` in the multimodal venv
+- **Port:** **8880**
 
-### Port & Service
+The server lazily loads the model on first request, applies DSP post-processing, and returns WAV audio.
 
-| Component | Port | Framework |
+---
+
+## Port Summary
+
+| Service | Port | Protocol |
 |---|---|---|
-| Kokoro TTS | 8880 | FastAPI |
-
-### Data Flow
-
-```
-Text input → TTS server :8880 → Kokoro ONNX inference
-                                → DSP post-processing (pitch/reverb)
-                                → WAV response
-```
+| llama-server | 8080 | HTTP (OpenAI-compat) |
+| Qdrant | 6333 | HTTP/gRPC |
+| RAG API | 8002 | HTTP (FastAPI) |
+| Kokoro TTS | 8880 | HTTP (FastAPI) |
 
 ---
 
-## How It All Wires Together
+## Deployment Order
 
-1. **`deploy-orin-llm.yml`** or **`deploy-agx-llamacpp-qwen4.yml`** builds and starts `llama-server` on port 8080
-2. **`deploy-orin-rag.yml`** starts Qdrant (port 6333) and the RAG API (port 8002) — the LLM can query RAG for context-augmented responses
-3. **`deploy-orin-kokoro.yml`** starts the TTS sidecar (port 8880) for voice output
-4. All services share the `/opt/` tree, run as `maynard`, and are managed via systemd or Docker restart policies
-5. The orchestrator (recent commit `350d283`) adds a 4-zone KV cache architecture and thread lifecycle management on top of these services, with a context-aware `create_tool` gate
+1. `deploy-orin-llm.yml` or `deploy-agx-llamacpp-qwen4.yml` (mutually exclusive — both write the same systemd unit)
+2. `deploy-orin-rag.yml` (independent, can run in parallel)
+3. `deploy-orin-kokoro.yml` (independent)
+
+All playbooks are idempotent: they check for existing artifacts (swapfile, git repo, Docker container, model files) before re-creating.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:14 AM EST.*
