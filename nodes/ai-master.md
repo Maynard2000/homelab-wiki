@@ -56,52 +56,52 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself
-- **git** — version control for the `homelab-iac` repository
+- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other registered host in the inventory.
 
 ### Phase 2 — Raphael Runner
 
-The `raphael-web.service` systemd unit is deployed to `/etc/systemd/system/`, configured to start on boot and bind to port `8090`.
+The `raphael-web` service is deployed as a systemd unit (`raphael-web.service`), enabled at boot, and bound to port **8090**. It serves the web dashboard that operators use to monitor lab health, trigger orchestrations, and interact with the AI stack.
 
 ---
 
 ## How It Wires Together
 
+### Network Position
+
+`ai-master` sits at `192.168.1.102` on the lab's Gigabit Ethernet segment. It communicates with all other nodes via SSH (standard port 22) to execute Ansible playbooks. Its only inbound service port is **8090** for the Raphael web UI.
+
 ### Orchestration Flow
 
-1. `ai-master` holds the `homelab-iac` repository at `~/homelab-iac`.
-2. The Ansible inventory (`~/homelab-iac/inventory.json`) maps every node's IP, SSH port, and FQDN.
-3. Playbooks (e.g., `playbooks/z170n.yml`, `playbooks/ai-master.yml`) are executed from this node to configure remote targets.
-4. Each playbook deploys services, writes systemd units, and notifies handlers to restart changed services.
+1. **Inventory source:** `~/homelab-iac/inventory.json` defines every registered node and its endpoint details (IP, SSH port, FQDN).
+2. **Playbook execution:** `ai-master` runs playbooks from `~/homelab-iac/playbooks/` targeting specific hosts (e.g., `playbooks/z170n.yml` for the inference node, `playbooks/ai-master.yml` for itself).
+3. **Service deployment pattern:** Each target node receives its service via Ansible—files are copied, systemd units are templated, and services are started/enabled.
+4. **Verification:** Post-deployment, the service status and logs are checked. Health checks confirm the service is running.
 
-### Data Flow
+### Relationship to Inference Nodes
 
-- **Outbound:** SSH connections to all registered nodes for configuration pushes.
-- **Inbound:** HTTP requests on port `8090` to the Raphael web UI.
-- **No inference traffic** passes through this node—it is purely a control-plane coordinator.
+`ai-master` does **not** run any LLM inference. The inference workloads live on:
 
-### Recent Changes (from Git)
+- `maynard-Z170N-Gaming-5` — GTX 1080 Ti, runs `llama-server` on port 8080
+- `agx-orin` — Jetson AGX Orin, runs `llama-server` on port 8080
 
-Recent commits show active development on the orchestrator's tool-use architecture:
+`ai-master` orchestrates their configuration but routes no model traffic through itself.
 
-- **4-zone KV cache architecture** with thread lifecycle and context-aware `create_tool` gate
-- **Harness error cap** at 2 retries for consecutive tool parse/lint errors
-- **Wiki guard** enforcing max 4-column mobile tables and centralized path/markdown linting
-- **Defensive tool JSON/Markdown parsing** with error recovery
+### Drift Status
 
-These changes refine how the orchestrator manages multi-node deployments and maintains wiki documentation integrity.
+Per `profile_infra.yaml`, `ai-master` reports **zero drift**—defined roles and detected roles are in perfect alignment. The node is active, stable, and requires no remediation.
 
 ---
 
-## Drift Status
+## Recent Changes
 
-| Field | Value |
-|-------|-------|
-| Defined | active |
-| Detected | active |
-| Drift | none |
+Recent commits touching this node's ecosystem include:
 
-The node's declared state matches its observed reality. No configuration drift detected.
+- **Orchestrator enhancements:** 4-zone KV cache architecture, thread lifecycle management, and context-aware tool gating (`350d283`)
+- **Harness hardening:** Consecutive tool parse/lint errors capped at 2 retries (`44e802c`)
+- **Wiki guard:** Centralized path/markdown linting with mobile table enforcement (`c1c32d0`, `5c1e1ca`)
+- **Inventory refresh:** Discovered node inventory state updated (`258626f`)
+
+These changes reflect ongoing refinement of the orchestration layer that `ai-master` executes, rather than modifications to the node's own service footprint.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:41 AM EST.*
