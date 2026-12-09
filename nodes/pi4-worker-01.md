@@ -38,82 +38,70 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **Memory is unreported.** The probe data shows empty `max_capacity` and zero `total_slots`, meaning the RAM netboot image either does not expose memory info via the expected sysfs paths or the probe did not capture it.
+- **No GPU.** All workloads must run on CPU inference or be offloaded to other cluster nodes with accelerators.
 
 ---
 
-## Services & Roles
+## Roles & Services
 
-### Current State
+### Current Role
 
-Per `profile_infra.yaml`, `pi4-worker-01` has **no active services** defined, detected, or running:
+The node's defined and detected role is **`diskless-alpine-worker`**. Both intent (defined) and observed reality (detected) agree — no drift.
 
-- **Defined services:** `[]` (none)
-- **Detected services:** `[]` (none)
-- **Loaded models:** `[]` (none)
+### Active Services
 
-This is expected. The node is a **bare worker** — it provides raw compute capacity but does not host any inference or application services today.
+**None.** The `services` block in the node YAML is empty across all three states:
 
-### Defined Role
+- **Defined:** `[]`
+- **Detected:** `[]`
+- **Future:** `[]`
 
-| Role | Status |
-|---|---|
-| `diskless-alpine-worker` | Defined & detected |
+This node currently runs no persistent services. It is available for on-demand or ephemeral workloads dispatched by the orchestrator.
 
-The node's sole declared role is `diskless-alpine-worker`. It is available for task assignment via the orchestrator but carries no persistent workloads.
+### Planned Role (Future)
 
-### Future Role
-
-- **`seaweedfs-volume`** — Planned but not yet deployed. This would turn the Pi into a distributed storage volume node using SeaweedFS. No port, unit, or service definition exists yet.
+The node YAML declares a **future role** of **`seaweedfs-volume`**, indicating a planned deployment as a distributed storage volume node using SeaweedFS. This has not yet been provisioned.
 
 ---
 
-## How It Is Deployed & Wired Together
+## Deployment & Wiring
 
-### Network Boot & Identity
+### How It's Managed
 
-The node PXE-boots (or netboots via TFTP) into an Alpine Linux RAM disk. Its identity is established through:
+Per the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`), `pi4-worker-01` is listed as a valid target node in the cluster inventory. When a service is assigned to it, the standard procedure applies:
 
-1. **Hardware YAML** (`homelab-iac/hardware/pi4-worker-01.yaml`) — declares the physical hardware profile discovered by probing.
-2. **Node YAML** (`profile_infra.yaml` → `pi4-worker-01` block) — registers the node in the cluster inventory with endpoint resolution via `${INVENTORY.pi4-worker-01.*}` variables.
+1. **Node Selection** — chosen from the inventory list (includes `pi4-worker-01`)
+2. **Directory Prep** — create `/opt/<service>` on the node
+3. **Deploy** — use Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`
+4. **Start** — enable via **OpenRC** (Alpine's init system, not systemd)
+5. **Verify** — health check, log review, rollback if needed
 
-### Deployment Path (Per Service Bringup SOP)
+### Infrastructure Profile
 
-If a service were to be deployed on this node, the standard procedure from `service-bringup-sop.md` applies:
+The node is registered in `profile_infra.yaml` with:
 
-1. **Select node** — `pi4-worker-01` is listed in the inventory as a valid target.
-2. **Prepare directory** — Create `/opt/<service>` on the node.
-3. **Deploy via Ansible** — Use `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start service** — Enable via **OpenRC** (Alpine's init system, not systemd).
-5. **Verify** — Health check, log review, rollback if needed.
+- **Endpoint:** IP resolved from `${INVENTORY.pi4-worker-01.ip}` (192.168.1.196), SSH port and FQDN from inventory
+- **Status:** `active` across defined, detected, and future states
+- **Drift:** `none` — no divergence between declared intent and observed state
+- **Loaded Models:** `[]` — no inference models running
 
 ### Data Flow
 
-```
-Discovery Probe → pi4-worker-01.yaml (hardware state)
-                      ↓
-              profile_infra.yaml (role/service registration)
-                      ↓
-              Orchestrator (task assignment, no persistent services)
-```
-
-The node is **passive** — it does not push telemetry or serve models. It waits for the orchestrator to assign work. With no services running and no loaded models, its current contribution is **availability as ephemeral compute**.
-
-### Drift Status
-
-| Field | Value |
-|---|---|
-| **Defined status** | `active` |
-| **Detected status** | `active` |
-| **Drift** | `none` |
-
-No drift exists between declared intent and observed reality. The node is online, reachable, and matches its registered state.
+As a diskless node, `pi4-worker-01` has no persistent data path. Any state is lost on reboot. When services are deployed (current or future), they would follow the standard Ansible-driven provisioning flow from the `homelab-iac` repository. The node communicates over its `eth0` interface at gigabit speed.
 
 ---
 
-## Summary
+## Cluster Context
 
-`pi4-worker-01` is a minimal-footprint, diskless Raspberry Pi 4 serving as an on-demand worker in the homelab. It has no services, no models, and no persistent storage. Its value is **flexibility** — it can be provisioned for short-lived tasks via Ansible and OpenRC, with a future plan to become a SeaweedFS storage volume node. Today, it sits idle but ready.
+`pi4-worker-01` sits alongside other cluster nodes with varying capabilities:
+
+| Node | Role | Accelerator |
+|---|---|---|
+| `agx-orin` | tier-2-deep-strategist | Jetson AGX Orin (nvgpu) |
+| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | GTX 1080 Ti |
+| `pi4-worker-01` | diskless-alpine-worker | None |
+
+The Pi 4 serves as a lightweight, ephemeral compute resource — useful for stateless tasks, network utilities, or as a future SeaweedFS storage volume once provisioned.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:58 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:04 PM EST.*
