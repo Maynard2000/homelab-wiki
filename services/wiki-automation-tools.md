@@ -20,65 +20,59 @@ The Wiki Automation & Curation Tools are a suite of Python-based utilities that 
 | `config.py` | `lab-runner/tools/config.py` | Holds SSH connection details (`SSH_KEY_PATH`, `SSH_USER`, `WIKI_HOST`) |
 | `_wiki_guard.py` | `lab-runner/tools/_wiki_guard.py` | Centralized path/Markdown linting and error recovery |
 
-The tool is registered under the name `curate_wiki` and accepts a JSON argument object with an `action` field and an optional `subject` slug.
+---
+
+## What Each Component Does (Plain English)
+
+- **`curate_wiki.py`** — The orchestrator. It drives the full curation pipeline: detect what changed, plan what needs updating, invoke the LLM, and publish the result. Recent work added a **4-zone KV cache architecture**, **thread lifecycle management**, and a **context-aware `create_tool` gate** so the LLM only generates new tools when genuinely needed.
+
+- **`_wiki_planner.py`** — Scans Git history for recent commits, assembles a prompt with relevant RAG context, and asks the LLM to draft or revise a wiki page. It decides *what* to write.
+
+- **`_wiki_architect.py`** — Maintains the subject manifest (the taxonomy of all wiki pages). It ensures the wiki structure stays organized and identifies gaps.
+
+- **`wiki_manage.py`** — Handles create, read, and delete operations against OtterWiki's underlying storage.
+
+- **`wiki_read.py` / `wiki_write.py`** — Thin wrappers for reading and publishing page content. `wiki_write` commits changes to the OtterWiki Git repository at `/opt/otterwiki/app-data/repository`.
+
+- **`wiki_search.py`** — Originally a keyword/regex search over SSH, now upgraded to **semantic vector retrieval**. It embeds the query via the embedding model on `z170n` (`192.168.1.103`) and returns the top 3–5 matching Markdown chunks from a **sqlite-vec** database on `sandbox` (`192.168.1.99`).
+
+- **`_wiki_guard.py`** — Centralized linting layer. Enforces path validity, Markdown structure rules (including a **max 4-column mobile table linter**), and provides defensive tool JSON/Markdown parsing with error recovery. Recent commits capped consecutive tool parse/lint errors at **2 retries** to prevent runaway loops.
+
+- **`config.py`** — Stores SSH credentials and host details so other tools can connect to the wiki server without hardcoding.
 
 ---
 
-## What Each Service / Component Does
-
-### `curate_wiki.py` — The Orchestrator
-
-This is the top-level entry point. It implements a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate. When invoked, it:
-
-- Detects recent Git changes across infrastructure repos
-- Builds an LLM prompt via `_wiki_planner.py`
-- Routes the synthesis output through `_wiki_guard.py` for linting
-- Publishes results via `wiki_write.py`
-
-The orchestrator also caps consecutive tool parse/lint errors at **2 retries** (via the harness) to prevent runaway loops.
-
-### `_wiki_guard.py` — Linting & Error Recovery
-
-A centralized module that enforces:
-
-- **Max 4-column mobile table rule** — any table exceeding 4 columns is rejected
-- Path validation and Markdown structural linting
-- Defensive tool JSON/Markdown parsing with automatic error recovery
-
-### `wiki_search.py` — Semantic Vector Search
-
-Upgraded from exact keyword/regex matching to **semantic vector retrieval**. It embeds the query via the `z170n` node and returns the top 3–5 matching Markdown chunks from the vector store. This allows Raphael to find relevant runbooks by concept without filling the 24,576-token context window.
-
----
-
-## How It Is Deployed & Wired Together
+## How It Is Deployed and Wired Together
 
 ### Key Nodes
 
 | Node | Role |
 |---|---|
-| `agx-orin` | Runs lab-runner and curation tools |
-| `z170n` (`192.168.1.103`) | Embedding model server |
-| `sandbox` (`192.168.1.99`) | Vector store & indexer host |
-
-### Semantic Vector RAG Architecture
-
-- **Embeddings (`z170n` — `192.168.1.103`):** Serves a lightweight embedding model (nomic-embed-text or bge-small-en-v1.5) via `llama-server` or a small systemd service using minimal VRAM alongside Qwen2.5-Coder-14B.
-- **Vector Store & Indexer (`sandbox` — `192.168.1.99`):** Stores chunked Markdown embeddings in a single-file **sqlite-vec** database inside `/opt/otterwiki/app-data/` — zero external database daemons, keeping ai-master completely stateless.
-- **Auto-Sync Hook:** A Git **post-commit hook** in `/opt/otterwiki/app-data/repository` triggers a Python re-indexer whenever pages are edited via the OtterWiki UI or `wiki_write`.
+| `agx-orin` | Runs `lab-runner` (orchestrator + tools) |
+| `z170n` (`192.168.1.103`) | Serves LLM inference (Qwen2.5-Coder-14B) and embedding model |
+| `sandbox` (`192.168.1.99`) | Hosts OtterWiki and the sqlite-vec vector store |
 
 ### Data Flow
 
-1. Git commit detected → `curate_wiki.py` invoked
-2. `_wiki_planner.py` builds prompt with RAG context from `wiki_search.py`
-3. LLM (qwen2.5-coder-14b on `z170n`) synthesizes page content
-4. `_wiki_guard.py` lints output (table columns, Markdown structure)
-5. `wiki_write.py` publishes to OtterWiki
-6. Post-commit hook re-indexes embeddings on `sandbox`
+1. **Change Detection** — `curate_wiki.py` invokes `_wiki_planner.py`, which runs `git log` across infrastructure repos to find recent commits.
 
-### Deployment
+2. **Context Retrieval** — The planner calls `wiki_search.py`, which sends the query to the embedding model on `z170n` and queries the sqlite-vec index on `sandbox` to pull relevant Markdown chunks.
 
-All infrastructure (embedding service, indexer script, Git hook) is codified in **Maynard2000/homelab-iac** via Ansible playbooks before applying.
+3. **LLM Synthesis** — The assembled prompt (Git diff + RAG context + existing page) is sent to Qwen2.5-Coder-14B on `z170n`. The 4-zone KV cache architecture manages context windows efficiently across multi-turn curation threads.
+
+4. **Linting & Validation** — Before publishing, `_wiki_guard.py` validates the output: checks Markdown structure, enforces the 4-column table limit, and parses tool JSON. Up to 2 retries are allowed on parse/lint failures.
+
+5. **Publishing** — `wiki_write.py` commits the final page to the OtterWiki Git repository at `/opt/otterwiki/app-data/repository` on `sandbox`.
+
+6. **Auto-Sync** — A **Git post-commit hook** in the OtterWiki repository triggers a Python re-indexer that chunks the new/updated page and upserts embeddings into the sqlite-vec database, keeping search results fresh.
+
+### Deployment Method
+
+All infrastructure (embedding service, indexer script, Git hook, OtterWiki configuration) is codified in **Maynard2000/homelab-iac** via Ansible playbooks. The `lab-runner` tools themselves live in the lab-runner repository and are invoked directly on `agx-orin` — either manually or via a background curation loop that processes subjects sequentially.
+
+### Verification
+
+After any `wiki_write` succeeds, the standard verification step is to run `wiki_search` for a known term from the newly written page (e.g., `sqlite-vec`) to confirm the re-indexer hook fired and the content is retrievable.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:36 AM EST.*
