@@ -38,82 +38,76 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **No persistent storage.** With zero block devices enumerated, all state is ephemeral. Any data written is lost on reboot.
+- **Memory is unreported.** The probe data shows empty `max_capacity` and zero `total_slots`, meaning the RAM netboot image either does not expose memory info via the standard sysfs paths or the probe did not capture it.
 
 ---
 
-## Role & Services
+## Services & Roles
 
-Per the node YAML in `profile_infra.yaml`, `pi4-worker-01` carries the following role assignments:
+### Current State
 
-| Category | Role |
-|---|---|
-| **Defined** | `diskless-alpine-worker` |
-| **Detected** | `diskless-alpine-worker` |
-| **Future** | `seaweedfs-volume` |
+Per the Node YAML in `profile_infra.yaml`, `pi4-worker-01` has **no services defined, detected, or running**:
 
-- **Defined vs. Detected:** Both match — no drift. The node is operating exactly as intended.
-- **Future role (`seaweedfs-volume`):** A planned role to run a SeaweedFS volume server, likely providing distributed object storage to the cluster. This has **not yet been deployed**.
+- **Defined role:** `diskless-alpine-worker`
+- **Detected role:** `diskless-alpine-worker` (matches intent — no drift)
+- **Services:** `[]` (empty — no services deployed)
+- **Loaded models:** `[]` (no inference workloads)
+- **Drift:** `none`
 
-### Active Services
+This node is a bare worker shell. It is registered, reachable, and active, but carries no workloads today.
 
-**None.** The node YAML confirms:
+### Planned / Future Role
 
-- `services.defined: []`
-- `services.detected: []`
-- `services.future: []`
-- `loaded_models: []`
+The Node YAML declares one **future** role:
 
-No systemd/OpenRC units, no listening ports, and no model serving are configured on this node currently. It is a bare worker node available for task assignment.
+- **`seaweedfs-volume`** — a planned SeaweedFS distributed storage volume node. This would give the cluster a lightweight, S3-compatible object store target. No service definition, port, or unit file exists yet for this role.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Inventory Registration
+### Network Boot Flow
 
-The node is registered in `homelab-iac/inventory.json` and referenced in `profile_infra.yaml` under the `pi4-worker-01` key. Its endpoint details (IP, SSH port, FQDN) are resolved via `${INVENTORY.pi4-worker-01.*}` variable interpolation from the inventory source.
+As a diskless Alpine node, the boot sequence is:
 
-### Hardware Declaration
+1. **PXE/TFTP boot** — The Pi 4's bootloader loads a network boot image over `eth0`.
+2. **RAM filesystem** — The Alpine root filesystem is loaded entirely into RAM. No persistent writes occur.
+3. **OpenRC init** — Alpine's default init system starts services. Since no services are configured, the node sits idle.
+4. **SSH access** — The node is reachable via SSH at `192.168.1.196` on the standard port (referenced as `${INVENTORY.pi4-worker-01.ssh_port}` in the IaC inventory).
 
-The file `homelab-iac/hardware/pi4-worker-01.yaml` captures the probed hardware state. This is a **detected** (machine-observed) artifact, refreshed by the discovery pipeline. It feeds:
+### IaC Integration
 
-- Topology visualization
-- Drift detection (comparing defined intent vs. detected reality)
-- Resource budgeting for service placement decisions
+The node is registered in `profile_infra.yaml` with:
 
-### Service Bringup Path
+- **Inventory source:** `~/homelab-iac/inventory.json`
+- **IaC repo:** `~/homelab-iac`
+- **Endpoint:** Address, SSH port, and FQDN are resolved from inventory variables
 
-Per the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`), `pi4-worker-01` is listed as a valid target node. The deployment flow would be:
+Any service deployment to this node would follow the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`):
 
-1. **Select node** — chosen from inventory based on resource fit
-2. **Prepare directory** — create `/opt/<service>` on the node
-3. **Deploy via Ansible** — run playbook from `~/homelab-iac/playbooks/<service>.yml`
-4. **Start service** — enable via OpenRC (Alpine's init system)
-5. **Verify** — health check, log review, rollback if needed
+1. Select node based on resource requirements
+2. Create service directory (e.g., `/opt/<service>`)
+3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
+4. Start and enable using OpenRC (Alpine's init system, not systemd)
+5. Verify health and logs
 
-### Cluster Context
+### Cluster Position
 
-`pi4-worker-01` sits alongside these AI/inference nodes in the cluster:
-
-| Node | IP | Role |
-|---|---|---|
-| `agx-orin` | *(from inventory)* | Tier-2 deep strategist, LLM on `:8080` |
-| `maynard-Z170N-Gaming-5` | *(from inventory)* | Tier-1 fast tactician, LLM on `:8080` |
-| `pi4-worker-01` | `192.168.1.196` | Diskless worker, no services yet |
-
-The Pi 4 is the lightest-weight node in the cluster — no GPU, no persistent storage, throttled CPU. It is best suited for lightweight, stateless workloads or as a future SeaweedFS volume server once the planned role is activated.
+`pi4-worker-01` is one of eight nodes in the homelab inventory. Unlike GPU-equipped nodes (`agx-orin`, `maynard-Z170N-Gaming-5`) that run `llama-server` on port 8080, this Pi 4 has no accelerator and no inference workload. Its value is as a **lightweight, ephemeral compute resource** — useful for stateless tasks, CI runners, or (per the future plan) as a SeaweedFS storage volume target.
 
 ---
 
-## Drift Status
+## Summary
 
-| Field | Value |
+| Aspect | Status |
 |---|---|
-| **Status** | `active` (defined, detected, future all match) |
-| **Drift** | `none` |
+| **Node** | `pi4-worker-01` (`192.168.1.196`) |
+| **Role** | Diskless Alpine worker |
+| **Services** | None deployed |
+| **Future** | SeaweedFS volume node |
+| **Drift** | None |
 
-No configuration drift detected. The node is operating in its intended state.
+The node is healthy, registered, and ready for work — but currently idle.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:45 AM EST.*
