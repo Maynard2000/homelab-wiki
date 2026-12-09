@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 04:13 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 04:16 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -47,7 +47,7 @@
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Service Deep-Dive: 3-Tier llama-server Inference Backends | [`services/llama-inference-servers`](/services/llama-inference-servers) | 2026-12-09 01:19 AM EST |
-| Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-09 01:11 AM EST |
+| Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-09 04:16 AM EST |
 | Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-09 02:09 AM EST |
 | Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | 2026-12-09 03:22 AM EST |
 | Edge Inference & Vision Tools | [`services/edge-inference-tools`](/services/edge-inference-tools) | 2026-12-09 03:33 AM EST |
