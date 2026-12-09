@@ -33,11 +33,11 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Check disk usage | `df -h` | Filesystem capacity and free space |
 | Check memory usage | `free -h` | RAM and swap consumption |
 
-All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Results are displayed via `debug` modules after each command runs.
+All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Results are displayed via `debug` messages after each command runs.
 
 ### `cluster_health.py`
 
-Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and collects key system metrics concurrently.
+Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and gathers key system metrics concurrently, giving a consolidated health snapshot.
 
 ### `cluster_temps.py`
 
@@ -50,19 +50,18 @@ Checks the status of the Docker service and lists running containers on all clus
 - **pihole**: Docker active, running `caddy:2-alpine`
 - **orin-nano**: Docker active, running `otterwiki:2` and `qdrant:latest`
 - **sandbox / ai-master / agx-orin**: Docker active, no running containers
-- **maynard-Z170N-Gaming-5 / appliance**: Errors encountered (non-zero exit)
 
 ### `cluster_uptime.py`
 
-Reports uptime and 1-minute load average across all nodes in `inventory.json`.
+Reports uptime and 1-minute load average across all nodes in `inventory.json`. This is the programmatic equivalent of the Ansible uptime check but runs concurrently and returns structured data.
 
 ### `audit_node.py`
 
-Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`.
+Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. It provides a deeper per-node inspection than the cluster-wide tools.
 
 ### `discover_nodes.py`
 
-Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`.
+Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`. This is the tool that keeps the node inventory current.
 
 ---
 
@@ -71,35 +70,29 @@ Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, 
 ### Data Flow
 
 ```
-LAN Scan → discover_nodes.py → inventory.json
-                                    ↓
-              ┌─────────────────────┼─────────────────────┐
-              ↓                     ↓                     ↓
-     cluster_health.py    cluster_temps.py       check_docker.py
-     cluster_uptime.py    audit_node.py
-              ↓                     ↓                     ↓
-         SSH to each node → collect metrics → display results
+discover_nodes.py  ──writes──▶  inventory.json
+                                      │
+        ┌─────────────────────────────┤
+        ▼                             ▼
+  cluster_health.py            cluster-health.yml
+  cluster_temps.py             (Ansible, hosts: all)
+  check_docker.py
+  cluster_uptime.py
+        │                             │
+        ▼                             ▼
+   stdout / JSON              Ansible debug output
 ```
 
-### Ansible Layer
+1. **Discovery** — `discover_nodes.py` scans the LAN via SSH probing and populates `inventory.json` with node hostnames, IPs, OS details, and hardware info.
+2. **Python tools** — Each tool reads `inventory.json`, opens SSH sessions to every node, runs its specific commands concurrently, and prints structured results.
+3. **Ansible playbook** — `cluster-health.yml` runs independently against the Ansible inventory (which mirrors the same nodes), executing `uptime`, `df -h`, and `free -h` with `gather_facts: yes` for additional system context.
 
-- **Invocation**: `ansible-playbook cluster-health.yml`
-- **Target**: `hosts: all` (every node in the Ansible inventory)
-- **Facts**: `gather_facts: yes` collects OS/hardware info before tasks run
-- **Transport**: SSH (standard Ansible connection)
-- **Output**: Debug messages printed to stdout per host
+### Key Design Points
 
-### Python Tool Layer
-
-- **Inventory source**: `~/lab-runner/inventory.json` — a JSON file maintained by `discover_nodes.py`
-- **Connection method**: SSH to each node listed in the inventory
-- **Execution model**: Tools run concurrently across nodes for speed
-- **Safety**: All tools are read-only; no state changes are made
-- **Error handling**: Non-zero exit codes are reported per-node (e.g., unreachable or misconfigured nodes surface as errors rather than silent failures)
-
-### Node Inventory
-
-The inventory is the single source of truth for which nodes exist. `discover_nodes.py` populates it by scanning the LAN; all other tools consume it. Recent commits show the inventory state is periodically updated as nodes join or leave the network.
+- **Read-only by default**: Every tool and the Ansible playbook use `changed_when: false` or equivalent read-only commands. Nothing in this stack modifies node state.
+- **Concurrent execution**: The Python tools use SSH-based concurrency to query all nodes in parallel, making cluster-wide checks fast even as the node count grows.
+- **Inventory-driven**: All Python tools depend on `inventory.json` as their single source of truth for node addresses. Running `discover_nodes.py` refreshes this file after any topology change.
+- **No systemd units or persistent services**: This stack is entirely on-demand — invoked manually or by the orchestrator when a health check is needed. There are no daemons, timers, or cron jobs involved.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:57 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:05 PM EST.*
