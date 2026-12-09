@@ -50,81 +50,72 @@ The playbook (`appliance.yml`) installs the following baseline packages via `com
 - **Shell & scripting:** `bash`, `git`, `curl`
 - **Security & access:** `openssh`, `openssh-client`, `openssl`, `sudo`, `iptables`
 - **Python tooling:** `python3`, `py3-pip`, `py3-virtualenv`
-- **Filesystem utilities:** `dosfstools`, `e2fsprogs`
+- **Filesystem & boot:** `dosfstools`, `e2fsprogs`
 - **Networking:** `dnsmasq`
 
-These are installed with `update_cache: true` to ensure the `apk` index is fresh on every run.
+These provide a functional base for remote management, Python-based automation, firewall rules, and local DNS/DHCP if needed.
 
 ---
 
 ## User & Privilege Configuration
 
-The playbook configures passwordless sudo for the `maynard` user and the `wheel` group:
+The playbook configures a dedicated user account:
 
-- **`/etc/sudoers`** — ensures `#includedir /etc/sudoers.d` is present (validated with `visudo -cf`)
-- **`/etc/sudoers.d/wheel`** — grants `maynard` and `%wheel` full `NOPASSWD: ALL` sudo access, with `!requiretty` for non-interactive Ansible runs
+- **User:** `maynard`
+- **Sudo access:** Passwordless sudo for both `maynard` and the `wheel` group
+- **Sudoers file:** `/etc/sudoers.d/wheel` (mode `0440`, validated with `visudo -cf`)
+- **TTY requirement:** Disabled (`!requiretty`) so Ansible and scripts can run sudo non-interactively
 
-This file is deployed with mode `0440` (read-only, root-owned) and validated before commit.
+The main `/etc/sudoers` is also ensured to include the `#includedir /etc/sudoers.d` directive so drop-in files are respected.
 
 ---
 
 ## Core Services (OpenRC)
 
-Three essential OpenRC services are enabled and started on every run:
+Three essential OpenRC services are enabled and started at boot:
 
-| Service | Purpose |
-|---|---|
-| `sshd` | Remote SSH access for management |
-| `acpid` | ACPI event daemon (power events) |
-| `syslog` | System logging |
+- **`sshd`** — SSH daemon for remote access; the primary management path into the node
+- **`acpid`** — ACPI event daemon; handles power-button and thermal events
+- **`syslog`** — System logging daemon (busybox syslogd); captures kernel and service logs
 
-These are managed via `ansible.builtin.service` with `enabled: true` and `state: started`, ensuring they survive reboots and are idempotent across playbook runs.
+All three are managed via `ansible.builtin.service` with `enabled: true` and `state: started`, ensuring they survive reboots.
 
 ---
 
-## Deployment & Provisioning
+## Deployment & Provisioning Flow
 
-### Playbook
+The node is provisioned through the **Service Bringup SOP** runbook:
 
-The node is provisioned by **`appliance.yml`** in the `homelab-iac` repository:
-
-```
-homelab-iac/playbooks/appliance.yml
-```
-
-- **Target host:** `appliance`
-- **Privilege escalation:** `become: true`
-- **Idempotent:** all tasks use `state: present` or declarative file copies
-
-### Service Bring-Up SOP
-
-Per the standard runbook (`service-bringup-sop.md`), any additional service on this node follows the same pattern:
-
-1. **Select node** — `appliance` is one of the designated targets
-2. **Prepare directory** — create `/opt/<service>` on the node
-3. **Deploy via Ansible** — run the relevant playbook from `homelab-iac/playbooks/`
-4. **Start & enable** — use `ansible.builtin.service` (auto-detects OpenRC on Alpine)
-5. **Verify** — health check, review logs, rollback if needed
+1. **Select node** — `appliance` is chosen from the inventory
+2. **Prepare directory** — Service directories created under `/opt/<service>` if needed
+3. **Deploy via Ansible** — Playbook `~/homelab-iac/playbooks/appliance.yml` is executed against the `appliance` host group with `become: true`
+4. **Start & enable** — OpenRC services are started and enabled automatically by the playbook
+5. **Verify** — Health checks and log review confirm the node is operational
 
 ### Post-Deployment Hygiene
 
-- Commit all changes to the `homelab-iac` repository
-- Update the wiki and link the runbook in `home.md`
+- All changes are committed to the `homelab-iac` repository
+- The wiki is updated to reflect the node's current state
+- Rollback procedures are available if issues arise post-deployment
 
 ---
 
 ## Data Flow Summary
 
 ```
-Ansible Control Node
-  └─► appliance.yml playbook
-        ├─► apk install (packages)
-        ├─► sudoers config (/etc/sudoers.d/wheel)
-        └─► OpenRC services (sshd, acpid, syslog)
-              └─► appliance (192.168.1.167) — eth0 @ 1 Gb/s
+[Ansible Control Node]
+        │
+        ▼  SSH (port 22)
+[appliance 192.168.1.167]
+        │
+        ├── sshd        → remote management
+        ├── dnsmasq     → local DNS/DHCP (available)
+        ├── iptables    → firewall rules
+        ├── acpid       → power/thermal events
+        └── syslog      → system logging
 ```
 
-The node is stateless by design: all configuration is declarative and reproducible from the `homelab-iac` repo. No manual changes are expected on the device itself.
+The node communicates exclusively over `eth0` at gigabit speed. The `usb0` gadget interface is present but inactive, available for direct USB networking if needed. The `wlan0` interface is unused, keeping the node on a stable wired connection.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:40 PM EST.*
