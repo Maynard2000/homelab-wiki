@@ -22,58 +22,60 @@ The mapper ships three parser modules, each targeting a different file family:
 
 - **`parsers/py_parser.py`** — Uses Python's stdlib `ast` module to extract classes, functions, imports, and decorators from `.py` files. Produces structured per-file AST metadata.
 - **`parsers/web_parser.py`** — Handles `.html`, `.css`, and `.js` files. Extracts HTML IDs, defined API routes, CSS selectors, and contract warnings from web assets.
-- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of available settings without reading raw config files.
+- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of all tunable keys and their current values across a project.
 
 ### Output Contract
 
-Each parse request returns a structured JSON payload containing:
+Every parse request returns a single JSON payload containing:
 
-- **AST summary** — per-file class/function signatures and import graphs
-- **Web contract map** — route definitions, element IDs, and CSS selectors
+- **AST summary** — file-by-file class/function signatures and import graph
+- **Web contract map** — route definitions, DOM IDs, and CSS selectors
 - **Config key map** — flattened key-value inventory of all config files
 
-This compact representation lets Raphael reason about an entire project within a few thousand tokens, dramatically reducing context-window pressure during code-editing sessions.
+This compact output is what feeds into Raphael's orchestrator tool-calling loop, keeping token usage low during multi-file code edits.
 
 ## How It Is Deployed & Wired Together
 
 ### Deployment
 
-The service follows the homelab's standard **Service Bringup SOP**:
+The service follows the standard **Service Bringup SOP**:
 
-1. **Node selection** — Deployed on `orin-nano` (`192.168.1.116`), chosen for its always-on availability and sufficient resources.
-2. **Directory preparation** — Service directory created at `/opt/raphael-mapper` with ownership set to the `raphael` user.
-3. **Ansible playbook** — Deployed via `~/homelab-iac/playbooks/` using an Ansible playbook that copies application code, sets up the Python `venv`, and installs dependencies.
-4. **Systemd unit** — A dedicated systemd service unit manages the FastAPI process (typically via `uvicorn`), ensuring the service starts on boot and restarts on failure.
-5. **Verification** — Post-deploy health check confirms the service responds on port `8003`.
+1. **Node selected:** `orin-nano` (`192.168.1.116`) — chosen for its always-on availability and sufficient CPU/RAM for lightweight parsing workloads.
+2. **Directory prepared:** `/opt/raphael-mapper` created on the target node.
+3. **Ansible playbook** deploys the application code, creates the `venv`, and installs dependencies.
+4. **Systemd unit** starts and enables the service on boot.
+5. **Verification:** Health check endpoint confirmed, logs reviewed.
 
 ### Data Flow
 
 ```
-Raphael (orchestrator)
+Raphael Orchestrator
   │
-  ├─► tarball POST ──► raphael-mapper:8003
+  ├─► POST tarball ──► raphael-mapper:8003
   │                        │
-  │                        ├─ extract & traverse repo
-  │                        ├─ route files to parsers
-  │                        │   ├─ py_parser.py  (.py)
-  │                        │   ├─ web_parser.py (.html/.css/.js)
+  │                        ├─ Extract & traverse repo
+  │                        ├─ Route files to parsers
+  │                        │   ├─ py_parser.py   (.py)
+  │                        │   ├─ web_parser.py  (.html/.css/.js)
   │                        │   └─ config_parser.py (YAML/TOML/INI)
   │                        │
-  │                        └─ return JSON (AST + contracts + config keys)
+  │                        ├─ Cache result (LRU, 16 entries)
+  │                        └─ Return JSON (AST + contracts + config)
   │
-  └─► uses structured output for Scout & Surgeon edits
+  └─► Receives compact JSON ──► Feeds into Scout/Surgeon edit pipeline
 ```
 
 ### Key Design Decisions
 
-- **Stateless by design** — No persistent database. The in-process LRU cache (16 entries) is ephemeral and lost on restart, keeping the service simple and crash-safe.
-- **Unprivileged execution** — The `raphael` user has a `nologin` shell, limiting blast radius if the service is compromised.
-- **Content-hash caching** — Identical repos submitted in quick succession skip re-parsing, reducing latency for iterative development workflows.
-- **Directory pruning** — Standard noise directories (`.git`, `__pycache__`, `venv`, `node_modules`, `.pytest_cache`) are excluded at traversal time, keeping parse times low and output focused on source code.
+- **Stateless by design:** No persistent database. The in-process LRU cache is ephemeral—restarts clear it. This keeps the service simple and easy to redeploy.
+- **Unprivileged execution:** The `raphael` user has no login shell and minimal filesystem permissions, reducing blast radius if the service is compromised.
+- **Port 8003:** Dedicated port on `orin-nano`, verified available per the pre-flight checklist before deployment.
 
 ### Integration with the Broader Stack
 
-`raphael-mapper` operates as a **tool service** within Raphael's orchestrator. When Raphael needs to understand a codebase before making edits, it packages the target repo as a tarball and POSTs it to the mapper. The structured JSON response feeds directly into the **Scout** phase (analysis) and **Surgeon** phase (targeted edits), enabling precise, multi-file code modifications without loading entire files into the LLM context window.
+`raphael-mapper` is one of several specialized tools in Raphael's orchestrator. Recent orchestrator updates (commit `350d283`) introduced a **4-zone KV cache architecture** and a **context-aware `create_tool` gate**, meaning tool invocations like mapper calls are now gated by context relevance. The harness also caps consecutive tool parse/lint errors at **2 retries** (commit `44e802c`), preventing runaway loops if a repo fails to parse cleanly.
+
+The mapper complements the **Semantic Vector RAG** system (planned for `z170n` / `192.168.1.103` and `sandbox` / `192.168.1.99`), which handles runbook retrieval. Together they give Raphael both **code-level understanding** (via mapper) and **operational knowledge** (via vector RAG) without exceeding the 24,576-token context window.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:02 AM EST.*
