@@ -22,61 +22,58 @@ The mapper ships three parser modules, each targeting a different file family:
 
 - **`parsers/py_parser.py`** — Uses Python's stdlib `ast` module to extract classes, functions, imports, and decorators from `.py` files. Produces structured per-file AST metadata.
 - **`parsers/web_parser.py`** — Handles `.html`, `.css`, and `.js` files. Extracts HTML IDs, defined API routes, CSS selectors, and contract warnings from web assets.
-- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of available settings without reading full config files.
+- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of available settings without reading raw config files.
 
 ### Output Contract
 
 Each parse request returns a structured JSON payload containing:
 
 - **AST summary** — per-file class/function signatures and import graphs
-- **Web contract map** — route definitions, DOM IDs, and CSS selectors
-- **Config key map** — flattened key paths with file origins
+- **Web contract map** — route definitions, element IDs, and CSS selectors
+- **Config key map** — flattened key-value inventory of all config files
 
-This compact output is what gets injected into Raphael's context window during code-editing sessions, replacing raw file reads.
+This compact representation lets Raphael reason about an entire project within a few thousand tokens, dramatically reducing context-window pressure during code-editing sessions.
 
 ## How It Is Deployed & Wired Together
 
 ### Deployment
 
-The service follows the standard **Service Bringup SOP**:
+The service follows the homelab's standard **Service Bringup SOP**:
 
-1. **Node selected:** `orin-nano` (`192.168.1.116`) — chosen for its always-on availability and sufficient resources for lightweight parsing workloads.
-2. **Directory prepared:** `/opt/raphael-mapper` created on the node.
-3. **Ansible playbook:** Deployed via `~/homelab-iac/playbooks/` using the standard playbook pattern.
-4. **Systemd unit:** The service is started and enabled via a dedicated systemd unit, ensuring it survives reboots and restarts on failure.
-5. **Verification:** Health check and log review confirm the service is operational on port `8003`.
+1. **Node selection** — Deployed on `orin-nano` (`192.168.1.116`), chosen for its always-on availability and sufficient resources.
+2. **Directory preparation** — Service directory created at `/opt/raphael-mapper` with ownership set to the `raphael` user.
+3. **Ansible playbook** — Deployed via `~/homelab-iac/playbooks/` using an Ansible playbook that copies application code, sets up the Python `venv`, and installs dependencies.
+4. **Systemd unit** — A dedicated systemd service unit manages the FastAPI process (typically via `uvicorn`), ensuring the service starts on boot and restarts on failure.
+5. **Verification** — Post-deploy health check confirms the service responds on port `8003`.
 
 ### Data Flow
 
 ```
 Raphael (orchestrator)
   │
-  ├─► POST tarball ──► raphael-mapper:8003
+  ├─► tarball POST ──► raphael-mapper:8003
   │                        │
-  │                        ├─ Extract in memory
-  │                        ├─ Route files to parsers
-  │                        ├─ Cache result (LRU, 16 entries)
+  │                        ├─ extract & traverse repo
+  │                        ├─ route files to parsers
+  │                        │   ├─ py_parser.py  (.py)
+  │                        │   ├─ web_parser.py (.html/.css/.js)
+  │                        │   └─ config_parser.py (YAML/TOML/INI)
   │                        │
-  │◄── JSON response ─────┘
+  │                        └─ return JSON (AST + contracts + config keys)
   │
-  └─► Inject compact AST/contract into LLM context
+  └─► uses structured output for Scout & Surgeon edits
 ```
 
-The mapper is **stateless by design**—no database, no persistent storage. The in-process LRU cache is the only state, and it evaporates on restart. This keeps the service simple to deploy, monitor, and roll back.
+### Key Design Decisions
+
+- **Stateless by design** — No persistent database. The in-process LRU cache (16 entries) is ephemeral and lost on restart, keeping the service simple and crash-safe.
+- **Unprivileged execution** — The `raphael` user has a `nologin` shell, limiting blast radius if the service is compromised.
+- **Content-hash caching** — Identical repos submitted in quick succession skip re-parsing, reducing latency for iterative development workflows.
+- **Directory pruning** — Standard noise directories (`.git`, `__pycache__`, `venv`, `node_modules`, `.pytest_cache`) are excluded at traversal time, keeping parse times low and output focused on source code.
 
 ### Integration with the Broader Stack
 
-- **Orchestrator integration:** Recent commits show the orchestrator now uses a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate. The mapper's output feeds into this pipeline as a tool result, allowing Raphael to reason about code structure without consuming the full 24,576-token context window on raw source.
-- **Error resilience:** The harness caps consecutive tool parse/lint errors at **2 retries**, preventing runaway loops if the mapper returns malformed output.
-- **Wiki guard alignment:** The `_wiki_guard` module enforces a max 4-column mobile table linter and centralizes path/markdown linting—ensuring documentation about the mapper (and all services) stays consistent and mobile-friendly.
-
-### Post-Deployment Hygiene
-
-Per the SOP, after any change to `raphael-mapper`:
-
-- Commit updates to the `homelab-iac` repository
-- Update the wiki page in `services/`
-- Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index
+`raphael-mapper` operates as a **tool service** within Raphael's orchestrator. When Raphael needs to understand a codebase before making edits, it packages the target repo as a tarball and POSTs it to the mapper. The structured JSON response feeds directly into the **Scout** phase (analysis) and **Surgeon** phase (targeted edits), enabling precise, multi-file code modifications without loading entire files into the LLM context window.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:56 AM EST.*
