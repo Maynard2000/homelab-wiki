@@ -36,50 +36,63 @@ The HTTP inference server from llama.cpp. It loads the GGUF model into GPU VRAM 
 
 ### raphael-router.service
 
-A systemd unit that ensures `llama-server` starts at boot, runs as user `maynard`, and auto-restarts on failure (5-second cooldown). It sets `LD_LIBRARY_PATH` to include both the llama.cpp build directory and `/usr/local/cuda/lib64` so the CUDA-accelerated kernels resolve correctly on the Jetson's ARM64 SoC.
+A systemd unit that ensures `llama-server` starts on boot, runs as user `maynard`, sets `LD_LIBRARY_PATH` to include both the llama.cpp build directory and `/usr/local/cuda/lib64` (for CUDA runtime access on the Jetson), and auto-restarts with a 5-second backoff on failure.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Playbook: `deploy_tier0_router.yml`
+### Deployment Pipeline (Ansible)
 
-The playbook runs in two phases:
+The service is deployed via the **`deploy_tier0_router.yml`** playbook, which runs in two phases:
 
-1. **Package binaries from `agx-orin`** (`192.168.1.117`) — archives `/opt/llama.cpp/build/bin` into a tarball and fetches it to the Ansible control plane. This avoids recompiling on the Orin Nano.
-2. **Deploy to `orin-nano`** — unarchives the precompiled ARM64 SM87 binaries, downloads the Qwen2.5-3B GGUF model from Hugging Face, writes the systemd unit, and enables/starts the service.
+1. **Package binaries from `agx-orin`** — The playbook first archives `/opt/llama.cpp/build/bin` on the AGX Orin (which has the precompiled ARM64 SM87 binaries), fetches the tarball to the control plane, then ships it to `orin-nano`.
 
-### Key Playbook Variables
-
-- `llama_dir`: `/opt/llama.cpp`
-- `model_dir`: `/opt/models`
-- `router_port`: `8085`
-- `hf_model_path`: `/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf`
-
-### ExecStart Command
-
-```
-/opt/llama.cpp/build/bin/llama-server \
-  -m /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf \
-  --host 0.0.0.0 --port 8085 \
-  --ctx-size 8192 --n-gpu-layers 99
-```
+2. **Deploy on `orin-nano`** — On the target node it:
+   - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`)
+   - Unarchives the precompiled binaries into the build directory
+   - Downloads the Qwen2.5-3B Q4_K_M GGUF from Hugging Face
+   - Writes the `raphael-router.service` systemd unit file
+   - Enables and starts the service
 
 ### Data Flow
 
-1. An incoming request hits `http://orin-nano:8085/v1/chat/completions` (OpenAI-compatible endpoint).
-2. The router model triages the request and returns a classification or short answer.
-3. Based on the response, the orchestrator escalates to the appropriate downstream service — e.g., the 32B deep-strategist on `agx-orin` (`192.168.1.117:8080`), the vision-language model on `agx-orin` (`192.168.1.117:8082`), or a sidecar on the Orin Nano itself (STT on `8001`, TTS on `8880`, RAG API on `8002`).
+```
+Client Request
+  → orin-nano:8085 (llama-server / Qwen2.5-3B)
+    → Triage decision
+      → agx-orin:8080 (Qwen2.5-32B, deep reasoning)
+      → orin-nano:8001 (STT sidecar)
+      → orin-nano:8880 (TTS sidecar)
+      → orin-nano:8002 (RAG API)
+```
 
-### Related Services on `orin-nano`
+The router sits at the front of the request pipeline. It classifies intent and forwards to the appropriate backend. The AGX Orin (`agx-orin`, `192.168.1.117`) hosts the heavier 32B model on port `8080` for tasks requiring deep strategic reasoning.
 
-The `migrate-tier0-to-orin-nano.yml` playbook deploys additional Tier-0 sidecars alongside the router:
+### Key Ports on orin-nano
 
-- **STT** (faster-whisper `small.en`) — port `8001`
-- **TTS** (Kokoro-82M ONNX) — port `8880`
-- **RAG** (Qdrant + API) — ports `6333` / `8002`
+| Service | Port | Unit |
+|---------|------|------|
+| Tier-0 Router (Qwen2.5-3B) | `8085` | `raphael-router.service` |
+| STT (faster-whisper) | `8001` | — |
+| TTS (Kokoro) | `8880` | — |
+| RAG API | `8002` | — |
+| Qdrant (vector DB) | `6333` | — |
 
-These share the Orin Nano's GPU and NVMe storage but run in isolated Python venvs under `/opt/raphael-multimodal/` and `/opt/raphael-rag/`.
+### Environment & Library Path
+
+The systemd unit sets:
+
+```
+LD_LIBRARY_PATH=/opt/llama.cpp/build/bin:/usr/local/cuda/lib64
+```
+
+This ensures the Jetson's CUDA runtime libraries are found at startup — critical for GPU-accelerated inference on ARM64.
+
+### Restart Policy
+
+- `Restart=always` with `RestartSec=5` — if the process crashes or is OOM-killed, systemd waits 5 seconds and relaunches it automatically.
+- `After=network.target` — the service won't start until networking is up, preventing bind failures on boot.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:41 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:47 PM EST.*
