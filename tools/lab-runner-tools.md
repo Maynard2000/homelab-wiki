@@ -19,7 +19,7 @@ The suite lives as a directory tree under `~/lab-runner/`:
 | `~/lab-runner/config.py` | Runner configuration |
 | `~/lab-runner/tools/_wiki_guard.py` | Centralized path/Markdown linting & error recovery |
 
-The orchestrator now implements a **4-zone KV cache architecture** with thread lifecycle management, ensuring efficient context handling across multi-step tool invocations.
+The orchestrator implements a **4-zone KV cache architecture** with thread lifecycle management, ensuring efficient context handling across multi-step tool invocations. The `create_tool` gate is context-aware: it only fires when the user explicitly asks to create, build, or make a new tool.
 
 ---
 
@@ -34,73 +34,87 @@ The orchestrator now implements a **4-zone KV cache architecture** with thread l
 | `cluster_health` | Fast read-only health check across all nodes |
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
-| `read_inventory` | List all known cluster machines, IPs, OS, hardware, RAM, GPUs |
-
-### Discovery & Networking
-
-| Tool | What It Does |
-|------|--------------|
 | `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
-| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
-| `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
+| `read_inventory` | List all known cluster machines from inventory.json |
 
 ### Knowledge & Memory
 
 | Tool | What It Does |
 |------|--------------|
-| `remember_fact` | Append a bullet point to `MEMORY.md` |
-| `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
-| `wiki_read` | List or read a specific Markdown page on `wiki.home` |
+| `remember_fact` | Appends a bullet point to MEMORY.md |
+| `save_skill` | Appends a validated runbook to SKILLS.md |
+| `wiki_read` | List or read Markdown pages on wiki.home |
 | `wiki_search` | Read-only keyword search across wiki pages |
-| `web_search` | Search the public web for docs, releases, or troubleshooting |
 
-### Automation & Tooling
+### External & Web
 
 | Tool | What It Does |
 |------|--------------|
-| `git_sync` | Stage, commit, and push changes in an allowed repo |
-| `create_tool` | Build a new tool module (only on explicit user request) |
+| `fetch_url` | Fetch and extract plain text from an HTTP/HTTPS URL |
+| `web_search` | Search the public web for docs, releases, troubleshooting |
+
+### Infrastructure & Deployment
+
+| Tool | What It Does |
+|------|--------------|
+| `git_sync` | Stage, commit, and push changes in allowed repos |
+| `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
+
+### Tool Creation
+
+| Tool | What It Does |
+|------|--------------|
+| `create_tool` | Build a new tool module (only on explicit request) |
 
 ---
 
 ## (3) How It Is Deployed and Wired Together
 
-### Orchestrator Architecture
+### Orchestrator & Thread Lifecycle
 
-The orchestrator is the central dispatcher. It uses a **4-zone KV cache** to manage context across multi-step tool invocations:
+The orchestrator sits at the top of the call chain. It uses a **4-zone KV cache** to maintain context across multi-step tool invocations:
 
-- **Zone 1–3**: Short-term, working, and session context zones that hold recent tool outputs and user intent.
-- **Zone 4**: Persistent context for long-lived facts and skill references.
+- **Zone 1** — System prompt and persona context
+- **Zone 2** — Conversation history and recent turns
+- **Zone 3** — Active tool results and intermediate state
+- **Zone 4** — Persistent memory (MEMORY.md, SKILLS.md references)
 
-Thread lifecycle management ensures each conversation thread maintains its own cache state, preventing context bleed between independent tasks.
+Thread lifecycle management ensures that each conversation thread is properly scoped, with cache zones flushed or rotated as needed to stay within context limits.
 
-### Context-Aware `create_tool` Gate
+### Tool Dispatch & Error Handling
 
-The `create_tool` tool is gated behind a context-aware check: it is **only invoked when the user explicitly asks** to create, build, or make a new tool. This prevents accidental tool generation during normal operations.
+When a request arrives, the orchestrator classifies intent and routes to the matching tool module. Key guardrails:
 
-### Error Handling & Linting
+- **`create_tool` gate** — Only fires on explicit user intent to build a new tool; prevents accidental tool creation.
+- **Harness retry cap** — Consecutive tool parse or lint errors are capped at **2 retries** before the harness aborts and surfaces the error. This prevents runaway retry loops.
+- **`_wiki_guard.py`** — Centralizes path validation, Markdown linting, and error recovery for all wiki-related tools. It enforces a max 4-column mobile table linter and provides defensive JSON/Markdown parsing with graceful fallback.
 
-Recent commits hardened the suite with defensive parsing and error recovery:
+### Inventory Data Flow
 
-- **Tool parse/lint errors** are capped at **2 consecutive retries** before the harness aborts, preventing runaway error loops.
-- **`_wiki_guard.py`** centralizes all path validation, Markdown linting, and error recovery logic. It enforces a **max 4-column mobile table linter**, ensuring all wiki output remains mobile-friendly.
-- Defensive JSON/Markdown parsing catches malformed tool outputs before they propagate.
+```
+discover_nodes → LAN scan → inventory.json + inventory.md
+                                    ↓
+read_inventory / cluster_health / cluster_temps / etc.
+                                    ↓
+                          Read from inventory.json
+```
 
-### Data Flow
+All cluster-facing tools (`cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node`) read node addresses from `inventory.json`. The `discover_nodes` tool is the sole writer — it scans the local LAN for SSH-accessible hosts, detects OS, init system, hardware, RAM, GPU, and Docker status, then updates both `inventory.json` and `inventory.md`.
 
-1. **User request** arrives at the orchestrator.
-2. Orchestrator classifies intent and selects the appropriate tool.
-3. Tool executes via `run(**kwargs)`, typically SSH-ing into cluster nodes or reading local files.
-4. Results are cached in the orchestrator's KV zones and returned to the user.
-5. For wiki output, `_wiki_guard.py` validates formatting before publishing.
+### Git Sync & Wiki Integration
 
-### Inventory Management
+- **`git_sync`** stages, commits, and pushes changes in two allowed repositories: `raphael` (wiki content) and `homelab-iac` (infrastructure-as-code).
+- **`wiki_read`** and **`wiki_search`** interact with the wiki served at `http://wiki.home`, providing read-only access to all Markdown documentation pages.
+- **`remember_fact`** and **`save_skill`** persist knowledge to `MEMORY.md` and `SKILLS.md` respectively, building a growing institutional memory for the assistant.
 
-`inventory.json` is the single source of truth for cluster node data. It is updated by `discover_nodes` and read by most inspection tools. `inventory.md` is a human-readable mirror generated from the same data.
+### Recent Changes (Periodic Review)
 
-### Git Integration
+Recent commits reflect ongoing hardening:
 
-`git_sync` handles version control for allowed repositories (`raphael` and `homelab-iac`), enabling automated commits of configuration changes, inventory updates, and wiki edits.
+- **4-zone KV cache** and thread lifecycle added to the orchestrator for better context management.
+- **Retry cap** at 2 consecutive parse/lint errors prevents infinite loops in the harness.
+- **`_wiki_guard.py`** was refactored to centralize all path/Markdown linting and error recovery, replacing scattered per-tool validation logic.
+- **Node inventory** was updated via a discovery run, keeping the cluster state current.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:41 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:48 AM EST.*
