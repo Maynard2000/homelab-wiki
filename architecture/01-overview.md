@@ -31,55 +31,68 @@ The architecture promotes five core principles:
 
 ## Service & Port Map
 
-| Node | Service | Port |
-|:---|:---|:---|
-| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | llama-server | 8080 |
-| `agx-orin` (`192.168.1.128`) | llama-server | 8080 |
-| `agx-orin` (`192.168.1.128`) | Vision endpoint | 8082 |
-| `agx-orin` (`192.168.1.128`) | RAG server | 8002 |
-| `orin-nano` (`192.168.1.116`) | Router LLM | 8085 |
-| `orin-nano` (`192.168.1.116`) | STT (Whisper) | 8001 |
-| `orin-nano` (`192.168.1.116`) | TTS | 8880 |
-| `orin-nano` (`192.168.1.116`) | Mapper | 8003 |
+### Tier-0 — `orin-nano` (`192.168.1.116`)
 
----
+The sensory and memory I/O hub. Runs lightweight, latency-sensitive services:
 
-## What Each Tier Does
+- **Router LLM** — `:8085/v1` — `qwen2.5-3b-router` for fast intent classification and pass-1 reasoning
+- **STT (Speech-to-Text)** — `:8001/v1/audio/transcriptions` — voice transcription endpoint
+- **TTS (Text-to-Speech)** — `:8880/v1/audio/speech` — speech synthesis endpoint
+- **Mapper** — `:8003` — semantic mapping / embedding service
 
-### Control Plane — `ai-master`
+### Tier-1 — `maynard-Z170N-Gaming-5` (`192.168.1.103`)
 
-The orchestrator runs on `ai-master` (Ubuntu 26.04.1, Docker-enabled). It hosts the Python/FastAPI harness that routes user requests to the appropriate inference tier. It does **not** run any model weights locally. The harness implements a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate, plus a retry cap of 2 consecutive tool parse/lint errors to prevent runaway loops.
+Fast tactical inference on discrete GPU VRAM:
 
-### Tier-0: Sensory & Memory — `orin-nano`
+- **llama-server** — `:8080/v1` — currently serving `qwen2.5-coder-7b` (detected), provisioned for `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` with 24 576-token context window
+- CUDA architecture `61` (Pascal), built from source via `homelab-iac/playbooks/z170n.yml`
 
-The Jetson Orin NX handles all I/O-adjacent AI services:
+### Tier-2 — `agx-orin` (`192.168.1.128`)
 
-- **Router LLM** (`:8085`) — a lightweight model (`qwen2.5-3b-router`) that classifies incoming requests and decides which tier should handle them.
-- **STT** (`:8001`) — speech-to-text transcription endpoint.
-- **TTS** (`:8880`) — text-to-speech synthesis endpoint.
-- **Mapper** (`:8003`) — semantic mapping / embedding service.
+Deep architectural reasoning and edge AI:
 
-### Tier-1: Fast Tactician — `maynard-Z170N-Gaming-5`
+- **llama-server** — `:8080/v1` — serving `Qwen4-35B-A3B-UD-IQ4_XS` (multi-part GGUF)
+- **Vision** — `:8082/v1/chat/completions` — vision inference endpoint
+- **RAG** — `:8002` — semantic retrieval / vector search service
 
-A bare-metal x86_64 node with a GTX 1080 Ti (11 GB VRAM). Runs **llama.cpp** compiled for CUDA compute capability 6.1, serving `qwen2.5-coder-7b` on port **8080** with a 24,576-token context window. This is the everyday workhorse for coding tasks, file edits, and tactical reasoning. Provisioned via the Ansible playbook `z170n.yml` under user `maynard`, with models stored at `/home/maynard/ai-stack/models`.
+### Control Plane — `ai-master` (`192.168.1.102`)
 
-### Tier-2: Deep Strategist — `agx-orin`
-
-The Jetson AGX Orin (30 GB unified memory) runs the heaviest model: `Qwen4-35B-A3B-UD-IQ4_XS` (split across two GGUF shards) on port **8080** via `llama-server.service`. It also hosts:
-
-- **Vision endpoint** (`:8082`) — image/multimodal inference.
-- **RAG server** (`:8002`) — semantic retrieval-augmented generation for document search.
+- **Orchestrator** — Python/FastAPI application using `config.py` to route requests across tiers
+- **4-Zone KV Cache Architecture** — manages thread lifecycle and context-aware tool gating
+- **Harness** — caps consecutive tool parse/lint errors at 2 retries for resilience
+- **Wiki Guard** (`_wiki_guard`) — centralized path/Markdown linting with defensive JSON parsing and error recovery
 
 ---
 
 ## How It's Wired Together
 
-1. **Configuration** — `config.py` reads environment variables (`.env`) to resolve all endpoint URLs. The orchestrator on `ai-master` knows every worker by its LAN IP and port.
-2. **Request Flow** — User input hits the harness → router on `orin-nano:8085` classifies intent → harness dispatches to the appropriate tier (Z170N for code, AGX Orin for deep reasoning, or orin-nano for voice/embedding tasks).
-3. **Provisioning** — Ansible playbooks in `~/homelab-iac` (e.g., `z170n.yml`) install dependencies, build llama.cpp, download models, and configure systemd units. The `profile_infra.yaml` file tracks defined vs. detected state for drift detection.
-4. **State Tracking** — `inventory.json` is the authoritative node registry, refreshed by periodic discovery. Each node's status, hardware specs, and loaded models are recorded with UTC timestamps.
+### Configuration Flow
 
-All inference remains on-premises. No cloud API calls are made for model execution, transcription, or search.
+All endpoint URLs are defined in `config.py` and resolved from environment variables (`.env`), with sensible defaults pointing to the canonical IPs:
+
+| Service | Default URL |
+|:---|:---|
+| Router | `http://192.168.1.116:8085/v1` |
+| Tier-2 LLM | `http://192.168.1.128:8080/v1` |
+| Tier-1 LLM | `http://192.168.1.103:8080/v1` |
+| STT | `http://192.168.1.116:8001` |
+| TTS | `http://192.168.1.116:8880` |
+| RAG | `http://192.168.1.128:8002` |
+| Vision | `http://192.168.1.128:8082` |
+| Mapper | `http://192.168.1.116:8003` |
+
+### Request Lifecycle
+
+1. **User query** arrives at the orchestrator on `ai-master`.
+2. **Router** (`orin-nano:8085`) classifies intent — simple queries stay on Tier-1, complex planning escalates to Tier-2.
+3. **Tier-1** (`z170n:8080`) handles fast tactical execution (code generation, tool calls).
+4. **Tier-2** (`agx-orin:8080`) handles deep reasoning, architecture decisions, and multi-step planning.
+5. **RAG** (`agx-orin:8002`) provides semantic search over indexed knowledge.
+6. **Voice I/O** routes through `orin-nano` for STT/TTS when audio is involved.
+
+### Provisioning
+
+All worker nodes are provisioned via **Ansible playbooks** in `~/homelab-iac`. The `z170n.yml` playbook, for example, installs build dependencies, compiles `llama.cpp` with CUDA 61 support, downloads the model GGUF, and configures a `systemd` unit. Each node runs `systemd` (or `openrc` on Alpine-based Pi nodes) and is tracked in `inventory.json` with hardware specs, OS details, and last-seen timestamps. The `profile_infra.yaml` file maintains a declarative
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:02 AM EST.*
