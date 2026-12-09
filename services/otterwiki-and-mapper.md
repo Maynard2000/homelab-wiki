@@ -44,46 +44,36 @@ The `wiki_write` tool creates or updates Markdown pages by SSHing into the wiki 
 1. **Arg normalization** — `normalize_args()` accepts aliases (`page`/`path`/`slug`/`file`, `content`/`body`/`markdown`/`text`).
 2. **Path linting** — `lint_wiki_path()` validates the slug (no spaces; alphanumeric, hyphens, underscores, dots).
 3. **Markdown linting** — `lint_markdown()` enforces a minimum of 10 characters and applies a max 4-column mobile table linter (enforced via `_wiki_guard`).
-4. **Remote write** — Content is base64-encoded, sent via SSH, decoded on the wiki host, then `git add` + `git commit` under the identity `Raphael <raphael@homelab.local>`.
-5. **Error recovery** — Defensive tool JSON/Markdown parsing with a cap of 2 consecutive retries on parse/lint errors.
+4. **Remote write** — Content is base64-encoded, sent via SSH, decoded on the wiki host, then committed to Git as user `Raphael <raphael@homelab.local>`.
 
 ### `curate_wiki.py` — Automated Curation Daemon
 
-A background worker that continuously inspects OtterWiki against the latest Git commits in `homelab-iac` and `lab-runner`, then curates one subject at a time.
+A background worker that inspects OtterWiki against newest Git commits and RAG results, curating one subject at a time. Key behaviors:
 
-- **State persistence** — JSON state file at `~/.cache/raphael_wiki_state.json` tracks pending files, cursor position, and curated subjects.
-- **Commit tracking** — `_refresh_pending_commits()` diffs `git_head()` against stored SHAs across both repos, collecting up to 50 changed files.
+- **State tracking** — Persists to `~/.cache/raphael_wiki_state.json` (tracks pending files, cursor position, paused state).
+- **Commit diffing** — `_refresh_pending_commits()` compares `homelab-iac` and `lab-runner` HEAD SHAs against stored state to detect new/changed files.
 - **User-aware scheduling** — `is_user_busy()` checks active web tasks and a 20-second idle window before yielding.
 - **Actions** — `status`, `step`, `reorganize`, `pause`, `resume`, `prune`.
-- **Home page auto-update** — `_update_home()` regenerates the wiki index page with timestamps and track-based slug grouping.
+- **Home page auto-update** — `_update_home()` regenerates the wiki index page with timestamps and track-based taxonomy.
 
-### `_wiki_planner.py` — Subject Synthesis & LLM Routing
+### `_wiki_planner.py` — LLM-Driven Planning
 
-The planning layer that decides what to curate and how:
+The planner synthesizes curation subjects by:
 
-- **LLM failover** — `_pick_llm_url()` health-checks `agx-orin` (`192.168.1.116`) first, then falls back to `z170n` (`192.168.1.103`) with a 0.6s timeout.
-- **RAG integration** — `query_rag()` POSTs to the RAG endpoint (`RAG_URL/search`) with a query and `top_k`, returning matching Markdown chunks.
-- **Tool table generation** — `_tool_table()` AST-parses all `*.py` files in `lab-runner/tools/` to extract `TOOL_NAME`, `TOOL_DESC`, and function signatures for auto-documentation.
-- **Service discovery** — `_service_subjects()` scans `~/homelab-iac/playbooks/*.yml` to identify deployable services.
+- **LLM failover** — `_pick_llm_url()` health-checks `agx-orin` (`192.168.1.116`) then `z170n` (`192.168.1.103`), selecting whichever responds first.
+- **RAG queries** — `query_rag()` POSTs to `{RAG_URL}/search` for top-k semantic hits.
+- **Tool introspection** — `_tool_table()` AST-parses all `*.py` files in `lab-runner/tools/` to auto-generate a tool inventory table.
+- **Git diffing** — `git_changed_files()` returns files modified since a given SHA across both repos.
 
-### `_wiki_guard.py` — Shared Linting & SSH Utilities
+### `_wiki_guard.py` — Shared Validation Layer
 
-Centralized module providing:
-
-- `WIKI_REPO` — canonical path constant for the Git repository.
-- `lint_wiki_path()` — slug validation.
-- `lint_markdown()` — content validation with mobile table enforcement.
-- `normalize_args()` — flexible argument alias resolution.
-- `run_wiki_ssh()` — SSH execution wrapper with timeout handling.
-- `tool_err()` — standardized error response formatting.
+Centralizes path/markdown linting, error recovery, and defensive tool JSON/Markdown parsing. All wiki tools import from this module (`WIKI_REPO`, `lint_markdown`, `lint_wiki_path`, `normalize_args`, `run_wiki_ssh`, `tool_err`).
 
 ---
 
 ## Semantic Vector RAG
 
 ### Architecture
-
-Search is being upgraded from exact keyword/regex matching to semantic vector retrieval:
 
 | Component | Host | Function |
 | :--- | :--- | :--- |
@@ -93,15 +83,19 @@ Search is being upgraded from exact keyword/regex matching to semantic vector re
 
 ### Data Flow
 
-1. Page edited via OtterWiki UI or `wiki_write` → Git commit.
-2. Post-commit hook fires → Python re-indexer chunks Markdown and embeds via `z170n`.
-3. Embeddings stored in sqlite-vec on `sandbox`.
-4. `wiki_search.py` embeds the query via `z170n`, retrieves top 3–5 chunks from `sandbox`.
-5. Results returned to Raphael within the 24,576-token context window.
-
-### Deployment
-
-Codified in `Maynard2000/homelab-iac` via Ansible playbooks. The embedding service, indexer script, and Git hook are all managed declaratively.
+1. A page is written via `wiki_write` or the OtterWiki UI.
+2. Git post-commit hook fires in `/opt/otterwiki/app-data/repository`.
+3. Python re-indexer chunks the Markdown, embeds via `z170n`, and upserts into the sqlite-vec store on `sandbox`.
+4. `wiki_search` embeds the query via `z170n` and returns top 3–5 matching chunks from `sandbox`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:28 AM EST.*
+
+## Deployment & Wiring
+
+- **Ansible** (`~/homelab-iac/playbooks/`) codifies OtterWiki, embedding service, indexer script, and Git hook.
+- **SSH** — All wiki tools connect to `WIKI_HOST` using `SSH_KEY_PATH` and `SSH_USER` from `config.py`.
+- **LLM endpoints** — `ORIN_LLM_URL` (agx-orin) and `Z170N_LLM_URL` (z170n) are configured in `config.py`; the planner health-checks both with a 0.6s timeout.
+- **RAG endpoint** — `RAG_URL` points to the search API on `sandbox`; queried via `POST /search` with `{"query": ..., "top_k": ...}`.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:34 AM EST.*
