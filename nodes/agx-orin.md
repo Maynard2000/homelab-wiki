@@ -46,24 +46,25 @@ The Ansible playbook performs the following on first provisioning:
 | **Static IP** | Sets `eno1` to 192.168.1.128/24 via NetworkManager |
 | **Apt upgrade** | Updates package cache and applies safe upgrades |
 | **CLI packages** | Installs curl, git, htop, tmux, cmake, build-essential, python3-venv |
-| **CUDA paths** | Writes `/etc/profile.d/cuda.sh` for PATH and LD_LIBRARY_PATH |
+| **CUDA paths** | Writes `/etc/profile.d/cuda.sh` with PATH and LD_LIBRARY_PATH |
 | **Power mode** | Sets Jetson to MAXN (mode 0) via `nvpmodel -m 0` |
-| **Clock lock** | Creates `jetson-clocks.service` to lock clocks at max on boot |
+| **Clock lock** | Creates `jetson-clocks.service` to lock clocks at boot |
 | **Docker** | Ensures Docker daemon is started and enabled |
 
 ### 2. LLM Inference Service (`llama-server.service`)
 
-The node runs a llama.cpp-based inference server on port **8080**, managed by a systemd unit named `llama-server.service`.
+The primary workload on this node is a **llama.cpp inference server** serving a large language model:
 
-- **Model loaded:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-- **Port:** 8080
-- **State:** enabled and running (detected)
+- **Service unit:** `llama-server.service` (systemd, enabled)
+- **Port:** `8080`
+- **Active model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **State:** Running and detected as active
 
-This is the primary service fulfilling the `tier-2-deep-strategist` role — handling complex reasoning tasks that benefit from the larger 35B-parameter model with quantized weights.
+This is a quantized GGUF model (IQ4_XS quantization) split across two shards, running with CUDA-accelerated GPU inference on the Orin's integrated GPU.
 
-### 3. Future: Vision Model (planned)
+### 3. Planned: Vision Model Service
 
-A `vision-model` service is planned for on-demand activation. Port and unit details are templated in inventory and not yet deployed.
+A future `vision-model` service is planned for on-demand deployment (port and unit defined in inventory variables but not yet active).
 
 ---
 
@@ -71,41 +72,36 @@ A `vision-model` service is planned for on-demand activation. Port and unit deta
 
 ### Network Configuration
 
-- **Interface:** `eno1` (driver: `nvethernet`)
-- **Static IP:** 192.168.1.128/24
-- **Gateway:** 192.168.1.1
-- **DNS:** 192.168.1.2, 1.1.1.1
-- **Connection name:** "Wired connection 1" (NetworkManager)
+The node uses a static IP assignment via NetworkManager:
+
+- **Interface:** `eno1` (NVIDIA Ethernet, nvethernet driver)
+- **IP:** `192.168.1.128/24`
+- **Gateway:** `192.168.1.1`
+- **DNS:** `192.168.1.2`, `1.1.1.1`
+- **Connection name:** "Wired connection 1"
 
 ### Systemd Units
 
 | Unit | Purpose |
 |------|---------|
-| `jetson-clocks.service` | Oneshot; locks CPU/GPU clocks to max performance at boot |
-| `llama-server.service` | Runs the Qwen4-35B inference server on port 8080 |
-| `docker.service` | Container runtime (enabled, started) |
+| `jetson-clocks.service` | Oneshot; locks CPU/GPU clocks to max at boot |
+| `llama-server.service` | Long-running LLM inference on port 8080 |
+| `docker.service` | Container runtime (enabled at boot) |
 
 ### Data Flow
 
-1. **Control plane** (orchestrator) sends inference requests to `agx-orin:8080`
-2. **llama-server** loads the Qwen4-35B GGUF model (split across 2 shards) into GPU memory via CUDA
-3. Responses stream back to the orchestrator for further routing or user delivery
+1. **Control plane** (homelab orchestrator) sends inference requests to `agx-orin:8080`
+2. **llama-server** loads the Qwen4-35B model from NVMe storage into GPU memory
+3. **CUDA runtime** accelerates matrix operations on the Orin GPU
+4. Responses stream back to the orchestrator over the local 1 Gb/s Ethernet link
 
-### Deployment Pipeline
+### Ansible Management
 
-- **Inventory:** Node registered in `profile_infra.yaml` with full hardware specs, roles, and service definitions
-- **Provisioning:** `setup-agx-orin.yml` Ansible playbook handles first-boot configuration
-- **State tracking:** `defined` vs `detected` roles and services are compared for drift — currently **zero drift**
+The node is provisioned and maintained through `homelab-iac/playbooks/setup-agx-orin.yml`. The playbook is idempotent — re-running it will only apply changes if the system state has drifted. The `jetson-clocks.service` is managed via a handler that triggers `daemon_reload` and enables the unit on first run.
 
----
+### Drift Status
 
-## Service Summary
-
-| Service | Port | Model |
-|---------|------|-------|
-| `llama-server` | 8080 | Qwen4-35B-A3B-UD-IQ4_XS |
-
-The node is healthy, fully aligned with its intended role, and ready to accept deep-reasoning workloads from the orchestrator.
+The node reports **zero drift** — defined roles match detected roles, and the service state (active) matches between intent and reality. The `drift_reason` field notes that no independent service discovery has been recorded beyond the baseline check, but all observed states align with the operator's intent.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:33 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:40 AM EST.*
