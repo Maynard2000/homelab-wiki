@@ -2,7 +2,7 @@
 
 ## What Is Installed and Configured
 
-The **Scout & Surgeon** pipeline is a multi-file, AI-assisted code-editing system that lets Raphael safely modify repositories (`~/lab-runner`, `~/homelab-iac`, and future edge/microcontroller repos) across a three-node GPU cluster. No file is ever touched on disk until a human explicitly approves the staged diff through the web UI.
+The **Scout & Surgeon** pipeline is a multi-file, AI-assisted code-editing system that lets Raphael safely modify repositories (`~/lab-runner`, `~/homelab-iac`, and future edge/microcontroller repos) across the homelab cluster. No file is ever touched on disk until a human explicitly approves the staged diff through the web UI.
 
 Two Python modules implement the entire pipeline:
 
@@ -33,39 +33,39 @@ These modules run inside the `lab-runner` Python virtual environment on **ai-mas
 
 ---
 
-## What Each Component Does (Plain English)
+## 3-Tier Execution Pipeline
 
-### Stage 1 — Map (`orin-nano:8003`)
+### Stage 1 — Map (`orin-nano`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory in memory, excluding `.git`, `venv`, `__pycache__`, and `*.log`, then streams it to `POST /map`. The `orin-nano` service returns a compact Markdown AST/Contract map plus structured line spans describing every function, class, and cross-file import.
+`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans describing every function, class, and cross-file import.
 
-### Stage 2 — Scout (`z170n:8080`)
+### Stage 2 — Scout (`z170n`)
 
-The Scout (Tier-1 Tactician) receives the compact map and the user's task description. It identifies only the **minimal** target files and line ranges, returning a structured JSON response like:
+The Scout receives the compact map and the user's task description. It identifies only the **minimal target files and line ranges**, returning a structured JSON response:
 
 ```json
-{"slices": [{"file": "web.py", "start_line": 10, "end_line": 45}]}
+{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
 ```
 
-`mapper_client.slice_lines()` then extracts numbered code slices. When a file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
+`mapper_client.slice_lines()` then extracts numbered code slices. When a target file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
 
-### Stage 3 — Surgeon (`agx-orin:8080`)
+### Stage 3 — Surgeon (`agx-orin`)
 
-The Surgeon (Tier-2 Editor) receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks:
+The Surgeon receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks:
 
 ```json
 {"summary": "...", "edits": [...]}
 ```
 
-A **1-shot automatic self-heal retry** fires if a search block fails to match on the first pass, giving the Surgeon a second chance to produce a correct hunk.
+A **1-shot automatic self-heal retry** fires if a search block fails to match on pass 1, giving the model a second chance to produce a correct anchor.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching with automatic indentation alignment, and re-POSTs the patched tree to `orin-nano:8003/map`. The system:
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`.
 
 - **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
 - **Reports** any broken HTML/JS/FastAPI contracts
-- **Writes** verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
+- Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
@@ -73,27 +73,15 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ---
 
-## How It Is Wired Together Under the Hood
+## Data Flow Summary
 
-### Data Flow
+1. **Tarball** → `ai-master` builds, `orin-nano` parses
+2. **Map + Task** → `z170n` selects slices
+3. **Slices + Contract** → `agx-orin` generates edits
+4. **Edits** → `ai-master` sandboxes, `orin-nano` re-verifies
+5. **Diff** → human approves via `ai-master:8090` web UI
 
-1. **Tarball → Map:** `mapper_client` builds an in-memory tarball and POSTs it to `orin-nano:8003/map`.
-2. **Map → Scout:** The compact AST map is sent to `z170n:8080` with the user task; Scout returns minimal file/line slices.
-3. **Slices → Surgeon:** Extracted code slices + contract map go to `agx-orin:8080`; Surgeon returns search/replace hunks.
-4. **Hunks → Sandbox:** `ai-master` applies hunks in `/tmp/raphael_surgery_*`, re-verifies via `orin-nano:8003/map`, and writes the diff JSON to `.pending_tools/`.
-5. **Diff → UI → Disk:** The web UI at `ai-master:8090` displays the diff; on approval, files are written and the registry hot-reloads.
-
-### Deployment & Systemd
-
-- **`raphael.service`** (user-level systemd unit on `ai-master`) runs `uvicorn web:app --host 0.0.0.0 --port 8090` inside `~/lab-runner/.venv`.
-- The Ansible playbook `ai-master.yml` provisions the venv, installs dependencies, and enables the service.
-- `orin-nano`, `z170n`, and `agx-orin` run their respective inference/mapper services independently; `scout_and_surgery.py` communicates with them over HTTP.
-
-### Error Handling & Guardrails
-
-- Consecutive tool parse/lint errors are capped at **2 retries** (commit `44e802c`).
-- The orchestrator uses a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate (commit `350d283`).
-- Defensive tool JSON/Markdown parsing with error recovery is built into the harness (commit `e81bcd5`).
+Each stage is stateless and idempotent—re-running the pipeline on the same repo and task produces the same staged diff without side effects.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:53 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:58 AM EST.*
