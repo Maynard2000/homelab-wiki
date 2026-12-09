@@ -28,11 +28,11 @@ This playbook deploys three Tier-0 services on the Orin Nano:
 ### Deployment Steps
 
 1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
-2. **Directory structure** — Creates `/opt/raphael-multimodal/` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag/` (with `qdrant_storage/`, `cache/`).
+2. **Directory structure** — Creates `/opt/raphael-multimodal/` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag/` (with `qdrant_storage/` and `cache/`).
 3. **Python venv** — Creates an isolated virtualenv at `/opt/raphael-multimodal/venv` and installs `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
 4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master's `/tmp/kokoro-stage/`.
-5. **DSP config** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch parameters (MSE loss 0.201).
-6. **STT server** — Deploys a FastAPI server with the homelab vocabulary prompt baked in for domain-specific transcription accuracy.
+5. **DSP configuration** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch parameters (MSE loss 0.20101).
+6. **STT server** — Writes a FastAPI server script with the homelab vocabulary prompt baked in for accurate transcription of domain-specific terms.
 
 ---
 
@@ -40,15 +40,14 @@ This playbook deploys three Tier-0 services on the Orin Nano:
 
 ### What It Does
 
-Deploys a fast triage router LLM on the Orin Nano using precompiled ARM64 SM87 binaries built on the AGX Orin.
+Deploys a fast triage router LLM (Qwen2.5-3B-Instruct, Q4_K_M quantization) on the Orin Nano at port `8085`. This model handles quick intent classification and routing decisions before heavier models are invoked.
 
-### Deployment Flow
+### Deployment Steps
 
-1. **Archive binaries on agx-orin** — Tarballs `/opt/llama.cpp/build/bin` and fetches to the control plane.
-2. **Unarchive on orin-nano** — Extracts to `/opt/llama.cpp/build/`.
-3. **Download model** — Pulls `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face to `/opt/models/`.
-4. **Systemd unit** — Installs `raphael-router.service` running `llama-server` on port `8085` with `--ctx-size 8192 --n-gpu-layers 99`.
-5. **Enable & start** — Daemon-reloads and starts the service.
+1. **Build artifact transfer** — Archives `/opt/llama.cpp/build/bin` on `agx-orin` (precompiled ARM64 SM87 binaries), fetches the tarball to the control plane, then unarchives it on `orin-nano` at `/opt/llama.cpp/build/`.
+2. **Model download** — Pulls `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face to `/opt/models/` on orin-nano.
+3. **Systemd unit** — Installs `raphael-router.service` running `llama-server` with `--ctx-size 8192 --n-gpu-layers 99` (full GPU offload), bound to `0.0.0.0:8085`.
+4. **Service activation** — Enables and starts the unit with `Restart=always` and a 5-second restart delay.
 
 ---
 
@@ -56,42 +55,50 @@ Deploys a fast triage router LLM on the Orin Nano using precompiled ARM64 SM87 b
 
 ### What It Does
 
-A three-phase playbook that exports a fine-tuned voice model and deploys it across the cluster:
+A three-phase playbook that exports a fine-tuned ONNX voice model from the training node and deploys it to the production TTS service.
+
+### Phase Breakdown
 
 | Phase | Host | Action |
 |---|---|---|
 | Export | `thinkpad-p53` | Find latest `.ckpt`, export to `raphael.onnx` |
-| Deploy | `agx-orin` | Copy ONNX + config to TTS voices dir, restart |
-| Retire | `pi4-worker-01` | Stop and disable legacy TTS service |
+| Deploy | `agx-orin` | Copy ONNX + config, restart TTS, verify health |
+| Cleanup | `pi4-worker-01` | Stop and disable legacy TTS service |
 
 ### Key Details
 
-- The export step searches `/opt/piper/piper-repo/lightning_logs` for the newest checkpoint (excluding the base `amy-medium-base.ckpt`).
+- The export step searches `/opt/piper/piper-repo/lightning_logs` and `/opt/raphael-tts` for the newest checkpoint (excluding `amy-medium-base.ckpt`).
 - Artifacts are fetched to ai-master at `/tmp/raphael-voice/` as a staging relay.
-- Post-deploy health check hits `http://localhost:8880/health` on agx-orin with 5 retries.
-- The pi4-worker-01 retirement step uses `ignore_unreachable: true` so it won't fail if the node is offline.
+- On `agx-orin`, files land in `/opt/raphael-multimodal/tts/voices/` and the `raphael-tts` service is restarted.
+- Health verification polls `http://localhost:8880/health` with up to 5 retries.
 
 ---
 
 ## 4. OtterWiki Migration (`migrate-otterwiki.md`)
 
-A manual runbook for moving the wiki container between nodes:
+### What It Does
 
-1. **Stop** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source.
-2. **Sync** — `rsync -aHAX --numeric-ids` the `/opt/otterwiki/app-data/` directory to the target, preserving container UIDs.
-3. **Update inventory** — Edit `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `--check --diff`.
-4. **Verify** — Confirm `http://wiki.home` loads and logins work, then clean up the old host.
+A runbook (not a fully automated playbook) for moving the OtterWiki container to a new node.
 
----
+### Steps
 
-## How It All Wires Together
-
-All playbooks run from the control plane (ai-master) via `ansible-playbook -i ~/homelab-iac/inventory.ini`. The pattern is consistent:
-
-- **Build on capable hardware** (agx-orin, thinkpad-p53) → **fetch to control plane** → **deploy to edge node** (orin-nano, agx-orin).
-- GPU-heavy inference (STT, TTS, LLM) lives on Orin-class devices; the control plane never runs inference.
-- Systemd units (`raphael-router.service`, `raphael-tts`) ensure services survive reboots.
-- The `setup-agx-orin.yml` playbook handles baseline node provisioning (CUDA paths, build tools, network config) before any migration playbook runs.
+1. **Stop container** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source node.
+2. **Sync data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/` preserving UIDs and permissions.
+3. **Update Ansible inventory** — Edit `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `--check --diff`.
+4. **Verify and clean up** — Confirm `http://wiki.home` loads correctly, then decommission the old host.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:13 AM EST.*
+
+## Data Flow Summary
+
+```
+thinkpad-p53 ──(export ONNX)──▶ ai-master ──(relay)──▶ agx-orin (TTS prod)
+agx-orin ──(llama.cpp binaries)──▶ ai-master ──(relay)──▶ orin-nano (router)
+ai-master ──(kokoro stage)──▶ orin-nano (TTS + STT + RAG)
+old host ──(rsync)──▶ new node (OtterWiki)
+```
+
+All migrations follow the same pattern: **build/train on a capable node → stage on ai-master → deploy to the target edge node → verify health → retire legacy services**.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:19 AM EST.*
