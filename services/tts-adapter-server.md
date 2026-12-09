@@ -31,73 +31,66 @@ Reads a JSON file from disk and merges it over a hardcoded `DEFAULT_PROFILE`. Th
 
 | Parameter | Default Value | Purpose |
 |---|---|---|
-| `ref_audio_path` | `sage_0026_trim.wav` | Reference audio clip the model clones from |
-| `prompt_text` | *"Confirmed, analysis complete…"* | Transcript matching the reference clip |
-| `top_k` | `5` | Sampling breadth for token selection |
+| `ref_audio_path` | `sage_0026_trim.wav` | Reference audio for voice cloning |
+| `prompt_text` | *"Confirmed, analysis complete…"* | Seed text for prosody matching |
+| `top_k` | `5` | Sampling top-k for synthesis |
 | `top_p` | `0.85` | Nucleus sampling threshold |
 | `temperature` | `0.55` | Creativity/randomness control |
 | `speed_factor` | `1.06` | Slight speed-up for natural cadence |
 
-If the profile JSON exists on disk, its keys override the defaults. If it's missing or malformed, the service silently falls back to defaults — no crash.
-
-### Cadence Normalizer (`normalize_sage_cadence`)
-
-A regex-based text cleaner that:
-
-- Collapses whitespace runs into single spaces.
-- Rewrites leading status words (e.g., `Notice.`, `Confirmed.`) into comma-separated form (`Notice,`) so the TTS engine produces a natural pause instead of a hard stop.
-
-This runs on every inbound request before synthesis.
+If the profile file exists on disk, its keys override the defaults. This allows runtime voice changes without restarting the service.
 
 ### Weight Sync (`sync_backend_weights`)
 
-Before each synthesis call, the adapter checks whether the GPT or SoVITS weight paths in the current profile have changed since the last request. If so, it issues HTTP calls to the GPT-SoVITS backend's `/set_gpt_weights` and `/set_sovits_weights` endpoints to hot-swap model weights — no restart required. A local `_loaded_weights` dict tracks what's currently loaded to avoid redundant calls.
+Before each synthesis request, the adapter checks whether the GPT or SoVITS weight paths in the profile have changed since the last load. If so, it calls the GPT-SoVITS backend's `/set_gpt_weights` or `/set_sovits_weights` endpoints (on `127.0.0.1:9880`) to hot-swap model weights. A local `_loaded_weights` dict tracks what's currently active to avoid redundant calls.
+
+### Cadence Normalizer (`normalize_sage_cadence`)
+
+Cleans whitespace and rewrites leading keywords like "Notice." or "Confirmed." into a comma-separated form ("Notice, …") to match the Great Sage's distinctive speech rhythm. This runs on every request before text is sent to the backend.
 
 ### Synthesis Endpoint (`POST /v1/audio/speech`)
 
-The main API surface. Accepts a `SpeechRequest` (Pydantic model) with fields:
-
-- `input` — the text to speak
-- `voice` — defaults to `"great_sage"`
-- `response_format` — defaults to `"wav"`
-- `speed` — optional override
-- `stream` — defaults to `True`
-
-The handler normalizes the text, syncs weights if needed, then proxies the request to the GPT-SoVITS backend at `SOVITS_HOST:SOVITS_PORT`. When streaming is enabled, it uses `_stream_backend_chunks` to yield 4 KB chunks from the backend response as a `StreamingResponse`, enabling low-latency audio playback.
+Accepts a `SpeechRequest` (input text, voice, format, speed, stream flag), normalizes the text, syncs weights, then proxies the request to the GPT-SoVITS backend. When `stream=True`, it yields 4 KB chunks from the backend response as a `StreamingResponse`. When `stream=False`, it buffers the full WAV and returns it in one shot.
 
 ### Health Endpoint (`GET /health`)
 
-Returns a JSON status object including the node name (`orin-nano`), engine type (`gpt-sovits-v2-streaming`), active voice profile, and current weight filenames. Used by Ansible playbooks for post-deploy verification.
+Returns a JSON summary of the current voice profile, active weights, engine name, and node identity — used by the deploy playbook's post-deploy verification step.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Deployment Flow
+### Deployment Pipeline
 
-The service is deployed via the **`deploy-orin-kokoro.yml`** Ansible playbook targeting the Orin Nano. The playbook:
+The service is deployed to the Orin Nano via the **`deploy-orin-kokoro.yml`** Ansible playbook. Key steps:
 
-1. Writes the server code to disk.
-2. Restarts the `raphael-tts` systemd unit.
-3. Polls `http://localhost:<tts_port>/health` (up to 5 retries, 1-second delay) until it returns HTTP 200.
-4. Prints the health JSON for confirmation.
+1. **Copy source** — The `tts_adapter_server.py` file is written to the Orin Nano's filesystem.
+2. **Restart service** — `systemctl restart raphael-tts` brings the updated code live.
+3. **Health check** — The playbook polls `http://localhost:<tts_port>/health` up to 5 times (1 s delay) until it receives a `200 OK`, confirming the service is operational.
+
+### Network Topology
+
+- **Client → Adapter:** Clients send `POST /v1/audio/speech` to the Orin Nano's TTS port (configurable via `tts_port` variable).
+- **Adapter → Backend:** The adapter proxies to GPT-SoVITS v2 at `127.0.0.1:9880` (configurable via `SOVITS_HOST` / `SOVITS_PORT` env vars). Both services co-reside on the Orin Nano, so all backend traffic stays on localhost.
+
+### Systemd Unit
+
+The `raphael-tts` systemd unit manages the FastAPI process lifecycle (start, stop, restart). It is the same unit name used on the legacy Pi4 deployment, now exclusively active on the Orin Nano.
 
 ### Legacy Retirement
 
-The **`migrate-raphael-voice.yml`** playbook explicitly targets `pi4-worker-01` to stop and disable the old `raphael-tts` service there, ensuring no stale TTS instance remains on the Pi worker.
+The **`migrate-raphael-voice.yml`** playbook targets `pi4-worker-01` and runs `systemctl stop` + `disable` on the old `raphael-tts` unit there. This ensures no stale TTS service remains on the Pi4 cluster.
 
-### Data Flow
+### Data Flow Summary
 
 ```
-Client → POST /v1/audio/speech
-  → normalize_sage_cadence(text)
-  → load_voice_profile()
-  → sync_backend_weights() → GPT-SoVITS backend (127.0.0.1:9880)
-  → proxy request to backend
-  → stream WAV chunks back to client
-```
-
-All communication between the adapter and the GPT-SoVITS backend is local (loopback), keeping latency minimal. The adapter adds no GPU compute itself — it's purely a control-plane and normalization layer in front of the synthesis engine.
+Client request
+  → Orin Nano :<tts_port> /v1/audio/speech
+    → normalize_sage_cadence(text)
+    → load_voice_profile()
+    → sync_backend_weights() → 127.0.0.1:9880 /set_*_weights
+    → proxy to 127.0.0.1:9880 /tts (streaming or buffered)
+  ← WAV audio response (streamed or full)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:14 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:19 AM EST.*
