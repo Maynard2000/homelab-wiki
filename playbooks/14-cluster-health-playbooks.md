@@ -33,11 +33,11 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Check disk usage | `df -h` | Filesystem capacity and free space |
 | Check memory usage | `free -h` | RAM and swap consumption |
 
-All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Results are displayed via `debug` modules so they appear inline in the Ansible output.
+All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Results are displayed via `debug` modules after each command runs.
 
 ### `cluster_health.py`
 
-Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and gathers key system metrics concurrently.
+Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and collects key system metrics concurrently.
 
 ### `cluster_temps.py`
 
@@ -45,15 +45,12 @@ Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes 
 
 ### `check_docker.py`
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. Recent output from a live run shows:
+Checks the status of the Docker service and lists running containers on all cluster nodes. For example, recent output showed:
 
-- **pihole** — Docker active; running container: `caddy:2-alpine`
-- **orin-nano** — Docker active; running containers: `redimp/otterwiki:2`, `qdrant/qdrant:latest`
-- **sandbox** — Docker active; no running containers
-- **ai-master** — Docker active; no running containers
-- **agx-orin** — Docker active; no running containers
-- **maynard-Z170N-Gaming-5** — Error encountered (non-zero exit status 4)
-- **appliance** — Error encountered
+- **pihole**: Docker active, running `caddy:2-alpine`
+- **orin-nano**: Docker active, running `otterwiki:2` and `qdrant:latest`
+- **sandbox / ai-master / agx-orin**: Docker active, no running containers
+- **maynard-Z170N-Gaming-5 / appliance**: Errors encountered (non-zero exit)
 
 ### `cluster_uptime.py`
 
@@ -61,7 +58,7 @@ Reports uptime and 1-minute load average across all nodes in `inventory.json`.
 
 ### `audit_node.py`
 
-Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`.
+Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`.
 
 ### `discover_nodes.py`
 
@@ -74,26 +71,35 @@ Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, 
 ### Data Flow
 
 ```
-discover_nodes.py  ──writes──▶  inventory.json
-                                      │
-                                      ▼
-        cluster_health.py ◀──reads── inventory.json
-        cluster_temps.py  ◀──reads── inventory.json
-        cluster_uptime.py ◀──reads── inventory.json
-        check_docker.py   ◀──reads── inventory.json
-        audit_node.py     ◀──reads── inventory.json
+LAN Scan → discover_nodes.py → inventory.json
+                                    ↓
+              ┌─────────────────────┼─────────────────────┐
+              ↓                     ↓                     ↓
+     cluster_health.py    cluster_temps.py       check_docker.py
+     cluster_uptime.py    audit_node.py
+              ↓                     ↓                     ↓
+         SSH to each node → collect metrics → display results
 ```
 
-1. **Discovery** (`discover_nodes.py`) scans the LAN, identifies reachable nodes, and writes their details into `inventory.json`.
-2. **Health tools** all read from `inventory.json` to know which nodes to SSH into. They run concurrently, collecting metrics in parallel for speed.
-3. **Ansible playbook** (`cluster-health.yml`) operates independently via the Ansible inventory, targeting `hosts: all` with `gather_facts: yes`.
+### Ansible Layer
 
-### Key Design Points
+- **Invocation**: `ansible-playbook cluster-health.yml`
+- **Target**: `hosts: all` (every node in the Ansible inventory)
+- **Facts**: `gather_facts: yes` collects OS/hardware info before tasks run
+- **Transport**: SSH (standard Ansible connection)
+- **Output**: Debug messages printed to stdout per host
 
-- **Read-only by default** — every tool and playbook task is non-destructive. No service restarts, no config changes.
-- **SSH-based telemetry** — the Python tools connect over SSH to each node, avoiding the need for agents installed on endpoints.
-- **Inventory-driven** — `inventory.json` is the single source of truth for node addresses and metadata. Re-run `discover_nodes.py` after adding or removing hardware.
-- **Recent commit** (`258626f`) updated the discovered node inventory state, keeping `inventory.json` in sync with the current cluster topology.
+### Python Tool Layer
+
+- **Inventory source**: `~/lab-runner/inventory.json` — a JSON file maintained by `discover_nodes.py`
+- **Connection method**: SSH to each node listed in the inventory
+- **Execution model**: Tools run concurrently across nodes for speed
+- **Safety**: All tools are read-only; no state changes are made
+- **Error handling**: Non-zero exit codes are reported per-node (e.g., unreachable or misconfigured nodes surface as errors rather than silent failures)
+
+### Node Inventory
+
+The inventory is the single source of truth for which nodes exist. `discover_nodes.py` populates it by scanning the LAN; all other tools consume it. Recent commits show the inventory state is periodically updated as nodes join or leave the network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:57 PM EST.*
