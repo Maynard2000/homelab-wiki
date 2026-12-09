@@ -42,7 +42,7 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 - Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
 - Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
 - Copies application files from `files/raphael-mapper/` to the install directory.
-- Installs a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
+- Writes a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
 - Enables and starts the service immediately.
 
 **Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file or unit changes.
@@ -59,18 +59,15 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime |
 | **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech synthesis server tuned for the "Raphael" voice character. The playbook:
+**What it does:** Deploys a custom text-to-speech server tuned for the "Raphael" voice persona. The playbook:
 
-- Sets the system clock to a fixed date for reproducibility.
-- Writes a self-contained Python server (`/opt/piper/server.py`) that:
-  - Uses `espeak-ng` for IPA phonemization.
-  - Runs ONNX inference via `onnxruntime` with the `en_US-amy-medium` Piper model.
-  - Applies custom DSP: +4% pitch lift, 11ms harmonic shimmer (18% wet mix).
-  - Uses tuned synthesis scales: `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`.
-  - Outputs raw PCM wrapped in a WAV header.
+- Writes a self-contained Python server (`/opt/piper/server.py`) that uses `espeak-ng` for IPA phonemization and ONNX Runtime for neural synthesis.
+- Applies custom DSP post-processing: +4% pitch lift, 11 ms harmonic shimmer at 18% wet mix.
+- Synthesis scales are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
 - Exposes a `/health` endpoint for liveness checks.
+- Sets the system clock to a fixed date before deployment (deterministic build pinning).
 
-**Key detail:** This playbook uses `gather_facts: false` and a `raw` module with a heredoc to push the entire server script in one shot—no separate file copy required.
+**Data flow:** Text → `espeak-ng` (IPA) → phoneme ID mapping → ONNX inference → DSP → WAV bytes → HTTP response.
 
 ---
 
@@ -79,37 +76,37 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
-| **Dataset root** | `/opt/raphael-tts-dataset` |
+| **Source directory** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that pulls dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Useful for reviewing or modifying TTS training data pipelines without SSH-ing into the node.
+**What it does:** A lightweight inspection playbook that pulls two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used for auditing and iterating on TTS training data pipelines without SSH-ing into the node manually.
 
 ---
 
 ### 4. `deploy-orin-llm.yml` — LLM Server on Orin
 
-Referenced in the repository for compiling and deploying `llama-server` on Orin-class hardware via CMake. This playbook handles the build-and-deploy cycle for local LLM inference.
+Referenced in the repository for compiling and deploying `llama-server` on Orin-class hardware via CMake. The playbook handles source compilation and service bring-up following the standard service bring-up SOP.
 
 ---
 
 ## Service Bring-Up SOP
 
-Per the standard operating procedure (`wiki.home/runbooks/service-bringup-sop.md`):
+All new services follow a standardized deployment workflow documented in `wiki.home/runbooks/service-bringup-sop.md`:
 
-1. **Select target node** (e.g., `orin`, `appliance`, `pi4-worker-01`).
-2. **Prepare directory** on the node (e.g., `/opt/<service>`).
-3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
-4. **Start & enable** using systemd or OpenRC.
-5. **Verify** service status and logs.
-6. **Post-deploy hygiene:** Git commit changes, update wiki.
+1. **Select target node** (`orin`, `appliance`, `pi4-worker-01`).
+2. **Prepare directory** — create `/opt/<service>` on the node.
+3. **Deploy** — run the Ansible playbook from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start & enable** — ensure systemd (or OpenRC) unit is active.
+5. **Verify** — health check, review logs, rollback if needed.
+6. **Post-deployment hygiene** — git commit changes, update wiki.
 
 ---
 
 ## Known Pitfalls & Lessons
 
-- **Sandbox port conflict:** On `sandbox-pi` (`192.168.1.99`), port `8080` is already bound by a `python3` service—avoid using it for container port mappings.
-- **Inventory syntax:** Always use the standard YAML `all → children` structure with SSH; avoid `ansible_connection: local` at play level.
-- **Pre-flight check:** Always ping the target before running staging playbooks.
+- **Port `8080` conflict on `sandbox-pi` (`192.168.1.99`):** An existing `python3` service already binds `0.0.0.0:8080`. Container port mappings must avoid this port.
+- **Inventory syntax:** Always use the standard YAML `all → children` structure with explicit SSH connections. Play-level list syntax with `ansible_connection: local` silently executes on the control node.
+- **Pre-flight check:** Always ping the target before running staging playbooks to confirm SSH connectivity.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:28 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:34 PM EST.*
