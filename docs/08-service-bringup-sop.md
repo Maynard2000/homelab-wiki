@@ -32,7 +32,7 @@ Choose a node from the homelab inventory based on the service's hardware require
 | `maynard-Z170N-Gaming-5` | General-purpose compute |
 | `agx-orin` | Edge / embedded compute |
 | `appliance` | Dedicated appliance role |
-| `pi4-worker-01` | Light compute / worker |
+| `pi4-worker-01` | Light worker / edge tasks |
 
 ---
 
@@ -40,7 +40,7 @@ Choose a node from the homelab inventory based on the service's hardware require
 
 ### 1. Select Node
 
-Match the service's hardware requirements to the inventory above. GPU-bound workloads (LLM inference, image generation) go to `ai-master`. Lightweight services (DNS, monitoring agents) go to `pihole` or `pi4-worker-01`.
+Match the service's hardware profile to the inventory above. GPU-bound workloads (LLM inference, image generation) belong on `ai-master`. Lightweight network services (DNS, DHCP) belong on `pihole`. Use `sandbox` for anything experimental before promoting to production nodes.
 
 ### 2. Prepare Directory
 
@@ -50,65 +50,63 @@ Create the service directory on the selected node:
 /opt/<service>
 ```
 
-This is the canonical location for all service installations. Keep configuration, data, and binaries organized under this path.
+This is the canonical location for all service payloads, configuration files, and runtime data. Keeping everything under `/opt` simplifies backups, permissions, and teardown.
 
-### 3. Deploy Service
+### 3. Deploy Service via Ansible
 
-Use Ansible playbooks to deploy the service. All playbooks live in the `homelab-iac` repository:
+Use the homelab IaC repository to deploy. The playbook lives at:
 
 ```
 ~/homelab-iac/playbooks/<service>.yml
 ```
 
-Run the playbook against the target node. Ansible handles idempotency — re-running a playbook will not duplicate or corrupt an existing installation.
+Run the playbook against the target node. Ansible handles file templating, package installation, user creation, and permissions — all idempotently. Never `scp` config files by hand; if it's not in the playbook, it doesn't exist.
 
-### 4. Start Service
+### 4. Start & Enable the Service
 
 Ensure the service is started and enabled using the appropriate init system:
 
-- **systemd** — most nodes run systemd-based distros. Use `systemctl enable --now <service>`.
-- **OpenRC** — some lightweight or embedded nodes (e.g., Alpine-based) use OpenRC. Use `rc-service <service> start` and `rc-update add <service> default`.
+- **systemd** — most nodes (Ubuntu, Fedora-based). Use `systemctl enable --now <service>`.
+- **OpenRC** — Alpine-based containers or minimal images. Use `rc-update add <service> default && rc-service <service> start`.
 
 ### 5. Verify Service
 
 Check the service status and logs to confirm it is running correctly:
 
-- `systemctl status <service>` or `rc-service <service> status`
-- Review logs via `journalctl -u <service>` or `/var/log/<service>/`
+- **Health Check:** Run a health check command (e.g., `curl localhost:<port>/health`) to verify the service responds.
+- **Logs:** Review service logs (`journalctl -u <service>` or `/var/log/<service>/`) for any errors or warnings.
 
 ---
 
 ## Verification & Rollback
 
-| Phase | Action |
-|---|---|
-| **Health Check** | Run a health check command to verify the service is functioning. |
-| **Logs** | Review service logs for any errors or warnings. |
-| **Rollback** | If issues are found, rollback the deployment and troubleshoot. |
+If the health check fails or logs show errors:
 
-Rollback means reverting the Ansible playbook changes, stopping the service, and restoring any prior configuration. Always document what went wrong before tearing down.
+1. **Rollback** the service deployment — revert to the previous known-good state.
+2. **Troubleshoot** — inspect configuration, check port conflicts, verify resource availability.
+3. **Redeploy** after fixes are applied in the playbook.
+
+Never leave a broken service running. Either fix it or tear it down.
 
 ---
 
 ## Post-Deployment Hygiene
 
-After a successful deployment, complete three housekeeping tasks:
+Once the service is verified and stable, complete these three steps:
 
-1. **Git Commit** — Commit all changes to the `homelab-iac` repository so the deployment is reproducible and tracked.
-2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section of the wiki to reflect the new service.
-3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index so the new service documentation is searchable.
-
----
-
-## Quick Reference
-
-| Step | Command / Path |
-|---|---|
-| Service directory | `/opt/<service>` |
-| Ansible playbook | `~/homelab-iac/playbooks/<service>.yml` |
-| Start (systemd) | `systemctl enable --now <service>` |
-| Start (OpenRC) | `rc-service <service> start` |
-| Reindex wiki | `wiki_manage action="reindex"` |
+1. **Git Commit** — Commit all changes to the `homelab-iac` repository. The playbook, templates, and any variable files must be version-controlled.
+2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section with the new service's details (port, node, purpose).
+3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index so the new service is discoverable via search.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:08 AM EST.*
+
+## Quick Reference: Deployment Flow
+
+```
+Pre-Flight Check → Select Node → /opt/<service> → Ansible Playbook → Start/Enable → Health Check → Git + Wiki + Reindex
+```
+
+Every service follows this exact path. No shortcuts, no snowflake servers. If it's not in `~/homelab-iac`, it's not deployed.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:14 PM EST.*
