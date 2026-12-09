@@ -33,39 +33,23 @@ These modules run inside the `lab-runner` Python virtual environment on **ai-mas
 
 ---
 
-## 3-Tier Execution Pipeline
+## 3-Tier Execution Pipeline (5 Stages)
 
-### Stage 1 — Map (`orin-nano`)
+### Stage 1 — Map (`orin-nano:8003`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans describing every function, class, and cross-file import.
+`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map`. The mapper returns a compact Markdown AST/Contract map plus structured line spans.
 
-### Stage 2 — Scout (`z170n`)
+### Stage 2 — Scout (`z170n:8080` — `Qwen2.5-Coder-14B`)
 
-The Scout receives the compact map and the user's task description. It identifies only the **minimal target files and line ranges**, returning a structured JSON response:
+Receives the compact map and user task. Identifies only the minimal target files and line ranges (e.g., `{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}`). `mapper_client.slice_lines()` extracts numbered code slices — returning full files when ≤ 140 lines to preserve surrounding block context.
 
-```json
-{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
-```
+### Stage 3 — Surgeon (`agx-orin:8080` — `Qwen2.5-32B`)
 
-`mapper_client.slice_lines()` then extracts numbered code slices. When a target file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
-
-### Stage 3 — Surgeon (`agx-orin`)
-
-The Surgeon receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks:
-
-```json
-{"summary": "...", "edits": [...]}
-```
-
-A **1-shot automatic self-heal retry** fires if a search block fails to match on pass 1, giving the model a second chance to produce a correct anchor.
+Receives the Contract Map and exact code slices. Generates verbatim `search` / `replace` hunks (`{"summary": "...", "edits": [...]}`). Includes a **1-shot automatic self-heal retry** if a search block fails to match on pass 1.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`.
-
-- **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
-- **Reports** any broken HTML/JS/FastAPI contracts
-- Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. Rejects any patch that introduces a `PYTHON_SYNTAX_ERROR` and reports broken HTML/JS/FastAPI contracts. Verified unified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
@@ -75,13 +59,23 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ## Data Flow Summary
 
-1. **Tarball** → `ai-master` builds, `orin-nano` parses
-2. **Map + Task** → `z170n` selects slices
-3. **Slices + Contract** → `agx-orin` generates edits
-4. **Edits** → `ai-master` sandboxes, `orin-nano` re-verifies
-5. **Diff** → human approves via `ai-master:8090` web UI
-
-Each stage is stateless and idempotent—re-running the pipeline on the same repo and task produces the same staged diff without side effects.
+```
+User Task
+  → mapper_client (tarball) → orin-nano:8003 /map
+  → Scout (z170n:8080) → minimal slices
+  → Surgeon (agx-orin:8080) → search/replace hunks
+  → Sandbox verify (ai-master /tmp) → orin-nano:8003 /map (re-check)
+  → .pending_tools/patch_*.json → Web UI approval
+  → Live file write + hot-reload
+```
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:58 AM EST.*
+
+## Recent Enhancements
+
+- **4-Zone KV Cache Architecture** — The orchestrator now manages thread lifecycle with a context-aware `create_tool` gate, improving multi-turn editing sessions.
+- **Tool Parse/Lint Error Cap** — The harness caps consecutive tool parse/lint errors at 2 retries before escalating, preventing runaway loops.
+- **Defensive Tool JSON/Markdown Parsing** — Added error recovery in `_wiki_guard` for malformed tool responses and centralized path/markdown linting.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:05 AM EST.*
