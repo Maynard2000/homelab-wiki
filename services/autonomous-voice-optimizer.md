@@ -28,74 +28,62 @@ The Autonomous Voice Optimizer is a self-tuning pipeline that continuously impro
 
 ### 1. Dataset Mining (`mine_and_align_sage.py`)
 
-Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`) that GPT-SoVITS can consume.
+Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`) that GPT-SoVITS consumes during fine-tuning.
 
-### 2. Training Pipeline
+### 2. Nightly Evaluation Cycle
 
-The optimizer invokes GPT-SoVITS training via subprocess calls using the dedicated venv (`/opt/gpt-sovits/venv/bin/python3`). Experiments are logged under `logs/raphael_sage/`. Each experiment produces model checkpoints that can be promoted.
+The optimizer script synthesizes three benchmark prompts via the TTS backend at `127.0.0.1:9880`, then scores each output using:
 
-### 3. Hyperparameter Grid Sweep
-
-The script uses `itertools` to generate parameter combinations (learning rate, batch size, epochs, etc.), trains each configuration, and evaluates the resulting voice against a fixed set of benchmark prompts.
-
-### 4. Nightly Evaluation
-
-A set of three benchmark prompts is synthesized using the TTS backend at `127.0.0.1:9880`. The output WAVs are scored using:
-
-- **Word accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcribed words.
-- **Audio fingerprinting** — a log-mel-band spectral fingerprint (24 bands, mean + std) is computed from each WAV to detect drift or degradation over time.
+- **Word accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcription.
+- **Audio fingerprinting** — a log-mel-band spectral vector computed from the generated WAV, compared against a reference fingerprint to detect drift or degradation.
 
 Results are appended to `history.jsonl` for longitudinal tracking.
 
-### 5. Weight Promotion
+### 3. Hyperparameter Sweep & Retraining
 
-When a new configuration scores higher than the current best, the optimizer copies the winning checkpoints into `/opt/gpt-sovits/custom_weights` and updates `best_voice_profile.json` with the winning hyperparameters.
+When evaluation detects a regression or a new opportunity, the optimizer launches a grid search over GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.). Each experiment writes checkpoints under `…/logs/raphael_sage/`. The best-performing run's weights are promoted to `/opt/gpt-sovits/custom_weights` and a `best_voice_profile.json` snapshot is saved.
+
+### 4. Service Control
+
+The script manages the GPT-SoVITS inference service via `systemctl` (through a `svc_ctl` helper), restarting it after weight promotion so the new model goes live immediately.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Service Control
-
-The optimizer manages systemd units directly via:
-
-```python
-def svc_ctl(action: str, unit: str):
-    subprocess.run(["sudo", "/bin/systemctl", action, unit], check=True)
-```
-
-This allows it to restart the TTS backend between training runs or after weight promotion.
-
 ### Data Flow
 
-1. **Mining** → produces WAVs + `sage_train.list` in `/opt/raphael-tts-dataset/train_sage/`
-2. **Training** → reads the training list, writes checkpoints to `logs/raphael_sage/`
-3. **Evaluation** → calls `127.0.0.1:9880` to synthesize benchmark prompts, scores output
-4. **Promotion** → copies best weights to `custom_weights/`, updates profile JSON
-5. **Restart** → signals the TTS backend to reload new weights
+1. **Mining** → produces WAVs + `sage_train.list` in `/opt/raphael-tts-dataset/train_sage/`.
+2. **Training** → GPT-SoVITS reads the list, writes checkpoints to `logs/raphael_sage/`.
+3. **Evaluation** → optimizer hits `127.0.0.1:9880` (GPT-SoVITS inference API), synthesizes benchmark prompts, scores outputs.
+4. **Promotion** → best weights copied to `custom_weights/`, profile JSON updated, service restarted.
 
-### Environment Setup
+### Key Ports & Endpoints
 
-All subprocess calls inject `PYTHONPATH` pointing to the GPT-SoVITS repo root and its `GPT_SoVITS` subdirectory, ensuring imports resolve correctly regardless of the caller's working directory.
+- **`127.0.0.1:9880`** — GPT-SoVITS inference backend. The optimizer POSTs synthesis requests here during nightly eval.
 
-### Related: Kokoro TTS (Orin Node)
+### Environment & Dependencies
 
-The homelab also runs a **Kokoro-82M** TTS engine deployed via the `deploy-orin-kokoro.yml` playbook. It exposes:
+- The script sets `PYTHONPATH` to include both the repo root and `GPT_SoVITS/` subdirectory so imports resolve correctly.
+- Two separate virtualenvs are used: one for GPT-SoVITS inference/training (`/opt/gpt-sovits/venv`) and one for dataset mining (`/opt/raphael-tts-dataset/venv`), preventing dependency conflicts.
+- Audio fingerprinting uses NumPy for FFT-based spectral analysis (25ms frames, 10ms hop, 24 log-mel bands).
 
-- `GET /health` — returns engine status, voice name, and DSP config
-- `POST /v1/audio/speech` — OpenAI-compatible synthesis endpoint accepting `input`, `voice`, and `response_format`
+### Related: Kokoro TTS on Orin
 
-This is a separate, lighter-weight TTS path from the GPT-SoVITS pipeline and serves as a fallback or secondary voice option.
+The homelab also runs a **Kokoro-82M** TTS engine deployed via `deploy-orin-kokoro.yml`. It exposes:
 
-### Related: Training on Z170N
+- `GET /health` — returns engine status and DSP config.
+- `POST /v1/audio/speech` — OpenAI-compatible synthesis endpoint accepting `input`, `voice`, and `response_format` fields.
 
-The `deploy_raphael_train_z170n.yml` playbook handles audio preprocessing on the Z170N node, including:
+This is a separate service from the GPT-SoVITS pipeline and serves as an alternative/fallback voice engine.
 
-- FFmpeg normalization (loudness to −16 LUFS, peak −1.0 dBTP, silence removal at −32 dB threshold)
-- ECAPA-TDNN speaker verification filtering via SpeechBrain
-- Whisper transcription alignment via faster-whisper
+### Related: Training Pipeline on Z170N
 
-This ensures only clean, verified speech data enters the training pipeline.
+The `deploy_raphael_train_z170n.yml` playbook handles the heavier training workload, including:
+
+- Audio preprocessing via `ffmpeg` (silence removal, loudness normalization to -16 LUFS, mono 22050 Hz).
+- Speaker verification using **ECAPA-TDNN** (SpeechBrain) to filter non-Raphael audio.
+- Transcription alignment via **faster-whisper** for accurate text-audio pairing.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:17 AM EST.*
