@@ -1,6 +1,6 @@
 # Deployment Playbook Reference
 
-This page documents every Ansible playbook in the `homelab-iac` repository, what it installs, how each service works, and how the pieces are wired together across the two Jetson nodes.
+This page documents every Ansible playbook in the `homelab-iac` repository, what it installs, how each service works, and how the pieces are wired together across the Jetson nodes.
 
 ---
 
@@ -8,8 +8,8 @@ This page documents every Ansible playbook in the `homelab-iac` repository, what
 
 | Node | Role | Key Services |
 |---|---|---|
-| **agx-orin** (Jetson AGX Orin) | Primary inference & RAG host | llama-server (Qwen4-35B), Qdrant, RAG API, Kokoro TTS |
-| **orin-nano** (Jetson Orin Nano) | Tier-0 sensory & voice edge | STT, TTS, RAG sidecars (migrated from AGX Orin) |
+| **agx-orin** | Primary inference & RAG host | llama-server, Qdrant, RAG API, Kokoro TTS |
+| **orin-nano** | Tier-0 sensory & voice edge | STT, TTS, RAG sidecars |
 
 All services run as user `maynard`. All playbooks use `become: true` for privileged operations.
 
@@ -17,14 +17,14 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 
 ## Playbook Catalog
 
-| Playbook | Target Host | Purpose |
+| Playbook | Target | Purpose |
 |---|---|---|
-| `deploy-orin-llm.yml` | agx-orin | Build llama.cpp from source, deploy 32B Qwen model |
-| `deploy-agx-llamacpp-qwen4.yml` | agx-orin | Deploy Qwen4-35B-A3B with optimized CUDA flags |
-| `deploy-orin-rag.yml` | agx-orin | Qdrant container + FastEmbed RAG server |
-| `deploy-orin-kokoro.yml` | agx-orin | Kokoro-82M ONNX TTS with DSP post-processing |
-| `deploy_rag.yml` | orin-nano | Push updated RAG server code, restart service |
-| `migrate-tier0-to-orin-nano.yml` | orin-nano + agx-orin | Deploy STT/TTS/RAG to Orin Nano, decommission from AGX Orin |
+| `deploy-orin-llm.yml` | agx-orin | Build llama.cpp, deploy Qwen2.5-32B |
+| `deploy-agx-llamacpp-qwen4.yml` | agx-orin | Deploy Qwen4-35B-A3B with CUDA opts |
+| `deploy-orin-rag.yml` | agx-orin | Qdrant container + FastEmbed RAG API |
+| `deploy-orin-kokoro.yml` | agx-orin | Kokoro-82M ONNX TTS + DSP |
+| `deploy_rag.yml` | orin-nano | Push RAG code, restart service |
+| `migrate-tier0-to-orin-nano.yml` | both | Move STT/TTS/RAG to Orin Nano |
 
 ---
 
@@ -32,110 +32,93 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 
 ### What Gets Installed
 
-The `deploy-orin-llm.yml` playbook clones `llama.cpp` from GitHub, compiles it with CUDA support targeting the Orin's SM 87 architecture, and downloads the **Qwen2.5-32B-Instruct Q4_K_M** GGUF model (~19.8 GB) from Hugging Face. It also creates a 16 GB NVMe swapfile at `/swapfile` for unified memory headroom.
+**`deploy-orin-llm.yml`** clones `llama.cpp` from GitHub, compiles it with CUDA targeting the Orin's SM 87 architecture, and downloads the **Qwen2.5-32B-Instruct Q4_K_M** GGUF model (~19.8 GB) from Hugging Face. It also creates a 16 GB NVMe swapfile at `/swapfile` for unified memory headroom.
 
-The newer `deploy-agx-llamacpp-qwen4.yml` playbook deploys **Qwen4-35B-A3B** (UD-IQ4_XS quantization, split across two GGUF shards) with additional optimizations: flash attention (`-fa on`), speculative decoding via MTP draft tokens (`--spec-type draft-mtp`, `--spec-draft-n-max 2`), and CPU offload for token embeddings (`-ot per_layer_token_embd=CPU`).
+**`deploy-agx-llamacpp-qwen4.yml`** deploys **Qwen4-35B-A3B** (UD-IQ4_XS quantization, split across two GGUF shards) with additional optimizations:
 
-### How It Runs
+- `-ngl 99` — offload all layers to GPU
+- `-ctk q8_0` / `-ctv q8_0` — quantized key/value cache tensors
+- `-fa on` — flash attention enabled
+- `--spec-type draft-mtp` — speculative decoding with multi-token prediction
+- `-ot per_layer_token_embd=CPU` — token embedding layer pinned to CPU
+- Context size: **32768** tokens
+
+### How It's Wired
 
 Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service`:
 
-| Setting | Value |
-|---|---|
-| **Binary** | `/opt/llama.cpp/build/bin/llama-server` |
-| **Port** | `8080` |
-| **Bind** | `0.0.0.0` (all interfaces) |
-| **Context** | 24576 (32B) or 32768 (Qwen4) |
-| **GPU layers** | `-ngl 99` (all layers to GPU) |
-| **Restart policy** | `always`, 5-second delay |
-| **Ordering** | After `network-online.target` and `jetson-clocks.service` |
-
-The service exposes an OpenAI-compatible API. The Qwen4 variant adds `--parallel 1`, `--slots`, and `--metrics` flags for observability.
+- **Binary:** `/opt/llama.cpp/build/bin/llama-server`
+- **Bind:** `0.0.0.0:8080`
+- **User/Group:** `maynard`
+- **Restart policy:** `always`, 5-second delay
+- **Dependencies:** `network-online.target`, `jetson-clocks.service`
 
 ---
 
-## RAG Stack — Qdrant + FastEmbed
+## RAG Knowledge Base — Qdrant + FastEmbed
 
 ### What Gets Installed
 
-`deploy-orin-rag.yml` sets up the retrieval-augmented generation pipeline on the AGX Orin:
+`deploy-orin-rag.yml` sets up a two-part retrieval system on NVMe:
 
-1. **Directory structure** under `/opt/raphael-rag/` with subdirectories `qdrant_storage/` and `cache/`.
-2. **Qdrant** vector database via Docker container (`raphael-qdrant`), mapped to port `6333`, with persistent storage volume-mounted to NVMe.
-3. **Python venv** at `/opt/raphael-rag/venv` with `fastapi`, `uvicorn`, `qdrant-client`, and `fastembed`.
-4. **RAG server** (`server.py`) — a FastAPI app on port `8002` that uses the `BAAI/bge-small-en-v1.5` embedding model (384-dim, cosine distance) to index and semantically search documents in the `homelab_knowledge` collection.
+- **Qdrant** runs as a Docker container (`raphael-qdrant`) with persistent storage at `/opt/raphael-rag/qdrant_storage`
+- **RAG API** is a FastAPI/Uvicorn server using `fastembed` with the `BAAI/bge-small-en-v1.5` model (384-dim vectors, cosine distance)
 
-### Data Flow
+### Key Details
 
-```
-Document → chunk_text(900 chars, 150 overlap) → FastEmbed → 384-dim vector → Qdrant
-Query    → FastEmbed → vector → Qdrant cosine search → top-k results
-```
+- **Collection:** `homelab_knowledge`
+- **Embedding cache:** `/opt/raphael-rag/cache`
+- **Virtualenv:** `/opt/raphael-rag/venv`
+- **Dependencies:** `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`
 
-The server auto-creates the collection on startup if it doesn't exist.
+### Ports
+
+- **Qdrant:** `6333` (Docker-mapped)
+- **RAG API:** `8002`
+
+The RAG server exposes endpoints for document indexing (`/index`) and semantic search (`/search`), with optional filtering by source, status, project, and target hardware.
 
 ---
 
-## TTS — Kokoro-82M
+## Text-to-Speech — Kokoro-82M
 
 ### What Gets Installed
 
-`deploy-orin-kokoro.yml` deploys a text-to-speech sidecar on the AGX Orin:
+`deploy-orin-kokoro.yml` deploys the **Kokoro-82M** ONNX model with a custom "Great Sage" DSP post-processing pipeline:
 
-- **Model files**: `kokoro-v1.0.onnx` and `voices-v1.0.bin` downloaded from the `thewh1teagle/kokoro-onnx` GitHub releases into `/opt/raphael-multimodal/tts/kokoro/`.
-- **Python packages**: `kokoro-onnx` and `soundfile` installed into the shared multimodal venv.
-- **DSP configuration**: A `raphael_dsp.json` file with mathematically fitted "Great Sage Crystalline" post-processing parameters (pitch lift 1.08, pre-emphasis 0.085, three-tap delay with specific gains, stereo width 6.8 ms).
-- **Server**: A FastAPI app at `/opt/raphael-multimodal/tts/server.py` serving on port `8880`.
+- **Model files:** `kokoro-v1.0.onnx` + `voices-v1.0.bin` downloaded from GitHub releases
+- **DSP config:** `raphael_dsp.json` with fitted parameters (pitch lift 1.08, pre-emphasis 0.085, multi-tap reverb)
+- **Server:** FastAPI app at `/opt/raphael-multimodal/tts/server.py`
+- **Virtualenv:** `/opt/raphael-multimodal/venv`
+- **Dependencies:** `kokoro-onnx`, `soundfile`
 
-The server lazily loads the ONNX model and applies DSP post-processing to the raw waveform output.
+### Port
+
+- **TTS API:** `8880`
 
 ---
 
-## Tier-0 Migration — Orin Nano
+## Service Bring-Up SOP
 
-### What Gets Deployed
+Per the runbook, deploying any new service follows this sequence:
 
-`migrate-tier0-to-orin-nano.yml` is a two-host playbook that:
+1. Select target node from inventory
+2. Create service directory (e.g., `/opt/<service>`)
+3. Run the Ansible playbook from `~/homelab-iac/playbooks/`
+4. Start and enable via systemd
+5. Verify health check and logs
+6. Commit changes to `homelab-iac` and update wiki
 
-1. **On orin-nano**: Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`, `curl`), then deploys three systemd services:
+---
 
-| Service | Port | Function |
+## Port Summary
+
+| Service | Port | Node |
 |---|---|---|
-| `raphael-stt` | 8001 | Speech-to-text |
-| `raphael-tts` | 8880 | Text-to-speech |
-| `raphael-rag` | 8002 | RAG indexing & search |
-
-2. **Health verification**: Polls `/health` endpoints on all three services (10 retries, 2-second delay).
-
-3. **On agx-orin**: Stops and disables the original `raphael-stt`, `raphael-tts`, and `raphael-rag` services (with `failed_when: false` for idempotency).
-
-The Orin Nano RAG server uses the same architecture as the AGX Orin version — FastEmbed with `bge-small-en-v1.5`, Qdrant on port `6333`, collection `homelab_knowledge`.
-
-### Incremental Updates
-
-`deploy_rag.yml` is a lightweight playbook for pushing code changes to the Orin Nano RAG server. It copies an updated `server.py` to `/opt/raphael-rag/` and triggers a handler to restart `raphael-rag.service`.
+| llama-server | 8080 | agx-orin |
+| Qdrant | 6333 | agx-orin |
+| RAG API | 8002 | agx-orin |
+| Kokoro TTS | 8880 | agx-orin |
 
 ---
-
-## Port Map Summary
-
-| Port | Service | Node |
-|---|---|---|
-| 8080 | llama-server (LLM inference) | agx-orin |
-| 6333 | Qdrant vector DB | agx-orin, orin-nano |
-| 8001 | STT (speech-to-text) | orin-nano |
-| 8002 | RAG API | agx-orin, orin-nano |
-| 8880 | TTS (text-to-speech) | agx-orin, orin-nano |
-
----
-
-## Deployment Patterns
-
-- **Idempotency**: Playbooks use `creates:` guards, `stat` checks, and conditional `when:` clauses to avoid redundant work.
-- **Ownership**: All service files and data directories are owned by `maynard:maynard`.
-- **Restart handling**: Services use `notify` + `handlers` for clean restarts after config changes.
-- **CUDA targeting**: Compiled with `-DCMAKE_CUDA_ARCHITECTURES=87` for Jetson Orin's Ampere GPU.
-- **Memory management**: The 16 GB swapfile and `--load-mode mmap` / `--lazy-mode on` flags allow the system to handle large models within unified memory constraints.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:02 AM EST.*
