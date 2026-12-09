@@ -42,62 +42,78 @@
 
 ---
 
-## Role & Services
+## Services & Roles
 
-Per the Node YAML in `profile_infra.yaml`, `pi4-worker-01` has a clearly defined role:
+### Current State
 
-| Category | Value |
+Per `profile_infra.yaml`, `pi4-worker-01` has **no active services** defined, detected, or running:
+
+- **Defined services:** `[]` (none)
+- **Detected services:** `[]` (none)
+- **Loaded models:** `[]` (none)
+
+This is expected. The node is a **bare worker** — it provides raw compute capacity but does not host any inference or application services today.
+
+### Defined Role
+
+| Role | Status |
 |---|---|
-| **Defined Role** | `diskless-alpine-worker` |
-| **Detected Role** | `diskless-alpine-worker` |
-| **Future Role** | `seaweedfs-volume` |
-| **Drift** | None |
+| `diskless-alpine-worker` | Defined & detected |
 
-- **Currently running services:** **None.** Both `services.defined` and `services.detected` are empty arrays. This node is not hosting any application services today.
-- **Loaded models:** None (`loaded_models: []`).
-- **Docker:** Previously encountered errors during Docker status checks (per past thread logs), consistent with a diskless Alpine node where Docker may not be installed or may fail to initialize without persistent storage.
+The node's sole declared role is `diskless-alpine-worker`. It is available for task assignment via the orchestrator but carries no persistent workloads.
 
-### Future Plans: SeaweedFS Volume
+### Future Role
 
-The `future` role of `seaweedfs-volume` indicates a planned deployment of a **SeaweedFS** distributed storage volume on this node. This would turn the Pi 4 into a lightweight S3-compatible or filer storage endpoint in the cluster. No playbook, port, or unit is defined yet for this service.
+- **`seaweedfs-volume`** — Planned but not yet deployed. This would turn the Pi into a distributed storage volume node using SeaweedFS. No port, unit, or service definition exists yet.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Infrastructure-as-Code Declaration
+### Network Boot & Identity
 
-The node is registered in `profile_infra.yaml` under the `pi4-worker-01` key with:
+The node PXE-boots (or netboots via TFTP) into an Alpine Linux RAM disk. Its identity is established through:
 
-- **Endpoint:** IP resolved from `${INVENTORY.pi4-worker-01.ip}` (192.168.1.196), SSH port and FQDN from inventory variables.
-- **Hardware specs:** All fields reference `${INVENTORY.pi4-worker-01.*}` variables, pulling from the central `homelab-iac/inventory.json` (snapshot: 2026-12-03).
-- **Status tracking:** Defined, detected, and future statuses are all `active` with **zero drift** — the node's observed state matches operator intent.
+1. **Hardware YAML** (`homelab-iac/hardware/pi4-worker-01.yaml`) — declares the physical hardware profile discovered by probing.
+2. **Node YAML** (`profile_infra.yaml` → `pi4-worker-01` block) — registers the node in the cluster inventory with endpoint resolution via `${INVENTORY.pi4-worker-01.*}` variables.
 
-### Service Bringup Path (When Needed)
+### Deployment Path (Per Service Bringup SOP)
 
-Per the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`), deploying a service to this node would follow:
+If a service were to be deployed on this node, the standard procedure from `service-bringup-sop.md` applies:
 
-1. **Pre-flight:** Verify memory budget, port availability, and secrets handling.
-2. **Prepare directory:** Create `/opt/<service>` on the node.
-3. **Deploy via Ansible:** Run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start service:** Enable via **OpenRC** (Alpine's init system, not systemd).
-5. **Verify:** Health check, log review, and rollback if needed.
+1. **Select node** — `pi4-worker-01` is listed in the inventory as a valid target.
+2. **Prepare directory** — Create `/opt/<service>` on the node.
+3. **Deploy via Ansible** — Use `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start service** — Enable via **OpenRC** (Alpine's init system, not systemd).
+5. **Verify** — Health check, log review, rollback if needed.
 
-### Network Identity
+### Data Flow
 
-| Attribute | Value |
+```
+Discovery Probe → pi4-worker-01.yaml (hardware state)
+                      ↓
+              profile_infra.yaml (role/service registration)
+                      ↓
+              Orchestrator (task assignment, no persistent services)
+```
+
+The node is **passive** — it does not push telemetry or serve models. It waits for the orchestrator to assign work. With no services running and no loaded models, its current contribution is **availability as ephemeral compute**.
+
+### Drift Status
+
+| Field | Value |
 |---|---|
-| **IP** | `192.168.1.196` |
-| **MAC** | `dc:a6:32:4e:56:be` |
-| **Interface** | `eth0` (1000 Mb/s, `bcmgenet` driver) |
+| **Defined status** | `active` |
+| **Detected status** | `active` |
+| **Drift** | `none` |
 
-The node is reachable over SSH on the standard port (resolved from inventory). No additional service ports are open since no services are running.
+No drift exists between declared intent and observed reality. The node is online, reachable, and matches its registered state.
 
 ---
 
 ## Summary
 
-`pi4-worker-01` is a lean, diskless Raspberry Pi 4 that boots Alpine Linux into RAM and currently runs **no services**. It is fully registered in the IaC inventory with zero drift. Its CPU is throttled to 1100 MHz (below the 1500 MHz max), and memory details are unreported. The node's planned future role as a **SeaweedFS volume** has not yet been provisioned. Any service deployment would follow the standard Ansible + OpenRC bringup SOP.
+`pi4-worker-01` is a minimal-footprint, diskless Raspberry Pi 4 serving as an on-demand worker in the homelab. It has no services, no models, and no persistent storage. Its value is **flexibility** — it can be provisioned for short-lived tasks via Ansible and OpenRC, with a future plan to become a SeaweedFS storage volume node. Today, it sits idle but ready.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:58 AM EST.*
