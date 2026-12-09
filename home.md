@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 01:35 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 01:37 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -104,5 +104,5 @@
 | Node Deep-Dive: ai-master | [`nodes/ai-master`](/nodes/ai-master) | 2026-12-09 01:30 AM EST |
 | Node Deep-Dive: pihole | [`nodes/pihole`](/nodes/pihole) | 2026-12-09 01:32 AM EST |
 | Node Deep-Dive: sandbox | [`nodes/sandbox`](/nodes/sandbox) | 2026-12-09 01:35 AM EST |
-| Node Deep-Dive: appliance | [`nodes/appliance`](/nodes/appliance) | 2026-12-09 12:06 AM EST |
+| Node Deep-Dive: appliance | [`nodes/appliance`](/nodes/appliance) | 2026-12-09 01:37 AM EST |
 | AI Master Node | [`services/ai-master`](/services/ai-master) | 2026-12-09 12:54 AM EST |
