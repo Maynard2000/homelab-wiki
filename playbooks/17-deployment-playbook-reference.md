@@ -8,8 +8,8 @@ This page documents every Ansible playbook in the `homelab-iac` repository, what
 
 | Node | Role | Key Services |
 |---|---|---|
-| **agx-orin** | Primary inference & RAG host | llama-server, Qdrant, RAG API, Kokoro TTS |
-| **orin-nano** | Tier-0 sensory & voice edge | STT, TTS, RAG sidecars |
+| `agx-orin` (`192.168.1.128`) | Primary inference & RAG host | llama-server, Qdrant, RAG API, Kokoro TTS |
+| `orin-nano` | Tier-0 sensory & voice edge | STT, TTS, RAG sidecars |
 
 All services run as user `maynard`. All playbooks use `become: true` for privileged operations.
 
@@ -40,18 +40,31 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 - `-ctk q8_0` / `-ctv q8_0` — quantized key/value cache tensors
 - `-fa on` — flash attention enabled
 - `--spec-type draft-mtp` — speculative decoding with multi-token prediction
-- `-ot per_layer_token_embd=CPU` — token embedding layer pinned to CPU
-- Context size: **32768** tokens
+- `-ot per_layer_token_embd=CPU` — offload token embedding layer to CPU
+- `--load-mode mmap` / `--lazy-mode on` — memory-mapped lazy loading
 
-### How It's Wired
+### Ports & Systemd
 
-Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service`:
+| Service | Port | Unit |
+|---|---|---|
+| llama-server (32B) | 8080 | `llama-server.service` |
+| llama-server (Qwen4) | 8080 | `llama-server.service` |
 
-- **Binary:** `/opt/llama.cpp/build/bin/llama-server`
-- **Bind:** `0.0.0.0:8080`
-- **User/Group:** `maynard`
-- **Restart policy:** `always`, 5-second delay
-- **Dependencies:** `network-online.target`, `jetson-clocks.service`
+Both playbooks write the same systemd unit to `/etc/systemd/system/llama-server.service`. The unit:
+
+- Runs as `maynard:maynard`
+- Sets `LD_LIBRARY_PATH=/usr/local/cuda/lib64`
+- Depends on `network-online.target` and `jetson-clocks.service`
+- Restarts automatically on failure (`Restart=always`, 5-second delay)
+- Context size: 24576 (32B) or 32768 (Qwen4)
+
+### Data Flow
+
+```
+User request → llama-server :8080 → CUDA inference on Orin GPU
+                                   → GGUF model from /opt/models/
+                                   → 16 GB NVMe swap for overflow
+```
 
 ---
 
@@ -59,24 +72,29 @@ Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service
 
 ### What Gets Installed
 
-`deploy-orin-rag.yml` sets up a two-part retrieval system on NVMe:
+**`deploy-orin-rag.yml`** sets up a two-component RAG stack on `agx-orin`:
 
-- **Qdrant** runs as a Docker container (`raphael-qdrant`) with persistent storage at `/opt/raphael-rag/qdrant_storage`
-- **RAG API** is a FastAPI/Uvicorn server using `fastembed` with the `BAAI/bge-small-en-v1.5` model (384-dim vectors, cosine distance)
+1. **Qdrant** — vector database running in a Docker container named `raphael-qdrant`, with persistent storage mounted at `/opt/raphael-rag/qdrant_storage`
+2. **RAG API** — a FastAPI server using `fastembed` (BAAI/bge-small-en-v1.5, 384-dim) for embeddings and `qdrant-client` for vector search
 
-### Key Details
+### Ports & Endpoints
 
-- **Collection:** `homelab_knowledge`
-- **Embedding cache:** `/opt/raphael-rag/cache`
-- **Virtualenv:** `/opt/raphael-rag/venv`
-- **Dependencies:** `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`
+| Component | Port | Path |
+|---|---|---|
+| Qdrant | 6333 | REST API |
+| RAG API | 8002 | FastAPI/Uvicorn |
 
-### Ports
+### Data Flow
 
-- **Qdrant:** `6333` (Docker-mapped)
-- **RAG API:** `8002`
+```
+Document ingest → RAG API :8002 → FastEmbed (local ONNX)
+                                  → Qdrant :6333 (upsert vectors)
 
-The RAG server exposes endpoints for document indexing (`/index`) and semantic search (`/search`), with optional filtering by source, status, project, and target hardware.
+Query → RAG API :8002 → embed query → cosine search in Qdrant
+                                       → return top-k chunks
+```
+
+The collection is named `homelab_knowledge` with cosine distance. The embedding model cache lives at `/opt/raphael-rag/cache`.
 
 ---
 
@@ -84,41 +102,35 @@ The RAG server exposes endpoints for document indexing (`/index`) and semantic s
 
 ### What Gets Installed
 
-`deploy-orin-kokoro.yml` deploys the **Kokoro-82M** ONNX model with a custom "Great Sage" DSP post-processing pipeline:
+**`deploy-orin-kokoro.yml`** deploys a Kokoro-82M ONNX TTS engine with a custom DSP post-processing layer called "Great Sage Crystalline DSP."
 
-- **Model files:** `kokoro-v1.0.onnx` + `voices-v1.0.bin` downloaded from GitHub releases
-- **DSP config:** `raphael_dsp.json` with fitted parameters (pitch lift 1.08, pre-emphasis 0.085, multi-tap reverb)
-- **Server:** FastAPI app at `/opt/raphael-multimodal/tts/server.py`
-- **Virtualenv:** `/opt/raphael-multimodal/venv`
-- **Dependencies:** `kokoro-onnx`, `soundfile`
+- Installs `kokoro-onnx` and `soundfile` into the multimodal venv at `/opt/raphael-multimodal/venv`
+- Downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` from GitHub releases
+- Writes fitted DSP parameters (`raphael_dsp.json`) with pitch lift, pre-emphasis, and multi-tap reverb
 
-### Port
+### Port & Service
 
-- **TTS API:** `8880`
-
----
-
-## Service Bring-Up SOP
-
-Per the runbook, deploying any new service follows this sequence:
-
-1. Select target node from inventory
-2. Create service directory (e.g., `/opt/<service>`)
-3. Run the Ansible playbook from `~/homelab-iac/playbooks/`
-4. Start and enable via systemd
-5. Verify health check and logs
-6. Commit changes to `homelab-iac` and update wiki
-
----
-
-## Port Summary
-
-| Service | Port | Node |
+| Component | Port | Framework |
 |---|---|---|
-| llama-server | 8080 | agx-orin |
-| Qdrant | 6333 | agx-orin |
-| RAG API | 8002 | agx-orin |
-| Kokoro TTS | 8880 | agx-orin |
+| Kokoro TTS | 8880 | FastAPI |
+
+### Data Flow
+
+```
+Text input → TTS server :8880 → Kokoro ONNX inference
+                                → DSP post-processing (pitch/reverb)
+                                → WAV response
+```
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:02 AM EST.*
+
+## How It All Wires Together
+
+1. **`deploy-orin-llm.yml`** or **`deploy-agx-llamacpp-qwen4.yml`** builds and starts `llama-server` on port 8080
+2. **`deploy-orin-rag.yml`** starts Qdrant (port 6333) and the RAG API (port 8002) — the LLM can query RAG for context-augmented responses
+3. **`deploy-orin-kokoro.yml`** starts the TTS sidecar (port 8880) for voice output
+4. All services share the `/opt/` tree, run as `maynard`, and are managed via systemd or Docker restart policies
+5. The orchestrator (recent commit `350d283`) adds a 4-zone KV cache architecture and thread lifecycle management on top of these services, with a context-aware `create_tool` gate
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:07 AM EST.*
