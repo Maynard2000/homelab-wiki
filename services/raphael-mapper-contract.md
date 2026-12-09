@@ -36,29 +36,31 @@ The service is deployed via Ansible, which provisions the venv, copies the sourc
 The entry point. Exposes two endpoints:
 
 - **`GET /health`** — Returns service status and current cache size. Used for liveness checks.
-- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it iterates every file in the tarball, dispatches to the appropriate parser by extension (`.py`, `.html`, `.css`, `.js`, `.json`/`.yml`/`.yaml`), then calls `build_contract_report` and `render_markdown` to produce the final structured response.
-
-Directories like `.git`, `node_modules`, `__pycache__`, and `venv` are skipped automatically.
+- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it:
+  1. Extracts the tarball in memory (`io.BytesIO`)
+  2. Skips ignored directories (`.git`, `node_modules`, `venv`, etc.)
+  3. Dispatches each file to the appropriate parser by extension (`.py`, `.html`, `.css`, `.js`, `.json`/`.yml`/`.yaml`)
+  4. Calls `build_contract_report()` to cross-reference parsed data
+  5. Renders a Markdown summary via `render_markdown()` + `render_config_section()`
+  6. Returns the full structured response and caches it
 
 ### `contract.py` — Cross-Reference Engine
 
-This module performs the **contract validation** that makes the mapper more than a simple file summarizer:
+This is the intelligence layer. It performs three contract checks:
 
-- **HTML ↔ JS check** — Collects all `id` attributes from parsed HTML templates, then verifies every `getElementById` / `#id` selector in JavaScript files resolves to a real HTML element. Missing references produce `MISSING_HTML_ID` warnings.
-- **JS ↔ Python route check** — Gathers all FastAPI route paths from Python files, then validates every `fetch()` or `EventSource` URL in JavaScript against those routes. Unmatched calls produce `MISSING_API_ROUTE` warnings.
-- **Python syntax check** — Flags any file that failed `ast.parse` with a `PYTHON_SYNTAX_ERROR` warning.
+- **HTML ID ↔ JS DOM queries** — Flags any `getElementById` or `#id` selector in JS that references an ID not defined in any HTML template (`MISSING_HTML_ID`).
+- **JS fetch/EventSource ↔ FastAPI routes** — Validates that every API endpoint called from JavaScript has a matching FastAPI route, including parameterized routes like `/items/{item_id}` (`MISSING_API_ROUTE`).
+- **Python syntax errors** — Surfaces any files that failed AST parsing (`PYTHON_SYNTAX_ERROR`).
 
-The `render_markdown` function then serializes the full parsed AST (routes, classes, methods, functions, HTML IDs, CSS rules, JS references) into a compact Markdown document suitable for LLM consumption.
+It also renders the final Markdown map with sections for Python modules (routes, classes, methods), HTML templates, CSS, JS references, and config files.
 
 ### Parsers (`parsers/` package)
 
-| Parser | Extracts |
-|---|---|
-| `py_parser` | Routes, classes, methods, functions, line ranges |
-| `web_parser` | HTML IDs, CSS rules, JS DOM refs & fetch calls |
-| `config_parser` | JSON/YAML key-value structure |
-
-Each parser returns a structured dict that feeds into the contract engine and Markdown renderer.
+| Parser | Input | Extracts |
+|---|---|---|
+| `py_parser` | `.py` files | Routes, classes, methods, functions, line ranges |
+| `web_parser` | `.html`, `.css`, `.js` | DOM IDs, CSS rules, fetch/EventSource calls |
+| `config_parser` | `.json`, `.yml`, `.yaml` | Key-value config structure |
 
 ---
 
@@ -66,27 +68,44 @@ Each parser returns a structured dict that feeds into the contract engine and Ma
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) runs on `orin-nano` (`192.168.1.116`).
-2. It creates `/opt/raphael-mapper`, provisions a Python venv, installs FastAPI and parser dependencies, and copies the source tree.
-3. A **systemd unit** (`raphael-mapper.service`) is installed and enabled, running the FastAPI app under the unprivileged `raphael` user on port `8003`.
+1. **Ansible playbook** (`deploy_mapper.yml`) connects to `orin-nano` (`192.168.1.116`)
+2. Creates the `raphael` system user (unprivileged, `nologin`)
+3. Sets up `/opt/raphael-mapper` with an isolated Python venv
+4. Copies the source tree (`main.py`, `contract.py`, `parsers/`)
+5. Installs a systemd unit (`raphael-mapper.service`) that runs the FastAPI app on port `8003`
+6. Enables and starts the service
 
 ### Data Flow (Single Request)
 
-1. **Caller** (Raphael orchestrator) sends `POST /map` with a tarball of the target repo.
-2. **`main.py`** computes SHA-256 → checks LRU cache → on miss, extracts and parses each file.
-3. **Parsers** produce structured dicts per file type.
-4. **`contract.py`** cross-references HTML IDs, API routes, and syntax errors.
-5. **`render_markdown`** produces the final compact Markdown map.
-6. Response is cached and returned with `sha256`, `files_parsed`, `contract` warnings, raw `parsed` data, and the `markdown` string.
+```
+Caller (Scout/Surgeon)
+  │  POST /map  (tarball of repo)
+  ▼
+main.py ─── SHA-256 digest ──► LRU Cache hit? ──► Return cached
+  │ (miss)
+  ▼
+Extract tarball → dispatch by extension
+  │
+  ├── py_parser ──► routes, classes, functions
+  ├── web_parser ──► HTML IDs, CSS, JS fetches
+  └── config_parser ──► config keys
+  │
+  ▼
+contract.py ──► cross-reference warnings
+  │
+  ▼
+render_markdown() ──► compact Markdown map
+  │
+  ▼
+Response JSON {sha256, files_parsed, contract, parsed, markdown}
+```
 
-### Cache Behavior
+### Key Design Decisions
 
-- **Type:** In-memory `OrderedDict` LRU, max 16 entries.
-- **Key:** SHA-256 of the raw tarball bytes.
-- **Eviction:** Oldest entry popped when capacity exceeded.
-- **Hit response:** Returns stored result with `cache_hit: true` flag.
-
-This design means repeated mappings of unchanged repos return in milliseconds, while the first parse of any repo completes in a single HTTP round-trip with no persistent storage required.
+- **Stateless & cache-only** — No database. The LRU cache (16 entries) avoids re-parsing unchanged repos but is lost on restart.
+- **In-memory tarball processing** — No temp files written to disk; the entire repo is processed from `BytesIO`.
+- **Extension-based dispatch** — Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are parsed; everything else is ignored.
+- **Dotfile/dotdir skipping** — Any path component starting with `.` is excluded, along with explicit ignores like `node_modules` and `__pycache__`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:20 AM EST.*
