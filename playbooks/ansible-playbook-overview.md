@@ -6,9 +6,9 @@ The homelab uses **Ansible** as its primary Infrastructure-as-Code (IaC) engine 
 
 - **Ansible** (`ansible-playbook`, `ansible-lint`) installed at `/usr/bin/`
 - **yamllint** at `/usr/bin/yamllint` for YAML style enforcement
-- A **custom IaC gate** (`lab-runner/iac_gate.py`) that validates every playbook before it is allowed to run
+- A **custom IaC gate** (`lab-runner/iac_gate.py`) that validates every playbook before execution
 - **Inventory files** stored under `/home/maynard/.hermes/inventories/` (e.g., `sandbox/hosts.yml`)
-- **Hardware inventory** defined in `~/homelab-iac/hardware/<node>.yaml` (`hardware_inventory`)
+- **Hardware inventory** defined in `~/homelab-iac/hardware/<node>.yaml`
 - **Role/service definitions** declared in `profile_infra.yaml`
 
 ---
@@ -28,84 +28,68 @@ Every playbook must pass a **three-stage gate** before execution:
 2. **ansible-lint** — Runs community best-practice checks on the playbook structure.
 3. **syntax-check** — Runs `ansible-playbook --syntax-check` against the live inventory to confirm variable resolution and task validity.
 
-An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying anything.
+An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying anything. If any stage fails, the playbook is blocked.
 
-If any stage fails, the playbook is **blocked** — it never reaches the target node.
+### Inventory Structure (`sandbox/hosts.yml`)
+The inventory uses a standard YAML hierarchy:
+
+```
+all → children → sandbox / appliance
+```
+
+Connections use **SSH** with the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. A known pitfall (documented in `LESSONS.md`) was using play-level list syntax with `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to the target node. The fix was converting to the standard group-based structure.
 
 ---
 
-## Inventory Structure
+## Service Bring-Up SOP
 
-Inventory files live under `/home/maynard/.hermes/inventories/`. The canonical structure uses standard YAML grouping:
+When deploying a new service via Ansible, the standard operating procedure is:
 
-```
-all
- └── children
-      ├── sandbox
-      └── appliance
-```
+1. **Select the target node** (e.g., `orin`, `appliance`, `pi4-worker-01`).
+2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
+3. **Deploy** — Run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start & enable** — Ensure the service is started and enabled via **systemd** or **OpenRC**.
+5. **Verify** — Check service status and logs.
 
-SSH connections use the dedicated key at `/home/maynard/.ssh/id_ed25519_homelab`.
+### Verification & Rollback
 
-> **Lesson learned:** An earlier version used play-level list syntax and `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to the target. This was corrected to the standard group-based structure.
-
-**Always verify connectivity before running a new playbook:**
-
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
-```
-
----
-
-## Service Deployment Workflow
-
-Per the **Service Bringup SOP**, deploying a new service follows a strict five-step sequence:
-
-1. **Select the target node** from the inventory (e.g., `orin`, `appliance`, `pi4-worker-01`).
-2. **Prepare the directory** on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** using the playbook at `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start and enable** the service using the appropriate init system (systemd or OpenRC).
-5. **Verify** by checking service status and logs.
+- **Health check** — Run a health check command to confirm the service is functioning.
+- **Logs** — Review service logs for errors or warnings.
+- **Rollback** — If issues arise, roll back the deployment and troubleshoot.
 
 ### Post-Deployment Hygiene
 
 - **Git commit** all changes to the `homelab-iac` repository.
-- **Update the wiki** — link the runbook in `home.md` and update the service inventory.
+- **Update wiki** — Link the runbook in `home.md` and update the service inventory.
 
 ---
 
-## Known Port Constraints
+## Known Pitfalls & Lessons
 
-Port conflicts are a recurring pitfall. A documented lesson from `sandbox-pi` (`192.168.1.99`):
+| Node | Issue |
+|---|---|
+| `sandbox-pi` (`192.168.1.99`) | Port `8080` already in use by a `python3` service |
+| `ai-master` | `ansible_connection: local` caused unintended local execution |
 
-- Port **8080** is already occupied by an existing `python3` service listening on `0.0.0.0:8080`.
-- Attempting to bind a container to host port `8080` will fail with `address already in use`.
-- Always check for port availability before assigning host-level bindings.
+**Key takeaways:**
+
+- Always run a **ping test** before executing new playbooks:
+  ```
+  ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
+  ```
+- Check for **port conflicts** before binding container ports on `sandbox-pi`.
+- Use the **standard inventory group structure** — never play-level list syntax with `local` connection.
 
 ---
 
 ## How It All Wires Together
 
-```
-profile_infra.yaml          ← declares desired state
-        │
-        ▼
-  iac_gate.py               ← validates (yamllint → ansible-lint → syntax-check)
-        │
-        ▼
-  inventory (hosts.yml)     ← resolves target nodes + SSH config
-        │
-        ▼
-  playbooks/<service>.yml   ← executes on target, reads hardware_inventory
-        │
-        ▼
-  systemd / OpenRC          ← service started, enabled, verified
-        │
-        ▼
-  git commit + wiki update  ← post-deploy hygiene
-```
-
-The IaC gate sits between intent (the manifest) and execution (the playbook run), ensuring nothing reaches a node without passing validation first.
+1. **Author** a playbook in `~/homelab-iac/playbooks/`.
+2. **Validate** — `iac_gate.py` runs yamllint → ansible-lint → syntax-check.
+3. **Inventory** — Playbooks reference hosts via `/home/maynard/.hermes/inventories/`.
+4. **Hardware** — Node-specific specs are pulled from `~/homelab-iac/hardware/<node>.yaml`.
+5. **Execute** — `ansible-playbook` runs against the target node over SSH.
+6. **Verify & commit** — Health-check the service, then commit to `homelab-iac`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:54 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:00 AM EST.*
