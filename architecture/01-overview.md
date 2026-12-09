@@ -2,93 +2,82 @@
 
 ## Overview
 
-**Raphael** is a self-hosted, asymmetric, 3-tier AI homelab assistant and Infrastructure-as-Code orchestrator. Rather than running a single monolithic LLM on one machine, Raphael separates control-plane orchestration, sensory/memory I/O, fast tactical execution, and deep architectural reasoning across dedicated local hardware nodes. The entire stack runs 100% locally on the LAN and over Tailscale HTTPS—no cloud dependencies for inference, transcription, or semantic search.
+**Raphael** is a self-hosted, 3-tier AI homelab assistant and Infrastructure-as-Code orchestrator. Rather than running a single monolithic LLM on one machine, Raphael separates control-plane orchestration, sensory/memory I/O, fast tactical execution, and deep architectural reasoning across dedicated local hardware nodes. The entire stack runs 100% locally on the LAN and over Tailscale HTTPS—no cloud dependencies for inference, transcription, or semantic search.
 
 The architecture promotes five core principles:
 
 - **Zero memory & bandwidth contention** — heavy reasoning models, fast coding models, and real-time voice/embedding pipelines never compete for the same RAM or GPU memory.
 - **Clean control plane** — the orchestrator runs only lightweight Python/FastAPI routing, tool registries, and state management; never heavy model weights or vector databases.
 - **Reproducible IaC** — all worker services are provisioned declaratively via Ansible playbooks (`~/homelab-iac`) and inspected/committed to Git before execution.
-- **Right-sized inference speed vs. depth** — everyday queries execute at high token rates on dedicated discrete VRAM, while complex planning escalates to a 32B reasoning model.
+- **Right-sized inference speed vs. depth** — everyday queries execute at high token rates on dedicated discrete VRAM, while complex planning escalates to a 35B reasoning model.
 - **Local-first privacy & resilience** — voice transcription, speech synthesis, semantic RAG search, and LLM inference all remain on-premises.
 
 ---
 
 ## Node Roles & Hardware Topology
 
-| Tier / Role | Node | Hardware |
+| Node | Hardware | Role |
 |:---|:---|:---|
-| **Control Plane** | `ai-master` (`192.168.1.102`) | i5-8500T, 15 GB RAM |
-| **Tier-0: Sensory & Memory** | `orin-nano` (`192.168.1.116`) | Jetson Orin NX, 15.3 GB |
-| **Tier-1: Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti |
-| **Tier-2: Deep Strategist** | `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, 30 GB |
-| **DNS / Ad-block** | `pihole` (`192.168.1.2`) | Pi 4B, 3.7 GB RAM |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Pi 4B, 3.7 GB RAM |
-| **Appliance** | `appliance` (`192.168.1.167`) | Pi 4B, 7.6 GB RAM |
-| **Worker** | `pi4-worker-01` (`192.168.1.196`) | Pi 4B, 3.7 GB RAM |
-
-> **Note:** `agx-orin` is currently **offline** per the latest inventory snapshot (2026-12-07).
+| `ai-master` (`192.168.1.102`) | i5-8500T, 15 GB RAM | Control Plane |
+| `orin-nano` (`192.168.1.116`) | Jetson Orin NX, 15.3 GB | Tier-0: Sensory & Memory |
+| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti | Tier-1: Fast Tactician |
+| `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, 30 GB | Tier-2: Deep Strategist |
+| `pihole` (`192.168.1.2`) | RPi 4B, 3.7 GB | DNS / Ad-blocking |
+| `sandbox` (`192.168.1.99`) | RPi 4B, 3.7 GB | Experimentation |
+| `appliance` (`192.168.1.167`) | RPi 4B, 7.6 GB | Utility / Edge |
+| `pi4-worker-01` (`192.168.1.196`) | RPi 4B, 3.7 GB | Worker |
 
 ---
 
-## What Each Node Runs & Why
+## Service Endpoints & Data Flow
 
-### Control Plane — `ai-master` (`192.168.1.102`)
+All service URLs are wired in `config.py` and resolved via environment variables with LAN-IP defaults:
 
-The brain that routes requests. Runs a lightweight Python/FastAPI application (configured via `config.py`) that never loads model weights itself. It dispatches:
+**Tier-0 — `orin-nano` (`192.168.1.116`)**
+- **Router LLM** — `:8085/v1` — lightweight routing model (qwen2.5-3b-router)
+- **STT** — `:8001/v1/audio/transcriptions` — voice-to-text
+- **TTS** — `:8880/v1/audio/speech` — text-to-speech
+- **Mapper** — `:8003` — context/embedding mapping
 
-- **Fast coding queries** → `maynard-Z170N-Gaming-5` on port `8080` (model: `qwen2.5-coder-7b`)
-- **Deep reasoning** → `agx-orin` on port `8080` (model: `Qwen4-35B-A3B-UD-IQ4_XS`)
-- **Voice I/O, RAG, vision** → `orin-nano` (multiple ports, see below)
+**Tier-1 — `maynard-Z170N-Gaming-5` (`192.168.1.103`)**
+- **Fast Inference** — `:8080/v1` — llama.cpp serving `qwen2.5-coder-7b` (detected) / `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (playbook target), 24K context, CUDA arch 61
 
-OS: Ubuntu 26.04.1 LTS · Docker enabled · systemd init.
+**Tier-2 — `agx-orin` (`192.168.1.128`)**
+- **Deep Reasoning** — `:8080/v1` — llama-server running `Qwen4-35B-A3B-UD-IQ4_XS` (multi-part GGUF)
+- **Vision** — `:8082/v1/chat/completions` — vision model endpoint
+- **RAG** — `:8002` — semantic retrieval / vector search
 
-### Tier-0: Sensory & Memory — `orin-nano` (`192.168.1.116`)
-
-Handles all real-time I/O pipelines. Services (from `config.py`):
-
-- **Router** — port `8085` (`ROUTER_URL`) — request routing / model selection
-- **STT (Speech-to-Text)** — port `8001` (`STT_URL`) — voice transcription
-- **TTS (Text-to-Speech)** — port `8880` (`TTS_URL`) — speech synthesis
-- **RAG** — port `8002` (`RAG_URL`) — semantic retrieval / vector search
-- **Mapper** — port `8003` (`MAPPER_URL`) — topology & service mapping
-- **Wiki host** — default `WIKI_HOST` points here
-
-OS: Ubuntu 22.04.5 LTS · Docker enabled · aarch64.
-
-### Tier-1: Fast Tactician — `maynard-Z170N-Gaming-5` (`192.168.1.103`)
-
-Bare-metal inference node with discrete GPU VRAM. Runs `llama-server` on port `8080` serving `qwen2.5-coder-7b` for high-speed code generation and tool-loop execution. No Docker—direct systemd service.
-
-OS: Ubuntu 26.04.1 LTS · systemd init.
-
-### Tier-2: Deep Strategist — `agx-orin` (`192.168.1.128`)
-
-Runs `llama-server` on port `8080` serving `Qwen4-35B-A3B-UD-IQ4_XS` (a 32B-class reasoning model split across two GGUF shards). Also exposes a vision endpoint on port `8082` (`VISION_URL`). Currently **offline**.
-
-OS: Ubuntu 22.04.5 LTS · Docker enabled · systemd init.
+**Control Plane — `ai-master` (`192.168.1.102`)**
+- **Orchestrator** — FastAPI app with 4-zone KV cache architecture, thread lifecycle management, and context-aware `create_tool` gate
+- **PXE** — `:8081` — network boot provisioning
 
 ---
 
-## How It's Wired Together
+## Deployment & Wiring
 
-### Data Flow
+### Ansible IaC (`~/homelab-iac`)
 
-1. User request hits `ai-master` (FastAPI control plane).
-2. `ai-master` classifies intent and routes to the appropriate backend:
-   - Code/tool tasks → `Z170N_LLM_URL` (`http://192.168.1.103:8080/v1`)
-   - Deep reasoning → `ORIN_LLM_URL` (`http://192.168.1.128:8080/v1`)
-   - Voice input → `STT_URL` (`http://192.168.1.116:8001/v1/audio/transcriptions`)
-   - Voice output → `TTS_URL` (`http://192.168.1.116:8880/v1/audio/speech`)
-   - Semantic search → `RAG_URL` (`http://192.168.1.116:8002`)
-   - Vision → `VISION_URL` (`http://192.168.1.128:8082/v1/chat/completions`)
-3. Responses stream back through `ai-master` to the user.
+Each GPU node has a dedicated playbook. The `z170n.yml` playbook, for example:
 
-### Deployment & IaC
+- Installs build dependencies (`cmake`, `libcurl4-openssl-dev`, etc.)
+- Creates `/home/maynard/ai-stack/` directory tree
+- Builds llama.cpp with `CUDA_ARCH=61` (Pascal / GTX 1080 Ti)
+- Downloads and registers the model GGUF from Hugging Face
+- Exposes the server on port `8080` with a 24,576-token context window
 
-All worker services are provisioned via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file declares each node's roles, services, and expected state (defined vs. detected vs. future). A `lint_and_heal_playbook` is wired into `scout_and_surgery` for automated drift detection and remediation. An agnostic OpenAI slot proxy allows model-agnostic routing.
+### Infrastructure Profile (`profile_infra.yaml`)
 
-Each node's `llama-server` runs as a **systemd unit** (`llama-server.service`, state: enabled), ensuring models survive reboots without manual intervention.
+A declarative state document tracks each node's **defined** (operator intent), **detected** (machine-observed), and **future** (planned) roles, services, and drift status. Currently all registered nodes show `drift: none`.
+
+### Orchestrator Config (`config.py`)
+
+The orchestrator resolves all downstream endpoints via environment variables with sensible LAN defaults. A single `.env` file on `ai-master` can override any URL without code changes. SSH access uses `~/.ssh/id_ed25519` with the `ubuntu` user by default.
+
+### Recent Architecture Additions
+
+- **4-zone KV cache** — the orchestrator now manages separate cache zones for routing, tactical, strategic, and tool contexts, preventing cross-contamination between model passes.
+- **Thread lifecycle** — conversation threads are explicitly created, tracked, and torn down with context-aware tool gating.
+- **Harness error cap** — consecutive tool parse/lint errors are capped at 2 retries before escalation, preventing infinite loops.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 04:57 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:30 AM EST.*
