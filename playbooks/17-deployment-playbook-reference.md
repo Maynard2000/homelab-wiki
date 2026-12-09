@@ -1,6 +1,6 @@
 # Deployment Playbook Reference
 
-This page documents every Ansible playbook in the `homelab-iac` repository, what it installs, how each service works, and how the pieces are wired together across the Jetson nodes.
+This page documents every Ansible playbook in the `homelab-iac` repository, what it installs, how each service works, and how the pieces are wired together on the Jetson AGX Orin node.
 
 ---
 
@@ -9,6 +9,8 @@ This page documents every Ansible playbook in the `homelab-iac` repository, what
 | Node | Role | Key Services |
 |---|---|---|
 | `agx-orin` (`192.168.1.128`) | Primary inference & RAG host | llama-server, Qdrant, RAG API, Kokoro TTS |
+
+**Hardware:** NVIDIA Jetson AGX Orin Developer Kit · aarch64 · 30 GB RAM · Orin nvgpu · Ubuntu 22.04.5 · Docker enabled.
 
 All services run as user `maynard`. All playbooks use `become: true` for privileged operations.
 
@@ -41,15 +43,14 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 
 ### Ports & Systemd
 
-Both playbooks write `/etc/systemd/system/llama-server.service` and bind to `0.0.0.0:8080`.
+Both playbooks write `/etc/systemd/system/llama-server.service` and bind to `0.0.0.0:8080`. The unit runs as `maynard`, depends on `network-online.target` and `jetson-clocks.service`, and restarts automatically on failure (`Restart=always`, `RestartSec=5`).
 
-| Setting | 32B Playbook | Qwen4 Playbook |
+| Service | Port | Context Size |
 |---|---|---|
-| Context size | 24576 | 32768 |
-| Model path | `/opt/models/Qwen2.5-32B…` | `/opt/models/UD-IQ4_XS/…` |
-| Restart policy | `always` / 5s | `always` / 5s |
+| llama-server (32B) | 8080 | 24576 |
+| llama-server (Qwen4) | 8080 | 32768 |
 
-The service unit depends on `network-online.target` and `jetson-clocks.service`, ensuring GPU clocks are pinned before inference starts.
+> **Note:** Only one llama-server unit can bind port 8080 at a time. Switching models requires stopping one and starting the other.
 
 ---
 
@@ -57,46 +58,40 @@ The service unit depends on `network-online.target` and `jetson-clocks.service`,
 
 ### What Gets Installed
 
-**`deploy-orin-rag.yml`** sets up a two-part retrieval stack:
+**`deploy-orin-rag.yml`** sets up a two-component retrieval pipeline:
 
-1. **Qdrant** runs as a Docker container (`raphael-qdrant`) with NVMe-backed storage mounted at `/opt/raphael-rag/qdrant_storage`. It listens on port **6333**.
-2. **RAG API** is a FastAPI/Uvicorn server using `fastembed` with the `BAAI/bge-small-en-v1.5` model (384-dim vectors, cosine distance). It listens on port **8002**.
+1. **Qdrant** — runs as a Docker container (`raphael-qdrant`) with NVMe-backed storage at `/opt/raphael-rag/qdrant_storage`. Exposed on port **6333**.
+2. **RAG API** — a FastAPI/Uvicorn server in a Python venv at `/opt/raphael-rag/venv`. Uses `BAAI/bge-small-en-v1.5` (384-dim, cosine distance) via FastEmbed for embeddings. Listens on port **8002**.
+
+The API auto-creates a `homelab_knowledge` collection on first boot. It supports document indexing (`/index`), semantic search (`/search`), and thread lifecycle management.
 
 ### Data Flow
 
-- Documents are indexed via `POST /index` — text is chunked, embedded locally, and upserted into the `homelab_knowledge` collection.
-- Semantic search via `POST /search` — query is embedded, top-K vectors retrieved from Qdrant, results returned with source metadata.
-- Thread lifecycle tracking via `POST /thread-status` — threads can be marked active, completed, or deprecated with a reason string.
-
-### Directory Layout
-
-- `/opt/raphael-rag/` — project root
-- `/opt/raphael-rag/qdrant_storage/` — persistent vector data
-- `/opt/raphael-rag/cache/` — FastEmbed model cache
-- `/opt/raphael-rag/venv/` — Python virtualenv
+```
+Document → FastEmbed (384-dim) → Qdrant upsert
+Query → FastEmbed → Qdrant cosine search → ranked results
+```
 
 ---
 
-## Text-to-Speech — Kokoro-82M + DSP
+## Text-to-Speech — Kokoro-82M
 
 ### What Gets Installed
 
-**`deploy-orin-kokoro.yml`** deploys a FastAPI TTS sidecar using the **Kokoro-82M** ONNX model with a custom "Great Sage Crystalline DSP" post-processing chain.
+**`deploy-orin-kokoro.yml`** deploys a FastAPI TTS sidecar at `/opt/raphael-multimodal/tts/server.py` using:
 
-### Components
+- **Kokoro-82M ONNX** model (`kokoro-v1.0.onnx`) + voices bundle (`voices-v1.0.bin`)
+- **Fitted Great Sage DSP** parameters (`raphael_dsp.json`) — pitch lift 1.08, pre-emphasis 0.085, 3-tap reverb, stereo widening at 6.8 ms
 
-- **Model**: `kokoro-v1.0.onnx` + `voices-v1.0.bin` downloaded from GitHub releases
-- **DSP parameters** (`raphael_dsp.json`): pitch lift 1.08, pre-emphasis 0.085, three-tap reverb (8/15.5/24 ms), stereo widening 6.8 ms
-- **Server**: FastAPI app at `/opt/raphael-multimodal/tts/server.py`, port **8880**
-- **Dependencies**: `kokoro-onnx`, `soundfile` installed into `/opt/raphael-multimodal/venv`
+Runs in the multimodal venv at `/opt/raphael-multimodal/venv` with `kokoro-onnx` and `soundfile` installed.
 
-### Audio Pipeline
-
-Text input → Kokoro ONNX inference → raw waveform → DSP (pitch shift, pre-emphasis, reverb taps, stereo) → WAV response.
+| Service | Port | Framework |
+|---|---|---|
+| Kokoro TTS | 8880 | FastAPI |
 
 ---
 
-## Service Port Summary
+## Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
@@ -105,7 +100,7 @@ Text input → Kokoro ONNX inference → raw waveform → DSP (pitch shift, pre-
 | RAG API | 8002 | HTTP |
 | Kokoro TTS | 8880 | HTTP |
 
-All services bind `0.0.0.0` on `agx-orin` (`192.168.1.128`), making them reachable across the local network. The orchestrator connects to these endpoints for inference, retrieval, and voice synthesis during conversation threads.
+All services bind on `agx-orin` (`192.168.1.128`) and are accessible on the local network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:35 PM EST.*
