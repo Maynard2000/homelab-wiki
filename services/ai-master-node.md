@@ -42,31 +42,48 @@ Installed via `apt`:
 
 The playbook creates the following directories under user `maynard`:
 
-- **`/home/maynard/lab-runner/`** — root of the Raphael runner workspace
-- **`/home/maynard/lab-runner/tools/`** — tool definitions and scripts the AI agent can invoke
-- **`/home/maynard/.config/systemd/user/`** — user-level systemd unit files for the Raphael service
+| Path | Purpose |
+|------|---------|
+| `/home/maynard/lab-runner` | Raphael runner root directory |
+| `/home/maynard/lab-runner/tools` | Tool definitions for the AI agent |
+| `/home/maynard/.config/systemd/user` | User-level systemd unit files |
 
 ### 3. Python Virtual Environment
 
-A Python venv is created inside the runner directory, and Raphael's dependencies are installed into it. This isolates the AI agent's Python packages from the system Python.
-
-### 4. Raphael Runner Service
-
-The Raphael runner is a **FastAPI application** that exposes an AI agent interface on **port 8090**. It is managed as a **user-level systemd service** (unit files live in `~/.config/systemd/user/`). The service is started and enabled via systemd's user session.
+A Python venv is created inside the runner directory, and the Raphael application dependencies are installed into it. This isolates the AI agent's Python packages from the system Python.
 
 ---
 
-## How It Is Deployed & Wired Together
+## What Each Service Does (Plain English)
+
+### Raphael Runner
+
+The **Raphael Runner** is a FastAPI web application that serves as the AI agent interface. It listens on **port 8090** and provides:
+
+- **Conversational AI interface** — accepts user prompts and orchestrates tool calls
+- **Tool execution pipeline** — the `tools/` directory contains JSON/YAML tool definitions that the agent can invoke (e.g., querying homelab state, running diagnostics)
+- **4-zone KV cache architecture** — manages conversation context across four cache zones with thread lifecycle management and context-aware tool gating
+- **Error recovery** — caps consecutive tool parse/lint errors at 2 retries to prevent runaway loops
+
+### Ansible Control Plane
+
+The node runs Ansible locally to orchestrate the rest of the homelab. Playbooks in `homelab-iac/playbooks/` are executed from this node to configure other hosts (e.g., `orin`, `appliance`, `pi4-worker-01`).
+
+### User-Level Systemd Services
+
+Raphael runs as a **user-level systemd service** (units stored in `~/.config/systemd/user/`). This means it starts on login/boot without root privileges, keeping the attack surface minimal.
+
+---
+
+## How It's Wired Together
 
 ### Deployment Flow
 
-1. **Ansible playbook** `ai-master.yml` targets `hosts: ai-master` with `become: true`.
-2. Key variables:
-   - `ctrl_user`: `maynard`
-   - `ctrl_home`: `/home/maynard`
-   - `runner_dir`: `/home/maynard/lab-runner`
-   - `raphael_port`: `8090`
-3. Tasks run in order: install packages → create directories → set up venv → install Raphael → configure systemd unit → start and enable the service.
+1. **Provisioning:** `ansible-playbook homelab-iac/playbooks/ai-master.yml` targets `hosts: ai-master` with `become: true`
+2. **Packages:** `apt` installs control-plane tools with a 1-hour cache TTL
+3. **Directories:** Ansible creates `lab-runner/`, `tools/`, and the systemd user config dir with mode `0775`
+4. **Venv + App:** Python venv is created; Raphael dependencies installed
+5. **Service:** User-level systemd unit starts the FastAPI app on port **8090**
 
 ### Network & Ports
 
@@ -74,36 +91,45 @@ The Raphael runner is a **FastAPI application** that exposes an AI agent interfa
 |---------|------|----------|
 | Raphael Runner | 8090 | HTTP (FastAPI) |
 
-The Raphael runner listens on `192.168.1.102:8090` and is accessible from other nodes on the LAN. It acts as the entry point for AI agent interactions — receiving prompts, orchestrating tool calls, and returning results.
+### Data Flow
 
-### Recent Architecture Changes
+```
+User → :8090 (Raphael FastAPI)
+         → Tool parse/lint (max 2 retries)
+         → 4-zone KV cache (context management)
+         → Tool execution (homelab queries, diagnostics)
+         → Response to user
+```
 
-Per recent commits, the orchestrator now features:
+### Key Variables (from playbook)
 
-- **4-zone KV cache architecture** — manages context windows across four memory zones for more efficient long-conversation handling
-- **Thread lifecycle management** — tracks and manages conversation threads
-- **Context-aware `create_tool` gate** — dynamically decides when to create new tools based on conversation context
-- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before the harness gives up, preventing runaway error loops
-
-### Role in the Cluster
-
-The AI Master Node does **not** run inference locally. Instead, it:
-
-- Orchestrates infrastructure via Ansible playbooks across all homelab nodes
-- Hosts the Raphael AI agent interface that can invoke tools and coordinate tasks
-- Routes inference requests to GPU-equipped nodes (e.g., `z170n` with GTX 1080 Ti running `llama-server`)
-- Manages wiki content and service documentation through the `_wiki_guard` linting pipeline
-
-### Service Bring-Up SOP
-
-Following the standard runbook, bringing up or updating a service on this node involves:
-
-1. Selecting the target node (`ai-master`)
-2. Preparing the service directory (e.g., `/opt/<service>`)
-3. Deploying via Ansible playbook
-4. Starting and enabling the service via systemd
-5. Verifying health checks and reviewing logs
-6. Committing changes to `homelab-iac` and updating the wiki
+- `ctrl_user`: `maynard`
+- `ctrl_home`: `/home/maynard`
+- `runner_dir`: `/home/maynard/lab-runner`
+- `raphael_port`: `8090`
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:10 AM EST.*
+
+## Recent Changes
+
+Recent commits show active development on the orchestrator:
+
+- **4-zone KV cache** with thread lifecycle and context-aware `create_tool` gate
+- **Tool error cap** — consecutive parse/lint errors limited to 2 retries
+- **Wiki guard** — mobile table linter (max 4 columns), centralized path/markdown linting, defensive JSON/Markdown parsing with error recovery
+
+---
+
+## Service Bring-Up SOP
+
+Per the homelab runbook, bringing up or restarting Raphael follows this sequence:
+
+1. Select the target node (`ai-master`)
+2. Ensure `/home/maynard/lab-runner` exists
+3. Deploy via `homelab-iac/playbooks/ai-master.yml`
+4. Start/enable the user-level systemd unit
+5. Verify: health check on `:8090`, review logs, rollback if needed
+6. Commit changes to `homelab-iac` and update wiki
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:17 AM EST.*
