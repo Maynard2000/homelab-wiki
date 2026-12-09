@@ -38,76 +38,66 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **Memory is unreported.** The probe data shows empty `max_capacity` and zero `total_slots`, meaning the RAM netboot image either does not expose memory info via the standard sysfs paths or the probe did not capture it.
+- **Memory is unreported.** The probe data shows empty `max_capacity` and zero `total_slots`, meaning the RAM netboot image either does not expose memory info via the expected sysfs paths or the probe did not capture it.
 
 ---
 
-## Services & Roles
+## Role & Services
 
-### Current State
+Per the Node YAML in `profile_infra.yaml`, `pi4-worker-01` has a clearly defined role:
 
-Per the Node YAML in `profile_infra.yaml`, `pi4-worker-01` has **no services defined, detected, or running**:
+| Category | Value |
+|---|---|
+| **Defined Role** | `diskless-alpine-worker` |
+| **Detected Role** | `diskless-alpine-worker` |
+| **Future Role** | `seaweedfs-volume` |
+| **Drift** | None |
 
-- **Defined role:** `diskless-alpine-worker`
-- **Detected role:** `diskless-alpine-worker` (matches intent — no drift)
-- **Services:** `[]` (empty — no services deployed)
-- **Loaded models:** `[]` (no inference workloads)
-- **Drift:** `none`
+- **Currently running services:** **None.** Both `services.defined` and `services.detected` are empty arrays. This node is not hosting any application services today.
+- **Loaded models:** None (`loaded_models: []`).
+- **Docker:** Previously encountered errors during Docker status checks (per past thread logs), consistent with a diskless Alpine node where Docker may not be installed or may fail to initialize without persistent storage.
 
-This node is a bare worker shell. It is registered, reachable, and active, but carries no workloads today.
+### Future Plans: SeaweedFS Volume
 
-### Planned / Future Role
-
-The Node YAML declares one **future** role:
-
-- **`seaweedfs-volume`** — a planned SeaweedFS distributed storage volume node. This would give the cluster a lightweight, S3-compatible object store target. No service definition, port, or unit file exists yet for this role.
+The `future` role of `seaweedfs-volume` indicates a planned deployment of a **SeaweedFS** distributed storage volume on this node. This would turn the Pi 4 into a lightweight S3-compatible or filer storage endpoint in the cluster. No playbook, port, or unit is defined yet for this service.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Network Boot Flow
+### Infrastructure-as-Code Declaration
 
-As a diskless Alpine node, the boot sequence is:
+The node is registered in `profile_infra.yaml` under the `pi4-worker-01` key with:
 
-1. **PXE/TFTP boot** — The Pi 4's bootloader loads a network boot image over `eth0`.
-2. **RAM filesystem** — The Alpine root filesystem is loaded entirely into RAM. No persistent writes occur.
-3. **OpenRC init** — Alpine's default init system starts services. Since no services are configured, the node sits idle.
-4. **SSH access** — The node is reachable via SSH at `192.168.1.196` on the standard port (referenced as `${INVENTORY.pi4-worker-01.ssh_port}` in the IaC inventory).
+- **Endpoint:** IP resolved from `${INVENTORY.pi4-worker-01.ip}` (192.168.1.196), SSH port and FQDN from inventory variables.
+- **Hardware specs:** All fields reference `${INVENTORY.pi4-worker-01.*}` variables, pulling from the central `homelab-iac/inventory.json` (snapshot: 2026-12-03).
+- **Status tracking:** Defined, detected, and future statuses are all `active` with **zero drift** — the node's observed state matches operator intent.
 
-### IaC Integration
+### Service Bringup Path (When Needed)
 
-The node is registered in `profile_infra.yaml` with:
+Per the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`), deploying a service to this node would follow:
 
-- **Inventory source:** `~/homelab-iac/inventory.json`
-- **IaC repo:** `~/homelab-iac`
-- **Endpoint:** Address, SSH port, and FQDN are resolved from inventory variables
+1. **Pre-flight:** Verify memory budget, port availability, and secrets handling.
+2. **Prepare directory:** Create `/opt/<service>` on the node.
+3. **Deploy via Ansible:** Run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start service:** Enable via **OpenRC** (Alpine's init system, not systemd).
+5. **Verify:** Health check, log review, and rollback if needed.
 
-Any service deployment to this node would follow the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`):
+### Network Identity
 
-1. Select node based on resource requirements
-2. Create service directory (e.g., `/opt/<service>`)
-3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
-4. Start and enable using OpenRC (Alpine's init system, not systemd)
-5. Verify health and logs
+| Attribute | Value |
+|---|---|
+| **IP** | `192.168.1.196` |
+| **MAC** | `dc:a6:32:4e:56:be` |
+| **Interface** | `eth0` (1000 Mb/s, `bcmgenet` driver) |
 
-### Cluster Position
-
-`pi4-worker-01` is one of eight nodes in the homelab inventory. Unlike GPU-equipped nodes (`agx-orin`, `maynard-Z170N-Gaming-5`) that run `llama-server` on port 8080, this Pi 4 has no accelerator and no inference workload. Its value is as a **lightweight, ephemeral compute resource** — useful for stateless tasks, CI runners, or (per the future plan) as a SeaweedFS storage volume target.
+The node is reachable over SSH on the standard port (resolved from inventory). No additional service ports are open since no services are running.
 
 ---
 
 ## Summary
 
-| Aspect | Status |
-|---|---|
-| **Node** | `pi4-worker-01` (`192.168.1.196`) |
-| **Role** | Diskless Alpine worker |
-| **Services** | None deployed |
-| **Future** | SeaweedFS volume node |
-| **Drift** | None |
-
-The node is healthy, registered, and ready for work — but currently idle.
+`pi4-worker-01` is a lean, diskless Raspberry Pi 4 that boots Alpine Linux into RAM and currently runs **no services**. It is fully registered in the IaC inventory with zero drift. Its CPU is throttled to 1100 MHz (below the 1500 MHz max), and memory details are unreported. The node's planned future role as a **SeaweedFS volume** has not yet been provisioned. Any service deployment would follow the standard Ansible + OpenRC bringup SOP.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:45 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:52 AM EST.*
