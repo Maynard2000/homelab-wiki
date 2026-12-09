@@ -53,55 +53,51 @@ Handles three web technologies:
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files to extract key-value configuration pairs. This feeds the **Config Key Map** so the AI pipeline knows what settings exist without reading full config files.
+Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat inventory of all configuration keys and their values across the repository.
 
 ### 5. Contract Builder (`contract.py`)
 
 Three key functions:
 
-- **`build_contract_report(parsed)`** — Cross-references all parsed data to produce a structured contract report (API routes, component relationships, config keys).
-- **`render_markdown(parsed, contract)`** — Generates LLM-ready Markdown summarizing the entire repo in a compact format.
-- **`render_config_section(parsed)`** — Appends a config summary section to the Markdown output.
+- **`build_contract_report(parsed)`** — Cross-references all parsed data to produce a structured contract: which routes exist, which templates they reference, which CSS classes are used, and any mismatches (e.g., a route references a template that doesn't exist).
+- **`render_markdown(parsed, contract)`** — Converts the full parse output into compact, LLM-ready Markdown.
+- **`render_config_section(parsed)`** — Appends a config key summary section to the Markdown.
 
 ---
 
-## How It Is Wired Together
+## How It Is Deployed & Wired Together
 
-### Request Flow
+### Deployment Flow
 
-1. **Tarball upload** → `POST /map` receives a `.tar.gz` or `.tar` archive via multipart form.
-2. **SHA-256 dedup** → The raw bytes are hashed. If the digest matches a cached entry, the cached response is returned immediately with `cache_hit: true`.
-3. **Tar extraction** → The archive is opened in-memory (`io.BytesIO`). Each member file is checked against skip rules (`.git`, `__pycache__`, `venv`, `node_modules`, dotfiles).
-4. **Extension filter** → Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are processed.
-5. **Dispatch to parsers** → Each file is routed to the appropriate parser based on extension. Results accumulate in a `parsed` dict keyed by language.
-6. **Contract + Markdown** → `build_contract_report()` and `render_markdown()` produce the final structured output.
-7. **Cache store** → The response is stored in an `OrderedDict` LRU cache (max 16 entries). Oldest entries are evicted on overflow.
+1. **Ansible playbook** (`deploy_mapper.yml`) creates `/opt/raphael-mapper`, sets up an isolated Python `venv`, installs FastAPI + uvicorn, and copies the application code.
+2. A **systemd unit** (`raphael-mapper.service`) runs uvicorn bound to `0.0.0.0:8003` under the `raphael` user.
+3. The service is enabled at boot and auto-restarts on failure.
 
-### Response Shape
+### Request Data Flow
 
-```json
-{
-  "sha256": "<hash>",
-  "cache_hit": false,
-  "files_parsed": 42,
-  "contract": { ... },
-  "parsed": { "python": [...], "html": [...], ... },
-  "markdown": "..."
-}
+```
+Tarball Upload → POST /map
+  → SHA-256 digest computed
+  → Cache check (LRD eviction, max 16 entries)
+  → Tar extracted in-memory (BytesIO)
+  → Files filtered by extension (.py, .html, .css, .js, .json, .yml, .yaml)
+  → Ignored dirs: .git, __pycache__, venv, node_modules, .pytest_cache, .mypy_cache
+  → Each file dispatched to its parser
+  → Contract report built from all parsed results
+  → Markdown rendered for LLM consumption
+  → JSON response returned + cached
 ```
 
-### Deployment Details
+### Caching Strategy
 
-- **Ansible playbook** (`deploy_mapper.yml`) provisions the `/opt/raphael-mapper` directory, creates the isolated `venv`, installs dependencies, and deploys the systemd unit.
-- **Systemd unit** (`raphael-mapper.service`) runs the FastAPI app via `uvicorn` on port `8003`, bound to `0.0.0.0`.
-- **System user** `raphael` is unprivileged with `nologin` shell — the service runs in a locked-down context.
-- **No external database** — all state is in-process memory (the LRU cache). Restarting the service clears the cache.
+The service uses an `OrderedDict`-based LRU cache keyed on the SHA-256 hash of the uploaded tarball. Maximum 16 entries; oldest evicted on overflow. Cache hits return instantly with `"cache_hit": true` appended to the response.
 
 ### Key Design Decisions
 
-- **Stateless by design** — The cache is a performance optimization, not a source of truth. Any node can serve any request.
-- **In-memory tar handling** — Archives are never written to disk; everything flows through `io.BytesIO`, reducing I/O and cleanup complexity.
-- **Token-efficient output** — The Markdown rendering is specifically tuned so the AI pipeline can consume it within a 1.5k–3k token budget, avoiding the need to read entire source files.
+- **Stateless by design** — no database, no persistent storage. All state lives in the in-memory cache.
+- **In-memory tar extraction** — archives are read into `BytesIO`, never written to disk.
+- **Extension whitelist** — only recognized file types are parsed; everything else is silently skipped.
+- **Dotfile exclusion** — any path component starting with `.` is skipped via `_should_skip()`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:02 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:08 PM EST.*
