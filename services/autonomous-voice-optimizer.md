@@ -32,20 +32,20 @@ Runs in its own virtualenv and extracts clean speech segments from source audio,
 
 ### 2. Nightly Evaluation Cycle
 
-The optimizer script synthesizes three benchmark prompts via the TTS backend at `127.0.0.1:9880`, then scores each output using:
+The optimizer script synthesizes three benchmark prompts through the TTS backend at `127.0.0.1:9880`, then scores each output using:
 
-- **Word accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcription.
-- **Audio fingerprinting** — a log-mel-band spectral vector computed from the generated WAV, compared against a reference fingerprint to detect drift or degradation.
+- **Word Accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcribed words.
+- **Audio Fingerprinting** — a log-mel-band spectral vector (24 bands, mean + std) computed via short-time FFT with Hann windowing, used to detect drift or degradation between runs.
 
 Results are appended to `history.jsonl` for longitudinal tracking.
 
 ### 3. Hyperparameter Sweep & Retraining
 
-When evaluation detects a regression or a new opportunity, the optimizer launches a grid search over GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.). Each experiment writes checkpoints under `…/logs/raphael_sage/`. The best-performing run's weights are promoted to `/opt/gpt-sovits/custom_weights` and a `best_voice_profile.json` snapshot is saved.
+The script iterates over a grid of GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.), launching training runs via the GPT-SoVITS venv. Each experiment writes checkpoints to `…/logs/raphael_sage/`. After training, the optimizer evaluates each candidate and promotes the best weights to `/opt/gpt-sovits/custom_weights`, updating `best_voice_profile.json`.
 
 ### 4. Service Control
 
-The script manages the GPT-SoVITS inference service via `systemctl` (through a `svc_ctl` helper), restarting it after weight promotion so the new model goes live immediately.
+The script manages the TTS backend systemd unit via `sudo systemctl` calls (`svc_ctl` helper), restarting the service after weight promotion so the new model goes live immediately.
 
 ---
 
@@ -53,37 +53,40 @@ The script manages the GPT-SoVITS inference service via `systemctl` (through a `
 
 ### Data Flow
 
-1. **Mining** → produces WAVs + `sage_train.list` in `/opt/raphael-tts-dataset/train_sage/`.
-2. **Training** → GPT-SoVITS reads the list, writes checkpoints to `logs/raphael_sage/`.
-3. **Evaluation** → optimizer hits `127.0.0.1:9880` (GPT-SoVITS inference API), synthesizes benchmark prompts, scores outputs.
-4. **Promotion** → best weights copied to `custom_weights/`, profile JSON updated, service restarted.
+```
+Source Audio
+  → mine_and_align_sage.py (dataset venv)
+    → train_sage/wavs/ + sage_train.list
+      → GPT-SoVITS training (GPT-SoVITS venv)
+        → logs/raphael_sage/ checkpoints
+          → Nightly eval (benchmark prompts → 127.0.0.1:9880)
+            → Score: word accuracy + fingerprint drift
+              → Promote best → custom_weights/
+                → systemctl restart → live TTS
+```
 
 ### Key Ports & Endpoints
 
-- **`127.0.0.1:9880`** — GPT-SoVITS inference backend. The optimizer POSTs synthesis requests here during nightly eval.
+- **TTS Backend**: `127.0.0.1:9880` — the running GPT-SoVITS inference server. The optimizer hits this locally for synthesis during evaluation.
+- **Kokoro TTS (Orin node)**: Deployed via `deploy-orin-kokoro.yml`, exposing `/health` and `/v1/audio/speech` endpoints with the `kokoro-82m` engine and `af_aoede` voice. Includes DSP peak normalization (clipping at 0.96) and stereo-to-int16 conversion.
+
+### Training Pipeline (Z170N)
+
+The `deploy_raphael_train_z170n.yml` playbook handles the full training data preparation:
+
+- **Audio normalization** via `ffmpeg` — silence removal (`-32dB` threshold), loudness normalization (`I=-16 LUFS`, `TP=-1.0`), resampled to mono 22050 Hz.
+- **Speaker verification** using SpeechBrain's ECAPA-TDNN (`spkrec-ecapa-voxceleb`) to filter out non-Raphael speakers.
+- **Transcription** via `faster-whisper` for alignment and quality scoring.
 
 ### Environment & Dependencies
 
-- The script sets `PYTHONPATH` to include both the repo root and `GPT_SoVITS/` subdirectory so imports resolve correctly.
-- Two separate virtualenvs are used: one for GPT-SoVITS inference/training (`/opt/gpt-sovits/venv`) and one for dataset mining (`/opt/raphael-tts-dataset/venv`), preventing dependency conflicts.
-- Audio fingerprinting uses NumPy for FFT-based spectral analysis (25ms frames, 10ms hop, 24 log-mel bands).
+- `PYTHONPATH` is set to include both `REPO_ROOT` and `GPT_SoVITS` subdirectory for module resolution.
+- All subprocess calls use `check=True` — any failure halts the pipeline.
+- The script uses only standard library + `numpy` + `pyyaml`, keeping the dependency footprint minimal for reliability.
 
-### Related: Kokoro TTS on Orin
+### Orchestration Model
 
-The homelab also runs a **Kokoro-82M** TTS engine deployed via `deploy-orin-kokoro.yml`. It exposes:
-
-- `GET /health` — returns engine status and DSP config.
-- `POST /v1/audio/speech` — OpenAI-compatible synthesis endpoint accepting `input`, `voice`, and `response_format` fields.
-
-This is a separate service from the GPT-SoVITS pipeline and serves as an alternative/fallback voice engine.
-
-### Related: Training Pipeline on Z170N
-
-The `deploy_raphael_train_z170n.yml` playbook handles the heavier training workload, including:
-
-- Audio preprocessing via `ffmpeg` (silence removal, loudness normalization to -16 LUFS, mono 22050 Hz).
-- Speaker verification using **ECAPA-TDNN** (SpeechBrain) to filter non-Raphael audio.
-- Transcription alignment via **faster-whisper** for accurate text-audio pairing.
+The optimizer is a single-pass script (not a daemon). It is invoked on a schedule (cron or systemd timer), runs one full cycle — mine → train → evaluate → promote — and exits. The `history.jsonl` file serves as the persistent state across runs, enabling trend analysis and regression detection over time.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:17 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:23 AM EST.*
