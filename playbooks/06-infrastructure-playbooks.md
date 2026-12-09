@@ -23,19 +23,13 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing. Custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/` via Ansible templating, and local DNS host entries are configured through `pihole-FTL --config dns.hosts`.
 
 ### Alpine Appliance
-A minimal edge node running OpenRC (not systemd). Provides lightweight DNS via `dnsmasq`, firewall rules via `iptables`, and remote access via `openssh`. The user `maynard` and the `wheel` group are granted passwordless sudo. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started automatically.
+A minimal edge node running OpenRC. Provides `dnsmasq` for local DNS, `iptables` for firewall rules, and `openssh` for remote access. The `maynard` user and `wheel` group are granted passwordless sudo. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started automatically.
 
 ### z170n — Piper Voice Training Pipeline
-A dedicated GPU workstation running the **Piper** text-to-speech training pipeline. The playbook (`deploy_raphael_train_z170n.yml`) sets up:
-
-- **System deps:** `ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`
-- **Python venv** at `/opt/raphael-train/.venv` with ML stack: `numpy`, `scipy`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`
-- **Piper repo** cloned to `/opt/raphael-train/piper` with `piper-train` installed and the `monotonic_align` Cython extension built
-- **Base checkpoint** (`en_US-amy-medium`) downloaded for transfer learning
-- **Background runner** (`run_training.sh`) that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward
+Deployed via `deploy_raphael_train_z170n.yml`. Installs system audio/build dependencies (ffmpeg, espeak-ng, libsndfile), clones the Piper repository, creates a Python virtualenv at `/opt/raphael-train/.venv`, and installs the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs, onnxruntime). A base `en_US-amy-medium` checkpoint is downloaded for transfer learning. A background runner script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
 
 ### Cluster Health
-A lightweight playbook (`cluster-health.yml`) runs against **all hosts**, collecting uptime, disk usage (`df -h`), and memory usage (`free -h`) for quick observability without a full monitoring stack.
+A lightweight playbook (`cluster-health.yml`) runs on **all** nodes. It checks system uptime, disk usage (`df -h`), and memory usage (`free -h`), providing a quick baseline observability snapshot without installing any agents.
 
 ---
 
@@ -45,30 +39,34 @@ A lightweight playbook (`cluster-health.yml`) runs against **all hosts**, collec
 
 Every new service follows a standard runbook:
 
-1. **Select node** from inventory (`orin`, `appliance`, `pi4-worker-01`, etc.)
-2. **Prepare directory** on the target node (e.g., `/opt/<service>`)
+1. **Select target node** from inventory (`orin`, `appliance`, `pi4-worker-01`, etc.)
+2. **Prepare directory** on the node (e.g., `/opt/<service>`)
 3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
-4. **Start & enable** using the node's init system (systemd or OpenRC)
+4. **Start & enable** the service using systemd or OpenRC
 5. **Verify** — health check, review logs, rollback if needed
 6. **Commit** changes to `homelab-iac` and update the wiki
 
-### Key Playbook → Service Mapping
+### Key Playbook Paths
 
-| Playbook | Target | What It Manages |
+| Playbook | Target | What It Does |
 |---|---|---|
-| `pihole.yml` | Pi-hole node | Pi-hole v6, dnsmasq drop-ins, `/opt/infra` dirs |
-| `appliance.yml` | Appliance | Alpine packages, sudoers, OpenRC services |
-| `deploy_raphael_train_z170n.yml` | z170n | Piper training pipeline, venv, checkpoints |
-| `cluster-health.yml` | All hosts | Uptime, disk, memory checks |
-| `otterwiki.yml` | Wiki node | OtterWiki container deployment |
+| `pihole.yml` | Pi-hole node | Installs packages, configures DNS hosts, deploys dnsmasq drop-ins, sets up `/opt/infra` directory structure |
+| `appliance.yml` | Appliance | Installs Alpine packages, configures sudoers, enables OpenRC services |
+| `deploy_raphael_train_z170n.yml` | z170n | Full Piper training pipeline setup with GPU-aware runner |
+| `cluster-health.yml` | All nodes | Uptime, disk, and memory checks |
+| `otterwiki.yml` | Wiki node | Deploys OtterWiki container stack |
 
 ### Data Flow & Wiring
 
-- **DNS:** All network devices point to the Pi-hole node for DNS resolution. Custom host entries and dnsmasq drop-ins extend or override upstream records.
-- **Container stack:** Docker Compose at `/opt/infra/docker-compose.yml` manages companion services (e.g., Caddy reverse proxy under `/opt/infra/caddy`).
-- **OtterWiki migration:** The wiki runs as a Docker container at `/opt/otterwiki/`. Migration between nodes uses `rsync -aHAX --numeric-ids` to sync `app-data/`, followed by playbook updates to `otterwiki.yml` and `pihole.yml` (upstream IP).
-- **GPU scheduling:** The `run_training.sh` wrapper on z170n coordinates with `llama-server` — pausing inference during training to avoid VRAM contention, then resuming automatically.
-- **Ansible idempotency:** All playbooks use `creates:` guards, `changed_when: false` on read-only commands, and `validate:` on sensitive files (sudoers) to ensure safe re-runs.
+- **Pi-hole → dnsmasq drop-ins**: Ansible copies templated config files to `/etc/dnsmasq.d/`, then notifies a handler to restart `pihole-FTL`.
+- **Pi-hole → DNS hosts**: Local host entries are set via `pihole-FTL --config dns.hosts` with JSON-formatted host lists.
+- **Pi-hole → /opt/infra**: Directory structure is created with ownership set to `tunnel_user`, supporting Caddy and Docker Compose stacks.
+- **z170n → GPU coordination**: The training runner script detects `llama-server`, pauses it during training, and resumes it after completion to avoid VRAM contention.
+- **OtterWiki migration**: Uses `rsync -aHAX --numeric-ids` to sync `/opt/otterwiki/app-data/` between nodes, then updates `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`.
+
+### Idempotency & Safety
+
+All playbooks use `creates:` guards, `changed_when: false` on read-only commands, and `validate:` on sensitive files (sudoers). The `--check --diff` dry-run mode is used before applying changes, ensuring no surprise breakage.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:09 PM EST.*
