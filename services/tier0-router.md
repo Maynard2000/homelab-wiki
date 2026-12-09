@@ -36,63 +36,46 @@ The HTTP inference server from llama.cpp. It loads the GGUF model into GPU VRAM 
 
 ### raphael-router.service
 
-A systemd unit that ensures `llama-server` starts on boot, runs as user `maynard`, sets `LD_LIBRARY_PATH` to include both the llama.cpp build directory and `/usr/local/cuda/lib64` (for CUDA runtime access on the Jetson), and auto-restarts with a 5-second backoff on failure.
+A systemd unit that keeps `llama-server` alive. It runs as user `maynard`, sets `LD_LIBRARY_PATH` to include the llama.cpp build directory and CUDA libraries, and restarts automatically after 5 seconds on failure.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Pipeline (Ansible)
+### Deployment Pipeline
 
-The service is deployed via the **`deploy_tier0_router.yml`** playbook, which runs in two phases:
+The service is deployed via the Ansible playbook `deploy_tier0_router.yml`, which executes in two phases:
 
-1. **Package binaries from `agx-orin`** — The playbook first archives `/opt/llama.cpp/build/bin` on the AGX Orin (which has the precompiled ARM64 SM87 binaries), fetches the tarball to the control plane, then ships it to `orin-nano`.
+1. **Package binaries from `agx-orin`** — The playbook first archives `/opt/llama.cpp/build/bin` on the AGX Orin (which has the same ARM64 SM87 architecture), fetches the tarball to the control plane, then ships it to `orin-nano`. This avoids recompiling on the Nano.
 
-2. **Deploy on `orin-nano`** — On the target node it:
-   - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`)
-   - Unarchives the precompiled binaries into the build directory
-   - Downloads the Qwen2.5-3B Q4_K_M GGUF from Hugging Face
-   - Writes the `raphael-router.service` systemd unit file
-   - Enables and starts the service
+2. **Deploy on `orin-nano`** — The second play:
+   - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`).
+   - Unarchives the precompiled ARM64 SM87 binaries into the build directory.
+   - Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face.
+   - Writes the `raphael-router.service` systemd unit to `/etc/systemd/system/`.
+   - Enables and starts the service.
+
+### Key ExecStart Command
+
+```
+llama-server -m /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf \
+  --host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99
+```
 
 ### Data Flow
 
-```
-Client Request
-  → orin-nano:8085 (llama-server / Qwen2.5-3B)
-    → Triage decision
-      → agx-orin:8080 (Qwen2.5-32B, deep reasoning)
-      → orin-nano:8001 (STT sidecar)
-      → orin-nano:8880 (TTS sidecar)
-      → orin-nano:8002 (RAG API)
-```
+- **Input:** HTTP requests (OpenAI-compatible `/v1/chat/completions`) arrive on port `8085` from the orchestrator or other services.
+- **Processing:** The model performs fast triage — classifying intent, extracting entities, or generating short responses.
+- **Output:** JSON responses are returned to the caller, which may then escalate to the 32B model on `agx-orin` (port `8080`) or specialized sidecars (STT on `8001`, TTS on `8880`, RAG on `8002`) based on the router's classification.
 
-The router sits at the front of the request pipeline. It classifies intent and forwards to the appropriate backend. The AGX Orin (`agx-orin`, `192.168.1.117`) hosts the heavier 32B model on port `8080` for tasks requiring deep strategic reasoning.
+### Environment
 
-### Key Ports on orin-nano
-
-| Service | Port | Unit |
-|---------|------|------|
-| Tier-0 Router (Qwen2.5-3B) | `8085` | `raphael-router.service` |
-| STT (faster-whisper) | `8001` | — |
-| TTS (Kokoro) | `8880` | — |
-| RAG API | `8002` | — |
-| Qdrant (vector DB) | `6333` | — |
-
-### Environment & Library Path
-
-The systemd unit sets:
-
-```
-LD_LIBRARY_PATH=/opt/llama.cpp/build/bin:/usr/local/cuda/lib64
-```
-
-This ensures the Jetson's CUDA runtime libraries are found at startup — critical for GPU-accelerated inference on ARM64.
-
-### Restart Policy
-
-- `Restart=always` with `RestartSec=5` — if the process crashes or is OOM-killed, systemd waits 5 seconds and relaunches it automatically.
-- `After=network.target` — the service won't start until networking is up, preventing bind failures on boot.
+| Variable | Value |
+|----------|-------|
+| `LD_LIBRARY_PATH` | `/opt/llama.cpp/build/bin:/usr/local/cuda/lib64` |
+| `WorkingDirectory` | `/opt/llama.cpp/build/bin` |
+| `Restart` | `always` (5s delay) |
+| `WantedBy` | `multi-user.target` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:55 PM EST.*
