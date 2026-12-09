@@ -33,26 +33,34 @@ The architecture promotes five core principles:
 
 ### Tier-2 Deep Strategist — `agx-orin` (`192.168.1.128`)
 
-- **llama-server** on port `8080` — runs `Qwen4-35B-A3B-UD-IQ4_XS` (35B MoE reasoning model). Managed by `llama-server.service` (systemd, enabled).
-- **RAG endpoint** on port `8002` — semantic search / vector retrieval for knowledge-grounded answers.
-- **Vision endpoint** on port `8082` — planned vision-model inference (future role: `vision-inference`, `ml-offload`).
+- **llama-server** — port `8080`, systemd unit `llama-server.service`
+  - Model: `Qwen4-35B-A3B-UD-IQ4_XS` (2-shard GGUF)
+  - Handles complex multi-step planning and architectural reasoning
+- **RAG endpoint** — port `8002` (semantic search / vector retrieval)
+- **Vision endpoint** — port `8082` (future: vision-inference, ml-offload)
 
 ### Tier-1 Fast Tactician — `maynard-Z170N-Gaming-5` (`192.168.1.103`)
 
-- **llama-server** on port `8080` — runs `qwen2.5-coder-7b` for fast code generation and tactical queries. Bare-metal inference (no Docker).
+- **llama-server** — port `8080`, systemd unit `llama-server.service`
+  - Model: `qwen2.5-coder-7b`
+  - Fast code generation, tactical execution, and tool-call reasoning
 
 ### Tier-0 Sensory & Memory — `orin-nano` (`192.168.1.116`)
 
-- **Router LLM** on port `8085` — lightweight routing model (`qwen2.5-3b-router`) that classifies incoming requests and dispatches to the correct tier.
-- **STT (Speech-to-Text)** on port `8001` — audio transcription endpoint (`/v1/audio/transcriptions`).
-- **TTS (Text-to-Speech)** on port `8880` — speech synthesis endpoint (`/v1/audio/speech`).
-- **Mapper** on port `8003` — entity/path mapping service.
-- **Wiki host** — serves the generated knowledge base.
+- **Router LLM** — port `8085` (`qwen2.5-3b-router`)
+  - Lightweight intent classification and request routing
+- **STT (Speech-to-Text)** — port `8001` (`/v1/audio/transcriptions`)
+- **TTS (Text-to-Speech)** — port `8880` (`/v1/audio/speech`)
+- **Mapper** — port `8003` (entity/relationship mapping)
+- **Wiki host** — serves the knowledge wiki
 
 ### Control Plane — `ai-master` (`192.168.1.102`)
 
-- **Orchestrator** — Python/FastAPI application that routes requests, manages tool registries, and coordinates multi-tier inference. No model weights stored locally.
-- **PXE HTTP** on port `8081` — network boot service for provisioning new nodes.
+- **Orchestrator** — FastAPI application (Python)
+  - Routes requests to the correct tier based on task complexity
+  - Manages tool registries, session state, and a 4-zone KV cache architecture
+  - Caps consecutive tool parse/lint errors at 2 retries before escalation
+  - No model weights loaded locally; all inference is delegated
 
 ---
 
@@ -60,36 +68,39 @@ The architecture promotes five core principles:
 
 ### Configuration Flow
 
-All service endpoints are defined in `config.py` and resolved via environment variables (`.env`). The orchestrator on `ai-master` reads these URLs at startup:
+All service endpoints are defined in `config.py` and resolved via environment variables (`.env`). The orchestrator on `ai-master` reads these at startup:
 
-- `ROUTER_URL` → `orin-nano:8085` (intent classification)
-- `ORIN_LLM_URL` → `agx-orin:8080` (deep reasoning)
-- `Z170N_LLM_URL` → `maynard:8080` (fast tactical)
-- `STT_URL` / `TTS_URL` → `orin-nano:8001` / `orin-nano:8880`
-- `RAG_URL` → `agx-orin:8002`
-- `VISION_URL` → `agx-orin:8082`
+| Variable | Default Target |
+|:---|:---|
+| `ROUTER_URL` | `orin-nano:8085` |
+| `ORIN_LLM_URL` | `agx-orin:8080` |
+| `Z170N_LLM_URL` | `maynard:103:8080` |
+| `STT_URL` | `orin-nano:8001` |
+| `TTS_URL` | `orin-nano:8880` |
+| `RAG_URL` | `agx-orin:8002` |
+| `VISION_URL` | `agx-orin:8082` |
 
 ### Request Lifecycle
 
-1. User query arrives at the orchestrator (`ai-master`).
-2. Router model on `orin-nano` classifies intent (code? reasoning? voice?).
-3. Orchestrator dispatches to the appropriate tier's `llama-server`.
-4. Tool calls (file ops, SSH, hardware inventory) execute via registered tools.
-5. Responses stream back through the orchestrator to the user.
+1. **User input** arrives (voice, text, or API call) and hits the orchestrator on `ai-master`.
+2. **Router** (`orin-nano:8085`) classifies intent — simple queries go to Tier-1, complex planning escalates to Tier-2.
+3. **Tier-1** (`maynard:8080`) executes fast tactical tasks (code gen, tool calls).
+4. **Tier-2** (`agx-orin:8080`) handles deep reasoning with the 35B model.
+5. **RAG** (`agx-orin:8002`) provides semantic context retrieval.
+6. **Voice I/O** — STT/TTS on `orin-nano` handles real-time audio transcription and synthesis.
 
-### Infrastructure-as-Code
+### Deployment & IaC
 
-All nodes are declared in `~/homelab-iac/inventory.json` and profiled in `profile_infra.yaml`. The profile tracks three states per node:
+- **Ansible playbooks** in `~/homelab-iac` provision all worker nodes declaratively.
+- **`inventory.json`** is the single source of truth for node addresses, hardware specs, and status.
+- **`profile_infra.yaml`** defines desired state (roles, services, drift detection) per node, with `defined` vs. `detected` vs. `future` semantics.
+- **systemd units** manage long-running services (`llama-server.service` on inference nodes).
+- **Docker** is available on `ai-master`, `orin-nano`, `agx-orin`, `pihole`, and `sandbox` for containerized workloads.
+- **SSH** uses `~/.ssh/id_ed25519` keys for cross-node orchestration and Ansible execution.
 
-- **Defined** — operator-authored intent (authoritative).
-- **Detected** — machine-observed reality (read-only, refreshed by discovery).
-- **Future** — planned work (excluded from drift calculations).
+### Recent Architectural Additions
 
-Ansible playbooks provision services declaratively. Each worker runs its `llama-server` as a systemd unit, ensuring automatic restart on failure. Docker is enabled on most nodes except `maynard` and the Alpine-based appliances (`appliance`, `pi4-worker-01`), which use OpenRC init.
-
-### Recent Architecture Additions
-
-Per recent commits, the orchestrator now supports a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate. The harness caps consecutive tool parse/lint errors at 2 retries before escalating.
+- **4-zone KV cache** — the orchestrator now maintains separate cache zones for system
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:21 PM EST.*
