@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 04:48 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 04:51 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -33,7 +33,7 @@
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-09 03:07 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-09 03:09 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-09 03:04 AM EST |
-| Infrastructure & Service Playbooks | [`playbooks/06-infrastructure-playbooks`](/playbooks/06-infrastructure-playbooks) | 2026-12-09 01:45 AM EST |
+| Infrastructure & Service Playbooks | [`playbooks/06-infrastructure-playbooks`](/playbooks/06-infrastructure-playbooks) | 2026-12-09 04:51 AM EST |
 | Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-09 02:17 AM EST |
 | Cluster Health & Monitoring Playbooks | [`playbooks/14-cluster-health-playbooks`](/playbooks/14-cluster-health-playbooks) | 2026-12-09 02:32 AM EST |
 | Ansible Playbook Catalog | [`playbooks/09-ansible-playbook-catalog`](/playbooks/09-ansible-playbook-catalog) | 2026-12-09 02:04 AM EST |
