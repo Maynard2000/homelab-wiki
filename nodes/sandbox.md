@@ -79,46 +79,52 @@ No PCI devices are present. Storage is limited—container images should be kept
 
 ## Deployment & Wiring
 
-### How sandbox Fits into the IaC Pipeline
+### How It Connects to the Homelab
 
-1. **Inventory Registration:** `sandbox` is registered in `profile_infra.yaml` with roles `staging-worker` and `ci-sandbox`. Its endpoint details (IP, SSH port, FQDN) are resolved from `inventory.json`.
-2. **Service Definition Gap:** Unlike `agx-orin` and `maynard-Z170N-Gaming-5` (which have `llama-server` formally defined with systemd units and ports), `sandbox` has an empty `services.defined` list. The Nginx container is deployed ad-hoc via the `sandbox_nginx.yml` playbook rather than tracked as a managed service.
-3. **Ansible Playbook:** The `sandbox_nginx.yml` playbook targets `hosts: sandbox`, runs with `become: true`, and delegates the health check back to `localhost` to avoid a dependency on the node itself making outbound requests.
-4. **Service Bringup SOP:** Per the standard runbook (`service-bringup-sop.md`), any new service on sandbox should follow: prepare directory → deploy via Ansible → start via init system → verify health → commit to `homelab-iac` → update wiki.
+- **Inventory:** `sandbox` is registered in `profile_infra.yaml` with roles `staging-worker` and `ci-sandbox`.
+- **Ansible Target:** Playbooks reference `hosts: sandbox` and use `become: true` for root-level operations.
+- **SSH Access:** User `maynard` connects via SSH; the `docker` group membership allows container management without `sudo` after initial setup.
+
+### Service Lifecycle
+
+Since no systemd units are formally defined for `sandbox` in `profile_infra.yaml`, services here run as Docker containers managed by the Docker daemon (which *is* a systemd service). The container's `unless-stopped` restart policy ensures resilience across reboots.
 
 ### Data Flow
 
 ```
-Developer workstation
-  └─► Ansible (sandbox_nginx.yml)
-        └─► sandbox (192.168.1.99)
-              ├─► Docker daemon (docker.io)
-              │     └─► nginx_sandbox container
-              │           └─► :8088 → :80 (nginx:alpine)
-              └─► Health check response → localhost
+[Ansible Control Node]
+        │
+        ▼  (SSH, port 22)
+[sandbox 192.168.1.99]
+        │
+        ├── Docker daemon (systemd)
+        │       └── nginx_sandbox container
+        │               └── :8088 → :80 (Nginx)
+        │
+        └── eMMC storage (mmcblk0, 7.4G)
 ```
 
----
+### Verification SOP
 
-## Drift & Status
+Per the homelab service bring-up runbook:
 
-| Field | Value |
-|-------|-------|
-| Defined status | active |
-| Detected status | active |
-| Drift | none |
-| Loaded models | none |
-
-No drift is detected. The node matches its declared intent. Since no services are formally defined in the profile, drift calculations are trivially satisfied.
+1. Deploy via `~/homelab-iac/playbooks/sandbox_nginx.yml`
+2. Health check: `curl http://192.168.1.99:8088` must return HTTP 200
+3. Review container logs: `docker logs nginx_sandbox`
+4. Commit any IaC changes to `homelab-iac` repo
 
 ---
 
-## Key Takeaways
+## Drift & Future State
 
-- **Lightweight by design:** 4 ARM cores, 7.4G eMMC—this node is not meant for heavy workloads.
-- **ARM64 only:** All container images must support `linux/arm64`.
-- **Ad-hoc service model:** Services are deployed via playbooks but not formally tracked in `profile_infra.yaml`. If persistent services are added, they should be registered in the profile's `services.defined` list for proper drift detection.
-- **Docker-first:** The node's primary service delivery mechanism is Docker containers managed by Ansible, not systemd units.
+| Category | Status |
+|----------|--------|
+| Defined roles | `staging-worker`, `ci-sandbox` |
+| Detected roles | `staging-worker`, `ci-sandbox` |
+| Future roles | *(none planned)* |
+| Drift | None |
+
+No models are loaded on this node. It remains a lightweight experimentation target—ideal for validating ARM64 container compatibility before promoting workloads to `agx-orin` or `maynard-Z170N-Gaming-5`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:47 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:53 AM EST.*
