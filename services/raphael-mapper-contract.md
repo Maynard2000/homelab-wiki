@@ -36,33 +36,30 @@ The service is deployed via Ansible, which provisions the venv, copies the sourc
 The entry point. Exposes two endpoints:
 
 - **`GET /health`** — Returns service status and current cache size. Used for liveness checks.
-- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it:
-  1. Extracts the tarball in memory (`io.BytesIO`)
-  2. Skips ignored directories (`.git`, `node_modules`, `venv`, etc.)
-  3. Dispatches each file to the appropriate parser by extension (`.py`, `.html`, `.css`, `.js`, `.json`, `.yml`, `.yaml`)
-  4. Calls `build_contract_report()` to cross-reference frontend/backend
-  5. Calls `render_markdown()` + `render_config_section()` to produce the compact map
-  6. Caches and returns the full response
+- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it iterates every file in the tarball, dispatches to the appropriate parser by extension, builds a contract report, renders Markdown, and caches the full response.
+
+**Ignored directories:** `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directory.
+
+**Accepted extensions:** `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`.
 
 ### `contract.py` — Cross-Reference Engine
 
-This is where the "contract" logic lives. It performs three checks:
+This module performs the critical **frontend ↔ backend contract validation**:
 
-- **JS → HTML ID matching**: Every `getElementById` or `#id` selector in JS files is validated against IDs actually defined in HTML templates. Missing IDs produce `MISSING_HTML_ID` warnings.
-- **JS → FastAPI route matching**: Every `fetch()` or `EventSource` call in JS is matched against registered FastAPI route paths. URL normalization strips query params and replaces template expressions (`${id}` → `{param}`). Parameterized routes like `/items/{item_id}` are matched via regex. Unmatched calls produce `MISSING_API_ROUTE` warnings.
-- **Python syntax validation**: Files with syntax errors are flagged as `PYTHON_SYNTAX_ERROR`.
+- **`build_contract_report(parsed)`** — Collects all HTML element IDs and all FastAPI route paths from parsed data, then cross-checks:
+  - **JS DOM references** (`getElementById`, `#id` selectors) against defined HTML IDs → emits `MISSING_HTML_ID` warnings.
+  - **JS fetch/EventSource endpoints** against FastAPI route paths → emits `MISSING_API_ROUTE` warnings.
+  - **Python syntax errors** detected during parsing → emits `PYTHON_SYNTAX_ERROR` warnings.
+- **`_route_matches(js_url, route_paths)`** — Normalizes URLs by stripping query params and replacing template expressions (`${id}` → `{param}`), then matches against parameterized FastAPI routes like `/items/{item_id}`.
+- **`render_markdown(parsed, contract)`** — Produces a compact Markdown document with sections for contract warnings, Python modules (routes, classes, methods), HTML templates, CSS, and JS references.
 
-The output is a structured report with `defined_html_ids`, `defined_api_routes`, and a `warnings` list.
+### Parser Modules
 
-### `render_markdown()` — Compact Map Generator
-
-Produces the final Markdown document consumed by downstream LLM stages. Sections include:
-
-- **Contract Warnings** (if any)
-- **Python Modules** — routes, classes (with bases), methods (with async markers and line ranges), standalone functions
-- **HTML/CSS/JS summaries** and config file contents
-
-This is the token-efficient representation that replaces raw file reads.
+| Parser | File | Extracts |
+|---|---|---|
+| `py_parser` | `parsers/py_parser.py` | Routes, classes, methods, functions |
+| `web_parser` | `parsers/web_parser.py` | HTML IDs, CSS rules, JS DOM/fetch refs |
+| `config_parser` | `parsers/config_parser.py` | JSON/YAML config keys |
 
 ---
 
@@ -70,36 +67,29 @@ This is the token-efficient representation that replaces raw file reads.
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) runs against `orin-nano`
-2. Creates the `raphael` system user (unprivileged, `nologin`)
-3. Provisions `/opt/raphael-mapper` with an isolated Python venv
-4. Copies the source tree (`main.py`, `contract.py`, `parsers/`)
-5. Installs dependencies (FastAPI, uvicorn, BeautifulSoup, tinycss2, tree-sitter)
-6. Writes and enables `raphael-mapper.service` (systemd unit)
-7. Service starts on port `8003`
+1. **Ansible playbook** (`deploy_mapper.yml`) provisions `/opt/raphael-mapper`, creates an isolated Python venv, installs dependencies, and copies the source tree.
+2. **Systemd unit** (`raphael-mapper.service`) starts the FastAPI app under the unprivileged `raphael` user on port `8003`.
+3. The service is stateless — no database, no persistent storage. All caching is in-memory and ephemeral.
 
-### Data Flow (Single Request)
+### Data Flow
 
 ```
-Caller (Scout/Surgeon)
-  │  POST /map  (tarball of repo)
-  ▼
-raphael-mapper :8003
-  │  1. SHA-256 digest → LRU cache check
-  │  2. Tar extraction → file dispatch by extension
-  │  3. Parsers: py_parser, web_parser, config_parser
-  │  4. contract.py → cross-reference warnings
-  │  5. render_markdown() → compact map
-  ▼
-Response JSON: { sha256, cache_hit, files_parsed, contract, parsed, markdown }
+Tarball Upload → SHA-256 Digest → LRU Cache Check
+    ↓ (miss)
+Tar Extraction → File Dispatch by Extension
+    ↓
+Parsers (py / html / css / js / config)
+    ↓
+Contract Cross-Reference (contract.py)
+    ↓
+Markdown Rendering → JSON Response → Cache Store
 ```
 
 ### Key Design Decisions
 
-- **Stateless & cache-only**: No database. The LRU cache (16 entries) is purely a performance optimization — restarts lose it harmlessly.
-- **In-memory tarball processing**: No temp files on disk. The tarball is read into `BytesIO`, keeping the service clean and container-friendly.
-- **Extension-based dispatch**: Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are parsed. Everything else is silently skipped.
-- **Defensive parsing**: Files are decoded with `errors="replace"`, and tar errors raise HTTP 400 rather than crashing the service.
+- **Single round-trip:** The entire repo map is built in one HTTP call, avoiding multiple file-by-file requests.
+- **LRU cache:** Identical tarballs (same SHA-256) return instantly, critical for repeated edits to unchanged repos.
+- **Contract warnings:** The mapper doesn't just describe code — it actively detects broken frontend-backend wiring, catching bugs before the LLM even sees the code.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:48 PM EST.*
