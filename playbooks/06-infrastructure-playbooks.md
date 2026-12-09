@@ -8,7 +8,7 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 
 ## 1. What Is Installed & Configured
 
-| Host / Group | Key Services & Software | Purpose |
+| Node / Group | Key Services & Software | Purpose |
 |---|---|---|
 | **Pi-hole node** | Pi-hole v6 (FTL), Docker, Docker Compose, Tailscale, raphael-tunnel | DNS sinkhole, container host, VPN mesh, reverse tunnel |
 | **Appliance (Alpine)** | dnsmasq, iptables, openssh, python3, git, sudo, bash, curl, openssl | Lightweight network appliance / edge node |
@@ -23,13 +23,13 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing. Custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/` via Ansible templating, and local DNS host entries are configured through `pihole-FTL --config dns.hosts`.
 
 ### Alpine Appliance
-A minimal edge node running OpenRC (not systemd). Provides DNS resolution via `dnsmasq`, firewall rules via `iptables`, and remote access via `openssh`. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started by the playbook. The `maynard` user and `wheel` group are granted passwordless sudo for administrative convenience.
+A minimal edge node running OpenRC. Provides lightweight DNS via `dnsmasq`, firewall rules via `iptables`, and remote access via `openssh`. The `maynard` user and `wheel` group are granted passwordless sudo. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started on boot.
 
 ### z170n — Piper Voice Training Pipeline
-Deploys a full ML training environment at `/opt/raphael-train/` for fine-tuning the Piper TTS voice model. The playbook installs system audio dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`), clones the Piper repository, creates a Python virtualenv with the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, demucs, librosa), and downloads a base `en_US-amy-medium` checkpoint for transfer learning. A background runner script (`run_training.sh`) pauses `llama-server` during training to free GPU memory, then resumes it afterward.
+Deployed to `/opt/raphael-train` on the z170n node (GTX 1080 Ti). This pipeline fine-tunes a Piper TTS voice model using transfer learning from a pre-trained `en_US-amy-medium` checkpoint. It installs a full Python ML stack (PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs) inside an isolated virtualenv. A background runner script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
 
 ### Cluster Health
-A lightweight Ansible playbook (`cluster-health.yml`) that runs against **all** inventory hosts. It collects system uptime, disk usage (`df -h`), and memory usage (`free -h`) and displays results via `debug` output. This provides a quick observability snapshot without requiring a dedicated monitoring stack.
+A lightweight playbook (`cluster-health.yml`) runs against **all** inventory hosts. It collects system uptime, disk usage (`df -h`), and memory usage (`free -h`) and prints them via `debug` output—providing a quick observability snapshot without any persistent monitoring stack.
 
 ---
 
@@ -39,35 +39,46 @@ A lightweight Ansible playbook (`cluster-health.yml`) that runs against **all** 
 
 Every new service follows a standard lifecycle:
 
-1. **Select target node** from inventory (`orin`, `appliance`, `pi4-worker-01`, etc.)
-2. **Prepare directory** on the node (e.g., `/opt/<service>`)
-3. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`)
-4. **Start & enable** the service using systemd or OpenRC
-5. **Verify** — health check, review logs, rollback if needed
-6. **Post-deploy hygiene** — commit to Git, update wiki
+1. **Select target node** from inventory (`orin`, `appliance`, `pi4-worker-01`, etc.).
+2. **Prepare directory** on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`).
+4. **Start & enable** the service using systemd or OpenRC.
+5. **Verify** with health checks and log review; rollback if needed.
+6. **Commit** changes to `homelab-iac` and update the wiki.
 
-### Key Playbook → Service Mapping
+### Key Playbook Details
 
-| Playbook | Target Host(s) | What It Deploys |
-|---|---|---|
-| `pihole.yml` | Pi-hole node | Pi-hole v6, dnsmasq drop-ins, `/opt/infra` dirs |
-| `appliance.yml` | `appliance` | Alpine packages, sudoers, OpenRC services |
-| `deploy_raphael_train_z170n.yml` | `z170n` | Piper training pipeline + ML venv |
-| `cluster-health.yml` | `all` | Uptime/disk/memory checks (read-only) |
-| `otterwiki.yml` | Wiki node | OtterWiki container at `/opt/otterwiki/` |
+**`pihole.yml`**
+- Installs required packages via `apt`.
+- Configures local DNS hosts with `pihole-FTL --config dns.hosts`.
+- Deploys custom dnsmasq drop-in files to `/etc/dnsmasq.d/` (notifies handler to restart `pihole-FTL`).
+- Ensures `/opt/infra` directory structure exists (owned by `tunnel_user`), including `/opt/infra/caddy`.
 
-### Data Flow & Wiring
+**`appliance.yml`**
+- Installs baseline Alpine packages via `community.general.apk`.
+- Configures `/etc/sudoers.d/wheel` for passwordless sudo (`maynard` and `%wheel`).
+- Enables and starts OpenRC services: `sshd`, `acpid`, `syslog`.
 
-- **DNS**: All network devices point to the Pi-hole node for DNS. dnsmasq on the Alpine appliance provides secondary/edge resolution.
-- **VPN Mesh**: Tailscale connects all nodes into a private mesh network. The Pi-hole node runs `raphael-tunnel` for reverse tunnel access.
-- **IaC Pipeline**: Changes are authored locally → committed to `~/homelab-iac` → applied via `ansible-playbook -i inventory.ini playbooks/<service>.yml`. Dry runs use `--check --diff` flags before applying.
-- **Wiki Migration**: OtterWiki data lives at `/opt/otterwiki/app-data/`. Migration between nodes uses `rsync -aHAX --numeric-ids` to preserve container UIDs, followed by playbook updates to point `pihole.yml` DNS entries at the new node IP.
+**`deploy_raphael_train_z170n.yml`**
+- Installs system dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`, etc.).
+- Creates `/opt/raphael-train` directory tree (`work/`, `base_ckpt/`).
+- Copies raw dataset zip, clones the Piper repo, builds a Python virtualenv with the full ML stack.
+- Installs `piper-train` and compiles the `monotonic_align` Cython extension.
+- Downloads the base `en_US-amy-medium` checkpoint for transfer learning.
+- Deploys `run_training.sh` wrapper that pauses `llama-server` during training.
 
-### Init Systems by Platform
+**`cluster-health.yml`**
+- Targets `hosts: all` with `gather_facts: yes`.
+- Runs `uptime`, `df -h`, `free -h` and displays results via `debug`.
 
-- **Debian/Ubuntu nodes** (Pi-hole, z170n): `systemd` units
-- **Alpine appliance**: `OpenRC` services (`sshd`, `acpid`, `syslog`)
-- **Containerized services** (OtterWiki, infra stack): Docker Compose managed via `/opt/<service>/docker-compose.yml`
+### OtterWiki Migration
+
+When migrating OtterWiki between nodes:
+
+1. Stop the container on the source (`docker-compose down`).
+2. Sync app data with `rsync -aHAX --numeric-ids` to the target.
+3. Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`.
+4. Verify with `--check --diff` dry run, then apply and confirm `http://wiki.home` loads correctly.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:57 AM EST.*
