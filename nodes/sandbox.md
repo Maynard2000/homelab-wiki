@@ -62,72 +62,63 @@ The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker
 | `eth0` | up | 1000 Mb/s | `bcmgenet` |
 | `wlan0` | down | n/a | `brcmfmac` |
 
+All homelab traffic routes over wired `eth0`. Wi-Fi is present but unused.
+
 ---
 
-## Block Devices
+## Storage Layout
 
-| Device | Size | Type |
+| Device | Type | Size |
 |--------|------|------|
-| `mmcblk0` | 7.4G | eMMC |
-| `zram0` | 2G | Compressed RAM |
+| `mmcblk0` | eMMC | 7.4G |
+| `zram0` | compressed RAM swap | 2G |
+
+No PCI devices are present. Storage is limited—container images should be kept minimal.
 
 ---
 
 ## Deployment & Wiring
 
-### How It Connects
+### How sandbox Fits into the IaC Pipeline
 
-- **SSH Access:** Standard SSH on the inventory-defined port (referenced via `${INVENTORY.sandbox.ssh_port}`)
-- **Ansible Target:** The `sandbox` host group in `inventory.json` maps to `192.168.1.99`
-- **No systemd services:** This node runs no formally managed systemd units; services are containerized or ad-hoc
+1. **Inventory Registration:** `sandbox` is registered in `profile_infra.yaml` with roles `staging-worker` and `ci-sandbox`. Its endpoint details (IP, SSH port, FQDN) are resolved from `inventory.json`.
+2. **Service Definition Gap:** Unlike `agx-orin` and `maynard-Z170N-Gaming-5` (which have `llama-server` formally defined with systemd units and ports), `sandbox` has an empty `services.defined` list. The Nginx container is deployed ad-hoc via the `sandbox_nginx.yml` playbook rather than tracked as a managed service.
+3. **Ansible Playbook:** The `sandbox_nginx.yml` playbook targets `hosts: sandbox`, runs with `become: true`, and delegates the health check back to `localhost` to avoid a dependency on the node itself making outbound requests.
+4. **Service Bringup SOP:** Per the standard runbook (`service-bringup-sop.md`), any new service on sandbox should follow: prepare directory → deploy via Ansible → start via init system → verify health → commit to `homelab-iac` → update wiki.
 
 ### Data Flow
 
 ```
-Developer Workstation
-        │
-        ▼ (SSH / Ansible)
-   sandbox (192.168.1.99)
-        │
-        ├── Docker Engine
-        │     └── nginx_sandbox (:8088 → :80)
-        │
-        └── Experimentation / CI runs
+Developer workstation
+  └─► Ansible (sandbox_nginx.yml)
+        └─► sandbox (192.168.1.99)
+              ├─► Docker daemon (docker.io)
+              │     └─► nginx_sandbox container
+              │           └─► :8088 → :80 (nginx:alpine)
+              └─► Health check response → localhost
 ```
-
-### Service Bringup SOP (from runbooks)
-
-When deploying new services to `sandbox`, follow the standard procedure:
-
-1. **Select Node:** Confirm `sandbox` is the target (not `agx-orin`, `appliance`, or `pi4-worker-01`)
-2. **Prepare Directory:** Create the service directory (e.g., `/opt/<service>`)
-3. **Deploy via Ansible:** Use playbooks from `~/homelab-iac/playbooks/<service>.yml`
-4. **Start & Enable:** Use systemd or Docker restart policies as appropriate
-5. **Verify:** Run health checks and review logs
-6. **Commit:** Push changes to `homelab-iac` and update wiki
 
 ---
 
-## Profile State Summary
+## Drift & Status
 
 | Field | Value |
 |-------|-------|
-| Registered | ✅ true |
-| Status (defined) | active |
-| Status (detected) | active |
+| Defined status | active |
+| Detected status | active |
 | Drift | none |
-| Services defined | 0 |
-| Services detected | 0 |
 | Loaded models | none |
+
+No drift is detected. The node matches its declared intent. Since no services are formally defined in the profile, drift calculations are trivially satisfied.
 
 ---
 
 ## Key Takeaways
 
-- **Lightweight by design:** With only 4 ARM cores and 7.4G eMMC, `sandbox` is not a compute node—it's a validation gate.
-- **No persistent service registry:** Unlike `agx-orin` or `maynard-Z170N-Gaming-5` which run `llama-server` on port 8080, `sandbox` has no formally tracked services in `profile_infra.yaml`.
-- **Docker-first:** Containerization is the preferred deployment method here, keeping the host clean and experiments disposable.
-- **ARM64 discipline:** Every image pulled must have an `arm64` variant—x86-only images will fail silently or refuse to start.
+- **Lightweight by design:** 4 ARM cores, 7.4G eMMC—this node is not meant for heavy workloads.
+- **ARM64 only:** All container images must support `linux/arm64`.
+- **Ad-hoc service model:** Services are deployed via playbooks but not formally tracked in `profile_infra.yaml`. If persistent services are added, they should be registered in the profile's `services.defined` list for proper drift detection.
+- **Docker-first:** The node's primary service delivery mechanism is Docker containers managed by Ansible, not systemd units.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:47 AM EST.*
