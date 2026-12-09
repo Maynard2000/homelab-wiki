@@ -10,10 +10,12 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 | Playbook File | Target Host(s) | Purpose |
 |---|---|---|
-| `deploy_raphael_tts_ubuntu.yml` | Ubuntu nodes | Deploys the Raphael TTS HTTP server (Piper-based) |
-| `deploy-gpt-sovits.yml` | `orin-nano` | Deploys the GPT-SoVITS v2/v3 TTS engine |
-| `finetune-gpt-sovits.yml` | `orin-nano` | Fine-tunes GPT-SoVITS v2 on verified Great Sage voice clips |
-| `deploy_raphael_harvester.yml` | Worker node(s) | Creates dataset staging directories for audio harvesting |
+| `deploy_raphael_tts_ubuntu.yml` | Ubuntu nodes | Deploys Piper-based TTS HTTP server |
+| `deploy-gpt-sovits.yml` | `orin-nano` | Deploys GPT-SoVITS v2/v3 TTS engine |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Fine-tunes GPT-SoVITS v2 on voice clips |
+| `deploy_raphael_harvester.yml` | Worker node(s) | Creates dataset staging directories |
+| `deploy-orin-multimodal.yml` | `agx-orin` | Deploys STT, TTS, and vision sidecars |
+| `deploy-orin-llm.yml` | AGX Orin | Builds and deploys CUDA llama-server (32B) |
 
 ---
 
@@ -33,128 +35,90 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 - Performs a health check by polling `http://localhost:8880/health` (up to 10 retries, 1-second delay) to confirm the service is live before declaring success.
 
 **Service port:** `8880`
-
-**Systemd unit:** `raphael-tts` — enabled and restarted via `daemon_reload: true`.
+**Systemd unit:** `raphael-tts`
 
 ---
 
-### 2. `deploy-gpt-sovits.yml`
+### 2. `deploy-orin-multimodal.yml`
 
-**What it does:** Clones and deploys the GPT-SoVITS v2/v3 TTS engine on the Jetson Orin Nano, including all CUDA-accelerated dependencies.
+**What it does:** Deploys the full Raphael Multimodal Sidecar stack on the AGX Orin — covering Speech-to-Text (STT), Text-to-Speech (TTS), and on-demand Vision (Qwen2.5-VL-7B).
 
-**Key actions:**
-
-- Installs system-level build and audio libraries via `apt`:
-  - Build tools: `git`, `git-lfs`, `cmake`, `build-essential`
-  - Math/audio libs: `libopenblas-dev`, `libomp-dev`, `ffmpeg`, `sox`, `libsox-fmt-all`
-  - CUDA stack: `cuda-libraries-12-6`, `libcudnn9-cuda-12`, `cuda-cupti-12-6`
-- Clones the GPT-SoVITS repository from `https://github.com/RVC-Boss/GPT-SoVITS.git`.
-- Pulls JetPack 6 wheels from a custom release (`jp6-cu126`) for CUDA 12.6 compatibility on the Orin Nano.
+**Target host:** `agx-orin` (becomes root via `become: true`)
 
 **Key variables:**
 
-| Variable | Value | Purpose |
-|---|---|---|
-| `sovits_root` | `/opt/gpt-sovits` | Installation root |
-| `sovits_venv` | `/opt/gpt-sovits/venv` | Python virtual environment |
-| `adapter_dir` | `/opt/raphael-multimodal/tts` | Adapter integration path |
-| `gh_proto` / `gh_domain` | `https` / `github.com` | GitHub clone protocol |
-| `jp6_wheels_base` | `…/nicolofranceschi/jetson-wheels/releases/download/jp6-cu126` | Prebuilt wheel source |
+- `multimodal_root`: `/opt/raphael-multimodal`
+- `models_dir`: `/opt/models`
+- `llama_bin`: `/opt/llama.cpp/build/bin/llama-server`
 
-**Systemd unit:** `gpt-sovits-backend` (referenced in the fine-tuning playbook's stop loop).
+**Service ports:**
 
----
-
-### 3. `finetune-gpt-sovits.yml`
-
-**What it does:** Fine-tunes a GPT-SoVITS v2 model on verified "Great Sage" voice clips, running on the Orin Nano.
+- STT: `8001`
+- TTS: `8880`
+- Vision: `8082`
 
 **Key actions:**
 
-- **Stops inference services** (`raphael-tts` and `gpt-sovits-backend`) to free the Orin Nano's unified memory for training. This is critical — the Jetson shares RAM between GPU and CPU, so inference processes must be halted before training begins.
-- Ensures the training directory exists at `/opt/raphael-tts-dataset/train_sage`, owned by user `maynard`.
-- References an isolated clips directory at `/opt/raphael-tts-dataset/isolated` as the source of verified voice samples.
+- Installs system dependencies: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+- Creates the directory structure under `/opt/raphael-multimodal/` (owned by `maynard`).
+- Deploys a **Vision Sidecar** systemd unit (`raphael-vision.service`) that runs Qwen2.5-VL-7B via `llama-server`:
+  - Model: `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`
+  - Multimodal projection: `mmproj-F16.gguf`
+  - Flags: `-ngl 99` (full GPU offload), `-c 8192` context, `-ctk q8_0`, `-ctv q8_0`, `-fa on` (flash attention)
+  - `RuntimeMaxSec=3600` — auto-stops after 1 hour of continuous use
+  - `TimeoutStopSec=15`
+  - Requires `raphael-vision.socket` for socket activation
+  - `WantedBy=multi-user.target`
 
-**Key variables:**
-
-| Variable | Value | Purpose |
-|---|---|---|
-| `sovits_venv` | `/opt/gpt-sovits/venv` | Python venv for training |
-| `train_dir` | `/opt/raphael-tts-dataset/train_sage` | Training output directory |
-| `iso_dir` | `/opt/raphael-tts-dataset/isolated` | Source of isolated voice clips |
-
-**Ownership note:** This playbook uses `maynard` as the file owner (not `raphael_user`), indicating a distinct user context for training operations.
+**Systemd units:** `raphael-vision.service` (socket-activated)
 
 ---
 
-### 4. `deploy_raphael_harvester.yml`
+### 3. `deploy-orin-llm.yml`
+
+**What it does:** Builds and deploys a CUDA-enabled `llama-server` running a 32B parameter model on the AGX Orin.
+
+**Target host:** AGX Orin
+
+This playbook handles the full build pipeline for `llama.cpp` with CUDA support, producing the binary at `/opt/llama.cpp/build/bin/llama-server` that other playbooks (like the multimodal sidecar) reference.
+
+---
+
+### 4. `deploy-gpt-sovits.yml`
+
+**What it does:** Deploys the GPT-SoVITS v2/v3 TTS engine on `orin-nano` for high-quality voice synthesis.
+
+---
+
+### 5. `finetune-gpt-sovits.yml`
+
+**What it does:** Fine-tunes GPT-SoVITS v2 on verified Great Sage voice clips stored on `orin-nano`.
+
+---
+
+### 6. `deploy_raphael_harvester.yml`
 
 **What it does:** Creates dataset staging directories on worker nodes for audio harvesting pipelines.
 
-**Key actions:**
+---
 
-- Creates a directory tree under `{{ dataset_dir }}` with the following structure:
+## Service Port Summary
 
-```
-{{ dataset_dir }}/
-├── raw/       # Raw audio captures
-└── wavs/      # Processed WAV files
-```
-
-- All directories are owned by `{{ raphael_user }}` with mode `0755`.
-
-This playbook is purely structural — it prepares the filesystem for downstream harvesting and processing steps but does not install software or start services.
+| Service | Port | Host |
+|---|---|---|
+| Raphael TTS (Piper) | `8880` | Ubuntu nodes |
+| Raphael TTS (Multimodal) | `8880` | `agx-orin` |
+| Raphael STT | `8001` | `agx-orin` |
+| Raphael Vision (Qwen2.5-VL) | `8082` | `agx-orin` |
 
 ---
 
 ## How It All Wires Together
 
-### Data Flow
-
-```
-Worker Nodes                    Orin Nano
-─────────────                   ─────────
-harvester playbook              deploy-gpt-sovits.yml
-  → creates raw/ wavs/            → installs GPT-SoVITS + CUDA deps
-  → audio captured                  → serves via gpt-sovits-backend
-       │                                ▲
-       ▼                                │
-  clips transferred ──────────► finetune-gpt-sovits.yml
-                                   → stops inference services
-                                   → trains on train_sage/
-                                   → outputs fine-tuned model
-```
-
-### Service Lifecycle on Orin Nano
-
-1. **Deploy phase:** `deploy-gpt-sovits.yml` installs everything and starts `gpt-sovits-backend`.
-2. **Idle/inference phase:** Both `raphael-tts` (Piper) and `gpt-sovits-backend` run, serving TTS requests.
-3. **Training phase:** `finetune-gpt-sovits.yml` stops both services, runs training, then services must be manually restarted (or re-deployed).
-
-### Port Summary
-
-| Service | Port | Protocol | Health Check |
-|---|---|---|---|
-| `raphael-tts` (Piper) | `8880` | HTTP | `GET /health` → 200 |
-| `gpt-sovits-backend` | *(not specified in snippets)* | — | — |
-
-### Privilege Model
-
-All playbooks run with `become: true` (root escalation). File ownership varies:
-
-- **`raphael_user`** — used by the TTS deploy and harvester playbooks for service-owned files.
-- **`maynard`** — used by the fine-tuning playbook for training data directories.
+1. **`deploy-orin-llm.yml`** builds the `llama-server` binary with CUDA support — this is the inference engine used by both the LLM and vision sidecars.
+2. **`deploy-orin-multimodal.yml`** depends on that binary and deploys STT, TTS, and Vision as systemd services on `agx-orin`. The vision service uses socket activation (`raphael-vision.socket`) so it only spins up when a request arrives, conserving GPU resources.
+3. **`deploy_raphael_tts_ubuntu.yml`** provides a lighter-weight Piper TTS option for standard Ubuntu nodes that don't need the full multimodal stack.
+4. **GPT-SoVITS playbooks** handle the voice cloning/fine-tuning pipeline on `orin-nano`, producing custom voice models that can be served by the TTS engines.
 
 ---
-
-## Quick Reference: Running Order
-
-For a full environment build from scratch:
-
-1. `deploy_raphael_harvester.yml` — prepare worker node storage
-2. `deploy_raphael_tts_ubuntu.yml` — bring up Piper TTS on Ubuntu nodes
-3. `deploy-gpt-sovits.yml` — install GPT-SoVITS on Orin Nano
-4. `finetune-gpt-sovits.yml` — train custom voice model (run after clips are harvested and transferred)
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:38 AM EST.*
