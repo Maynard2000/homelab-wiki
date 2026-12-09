@@ -56,48 +56,43 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other registered host in the inventory.
+- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other registered host.
+- **Git** — version-control client for pulling/pushing the `homelab-iac` repository and wiki content.
+- **Python 3 + pip** — runtime for Raphael's tool harness and any Python-based automation.
 
 ### Phase 2 — Raphael Web Service
 
-The `raphael-web.service` systemd unit is deployed and enabled, binding to port **8090**. This serves the Raphael dashboard, which provides the operator with a browser-based interface for monitoring and interacting with the lab.
+The `raphael-web.service` systemd unit is deployed to `/etc/systemd/system/`. It starts the Raphael web application on port **8090**, bound to all interfaces so it is reachable from any node on the `192.168.1.0/24` network.
 
 ---
 
-## How It Is Wired Together
+## How It Wires Together
 
-### Inventory & Identity
+### Data Flow
 
-`ai-master` is registered in `~/homelab-iac/inventory.json` and described in `profile_infra.yaml`. Its endpoint details (IP, SSH port, FQDN) are resolved from inventory variables at runtime. The node's hardware facts are captured in `ai-master.yaml` via automated probing (last probed: 2026-12-06).
+1. **Operator → Raphael Web (`:8090`)** — The operator interacts with the lab through the browser-based Raphael UI.
+2. **Raphael → Ansible** — Raphael invokes Ansible playbooks from `~/homelab-iac/playbooks/` targeting the appropriate nodes.
+3. **Ansible → All Nodes** — Playbooks SSH into each registered node (e.g., `agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`) to deploy services, update configs, and restart systemd units.
 
-### Orchestration Flow
+### Key Paths
 
-1. **Operator triggers** a playbook run from `ai-master` (or via the Raphael UI).
-2. **Ansible reads** `~/homelab-iac/inventory.json` to resolve target hosts and their variables.
-3. **Playbooks execute** against remote nodes (e.g., `z170n.yml` deploys `llama-server` to `maynard-Z170N-Gaming-5` at port 8080; `agx-orin` runs its own `llama-server` on port 8080).
-4. **State is reconciled** against `profile_infra.yaml`, which tracks defined vs. detected vs. future roles and services for drift detection.
+- **IaC Repository:** `~/homelab-iac/` — contains all playbooks, inventory, and role definitions.
+- **Inventory:** `~/homelab-iac/inventory.json` — the authoritative node registry.
+- **Profile:** `profile_infra.yaml` — canonical state definition used for drift detection.
 
-### Data Flow Summary
+### Network Position
 
-- **Inbound:** HTTP on port 8090 (Raphael web UI) from the operator's browser.
-- **Outbound:** SSH to all managed nodes for Ansible task execution.
-- **No inference traffic** passes through this node—it is purely a control-plane broker.
-
-### Drift Status
-
-Per `profile_infra.yaml`, `ai-master` reports **zero drift**: defined roles and detected roles are in perfect alignment. The node is active across all lifecycle states (defined, detected, future).
+`ai-master` sits on `192.168.1.102` with a 1 Gb/s wired connection. It does not serve inference traffic; all LLM workloads are offloaded to GPU-equipped nodes (`agx-orin` on `:8080`, `maynard-Z170N-Gaming-5` on `:8080`). This node only handles orchestration traffic—SSH, HTTP to Raphael, and Git operations.
 
 ---
 
-## Recent Changes
+## Drift Status
 
-Recent commits touching the orchestrator and tooling layer include:
+| Defined | Detected | Drift |
+|---------|----------|-------|
+| Active | Active | **None** |
 
-- **4-zone KV cache architecture** with thread lifecycle and context-aware `create_tool` gate (orchestrator feature).
-- **Tool parse/lint error cap** at 2 consecutive retries in the harness.
-- **Wiki guard** enhancements: mobile table linter (max 4 columns), centralized path/markdown linting, and defensive JSON/Markdown parsing with error recovery.
-
-These changes affect the Raphael orchestration layer running on this node, improving reliability of automated tool invocations and wiki generation.
+The node is fully aligned with its declared intent. No configuration drift has been observed.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:54 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:00 PM EST.*
