@@ -42,57 +42,46 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data.
-- **qdrant** — Vector similarity database; stores embeddings for RAG retrieval across the homelab.
-- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` (`small.en` model, int8 quantization) via FastAPI/Uvicorn. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb). Served via FastAPI on port 8880.
-- **raphael-rag** — RAG API layer that queries Qdrant and assembles context for LLM inference.
-- **raphael-mapper** — Entity/concept mapping service for knowledge graph operations.
-- **otterwiki** — Lightweight Markdown wiki for homelab documentation.
-- **raphael-router** — Lightweight LLM router currently running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` for fast intent classification and request triage.
+- **qdrant** — Vector similarity database; stores embeddings for retrieval-augmented generation. Data lives under `/opt/raphael-rag/qdrant_storage`.
+- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` with the `small.en` model (int8 quantized). Accepts audio uploads at `POST /v1/audio/transcriptions` and returns transcriptions. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+- **raphael-tts** — Text-to-speech sidecar powered by Kokoro-82M ONNX. Serves synthesized audio at port 8880. Uses a custom DSP profile (`raphael_dsp.json`) with tuned pitch lift (1.08), pre-emphasis, and multi-tap reverb for the "Great Sage" voice character.
+- **raphael-rag** — RAG API server that queries Qdrant and assembles context for LLM calls. Runs at port 8002.
+- **raphael-mapper** — Entity/concept mapper service at port 8003; resolves references and enriches queries before RAG retrieval.
+- **otterwiki** — Lightweight Markdown wiki engine serving the homelab's knowledge base at port 8080.
+- **raphael-router** — Lightweight LLM router running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` at port 8085. Performs fast intent classification and request triage before dispatching to heavier tier-1/tier-2 models on other nodes.
 
 ## Deployment & Wiring
 
-All services are deployed via the Ansible playbook `migrate-tier0-to-orin-nano.yml`, which targets `hosts: orin-nano` with `become: true`.
+### Ansible Playbook
 
-### Directory Layout
+All services are provisioned by the `migrate-tier0-to-orin-nano.yml` playbook targeting `hosts: orin-nano` with `become: true`. Key deployment steps:
 
-```
-/opt/raphael-multimodal/       # STT + TTS root
-├── venv/                      # Isolated Python virtualenv
-├── stt/server.py              # faster-whisper FastAPI app
-├── tts/kokoro/                # Kokoro-82M ONNX model + voices
-│   ├── kokoro-v1.0.onnx
-│   ├── voices-v1.0.bin
-│   └── raphael_dsp.json       # Custom DSP parameters
-/opt/raphael-rag/              # RAG root
-├── qdrant_storage/            # Qdrant data directory
-└── cache/                     # RAG cache
-```
-
-### Python Environment
-
-A dedicated virtualenv at `/opt/raphael-multimodal/venv` isolates all ML dependencies:
-
-- `faster-whisper` — Optimized Whisper inference
-- `kokoro-onnx` + `onnxruntime` — TTS model runtime
-- `fastapi` + `uvicorn[standard]` — HTTP serving
-- `python-multipart`, `soundfile`, `numpy` — Audio I/O
-
-### System Dependencies
-
-Installed via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory structure** — Creates `/opt/raphael-multimodal` (STT/TTS) and `/opt/raphael-rag` (Qdrant + cache) on NVMe, owned by `maynard`.
+3. **Python venv** — Isolated virtualenv at `/opt/raphael-multimodal/venv` with `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voice bundle (`voices-v1.0.bin`) from ai-master to `/opt/raphael-multimodal/tts/kokoro/`.
+5. **Service scripts** — Writes FastAPI server scripts for STT and TTS, each exposing `/health` and inference endpoints.
 
 ### Data Flow
 
-1. **Voice input** → `raphael-stt` (:8001) transcribes audio → text sent to LLM tier
-2. **LLM response** → `raphael-tts` (:8880) synthesizes speech → audio output
-3. **Context retrieval** → `raphael-rag` (:8002) queries `qdrant` (:6333) for relevant documents
-4. **Request routing** → `raphael-router` (:8085) classifies intent before dispatching to appropriate LLM tier
-5. **Storage sharing** → `nfs-server` (:2049) exports NVMe for cross-node data access
+```
+Audio Input → raphael-stt (:8001) → transcript
+                                        ↓
+raphael-router (:8085) → intent classification → dispatch to tier-1/tier-2
+                                        ↓
+raphael-mapper (:8003) → entity resolution
+                                        ↓
+raphael-rag (:8002) → queries qdrant (:6333) → context assembly
+                                        ↓
+raphael-tts (:8880) → spoken response
+```
 
-### Drift Status
+### Network & Storage
 
-**Drift: none.** All eight defined services are detected as running. The `raphael-router` is confirmed loaded with `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085.
+- **Primary interface:** `enP8p1s0` at 1000 Mb/s, IP `192.168.1.116`
+- **NFS exports:** NVMe storage shared to other homelab nodes on port 2049
+- **Loaded model:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on `:8085` (raphael-router)
+- **Drift status:** None — all defined services confirmed running
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:39 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:45 AM EST.*
