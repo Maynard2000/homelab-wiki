@@ -30,72 +30,65 @@ Every playbook must pass a **three-stage gate** before execution:
 
 An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying anything.
 
-If any stage fails, the gate returns the first 25 lines of error output and blocks execution.
-
-### Inventory Files
-Inventory uses the standard Ansible YAML structure:
-
-```
-all → children → sandbox / appliance
-```
-
-Connections use **SSH** with the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. A past lesson learned: using `ansible_connection: local` at the play level caused commands to execute on the control node (`ai-master`) instead of the target — this was fixed by switching to proper SSH-based inventory.
+If any stage fails, the playbook is blocked from execution.
 
 ---
 
-## How It Is Wired Together
+## Node Inventory
 
-### Design Principles
+| Node | IP | Role |
+|---|---|---|
+| `sandbox-pi` | `192.168.1.99` | Sandbox / staging |
+| `ai-master` | — | Control node |
 
-| Principle | Detail |
-|---|---|
-| Hardware-agnostic playbooks | Use `ansible_facts`, `UUID=` labels, capability checks |
-| Declarative over imperative | `profile_infra.yaml` defines intent |
-| Single source of truth | Hardware specs live only in `hardware_inventory` |
-
-### Capability Checks
-Playbooks detect hardware features at runtime rather than assuming them. For example, GPU presence is checked with:
-
-```bash
-command -v nvidia-smi
-```
-
-This means the same playbook can safely run on a node with or without a GPU.
-
-### Filesystem References
-Disk mounts and device references use **filesystem `UUID=` labels** instead of `/dev/sdX` paths, which can shift between reboots.
-
-### Validation Flow
-
-```
-Playbook written
-  → yamllint (formatting)
-  → ansible-lint (best practices)
-  → ansible-playbook --syntax-check (inventory-aware)
-  → [optional] --check --diff (dry run)
-  → PASS → execute
-  → FAIL → block + return error output
-```
-
-### Key Paths
-
-| Path | Purpose |
-|---|---|
-| `/home/maynard/.hermes/inventories/` | Ansible inventories |
-| `~/homelab-iac/hardware/` | Hardware inventory YAMLs |
-| `/usr/bin/ansible-playbook` | Ansible binary |
-| `/usr/bin/ansible-lint` | Linting binary |
-| `/usr/bin/yamllint` | YAML linter binary |
-| `/home/maynard/.ssh/id_ed25519_homelab` | SSH key for node access |
-
-### Verified Working Pattern
-Always invoke Ansible with the explicit inventory path:
-
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml ...
-```
-
-This avoids accidental local execution and ensures the correct SSH credentials and host mappings are used.
+> **Note:** The full node inventory (including `orin`, `appliance`, `pi4-worker-01`) is maintained in the discovered node inventory state and referenced by Ansible inventory groups.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:09 AM EST.*
+
+## Inventory Structure
+
+The inventory file at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` uses a standard YAML hierarchy:
+
+```
+all
+ └── children
+      ├── sandbox
+      └── appliance
+```
+
+- **Connection method:** SSH using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`
+- **Anti-pattern (fixed):** Previously used play-level list syntax with `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to the target node. This was corrected to ensure proper remote execution.
+
+**Verified working pattern:** Always run a connectivity check before executing new staging playbooks:
+
+```bash
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
+```
+
+---
+
+## Service Deployment Workflow
+
+Playbooks follow a standard bring-up SOP:
+
+1. **Select target node** from the inventory (e.g., `sandbox-pi`, `orin`, `appliance`, `pi4-worker-01`).
+2. **Prepare directory** on the target node (e.g., `/opt/<service>`).
+3. **Deploy service** using the relevant playbook at `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start and enable** the service via systemd or OpenRC.
+5. **Verify** — check service status, review logs, run health checks.
+6. **Rollback** if issues are found.
+
+### Post-Deployment Hygiene
+- Commit all changes to the `homelab-iac` repository.
+- Update the wiki with the new service runbook.
+
+---
+
+## Lessons Learned & Gotchas
+
+- **Reserved ports:** On `sandbox-pi` (`192.168.1.99`), port `8080` is already occupied by a `python3` service listening on `0.0.0.0:8080`. Attempting to bind a container to that port will fail with `address already in use`. Always check for port conflicts before deploying.
+- **Inventory syntax matters:** Use standard `all → children → group` YAML structure. Avoid play-level list syntax or `ansible_connection: local` unless you explicitly intend local execution.
+- **Always ping first:** Run `ansible -m ping` against the target group before any new playbook to confirm SSH connectivity and key validity.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:49 AM EST.*
