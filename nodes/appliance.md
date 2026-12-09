@@ -50,63 +50,53 @@ The `/etc/sudoers` file is patched to include `#includedir /etc/sudoers.d` so dr
 
 Three baseline services are enabled and started:
 
-- **sshd** — Remote SSH access for Ansible and admin sessions
-- **acpid** — ACPI event daemon (power button handling)
-- **syslog** — System logging
+- **sshd** — Remote SSH access (port 22)
+- **acpid** — ACPI event daemon (power-button handling, lid events)
+- **syslog** — System logging daemon
 
 ---
 
-## Roles & Service State
+## What Each Component Does (Plain English)
 
-| Aspect | Status |
+| Component | Purpose |
+|---|---|
+| `dnsmasq` | Lightweight DNS forwarder / DHCP server (installed but not enabled as a service) |
+| `iptables` | Firewall rules engine for network traffic filtering |
+| `dosfstools` / `e2fsprogs` | Utilities for creating and checking FAT and ext filesystems on SD cards or USB media |
+| `python3` + pip/virtualenv | Runtime for Python-based tooling and Ansible self-provisioning |
+| `openssl` | TLS/crypto library for secure communications |
+
+---
+
+## How It Is Deployed & Wired Together
+
+### Deployment Method
+
+The node is provisioned via the Ansible playbook **`appliance.yml`** in the `homelab-iac` repository. The playbook targets `hosts: appliance` with `become: true` (root escalation) and performs:
+
+1. **Package install** — Uses `community.general.apk` to install all baseline packages via Alpine's `apk` package manager.
+2. **Sudo hardening** — Writes `/etc/sudoers.d/wheel` with validated syntax (`visudo -cf`).
+3. **Service enablement** — Loops over `sshd`, `acpid`, `syslog` and sets each to `enabled: true, state: started` via the `ansible.builtin.service` module (OpenRC backend).
+
+### Network & Access
+
+- **SSH:** The node is reachable at `192.168.1.167` on the default SSH port. The `openssh` package provides the server; `openssh-client` allows outbound connections.
+- **No application ports** are currently open beyond SSH (22). The `services` array in the node YAML is empty (`defined: []`, `detected: []`).
+
+### Role & Future Plans
+
+| Field | Value |
 |---|---|
 | Defined role | `diskless-alpine-node` |
 | Detected role | `diskless-alpine-node` |
 | Future role | `seaweedfs-volume` |
-| Active services | None (baseline only) |
-| Drift | **None** |
+| Drift | None |
 
-The node currently has **zero defined or detected application services**. It is a clean slate—no LLM servers, no containers, no reverse proxies. Its `loaded_models` list is empty.
-
----
-
-## Deployment & Wiring
-
-### How It's Provisioned
-
-1. **Playbook:** `~/homelab-iac/playbooks/appliance.yml` targets `hosts: appliance` with `become: true`.
-2. **Package Manager:** Uses `community.general.apk` (Alpine's `apk` module) with `update_cache: true` to install all baseline packages.
-3. **Sudoers:** Deployed via `ansible.builtin.copy` with `visudo -cf` validation to prevent lockouts.
-4. **Services:** Enabled/started via `ansible.builtin.service` loop over `sshd`, `acpid`, `syslog`.
-
-### Inventory Integration
-
-The node is registered in `profile_infra.yaml` with its endpoint resolved from `inventory.json`:
-
-- **Address:** `192.168.1.167`
-- **SSH Port:** From inventory
-- **FQDN:** From inventory
-- **Init:** OpenRC (not systemd)
-- **Docker:** Not present
+The node is registered and active with no drift between defined and detected state. Its future role as a **SeaweedFS volume** node would add distributed object storage capacity to the cluster, but no such service is currently deployed.
 
 ### Data Flow
 
-Since no application services are running, the node's network footprint is limited to:
-
-- **Port 22 (SSH)** — Ansible management and admin access
-- **DHCP/DNS** — `dnsmasq` is installed but not explicitly configured in the current playbook (available for future network services)
+Currently, `appliance` has **no inbound data flows** beyond SSH management traffic. It does not run any application services, expose any ports, or participate in cluster data paths. It is a clean-slate edge node ready for future workload assignment.
 
 ---
-
-## Future Plans
-
-The `future` role of **`seaweedfs-volume`** indicates this node is earmarked to become a distributed storage volume server using SeaweedFS. When activated, expect:
-
-- A new systemd/OpenRC unit for the SeaweedFS volume server
-- Additional block device detection (SD card or USB storage)
-- Network port exposure for SeaweedFS data traffic
-
-Until then, `appliance` remains a minimal, stable edge node with no drift between defined intent and detected reality.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:06 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:37 AM EST.*
