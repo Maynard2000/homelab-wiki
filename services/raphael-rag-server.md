@@ -32,15 +32,15 @@ The app exposes three HTTP endpoints:
 
 ### Embedding Pipeline
 
-The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. The model cache lives at `/opt/raphael-rag/cache` (set via `FASTEMBED_CACHE_PATH`). Each document chunk is prefixed with its source path (e.g., `[wiki.home/services/semantic-vector-rag.md]`) before embedding, giving the vector spatial context about its origin.
+The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. Model weights are cached at `/opt/raphael-rag/cache` so they survive restarts without re-downloading. Each document is embedded with a context prefix (`[source/path]`) to improve retrieval relevance.
 
-### Chunking Strategy
+### Chunking Strategy (`chunk_markdown`)
 
-The `chunk_markdown()` function splits documents into ~900-character chunks with 140-character overlap. It intelligently merges short blocks (headings, separators) with their following content to preserve semantic coherence. Oversized blocks are split with a sliding window.
+Documents are split into ~900-character chunks with 140-character overlap. The chunker is Markdown-aware: it keeps headings attached to their following content and avoids splitting on frontmatter boundaries. Oversized blocks are further split with a sliding window.
 
-### Vector Store
+### Qdrant Vector Store
 
-Qdrant runs locally on the Orin Nano at `localhost:6333`. The collection `homelab_knowledge` uses 384-dimensional vectors with cosine distance. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, enabling idempotent upserts. A `_delete_doc_points()` helper removes stale points for a given source/path before re-indexing.
+A local Qdrant instance at `localhost:6333` stores all embeddings in the `homelab_knowledge` collection (384-dimensional vectors, cosine distance). On startup, `ensure_collection()` auto-creates the collection if it doesn't exist. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, enabling idempotent upserts.
 
 ---
 
@@ -57,39 +57,33 @@ The service is deployed via the Ansible playbook **`deploy-orin-rag.yml`**, whic
 ### Data Flow
 
 ```
-Wiki Editor / wiki_write
-        │
-        ▼
-  POST /index  ──►  chunk_markdown()  ──►  FastEmbed (BGE)  ──►  Qdrant upsert
-        │                                                              │
-        │         ┌──────────────────────────────────────────────────┘
-        ▼         ▼
-  POST /search  ──►  embed query  ──►  Qdrant query_points  ──►  ranked results
-        │
-        ▼
-  Raphael orchestrator consumes results for context-aware tool calls
+Wiki/Docs → POST /index → chunk_markdown() → FastEmbed → Qdrant upsert
+User Query → POST /search → FastEmbed (BGE prefix) → Qdrant query → ranked results
 ```
 
-### Key Ports & Endpoints
+1. **Indexing:** Wiki pages or runbooks are sent as JSON batches to `/index`. Each document is chunked, prefixed with its source path, embedded, and stored in Qdrant. Existing points for the same `source`/`path` are deleted first (unless `reset: true` wipes everything).
+2. **Searching:** A query string is embedded with the BGE search prefix, then Qdrant performs an approximate nearest-neighbor lookup. Results include the score, source, path, and chunk text.
 
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/health` | GET | Liveness & point count |
-| `/index` | POST | Ingest or rebuild docs |
-| `/search` | POST | Semantic retrieval |
+### Port & Network
 
-All served on the Orin Nano's local interface; Qdrant communicates over `localhost:6333`.
+| Service | Listen Address |
+|---------|---------------|
+| RAG API | `localhost:8000` (FastAPI default) |
+| Qdrant | `localhost:6333` |
 
-### Integration with the Broader Architecture
+Both services run on the same node (`orin-nano`), communicating over loopback—no external network exposure required.
 
-The RAG server replaces the older exact keyword/regex matching approach (which required SSH grep over nodes). By providing semantic vector retrieval, Raphael can find relevant runbooks by concept without filling the 24,576-token context window with raw file contents. The orchestrator calls `/search` to pull only the most relevant passages, keeping context tight and actionable.
+### Integration with Other Components
 
-### Recent Changes
+- **Orchestrator** — The 4-zone KV cache architecture and context-aware `create_tool` gate can invoke `/search` to pull relevant documentation into the LLM context window before generating responses.
+- **Wiki Planner / OtterWiki** — When pages are edited, a re-indexer can push updated content to `/index`, keeping the vector store in sync with the latest documentation.
+- **Harness** — Tool parse/lint error retries (capped at 2) ensure that if a RAG search result is malformed, the system gracefully retries rather than cascading failures.
 
-Recent commits have focused on:
-- **Orchestrator**: 4-zone KV cache architecture and context-aware `create_tool` gating.
-- **Harness**: Capping consecutive tool parse/lint errors at 2 retries for resilience.
-- **Wiki guard**: Centralized path/markdown linting, mobile table enforcement (max 4 columns), and defensive tool JSON/Markdown parsing with error recovery.
+### Key Files
+
+- `server.py` — Main FastAPI application (chunking, embedding, indexing, search)
+- `deploy-orin-rag.yml` — Ansible playbook for systemd configuration and deployment
+- `/opt/raphael-rag/cache` — Persistent model weight cache
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:27 AM EST.*
