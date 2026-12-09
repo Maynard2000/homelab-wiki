@@ -42,31 +42,33 @@ Installed via `apt`:
 
 The playbook creates the following directories under user `maynard`:
 
-- **`/home/maynard/lab-runner`** — root of the Raphael runner workspace
-- **`/home/maynard/lab-runner/tools`** — tool definitions and scripts available to the AI agent
-- **`/home/maynard/.config/systemd/user`** — user-level systemd unit files for the Raphael service
+| Path | Purpose |
+|------|---------|
+| `/home/maynard/lab-runner` | Raphael runner root |
+| `/home/maynard/lab-runner/tools` | Tool definitions directory |
+| `/home/maynard/.config/systemd/user` | User-level systemd units |
 
 ### 3. Python Virtual Environment
 
-A dedicated Python venv is created inside the runner directory, and Raphael's dependencies are installed into it. This isolates the AI agent's Python stack from the system Python.
+A Python venv is created inside the runner directory, and the Raphael application dependencies are installed into it. This isolates the AI agent's Python packages from system Python.
 
 ### 4. Raphael Runner Service
 
-The Raphael runner is a **FastAPI application** that listens on **port 8090**. It is managed as a **user-level systemd service** (not a system-level unit), which means it runs under `maynard`'s session and can be controlled with `systemctl --user`.
+The Raphael web runner is deployed as a **user-level systemd service** listening on **port 8090**. It provides the FastAPI-based AI agent interface that powers the homelab's conversational and orchestration capabilities.
 
 ---
 
-## How It Is Deployed & Wired Together
+## How It Is Wired Together
 
 ### Deployment Flow
 
 1. **Ansible playbook** (`ai-master.yml`) targets `hosts: ai-master` with `become: true`.
 2. Key variables:
-   - `ctrl_user: maynard`
-   - `ctrl_home: /home/maynard`
-   - `runner_dir: /home/maynard/lab-runner`
-   - `raphael_port: 8090`
-3. The playbook installs packages, creates directories, sets up the venv, and configures the systemd user unit.
+   - `ctrl_user`: `maynard`
+   - `ctrl_home`: `/home/maynard`
+   - `runner_dir`: `/home/maynard/lab-runner`
+   - `raphael_port`: `8090`
+3. Packages are installed, directories are created, the venv is provisioned, and the service is started.
 
 ### Network & Ports
 
@@ -74,48 +76,43 @@ The Raphael runner is a **FastAPI application** that listens on **port 8090**. I
 |---------|------|----------|
 | Raphael Runner | 8090 | HTTP (FastAPI) |
 
-The Raphael runner is accessible at `http://192.168.1.102:8090` from the LAN.
+### Service Management
 
-### Recent Orchestrator Architecture (from Git)
+The Raphael runner runs as a **user-level systemd unit** (not a system-level service), placed in `~/.config/systemd/user/`. This means it starts with the user's session and is managed via `systemctl --user`.
 
-Recent commits reveal significant evolution of the Raphael orchestrator:
+### Recent Feature Work
 
-- **4-Zone KV Cache Architecture** — The AI agent now uses a four-zone key-value cache for context management, improving memory efficiency during multi-turn conversations.
-- **Thread Lifecycle Management** — Conversation threads have defined lifecycle states, allowing the orchestrator to track and manage active sessions.
-- **Context-Aware `create_tool` Gate** — Tool creation is now gated by context checks, preventing redundant or conflicting tool registrations.
-- **Tool Parse/Lint Error Cap** — The harness caps consecutive tool parse or lint errors at **2 retries** before giving up, preventing runaway error loops.
+Based on recent commits, the orchestrator has gained:
 
-### Service Bringup SOP
+- **4-zone KV cache architecture** — a memory management strategy for context windows
+- **Thread lifecycle management** — structured conversation threading
+- **Context-aware `create_tool` gate** — tools are only created when contextually appropriate
+- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before escalation
 
-Per the homelab runbook, deploying or restarting services on this node follows a standard procedure:
+### Role in the Cluster
 
-1. Select the target node (`ai-master`)
-2. Prepare the service directory (`/opt/<service>` or user-space equivalent)
-3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/ai-master.yml`)
-4. Start and enable the service via systemd
-5. Verify with health checks and log review
-6. Commit changes to `homelab-iac` and update the wiki
+The AI Master Node does **not** perform GPU inference. Instead, it orchestrates:
 
-### Data Flow Summary
+- **Ansible runs** against all homelab nodes
+- **Raphael AI sessions** that can invoke tools and manage infrastructure
+- **Wiki and documentation** generation and maintenance
 
-```
-User/LAN Request
-  → eno1 (192.168.1.102:8090)
-    → FastAPI Raphael Runner (user systemd)
-      → Python venv (/home/maynard/lab-runner)
-        → Tool execution (/home/maynard/lab-runner/tools)
-        → KV Cache (4-zone, in-process)
-        → Inference routed to GPU nodes (e.g., z170n)
-```
+Inference workloads are delegated to GPU-equipped nodes elsewhere in the cluster. The AI Master is purely the brain — planning, tool execution, and coordination.
 
 ---
 
-## Key Takeaways
+## Quick Reference
 
-- **Role:** Orchestration and AI agent hosting — not inference.
-- **User:** All services run under `maynard`, not root.
-- **Upgrade path:** Empty DIMM slot allows 32 GB total RAM.
-- **Recent focus:** Orchestrator intelligence (cache zones, thread lifecycle, tool gating) rather than hardware expansion.
+| Item | Value |
+|------|-------|
+| **Hostname** | `ai-master` |
+| **IP** | `192.168.1.102` |
+| **User** | `maynard` |
+| **Runner Dir** | `/home/maynard/lab-runner` |
+| **Port** | `8090` |
+| **Playbook** | `homelab-iac/playbooks/ai-master.yml` |
+| **Service Type** | User-level systemd |
+| **GPU** | None (CPU-only orchestration) |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:29 PM EST.*
