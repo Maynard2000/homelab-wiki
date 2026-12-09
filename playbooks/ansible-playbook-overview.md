@@ -37,59 +37,58 @@ The inventory uses a standard YAML hierarchy:
 all → children → sandbox / appliance
 ```
 
-Connections use **SSH** with the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. A known pitfall (documented in `LESSONS.md`) was using play-level list syntax with `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to the target node. The fix was converting to the standard group-based structure.
+Connections use **SSH** with the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. A prior lesson learned: play-level list syntax combined with `ansible_connection: local` risked executing tasks locally on `ai-master` instead of SSH-ing to the target node. The current structure prevents this.
 
 ---
 
-## Service Bring-Up SOP
+## How It Is Deployed and Wired Together
 
-When deploying a new service via Ansible, the standard operating procedure is:
+### Service Bring-Up SOP
+When deploying a new service, the standard operating procedure is:
 
 1. **Select the target node** (e.g., `orin`, `appliance`, `pi4-worker-01`).
 2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
-3. **Deploy** — Run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start & enable** — Ensure the service is started and enabled via **systemd** or **OpenRC**.
+3. **Deploy via Ansible** — Run the playbook from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start and enable** — Ensure the service is running via systemd or OpenRC.
 5. **Verify** — Check service status and logs.
 
-### Verification & Rollback
+### Pre-Flight Connectivity Check
+Before running any staging playbook, always verify connectivity:
 
-- **Health check** — Run a health check command to confirm the service is functioning.
-- **Logs** — Review service logs for errors or warnings.
-- **Rollback** — If issues arise, roll back the deployment and troubleshoot.
+```bash
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
+```
+
+This confirms SSH reachability and key authentication before any destructive or state-changing tasks fire.
 
 ### Post-Deployment Hygiene
-
 - **Git commit** all changes to the `homelab-iac` repository.
 - **Update wiki** — Link the runbook in `home.md` and update the service inventory.
 
----
-
-## Known Pitfalls & Lessons
-
-| Node | Issue |
-|---|---|
-| `sandbox-pi` (`192.168.1.99`) | Port `8080` already in use by a `python3` service |
-| `ai-master` | `ansible_connection: local` caused unintended local execution |
-
-**Key takeaways:**
-
-- Always run a **ping test** before executing new playbooks:
-  ```
-  ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
-  ```
-- Check for **port conflicts** before binding container ports on `sandbox-pi`.
-- Use the **standard inventory group structure** — never play-level list syntax with `local` connection.
+### Known Port Constraints
+Port conflicts are a documented risk. For example, on `sandbox-pi` (`192.168.1.99`), port `8080` is already occupied by a `python3` service listening on `0.0.0.0:8080`. Attempting to bind a container to that port will fail with `address already in use`. Always check existing listeners before assigning host ports.
 
 ---
 
-## How It All Wires Together
+## Key Paths Reference
 
-1. **Author** a playbook in `~/homelab-iac/playbooks/`.
-2. **Validate** — `iac_gate.py` runs yamllint → ansible-lint → syntax-check.
-3. **Inventory** — Playbooks reference hosts via `/home/maynard/.hermes/inventories/`.
-4. **Hardware** — Node-specific specs are pulled from `~/homelab-iac/hardware/<node>.yaml`.
-5. **Execute** — `ansible-playbook` runs against the target node over SSH.
-6. **Verify & commit** — Health-check the service, then commit to `homelab-iac`.
+| Path | Purpose |
+|------|---------|
+| `~/homelab-iac/playbooks/` | Service deployment playbooks |
+| `~/homelab-iac/hardware/` | Per-node hardware specs |
+| `~/homelab-iac/docs/LESSONS.md` | Engineering log |
+| `/home/maynard/.hermes/inventories/sandbox/hosts.yml` | Sandbox inventory |
+| `/home/maynard/.ssh/id_ed25519_homelab` | SSH key for node access |
+| `lab-runner/iac_gate.py` | Pre-execution validation gate |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:00 AM EST.*
+
+## Lessons Learned (Operational)
+
+- **Never use `ansible_connection: local`** in inventory files targeting remote nodes — it silently executes on the control node.
+- **Always ping before playbook execution** to catch SSH or key issues early.
+- **Check port availability** before assigning container or service ports on shared nodes.
+- **Commit and document** every deployment — the `homelab-iac` repo and wiki must stay in sync with live state.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:06 AM EST.*
