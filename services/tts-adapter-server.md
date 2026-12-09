@@ -32,80 +32,76 @@ Reads a JSON file from disk and merges it over a hardcoded `DEFAULT_PROFILE`. Th
 | Parameter | Default Value | Purpose |
 |---|---|---|
 | `ref_audio_path` | `sage_0026_trim.wav` | Reference audio for voice cloning |
-| `prompt_text` | *"Confirmed, analysis complete…"* | Transcription paired with ref audio |
-| `top_k` | `5` | Sampling parameter for synthesis |
+| `prompt_text` | *"Confirmed, analysis complete…"* | Seed text matching reference audio |
+| `top_k` | `5` | Sampling top-k for generation |
 | `top_p` | `0.85` | Nucleus sampling threshold |
 | `temperature` | `0.55` | Creativity/randomness control |
 | `speed_factor` | `1.06` | Slight speed-up for natural cadence |
 
-If the profile file exists on disk, its values override the defaults. This allows runtime voice changes without restarting the service.
+If the profile file exists on disk, its keys override the defaults. This allows runtime voice changes without code edits.
 
-### Weight Synchronizer (`sync_backend_weights`)
+### Weight Sync (`sync_backend_weights`)
 
-Before each synthesis request, the adapter checks whether `gpt_weights` or `sovits_weights` paths in the profile have changed since the last call. If so, it issues an HTTP GET to the GPT-SoVITS backend at `127.0.0.1:9880` on the `/set_gpt_weights` or `/set_sovits_weights` endpoint, passing the new path as a query parameter. This hot-swaps model weights without a backend restart.
+Before each synthesis request, the adapter checks whether the GPT or SoVITS weight paths in the profile have changed since the last load. If so, it calls the GPT-SoVITS backend's `/set_gpt_weights` or `/set_sovits_weights` endpoint (on `127.0.0.1:9880`) with the new path. This hot-swaps model weights without restarting either service.
 
 ### Cadence Normalizer (`normalize_sage_cadence`)
 
-Applies two regex passes to incoming text:
+Applies regex-based cleanup to incoming text:
 
-- Collapses all whitespace runs into single spaces.
-- Replaces leading status prefixes (e.g., `Notice.`, `Confirmed.`) with a comma variant (`Notice,`) to produce smoother prosody in synthesis.
+- Collapses whitespace.
+- Replaces leading status words (e.g., "Notice.", "Confirmed.") with a comma form ("Notice,") to produce smoother speech output.
 
 ### Synthesis Endpoint (`POST /v1/audio/speech`)
 
-Accepts a `SpeechRequest` (Pydantic model) with fields:
+Accepts a `SpeechRequest` (input text, voice, format, speed, stream flag). It:
 
-- `input` — the text to speak
-- `voice` — defaults to `"great_sage"`
-- `response_format` — defaults to `"wav"`
-- `speed` — optional override
-- `stream` — defaults to `True`
-
-The handler normalizes the text, syncs weights, then forwards a JSON payload to the GPT-SoVITS backend. When `stream=True`, it yields 4096-byte chunks via `StreamingResponse`; otherwise it buffers the full response and returns a single `audio/wav` body.
+1. Normalizes the text.
+2. Syncs weights if needed.
+3. Forwards the request to the GPT-SoVITS backend.
+4. Returns either a full WAV response or a streaming chunked response depending on the `stream` flag.
 
 ### Health Endpoint (`GET /health`)
 
-Returns a JSON object reporting service status, node name (`orin-nano`), engine identifier, active voice profile, and current weight filenames. Used by the deployment playbook for post-deploy verification.
+Returns a JSON status object including the node name, engine version, active voice profile name, and current weight filenames. Used by the deployment playbook for post-deploy verification.
 
 ---
 
-## How It Is Deployed and Wired Together
+## Deployment and Wiring
 
-### Deployment Playbook
+### Playbook: `deploy-orin-kokoro.yml`
 
-The service is deployed via **`deploy-orin-kokoro.yml`**, which:
+This Ansible playbook deploys the TTS adapter to the Orin Nano. Key tasks:
 
-1. Writes the Python server file to the Orin Nano.
-2. Restarts the `raphael-tts` systemd unit.
-3. Polls `http://localhost:<tts_port>/health` (up to 5 retries, 1 s delay) until a `200` response confirms the service is live.
+- Writes the Python server file to disk.
+- Restarts the `raphael-tts` systemd unit.
+- Polls `http://localhost:<tts_port>/health` (up to 5 retries, 1 s delay) until a `200` response confirms the service is live.
 
-### Legacy Retirement
+### Playbook: `migrate-raphael-voice.yml`
 
-The **`migrate-raphael-voice.yml`** playbook targets `pi4-worker-01` and runs:
+Targets `pi4-worker-01` to **stop and disable** the legacy `raphael-tts` service there, ensuring no duplicate TTS instances remain on the old node.
 
-- `systemd: name=raphael-tts, enabled=false, state=stopped`
+### Playbook: `deploy-orin-multimodal.yml`
 
-This ensures no duplicate TTS service remains on the Pi 4 cluster.
+Contains a separate **Piper TTS** server (`server.py`) deployed under `{{ multimodal_root }}/tts/`. This is a lighter-weight, ONNX-based TTS option using `piper-voice` with a local `.onnx` model file. It coexists on the Orin Nano as an alternative/fallback engine.
 
-### Network Flow
+### Data Flow Summary
 
 ```
-Client → Orin Nano :<tts_port> /v1/audio/speech
-              │
-              ▼
-      tts_adapter_server.py
-              │  (HTTP GET, port 9880)
-              ▼
-      GPT-SoVITS v2 @ 127.0.0.1:9880
+Client → POST /v1/audio/speech (Orin Nano, raphael-tts)
+       → normalize text
+       → sync weights to GPT-SoVITS (127.0.0.1:9880)
+       → proxy synthesis request
+       ← WAV or streamed audio chunks returned
 ```
 
-- The adapter binds to a configurable port (set via environment or playbook variable `tts_port`).
-- All backend communication is localhost-only — no external exposure of port 9880.
-- Environment variables `SOVITS_HOST` and `SOVITS_PORT` override the defaults (`127.0.0.1`, `9880`) if needed.
+### Ports and Endpoints
 
-### Systemd Unit
+| Service | Port | Role |
+|---|---|---|
+| `raphael-tts` (adapter) | Configured via `tts_port` | Client-facing API |
+| GPT-SoVITS v2 backend | `9880` | Voice synthesis engine |
 
-The `raphael-tts` unit manages the FastAPI process lifecycle. It is restarted (not reloaded) during deployments to ensure fresh imports and weight state. The unit is enabled on boot so the service survives node reboots automatically.
+The adapter binds to a configurable port (set at deploy time) and communicates with the backend exclusively over localhost, keeping network exposure minimal.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:46 PM EST.*
