@@ -25,76 +25,72 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 ### Raspberry Pi 4 Nodes
 
 - **pihole** (`192.168.1.2`) — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **sandbox** (`192.168.1.99`) — General-purpose experiment node. Same Pi 4 form factor but clocked slightly higher at 1800 MHz, with a 7.4 GB mmcblk0 card and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **appliance** (`192.168.1.167`) — Lightweight Alpine Linux appliance. Pi 4 Model B Rev 1.5 at 1500 MHz. Gigabit Ethernet via `bcmgenet` on `eth0`. Also has `usb0` (gadget mode via `configfs-gadget.pi4_appliance`) and `wlan0` (down).
+- **sandbox** (`192.168.1.99`) — General-purpose experiment node. Same Pi 4 form factor but clocked slightly higher at 1800 MHz, with a 7.4 GB mmcblk0 card and 2 GB zram swap.
+- **appliance** (`192.168.1.167`) — Lightweight Alpine Linux appliance node. Runs `dnsmasq`, `iptables`, and a minimal package set. Uses OpenRC (not systemd) for service management.
 
 ### NVIDIA Jetson Nodes
 
-- **orin-nano** (`192.168.1.116`) — Jetson Orin NX Dev Kit. 8× Cortex-A78AE cores at 1984 MHz. Used for edge AI / inference workloads.
-- **agx-orin** (`192.168.1.128`) — Jetson AGX Orin Dev Kit. 12× Cortex-A78AE cores at 2201 MHz, 32 GB memory, NVMe storage, running Ubuntu 26.04.1 LTS. Primary LLM inference node.
+- **orin-nano** (`192.168.1.116`) — Jetson Orin NX Dev Kit with 8× Cortex-A78AE cores.
+- **agx-orin** (`192.168.1.128`) — Jetson AGX Orin Dev Kit with 12× Cortex-A78AE cores, 32 GB memory, NVMe storage, and the AGX Orin GPU accelerator. Runs Ubuntu 26.04.1 LTS. Hosts two LLM inference services:
+  - `qwen2.5-32b.service` on port **8080** (enabled)
+  - `qwen2.5-vl-7b.service` on port **8082** (enabled)
 
 ---
 
-## Services on agx-orin
+## Hardware Inventory Files
 
-| Service | Port | Systemd Unit | State |
-|---|---|---|---|
-| `qwen2.5-32b` | 8080 | `qwen2.5-32b.service` | enabled |
-| `qwen2.5-vl-7b` | 8082 | `qwen2.5-vl-7b.service` | enabled |
+Each node's YAML under `homelab-iac/hardware/` captures:
 
-- **qwen2.5-32b** — Large language model served on port 8080. This is the primary text-generation endpoint for the homelab's AI stack.
-- **qwen2.5-vl-7b** — Vision-language model served on port 8082. Handles multimodal (image + text) inference tasks.
+- **System model** (`dt_model` field)
+- **CPU topology** — architecture, core count, clock speeds, NUMA layout
+- **Block devices** — storage size and type (mmc, NVMe)
+- **NIC details** — interface state, link speed, MAC address, kernel driver
+- **Probe timestamp** — confirms auto-discovery ran
 
-Both services run as systemd units, are set to `enabled` (start on boot), and are managed via the node's role definition as `deep-strategist`.
+These files are consumed by Ansible's inventory system to drive playbook targeting and variable resolution.
 
 ---
 
 ## Provisioning Playbooks
 
-### appliance.yml — Alpine Appliance Configuration
+### Appliance Playbook (`appliance.yml`)
 
-The `appliance.yml` playbook targets the `appliance` host and performs full baseline configuration:
+The `appliance` node runs **Alpine Linux** and is provisioned via a dedicated Ansible playbook. Key details:
 
-**Packages installed** (via `community.general.apk`):
+**Packages installed:**
 - `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv`
-- `dnsmasq` (DNS/DHCP), `iptables` (firewall)
-- `openssh`, `openssh-client`, `openssl`
+- `dnsmasq`, `iptables` (networking)
+- `openssh`, `openssh-client`, `openssl` (remote access)
 - `dosfstools`, `e2fsprogs` (filesystem tools)
 - `sudo`
 
 **Configuration tasks:**
-- Ensures `/etc/sudoers` includes `#includedir /etc/sudoers.d`
-- Grants passwordless sudo to user `maynard` and the `wheel` group via `/etc/sudoers.d/wheel`
-- Enables and starts OpenRC services: `sshd`, `acpid`, `syslog`
+- Passwordless sudo for user `maynard` and the `wheel` group via `/etc/sudoers.d/wheel`
+- OpenRC services enabled and started: `sshd`, `acpid`, `syslog`
 
-The playbook uses `become: true` (runs as root) and validates sudoers changes with `visudo -cf` before applying.
+The playbook uses `community.general.apk` (Alpine's package manager) and targets `hosts: appliance` with `become: true` for root privileges.
 
----
+### Network Interfaces
 
-## Hardware Inventory Files — Structure
+All three Pi 4 nodes share a common NIC pattern:
 
-Each `*.yaml` file under `homelab-iac/hardware/` captures:
+| Node | Primary NIC | Driver | Speed |
+|---|---|---|---|
+| `pihole` (`192.168.1.2`) | `eth0` | `bcmgenet` | 1000 Mb/s |
+| `sandbox` (`192.168.1.99`) | `eth0` | `bcmgenet` | 1000 Mb/s |
+| `appliance` (`192.168.1.167`) | `eth0` | `bcmgenet` | 1000 Mb/s |
 
-- **system** — `dt_model` (device tree board model)
-- **cpu_lines** — architecture, core count, clock speeds (max/cur kHz)
-- **memory** — slot count and capacity (empty on Pi nodes where it's soldered)
-- **block_devices** — storage devices with size, model, and type
-- **nic_lines** — network interfaces with state, speed, MAC, and driver
-- **gpu_lines** — GPU info (empty on Pi nodes; populated on Jetsons)
-- **pci_devices** — PCI device enumeration
-- **probed_utc** — timestamp of last hardware probe
-
-These files are auto-generated by a probing script and feed directly into Ansible's dynamic inventory, ensuring playbooks always target nodes with accurate, up-to-date hardware facts.
+Each node also has a `wlan0` interface (driver `brcmfmac`) currently in `down` state. The `appliance` node additionally exposes a `usb0` gadget interface (`configfs-gadget.pi4_appliance`), also down.
 
 ---
 
 ## How It All Wires Together
 
-1. **Probe scripts** run on each node, collecting hardware facts and writing them to `homelab-iac/hardware/<hostname>.yaml`.
-2. **Ansible inventory** reads these YAML files, mapping each node's hostname, IP, and hardware specs.
-3. **Playbooks** (like `appliance.yml`) target hosts by name and apply role-specific configuration—packages, services, users, and network settings.
-4. **Systemd/OpenRC units** on each node keep services running persistently across reboots.
-5. **Service definitions** on `agx-orin` reference inventory variables (e.g., `${INVENTORY.agx-orin.services.llm.port}`) to keep port/unit config DRY and centrally managed.
+1. **Hardware probing** runs on each node, writing specs into `homelab-iac/hardware/<hostname>.yaml`.
+2. **Ansible inventory** reads these YAML files, making node metadata available as variables.
+3. **Playbooks** target nodes by hostname and apply role-specific configuration (packages, services, users).
+4. **Service management** varies by OS: the Pi appliance uses **OpenRC** (`service` module), while the Jetson nodes use **systemd** (`.service` units for LLM inference).
+5. **Data flow**: The `agx-orin` node at `192.168.1.128` serves as the primary inference endpoint, exposing model APIs on ports 8080 and 8082 for downstream consumers in the homelab.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:29 AM EST.*
