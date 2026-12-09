@@ -16,7 +16,7 @@ The **Pure SAGE Filter** is a Python pipeline (`filter_pure_sage.py`) that autom
 | `ffmpeg` | Audio post-processing (highpass, denoise, loudness normalization) |
 | `numpy` | Numerical operations for audio duration calculations |
 
-**Key directories on the target host (orin-nano):**
+**Key directories on the target host (`orin-nano`):**
 
 | Path | Role |
 |------|------|
@@ -32,77 +32,58 @@ The **Pure SAGE Filter** is a Python pipeline (`filter_pure_sage.py`) that autom
 
 Every WAV in `raw/` is opened with Python's `wave` module. Clips shorter than **2.2 seconds** or longer than **12.0 seconds** are skipped immediately—these bounds match typical Great Sage utterance lengths and eliminate noise or long monologues from other characters.
 
-### 2. Transcription & Character Matching
+### 2. Transcription & Character Detection
 
-Surviving clips are transcribed using **faster-whisper** (`small.en` model, CPU, int8 quantization) with VAD filtering and word-level timestamps enabled. The resulting text is tested against two regex patterns:
+Surviving clips are transcribed locally using `faster-whisper` (model `small.en`, `int8` on CPU, VAD filter enabled). The resulting text is checked against two regex gates:
 
-- **`SAGE_START_RE`** — The transcript must *begin* with a phrase characteristic of Great Sage (e.g., "Notice", "Answer", "Confirmed", "Analysis", "Skills", "It appears"). This ensures only in-character lines pass.
-- **`RIMURU_NOISE_RE`** — The transcript must *not* contain casual/human filler words ("gonna", "dude", "heck", "slime", "baldi", etc.) that would indicate Rimuru or another character bleeding through.
+- **`SAGE_START_RE`** — the transcript must *begin* with a Great Sage signature phrase (e.g., "Notice", "Answer", "Confirmed", "Understood", "Report", "Warning", "Affirmative", "Negative", "Analysis", "Announcement", "Unique Skill", "Attained", "Creating", etc.).
+- **`RIMURU_NOISE_RE`** — the transcript must *not* contain casual/human filler words (e.g., "gonna", "wanna", "dude", "yeah", "slime", "heck", "crap"). This eliminates clips where Rimuru or another character is speaking.
 
-Clips that pass both checks are added to a `pure_hits` list with their raw path, filename, duration, and transcript.
+Only clips that pass **both** gates are added to the `pure_hits` list.
 
-### 3. Vocal Separation
+### 3. Source Separation
 
-The `audio_separator` library loads the **UVR-MDX-NET-Inst_HQ_3** ONNX model and runs source separation on each matched clip. Output files land in `/opt/raphael-tts-dataset/isolated/`. The script scans the output directory for a file whose name contains "vocals" (case-insensitive) and keeps only that stem—any instrumental or other outputs are deleted.
+For each matched clip, the `audio_separator` library loads the **UVR-MDX-NET-Inst_HQ_3** ONNX model and separates the audio into stems. The script keeps only the file whose name contains `"vocals"` and deletes all other stems (instrumentals, backing). The vocal stem lands in `/opt/raphael-tts-dataset/isolated/`.
 
-### 4. Audio Post-Processing via ffmpeg
+### 4. Audio Normalization (ffmpeg)
 
-Each isolated vocal stem is processed through a single `ffmpeg` invocation:
+Each isolated vocal stem is processed through a single `ffmpeg` invocation with a three-stage audio filter chain:
 
-| Filter | Effect |
-|--------|--------|
-| `highpass=f=85` | Removes sub-bass rumble below 85 Hz |
-| `afftdn=nf=-25` | FFT-based denoise at −25 dB noise floor |
-| `loudnorm=I=-16:TP=-1.5:LRA=7` | EBU R128 loudness normalization to −16 LUFS, true-peak cap −1.5 dB, loudness range 7 LU |
-| `-ar 32000 -ac 1 -c:a pcm_s16le` | Resample to 32 kHz mono 16-bit PCM |
+- **`highpass=f=85`** — removes sub-bass rumble below 85 Hz.
+- **`afftdn=nf=-25`** — FFT-based denoise at −25 dB noise floor.
+- **`loudnorm=I=-16:TP=-1.5:LRA=7`** — EBU R128 loudness normalization to −16 LUFS integrated, −1.5 dBTP true peak, 7 LU loudness range.
 
-Output files are written to `/opt/raphael-tts-dataset/pure_sage/` with a `sage_` prefix (e.g., `sage_0008.wav`).
+Output is resampled to **32 kHz mono, PCM 16-bit LE** and saved as `sage_<original_name>.wav` in `/opt/raphael-tts-dataset/pure_sage/`.
 
 ### 5. Manifest Generation
 
-All curated clips are written to `pure_sage_manifest.json`—a JSON array where each entry records the raw source path, filename, duration, transcript, and the path to the cleaned file. This manifest is the handoff point to downstream training scripts.
+A `pure_sage_manifest.json` is written to the output directory. Each entry records the raw source path, filename, duration, transcript text, and the path to the cleaned file. This manifest serves as the handoff artifact for downstream training scripts.
 
 ---
 
-## How It Is Deployed and Wired Together
+## Deployment & Wiring
 
-### Deployment
+The script is deployed to `orin-nano` via the Ansible playbook **`mine-sage-dataset.yml`**, which copies the script and executes it using the dataset virtualenv at `/opt/raphael-tts-dataset/venv/bin/python`.
 
-The script is deployed to **orin-nano** via the Ansible playbook `mine-sage-dataset.yml`, which:
+A companion script, **`mine_and_align_sage.py`**, extends this pipeline with acoustic fingerprinting (spectral centroid, flatness, SNR, reverb ratio) and cosine-similarity clustering against a set of known anchor clip IDs (`0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`). It produces a verified dataset manifest (`verified_sage_dataset.json`) and a GPT-SoVITS-compatible training list (`sage_train.list`).
 
-1. Copies the Python script to `/opt/raphael-tts-dataset/` with executable permissions (`0755`).
-2. Runs it using the dataset-specific virtualenv at `/opt/raphael-tts-dataset/venv/bin/python`.
-3. Prints the stdout summary (match counts, clip details) back via `ansible.builtin.debug`.
+The final training step is handled by **`run_sage_finetune.py`**, which takes the curated clips, applies additional highpass filtering, and drives the GPT-SoVITS v2 fine-tuning workflow (phoneme extraction, BERT feature encoding, S2G/S2D/S1 model training) using pretrained weights from `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/`.
 
-### Data Flow
+---
+
+## Data Flow Summary
 
 ```
 raw/*.wav
-  │
-  ├─ Duration gate (2.2–12.0s)
-  ├─ faster-whisper transcription
-  ├─ Regex character filter (SAGE_START_RE ✓, RIMURU_NOISE_RE ✗)
-  │
-  ▼
-pure_hits[]
-  │
-  ├─ audio_separator (UVR-MDX-NET-Inst_HQ_3) → isolated/*(Vocals)*.wav
-  ├─ ffmpeg (highpass → denoise → loudnorm → 32kHz mono PCM)
-  │
-  ▼
-pure_sage/sage_*.wav  +  pure_sage_manifest.json
-  │
-  ▼
-run_sage_finetune.py  (GPT-SoVITS fine-tuning)
-```
-
-### Downstream Consumer
-
-The companion script `run_sage_finetune.py` reads from `/opt/raphael-tts-dataset/isolated/` (not `pure_sage/` directly), selecting a hardcoded set of anchor clip IDs (`0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`). It re-processes them with a lighter ffmpeg pass (`highpass=f=80`, 32 kHz mono), writes a `train.list` file in GPT-SoVITS format (`path|speaker|language|text`), and orchestrates a five-stage fine-tuning run against pretrained v2 models on the Orin Nano's GPU.
-
-### Companion: `mine_and_align_sage.py`
-
-A more advanced script (`mine_and_align_sage.py`) extends the filter concept with **acoustic fingerprinting**—computing spectral band means, spectral centroid, flatness, SNR, and reverb ratio per clip—then uses cosine similarity against anchor clips to verify character consistency. It also normalizes Great Sage cadence in transcripts (e.g., converting "Notice." to "Notice, ") and outputs both a `verified_sage_dataset.json` and a `sage_train.list` ready for GPT-SoVITS ingestion. This script is deployed via the same Ansible playbook pattern to the same host.
+  → Duration gate (2.2–12.0s)
+  → faster-whisper transcription
+  → SAGE_START_RE + RIMURU_NOISE_RE filter
+  → audio_separator (UVR-MDX-NET-Inst_HQ_3)
+  → isolated/*(Vocals)*.wav
+  → ffmpeg (highpass → denoise → loudnorm → 32kHz mono)
+  → pure_sage/sage_*.wav + pure_sage_manifest.json
+  → [mine_and_align_sage.py] → verified_sage_dataset.json + sage_train.list
+  → [run_sage_finetune.py] → GPT-SoVITS fine-tuned "raphael_sage" model
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:16 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:44 AM EST.*
