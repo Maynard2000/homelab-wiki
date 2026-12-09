@@ -23,7 +23,8 @@ No discrete GPU means all LLM inference is offloaded to worker nodes like `z170n
 The core service is **Raphael**—a Python web application serving as the homelab's AI orchestration layer. It provides:
 
 - **Chat interface** with persistent thread storage
-- **Tool execution harness** (with retry logic capped at 2 consecutive parse/lint errors)
+- **Tool execution harness** with a 4-zone KV cache architecture, thread lifecycle management, and context-aware `create_tool` gate
+- **Retry logic** capped at 2 consecutive tool parse/lint errors before aborting
 - **Web Push notifications** (bidirectional ON/OFF toggle + unsubscribe endpoint)
 - **OpenAI-compatible API routing** to downstream inference nodes
 
@@ -37,48 +38,60 @@ The core service is **Raphael**—a Python web application serving as the homela
 | `httpx2` / `aiohttp` | Async HTTP for inter-node communication |
 | `ddgs` | DuckDuckGo search integration |
 | `lxml` | HTML parsing for web scraping tools |
+| `pydantic` | Request/response schema validation |
+| `python-dotenv` | Environment variable loading |
+| `opentelemetry-api` | Observability / tracing hooks |
 
 ## Deployment Architecture
 
-The node is provisioned via the `deploy_ai_master.yml` Ansible playbook targeting the `control` host group.
+### Ansible Playbook: `deploy_ai_master.yml`
 
-### Directory Layout
+The control plane is provisioned via a single Ansible playbook targeting the `control` host group. Here's the full deployment flow:
 
-- **App root:** `~/lab-runner/`
-- **Virtual environment:** `~/lab-runner/.venv/`
-- **State store:** `/mnt/raphael-state/chat_threads.json`
+1. **System packages** — `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client` installed via `apt`.
+2. **Python venv** — Created at `~/lab-runner/.venv`.
+3. **Pinned dependencies** — `ai-master-requirements.txt` is copied into `~/lab-runner/` and installed into the venv.
+4. **Systemd user unit** — A `raphael-web.service` unit is deployed to `~/.config/systemd/user/`.
+5. **State drop-in** — A `state.conf` override sets `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json`.
+6. **Linger enabled** — `loginctl enable-linger` ensures the user service survives reboots without an active login session.
+7. **Service started** — `daemon_reload`, `enabled`, and `state: started` in one pass.
 
-### Systemd Service
+### Systemd Unit Details
 
-The app runs as a **user-level systemd service** (`raphael-web.service`) with linger enabled so it survives reboots without a login session.
+The `raphael-web.service` runs as a **user-level** systemd unit:
 
-- **Unit file:** `~/.config/systemd/user/raphael-web.service`
-- **Drop-in:** `~/.config/systemd/user/raphael-web.service.d/state.conf`
-- **ExecStart:** `uvicorn web:app --host <node-ip> --port 8090`
-- **Restart policy:** Always, with 3-second delay
-- **Environment:** `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json`
+- **ExecStart:** `~/lab-runner/.venv/bin/uvicorn web:app --host <node-ip> --port 8090`
+- **Restart policy:** `always` with 3-second backoff
+- **Environment:** `PYTHONUNBUFFERED=1` (for real-time log streaming)
+- **Timeout:** `TimeoutStopSec=3` (fast shutdown for stateless design)
 
-### Port Summary
+### Port & Data Flow
 
 | Service | Port | Protocol |
 |---------|------|----------|
-| Raphael Web UI / API | 8090 | HTTP |
+| Raphael Web UI | 8090 | HTTP |
+| Thread store | — | JSON file on disk |
 
-## Data Flow
+**Data flow summary:**
 
-1. **User → Raphael (port 8090):** Browser hits the FastAPI app for chat, tool invocations, or notification management.
-2. **Raphael → Worker Nodes:** Inference requests are routed via OpenAI-compatible API calls to GPU nodes (e.g., `z170n` on port 8080 running llama.cpp with Qwen2.5-Coder-14B).
-3. **Raphael → Web Push:** Notification state is managed via VAPID keys; the `pywebpush` library delivers push payloads to subscribed browsers.
-4. **State Persistence:** Chat threads serialize to `/mnt/raphael-state/chat_threads.json`—a simple JSON file on local NVMe, keeping the control plane stateless in memory but durable on disk.
+- Inbound requests hit port **8090** on `ai-master`.
+- Chat threads persist to `/mnt/raphael-state/chat_threads.json`.
+- Inference requests are proxied via the `openai` client to GPU workers (e.g., `z170n` on port 8080 running llama.cpp).
+- Tool execution (search, scraping) runs locally on `ai-master` using `ddgs` and `lxml`.
+- Web Push notifications are delivered via `pywebpush` using VAPID keys.
 
-## Related Worker Nodes
+## How It Wires Together
 
-| Node | Role |
-|------|------|
-| `z170n` | GPU inference (llama.cpp, GTX 1080 Ti, port 8080) |
-| `thinkpad-p53` | TTS pipeline (Piper voice synthesis) |
+```
+Browser ──► ai-master:8090 (Raphael/FastAPI)
+                │
+                ├──► z170n:8080 (llama.cpp, Qwen2.5-Coder-14B)
+                ├──► thinkpad-p53 (TTS/Piper)
+                ├──► DuckDuckGo (search tools)
+                └──► Web Push (browser subscriptions)
+```
 
-The AI Master itself performs no GPU compute—it's purely orchestration, routing, and state management for the distributed AI stack.
+The 4-zone KV cache architecture manages context windows per thread, ensuring the orchestrator can maintain multi-turn conversations without exceeding downstream model context limits. The `create_tool` gate is context-aware—tools are only instantiated when the conversation state warrants it, reducing unnecessary overhead.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:54 AM EST.*
