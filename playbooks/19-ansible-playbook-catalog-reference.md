@@ -38,9 +38,9 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 ### 2. `deploy-orin-multimodal.yml`
 
-**What it does:** Deploys a suite of multimodal AI sidecar services on the AGX Orin node — covering speech-to-text (STT), text-to-speech (TTS), and on-demand vision inference via Qwen2.5-VL-7B.
+**What it does:** Deploys three multimodal sidecar services — STT, TTS, and an on-demand vision model — on the AGX Orin node.
 
-**Target:** `agx-orin` (runs with `become: true` for root-level system changes)
+**Target:** `agx-orin` (runs with `become: true`)
 
 **Key variables:**
 
@@ -50,83 +50,64 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 **Service ports:**
 
-- STT → port `8001`
-- TTS → port `8880`
-- Vision → port `8082`
+| Service | Port |
+|---|---|
+| STT | 8001 |
+| TTS | 8880 |
+| Vision | 8082 |
 
 **Key actions:**
 
-- **System dependencies:** Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, and `curl` via `apt`.
-- **Directory structure:** Creates `/opt/raphael-multimodal/` and subdirectories (`stt/`, etc.) owned by user `maynard` with mode `0755`.
-- **Vision sidecar (`raphael-vision.service`):** Deploys a systemd service that runs Qwen2.5-VL-7B-Instruct via `llama-server` with the following configuration:
-  - Model: `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`
-  - Multimodal projection: `mmproj-F16.gguf`
-  - Binds to `0.0.0.0:8082`
-  - GPU offload: `-ngl 99` (all layers)
-  - Context window: `8192` tokens
-  - KV cache quantization: `q8_0` for both keys and values
-  - Flash attention enabled (`-fa on`)
-  - Runtime cap: `3600` seconds (1 hour)
-  - Stop timeout: `15` seconds
-  - Socket-activated via `raphael-vision.socket` (starts on first connection)
-  - Installed at `/etc/systemd/system/raphael-vision.service` (mode `0644`)
-  - Enabled with `WantedBy=multi-user.target`
+- Installs system audio and build dependencies via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+- Creates the directory structure under `/opt/raphael-multimodal` (including an `stt` subdirectory), owned by user `maynard`.
+- Deploys the **Raphael Vision Sidecar** as a systemd service (`raphael-vision.service`):
+  - Runs Qwen2.5-VL-7B via `llama-server` with the model at `/opt/models/qwen2.5-vl-7b/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`.
+  - Uses a multimodal projection file (`mmproj-F16.gguf`) for vision input.
+  - Binds to `0.0.0.0:8082` with all layers offloaded to GPU (`-ngl 99`), 8192-token context, and flash attention enabled (`-fa on`).
+  - Uses quantized KV cache (`-ctk q8_0 -ctv q8_0`) to reduce VRAM usage.
+  - Configured with `RuntimeMaxSec=3600` (auto-stops after 1 hour) and `TimeoutStopSec=15`.
+  - Socket-activated via `raphael-vision.socket` (`Requires=` directive).
+  - Installed with mode `0644` and enabled via `WantedBy=multi-user.target`.
+- Reloads systemd after unit file deployment.
 
 ---
 
 ### 3. `deploy-orin-llm.yml`
 
-**What it does:** Builds and deploys a CUDA-accelerated `llama-server` instance running a 32B parameter model on the AGX Orin. This is the primary LLM inference endpoint for the homelab.
+**What it does:** Builds and deploys a CUDA-accelerated `llama-server` running a 32B-parameter model on the AGX Orin.
 
 **Target:** AGX Orin
 
-**Key actions:**
-
-- Compiles `llama.cpp` with CUDA support on-device.
-- Deploys the resulting `llama-server` binary to `/opt/llama.cpp/build/bin/`.
-- Configures and runs the 32B model for local LLM inference.
+This playbook compiles `llama.cpp` with CUDA support and deploys the resulting `llama-server` binary for large-model inference.
 
 ---
 
 ### 4. `deploy-gpt-sovits.yml`
 
-**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node. This provides higher-quality, voice-cloned TTS compared to the Piper-based server.
+**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node.
 
 ---
 
 ### 5. `finetune-gpt-sovits.yml`
 
-**What it does:** Fine-tunes a GPT-SoVITS v2 model on the `orin-nano` using custom voice clips. This allows the TTS engine to speak in a specific voice or language style not covered by the base model.
+**What it does:** Fine-tunes a GPT-SoVITS v2 model on custom voice clips, also targeting `orin-nano`.
 
 ---
 
 ### 6. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker nodes. These directories serve as collection points for training data harvested across the homelab's services.
+**What it does:** Creates dataset staging directories on worker nodes, used by the data-harvesting pipeline.
 
 ---
 
-## Service Port Summary
+## How It All Fits Together
 
-| Service | Port | Node |
-|---|---|---|
-| Piper TTS | `8880` | Ubuntu nodes |
-| STT Sidecar | `8001` | `agx-orin` |
-| TTS Sidecar | `8880` | `agx-orin` |
-| Vision (Qwen2.5-VL) | `8082` | `agx-orin` |
+All playbooks live in `homelab-iac/playbooks/` and are executed via `ansible-playbook`. They share common patterns:
 
----
-
-## Deployment Philosophy
-
-All playbooks follow a consistent pattern:
-
-1. **Idempotent system setup** — install packages, create directories, set ownership.
-2. **Artifact deployment** — copy scripts, models, or binaries to their runtime paths.
-3. **Systemd integration** — write unit files, reload systemd, enable and start services.
-4. **Health verification** — poll a health endpoint to confirm the service is responsive before declaring success.
-
-Running the full playbook suite from a fresh OS install should yield a fully operational homelab with no manual intervention required.
+- **Idempotent file and directory creation** using `ansible.builtin.file` and `ansible.builtin.copy`.
+- **Systemd integration** — each long-running service gets a `.service` unit file deployed to `/etc/systemd/system/`, followed by a `systemctl daemon-reload` and `enabled: yes` to ensure boot persistence.
+- **Health checks** — deployment playbooks poll a `/health` endpoint after service start to confirm readiness before completing.
+- **User isolation** — services run under dedicated users (`raphael_user` on Ubuntu nodes, `maynard` on Orin nodes) rather than root.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:57 PM EST.*
