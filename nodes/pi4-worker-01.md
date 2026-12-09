@@ -38,70 +38,67 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **No GPU.** All workloads must run on CPU inference or be offloaded to other cluster nodes with accelerators.
+- **Memory is unreported.** The probe returned empty fields for `max_capacity`, `total_slots`, and `slots`. This is a known limitation of the diskless Alpine probe and does not necessarily mean RAM is absent — the Pi 4 typically ships with 1–8 GB depending on variant.
 
 ---
 
-## Roles & Services
+## Services & Roles
 
-### Current Role
+Per the canonical Node YAML (`profile_infra.yaml`), `pi4-worker-01` has **no currently defined or detected services**:
 
-The node's defined and detected role is **`diskless-alpine-worker`**. Both intent (defined) and observed reality (detected) agree — no drift.
+| Category | Details |
+|---|---|
+| **Defined Role** | `diskless-alpine-worker` |
+| **Detected Role** | `diskless-alpine-worker` |
+| **Future Role** | `seaweedfs-volume` |
+| **Defined Services** | None |
+| **Detected Services** | None |
+| **Loaded Models** | None |
 
-### Active Services
+The node's role is purely as a **transient compute worker** — it is available for on-demand task execution via Ansible but does not host any persistent services today.
 
-**None.** The `services` block in the node YAML is empty across all three states:
+### Future Plans: SeaweedFS Volume
 
-- **Defined:** `[]`
-- **Detected:** `[]`
-- **Future:** `[]`
-
-This node currently runs no persistent services. It is available for on-demand or ephemeral workloads dispatched by the orchestrator.
-
-### Planned Role (Future)
-
-The node YAML declares a **future role** of **`seaweedfs-volume`**, indicating a planned deployment as a distributed storage volume node using SeaweedFS. This has not yet been provisioned.
+The `future` role of `seaweedfs-volume` indicates a planned deployment of a [SeaweedFS](https://github.com/seaweedfs/seaweedfs) distributed storage volume on this node. This would give the homelab a lightweight, S3-compatible object store backed by the Pi's network-attached RAM. No playbook or port assignment exists yet in the canonical files.
 
 ---
 
-## Deployment & Wiring
+## How It Is Deployed & Wired Together
 
-### How It's Managed
+### Network Boot & Identity
 
-Per the **Service Bringup SOP** (`wiki.home/runbooks/service-bringup-sop.md`), `pi4-worker-01` is listed as a valid target node in the cluster inventory. When a service is assigned to it, the standard procedure applies:
+The node PXE-boots Alpine Linux into RAM over `eth0`. Its identity (`pi4-worker-01`) and IP (`192.168.1.196`) are assigned via the homelab's DHCP/DNS infrastructure. SSH access is configured through the standard inventory endpoint variables (`${INVENTORY.pi4-worker-01.ssh_port}`, `${INVENTORY.pi4-worker-01.fqdn}`).
 
-1. **Node Selection** — chosen from the inventory list (includes `pi4-worker-01`)
-2. **Directory Prep** — create `/opt/<service>` on the node
-3. **Deploy** — use Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`
-4. **Start** — enable via **OpenRC** (Alpine's init system, not systemd)
-5. **Verify** — health check, log review, rollback if needed
+### Ansible & IaC Integration
 
-### Infrastructure Profile
+- **Inventory:** The node is registered in `~/homelab-iac/inventory.json` and referenced in `profile_infra.yaml` under the `pi4-worker-01` key.
+- **Hardware Declaration:** `homelab-iac/hardware/pi4-worker-01.yaml` captures the probed hardware state (CPU, NIC, block devices) and is consumed by the topology/telemetry pipeline.
+- **Service Bringup:** Per the Service Bringup SOP (`wiki.home/runbooks/service-bringup-sop.md`), any future service on this node would follow the standard flow: select node → prepare `/opt/<service>` directory → deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`) → start via OpenRC → verify health and logs.
 
-The node is registered in `profile_infra.yaml` with:
+### Drift Status
 
-- **Endpoint:** IP resolved from `${INVENTORY.pi4-worker-01.ip}` (192.168.1.196), SSH port and FQDN from inventory
-- **Status:** `active` across defined, detected, and future states
-- **Drift:** `none` — no divergence between declared intent and observed state
-- **Loaded Models:** `[]` — no inference models running
+The node reports **zero drift** — its defined state (active, diskless-alpine-worker) matches its detected state exactly. No models are loaded, no services are running, and no discrepancies exist between intent and reality.
 
-### Data Flow
+### Data Flow Summary
 
-As a diskless node, `pi4-worker-01` has no persistent data path. Any state is lost on reboot. When services are deployed (current or future), they would follow the standard Ansible-driven provisioning flow from the `homelab-iac` repository. The node communicates over its `eth0` interface at gigabit speed.
+1. **Boot:** PXE → Alpine RAM disk → network identity assigned
+2. **Discovery:** Hardware probe writes `pi4-worker-01.yaml` → ingested by telemetry
+3. **Orchestration:** Ansible targets the node via SSH for ad-hoc or playbook-driven tasks
+4. **No persistent data path** — all state is ephemeral and lost on reboot
 
 ---
 
 ## Cluster Context
 
-`pi4-worker-01` sits alongside other cluster nodes with varying capabilities:
+`pi4-worker-01` sits alongside heavier nodes in the cluster:
 
-| Node | Role | Accelerator |
+| Node | IP | Role |
 |---|---|---|
-| `agx-orin` | tier-2-deep-strategist | Jetson AGX Orin (nvgpu) |
-| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | GTX 1080 Ti |
-| `pi4-worker-01` | diskless-alpine-worker | None |
+| `agx-orin` | *(see inventory)* | Tier-2 deep strategist / edge AI |
+| `maynard-Z170N-Gaming-5` | *(see inventory)* | Tier-1 fast tactician / inference |
+| `pi4-worker-01` | `192.168.1.196` | Diskless Alpine worker |
 
-The Pi 4 serves as a lightweight, ephemeral compute resource — useful for stateless tasks, network utilities, or as a future SeaweedFS storage volume once provisioned.
+The Pi 4 is best suited for lightweight, short-lived tasks — CI runners, network utilities, or future SeaweedFS volume hosting — rather than GPU-accelerated inference workloads handled by the AGX Orin or the GTX 1080 Ti-equipped desktop.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:10 PM EST.*
