@@ -10,10 +10,11 @@
 
 | Component | Detail |
 |-----------|--------|
-| `ai-master` (`192.168.1.102`) | Lenovo ThinkCentre 10T8S2BC00, x86_64 |
+| Node | `ai-master` (`192.168.1.102`) |
+| Model | Lenovo ThinkCentre 10T8S2BC00, x86_64 |
 | CPU | Intel Core i5-8500T @ 2.10 GHz (6 cores, 6 threads) |
 | RAM | 16 GB DDR4-2666 (1 of 2 slots populated; 32 GB max) |
-| Storage | 238.5 GB Lenovo NVMe SSD (nvme0n1) |
+| Storage | 238.5 GB Lenovo NVMe SSD (`nvme0n1`) |
 | GPU | Intel UHD Graphics 630 (integrated, no discrete GPU) |
 | Network | Intel I219-V Gigabit Ethernet (`eno1`, 1000 Mb/s) |
 | BIOS | LENOVO M1UKT28A (2019-02-18) |
@@ -56,11 +57,11 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 Installed via `apt`:
 
 - **ansible** — the orchestration engine itself
-- **git** — for pulling IaC repo changes
+- **git** — version control for the `homelab-iac` repository
 
 ### Phase 2 — Raphael Runner
 
-The `raphael-web.service` systemd unit is deployed and enabled, binding to port **8090**. This serves the web dashboard that operators use to monitor lab health, trigger Ansible runs, and interact with the AI stack.
+The `raphael-web.service` systemd unit is deployed to `/etc/systemd/system/`, configured to start on boot and bind to port `8090`.
 
 ---
 
@@ -68,39 +69,27 @@ The `raphael-web.service` systemd unit is deployed and enabled, binding to port 
 
 ### Orchestration Flow
 
-1. **Ansible inventory** (`~/homelab-iac/inventory.json`) defines every node in the lab, including `ai-master` itself.
-2. The playbook `playbooks/ai-master.yml` targets `hosts: ai-master` and runs locally—this node orchestrates itself and, via SSH, the rest of the fleet.
-3. Each downstream node has its own playbook (e.g., `playbooks/z170n.yml`, `playbooks/agx-orin.yml`) that deploys services like `llama-server` on GPU-equipped machines.
+1. `ai-master` holds the `homelab-iac` repository at `~/homelab-iac`.
+2. The Ansible inventory (`~/homelab-iac/inventory.json`) maps every node's IP, SSH port, and FQDN.
+3. Playbooks (e.g., `playbooks/z170n.yml`, `playbooks/ai-master.yml`) are executed from this node to configure remote targets.
+4. Each playbook deploys services, writes systemd units, and notifies handlers to restart changed services.
 
 ### Data Flow
 
-- `ai-master` does **not** host any inference models (`loaded_models: []`).
-- Inference workloads run on:
-  - `maynard-Z170N-Gaming-5` — GTX 1080 Ti, serving `qwen2.5-coder-7b` on port 8080
-  - `agx-orin` — Jetson AGX Orin, serving `Qwen4-35B-A3B-UD-IQ4_XS` on port 8080
-- `ai-master` coordinates deployments to these nodes but routes no inference traffic through itself.
+- **Outbound:** SSH connections to all registered nodes for configuration pushes.
+- **Inbound:** HTTP requests on port `8090` to the Raphael web UI.
+- **No inference traffic** passes through this node—it is purely a control-plane coordinator.
 
-### Network Topology
+### Recent Changes (from Git)
 
-| Node | IP | Role |
-|------|----|------|
-| `ai-master` (`192.168.1.102`) | Control plane | Orchestration + Raphael UI |
-| `maynard-Z170N-Gaming-5` | Tier-1 inference | Bare-metal GPU serving |
-| `agx-orin` | Tier-2 inference | Edge AI / deep strategy |
+Recent commits show active development on the orchestrator's tool-use architecture:
 
-All nodes communicate over the `192.168.1.0/24` LAN. Ansible reaches downstream nodes via SSH on their registered ports.
+- **4-zone KV cache architecture** with thread lifecycle and context-aware `create_tool` gate
+- **Harness error cap** at 2 retries for consecutive tool parse/lint errors
+- **Wiki guard** enforcing max 4-column mobile tables and centralized path/markdown linting
+- **Defensive tool JSON/Markdown parsing** with error recovery
 
----
-
-## Recent Changes
-
-Recent commits show active development on the orchestrator layer:
-
-- **4-zone KV cache architecture** with thread lifecycle and context-aware `create_tool` gating
-- **Tool parse/lint error cap** at 2 consecutive retries in the harness
-- **Wiki guard** improvements: mobile table linter, centralized path/markdown linting, defensive JSON/Markdown parsing
-
-These changes refine how `ai-master`'s Raphael runner manages tool invocations and maintains wiki integrity—keeping the control plane reliable as the lab grows.
+These changes refine how the orchestrator manages multi-node deployments and maintains wiki documentation integrity.
 
 ---
 
@@ -110,9 +99,9 @@ These changes refine how `ai-master`'s Raphael runner manages tool invocations a
 |-------|-------|
 | Defined | active |
 | Detected | active |
-| Drift | **none** |
+| Drift | none |
 
-The node is fully aligned between declared intent and observed reality. No remediation needed.
+The node's declared state matches its observed reality. No configuration drift detected.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:35 AM EST.*
