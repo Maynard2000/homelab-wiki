@@ -52,57 +52,53 @@ Three baseline services are enabled and started by the playbook:
 
 - **sshd** — SSH daemon for remote access
 - **acpid** — ACPI event handler (power button, etc.)
-- **syslog** — System logging daemon
+- **syslog** — System logging
 
-No application-level services are defined or detected. The `services` array in the node YAML is empty (`defined: []`, `detected: []`).
+No application-level services are defined or detected. The `services` array in the node YAML is empty (`defined: []`, `detected: []`), confirming this is a bare utility node.
 
 ---
 
-## Role & Future Plans
+## Roles & Future Plans
 
-| Field | Value |
+| Status | Role |
 |---|---|
-| **Defined role** | `diskless-alpine-node` |
-| **Detected role** | `diskless-alpine-node` |
-| **Future role** | `seaweedfs-volume` |
-| **Drift** | None |
+| **Defined / Detected** | `diskless-alpine-node` |
+| **Future** | `seaweedfs-volume` |
 
-The node is currently aligned with its defined role. No drift exists between intent and reality. The planned future role as a **SeaweedFS volume** node has not been provisioned yet.
+The node is currently assigned the role **diskless-alpine-node** — both in defined intent and detected reality. A future role of **seaweedfs-volume** is planned but not yet provisioned. No services, models, or ports are associated with this node today.
 
 ---
 
-## How It Is Deployed & Wired Together
+## Deployment & Wiring
 
-### Provisioning Flow
+### Ansible Playbook
 
-1. **Ansible Playbook:** `~/homelab-iac/playbooks/appliance.yml` targets `hosts: appliance` with `become: true`.
-2. **Package Install:** Uses `community.general.apk` to install all baseline packages with `update_cache: true`.
-3. **Sudo Hardening:** Two tasks ensure `/etc/sudoers` includes the drop-in directory and writes the `wheel` sudoers file with `mode: "0440"` and `visudo` validation.
-4. **Service Enable:** A loop task enables and starts `sshd`, `acpid`, and `syslog` via the `ansible.builtin.service` module (OpenRC backend on Alpine).
+The node is provisioned via `~/homelab-iac/playbooks/appliance.yml`:
 
-### Network Topology
+- **Host target:** `appliance` (from `inventory.json`)
+- **Privilege escalation:** `become: true` (runs as root)
+- **Package manager:** `community.general.apk` (Alpine's `apk`)
+- **Tasks:** Install packages → patch sudoers → enable OpenRC services
 
-The node sits on the `192.168.1.0/24` LAN at `192.168.1.167`. It is reachable via SSH on the standard port. With no application services bound to ports, the attack surface is limited to `sshd` only.
+### Network & Access
 
-### Service Bringup Path
-
-Per the **Service Bringup SOP**, when `appliance` is selected for a future service (e.g., SeaweedFS), the operator would:
-
-1. Select `appliance` from the inventory.
-2. Create the service directory at `/opt/<service>`.
-3. Deploy via an Ansible playbook (e.g., `~/homelab-iac/playbooks/<service>.yml`).
-4. Start and enable the service using OpenRC.
-5. Verify health, review logs, and commit changes to `homelab-iac`.
+- **IP:** `192.168.1.167`
+- **SSH:** Standard port 22 via `sshd`
+- **No application ports** are open or configured
 
 ### Data Flow
 
-Currently, no data flows through this node beyond SSH management traffic and syslog output. Once the SeaweedFS volume role is activated, it will serve as a distributed storage target, accepting replication traffic from other cluster nodes.
+There is no active data flow. The node is a passive utility — reachable over SSH, capable of running scripts or network tasks, but not serving any workloads. When the future SeaweedFS role is activated, it will require a service directory (e.g., `/opt/seaweedfs`), an OpenRC unit, and disk provisioning (currently absent — no block devices detected).
 
 ---
 
-## Summary
+## Drift Status
 
-The `appliance` node is intentionally minimal—a diskless Raspberry Pi 4 running Alpine Linux with only essential tooling and three OpenRC daemons. It is fully provisioned via Ansible, has no drift, and is staged for a future SeaweedFS storage role. Its small footprint and lack of active services make it ideal as a lightweight edge utility in the homelab cluster.
+| Defined | Detected | Drift |
+|---|---|---|
+| active | active | **none** |
+
+The node's defined and detected states are in sync. No configuration drift has been recorded.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:02 PM EST.*
