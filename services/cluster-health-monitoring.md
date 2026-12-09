@@ -35,87 +35,53 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Disk usage | `df -h` | Flags full or nearly-full filesystems |
 | Memory usage | `free -h` | Detects memory pressure or swap thrashing |
 
-Each task registers its output and uses `debug` to print it. The playbook sets `gather_facts: yes` so Ansible collects OS and hardware facts before running the checks. All tasks use `changed_when: false` since they are purely read-only.
+Each task registers its output and uses a `debug` task to display it. The playbook sets `gather_facts: yes` and `changed_when: false` on all commands (they are read-only).
 
-### Python Tool Suite (lab-runner)
+### Python Tools (lab-runner)
 
-These tools are registered in the lab-runner tool registry and can be invoked conversationally or programmatically. They all read node targets from `inventory.json`.
+These tools are registered in the lab-runner tool registry and invoked programmatically:
 
-- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed systemd services, and Docker container status in a single pass.
+- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`.
+- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered nodes.
+- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes.
+- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes.
+- **`audit_node`** — Runs a safe read-only baseline and disk audit on a single target node from `inventory.json`.
 
-- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes. Useful for a quick "is everything alive and not overloaded?" check.
+### Node Discovery
 
-- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered nodes. Critical for spotting thermal issues on compact hardware like the Orin Nano and AGX Orin.
-
-- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes. Recent runs have shown Docker active on `pihole`, `sandbox`, `ai-master`, `orin-nano`, and `agx-orin`, with some nodes (e.g., `maynard-Z170N-Gaming-5`, `appliance`) returning non-zero exit codes indicating Docker may not be installed or running.
-
-- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`. More detailed than the cluster-wide checks—useful for deep-diving into one machine.
-
-### Supporting Tools
-
-- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`. This is how the node inventory is built and kept current.
-
-- **`topology.py`** — Aggregates node data into a topology view, giving a structural overview of how nodes relate to each other.
+The **`discover_nodes`** tool scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, and updates `inventory.json` and `inventory.md`. This keeps the inventory current as nodes are added or removed.
 
 ---
 
-## 3. How It Is Deployed and Wired Together
+## 3. How It Is Wired Together
 
-### Execution Flow
+### Data Flow
 
-```
-Operator / Conversational Agent
-        │
-        ▼
-  lab-runner tool registry
-        │
-        ├──► cluster_health.py ──► SSH to all nodes in inventory.json
-        ├──► cluster_uptime.py ──► SSH to all nodes
-        ├──► cluster_temps.py  ──► SSH to all nodes
-        ├──► check_docker.py   ──► SSH to all nodes
-        └──► audit_node.py     ──► SSH to single target node
-```
+1. **Inventory source** — `inventory.json` is the single source of truth for node addresses, roles, and metadata. It is populated and maintained by `discover_nodes`.
+2. **Ansible path** — `cluster-health.yml` targets `hosts: all` from the Ansible inventory, SSHes into each node, runs the three diagnostic commands, and prints results to stdout.
+3. **Python tool path** — Each Python tool reads `inventory.json`, opens concurrent SSH sessions to each node, runs the relevant commands, and returns structured results to the lab-runner orchestrator.
 
-All Python tools use **concurrent SSH execution** to query nodes in parallel, keeping wall-clock time low even as the cluster grows. They read node hostnames, IPs, and credentials from `~/lab-runner/inventory.json`, which is maintained by the `discover_nodes` tool.
+### Known Cluster Nodes (from recent `check_docker` output)
 
-### Ansible Path
+| Node | Docker Status |
+|------|---------------|
+| `pihole` | Active — running `caddy:2-alpine` |
+| `sandbox` | Active — no containers |
+| `ai-master` | Active — no containers |
+| `orin-nano` | Active — running `otterwiki:2`, `qdrant:latest` |
+| `agx-orin` | Active — no containers |
+| `maynard-Z170N-Gaming-5` | Error (exit status 4) |
+| `appliance` | Error encountered |
 
-The `cluster-health.yml` playbook is invoked manually:
+### Execution Model
 
-```bash
-ansible-playbook homelab-iac/playbooks/cluster-health.yml
-```
+- **No persistent daemon** — All tools are on-demand. They are triggered by the operator or by the lab-runner orchestrator during a conversation.
+- **No cron or systemd timer** — Periodic automated sweeps are not configured in the current codebase.
+- **Read-only by design** — Every tool and the Ansible playbook use only read commands (`uptime`, `df`, `free`, `systemctl status`, `docker ps`). No state is mutated on target nodes.
 
-It targets `hosts: all` from the Ansible inventory, runs the three diagnostic commands over SSH, and prints results to stdout. This is useful when you want results outside the lab-runner context or need Ansible's fact-gathering for deeper diagnostics.
+### Recent Changes
 
-### Data Flow Summary
-
-| Source | Feeds Into | Purpose |
-|--------|-----------|---------|
-| `discover_nodes` | `inventory.json` | Populates node list |
-| `inventory.json` | All Python tools | Provides SSH targets |
-| `topology.py` | Topology views | Structural overview |
-
-### Known Node Docker Status (Recent Check)
-
-From the latest `check_docker` run:
-
-- **`pihole`** — Docker active; running `caddy:2-alpine`
-- **`orin-nano`** — Docker active; running `otterwiki:2`, `qdrant:latest`
-- **`sandbox`** — Docker active; no containers
-- **`ai-master`** — Docker active; no containers
-- **`agx-orin`** — Docker active; no containers
-- **`maynard-Z170N-Gaming-5`** — Error (exit status 4)
-- **`appliance`** — Error encountered
+Recent commits have focused on orchestrator improvements (4-zone KV cache architecture, thread lifecycle, context-aware tool gating) and harness reliability (capping consecutive tool parse/lint errors at 2 retries, defensive JSON/Markdown parsing). The node inventory state was also updated, reflecting ongoing discovery activity.
 
 ---
-
-## Key Takeaways
-
-- **No automated scheduling** — all health checks are on-demand, not cron-driven.
-- **Two paths, same goal** — Ansible for manual sweeps, Python tools for programmatic/conversational use.
-- **Inventory-driven** — `inventory.json` is the single source of truth for which nodes to check; keep it fresh with `discover_nodes`.
-- **Read-only by design** — every tool and playbook task is non-mutating, safe to run at any time.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:49 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:57 PM EST.*
