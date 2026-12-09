@@ -34,37 +34,39 @@ An OpenAI-compatible inference server built from the llama.cpp repository. It se
 - **Alias:** `qwen2.5-coder-14b`
 - **Parallelism:** 1 slot (`--parallel 1`)
 
-The playbook also **stops and disables** `snap.ollama.listener` to prevent it from competing for GPU VRAM.
+The playbook also **stops and disables** `snap.ollama.listener` to prevent VRAM contention on the single GPU.
 
 ### llama-server on agx-orin (Qwen4-35B-A3B)
 
-A second llama.cpp CUDA inference server targeting the Jetson AGX Orin's unified memory. It serves the **Qwen4-35B-A3B-UD-IQ4_XS** model (split across two GGUF shards).
+A second llama.cpp CUDA server running the **Qwen4-35B-A3B** model (UD-IQ4_XS quantization, split across two GGUF shards). Deployed under `/opt/llama.cpp` with models in `/opt/models`.
 
 - **Port:** `8080` (bound `0.0.0.0`)
 - **Context:** 32 768 tokens
 - **KV-cache:** `q8_0` for K and V
 - **Flash attention:** enabled (`-fa on`)
 - **Speculative decoding:** draft-MTP with 2 draft tokens (`--spec-type draft-mtp --spec-draft-n-max 2`)
-- **Offload strategy:** token embeddings pinned to CPU (`-ot per_layer_token_embd=CPU`)
+- **Offload strategy:** token embeddings pinned to CPU (`-ot per_layer_token_embd=CPU`), all other layers to GPU (`-ngl 99`)
 - **Load mode:** `mmap` with lazy loading (`--lazy-mode on`)
-- **Metrics & slots:** both enabled for observability
+- **Metrics:** enabled (`--metrics`)
 
 ### Kokoro-82M TTS (agx-orin)
 
-A lightweight text-to-speech sidecar running Kokoro-82M via ONNX Runtime inside the `/opt/raphael-multimodal` venv. It applies a **fitted "Great Sage" DSP** post-processing chain (pitch lift, pre-emphasis, multi-tap reverb, stereo widening) with parameters stored in `raphael_dsp.json`.
+A lightweight ONNX-based text-to-speech sidecar running on the same AGX Orin. Uses the **Kokoro-82M** model with a custom "Great Sage Crystalline DSP" post-processing pipeline (pitch lift, pre-emphasis, multi-tap reverb).
 
 - **Port:** `8880`
-- **Model files:** `kokoro-v1.0.onnx`, `voices-v1.0.bin`
-- **DSP config:** `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json`
-- **Server script:** `/opt/raphael-multimodal/tts/server.py` (FastAPI)
+- **Framework:** FastAPI + `kokoro-onnx` + `soundfile`
+- **Venv:** `/opt/raphael-multimodal/venv`
+- **Model files:** `/opt/raphael-multimodal/tts/kokoro/`
+- **DSP params:** mathematically fitted gains and tap delays in `raphael_dsp.json`
 
 ### GPT-SoVITS v2/v3 TTS (orin-nano)
 
-A full voice-cloning TTS engine deployed from the RVC-Boss/GPT-SoVITS repository. The playbook installs JetPack 6 CUDA 12.6 PyTorch 2.8.0 wheels (aarch64), locks cuDSS/cuSPARSELt runtime libs, and creates a dedicated venv at `/opt/gpt-sovits/venv`.
+A full voice-cloning TTS engine deployed on the Orin Nano edge node. Cloned from the RVC-Boss repository and installed into a dedicated Python venv at `/opt/gpt-sovits/venv`.
 
-- **Root:** `/opt/gpt-sovits`
-- **Adapter dir:** `/opt/raphael-multimodal/tts`
-- **CUDA stack:** CUDA 12.6, cuDNN 9, PyTorch 2.8.0 (JP6 wheels)
+- **CUDA:** JetPack 6 / CUDA 12.6 with custom aarch64 PyTorch 2.8.0 wheels
+- **Dependencies:** ffmpeg, sox, cuDNN 9, OpenBLAS, cuSPARSELt
+- **Adapter directory:** `/opt/raphael-multimodal/tts`
+- **Lock file:** `.jp6_cudss0_locked` confirms successful CUDA availability check
 
 ---
 
@@ -72,35 +74,33 @@ A full voice-cloning TTS engine deployed from the RVC-Boss/GPT-SoVITS repository
 
 ### Deployment Method
 
-All services are provisioned via **Ansible playbooks** in the `homelab-iac` repository. Each playbook is idempotent—verified with `--check --diff` before apply—and uses `become: true` for system-level tasks.
+All services are deployed via **Ansible playbooks** in the `homelab-iac` repository. Each playbook is idempotent—tasks use `creates:` guards, `state: present`, and systemd `daemon_reload` to ensure safe re-runs.
 
-### Systemd Units
+### systemd Units
 
 | Service | Unit Name | User | Restart Policy |
 |---------|-----------|------|----------------|
-| z170n llama-server | `llama-server.service` | `maynard` | `always` (5 s) |
-| agx-orin llama-server | `llama-server.service` | `maynard` | `always` (5 s) |
-| Raphael Runner | user-level unit | `maynard` | linger enabled |
+| z170n llama-server | `llama-server.service` | `maynard` | `always` / 5s |
+| agx-orin llama-server | `llama-server.service` | `maynard` | `always` / 5s |
+| Raphael Runner | user-level unit | `maynard` (linger) | systemd default |
 
 ### Data Flow
 
-1. **User → ai-master** — Chat requests hit the Raphael Runner on `127.0.0.1:8090`.
-2. **ai-master → z170n / agx-orin** — The Runner forwards inference requests to the appropriate llama-server endpoint (`:8080`) depending on model routing.
-3. **ai-master → agx-orin Kokoro** — TTS requests route to the Kokoro sidecar on `:8880` for voice output.
-4. **ai-master → orin-nano** — GPT-SoVITS handles voice-cloning TTS tasks via its adapter interface.
+1. **User → ai-master** (Raphael Runner on `:8090`) — chat/tool requests enter here.
+2. **Raphael Runner → z170n:8080** or **agx-orin:8080** — inference requests routed to the appropriate llama-server based on model/task.
+3. **Raphael Runner → agx-orin:8880** — TTS requests sent to Kokoro sidecar.
+4. **Raphael Runner → orin-nano** — voice-cloning TTS via GPT-SoVITS.
 
 ### Key Paths
 
-- **z170n models:** `/home/maynard/ai-stack/models/`
-- **z170n llama.cpp:** `/home/maynard/ai-stack/llama.cpp`
-- **agx-orin llama.cpp:** `/opt/llama.cpp`
-- **agx-orin models:** `/opt/models/`
-- **agx-orin multimodal:** `/opt/raphael-multimodal/`
-- **orin-nano GPT-SoVITS:** `/opt/gpt-sovits/`
+- **z170n:** `/home/maynard/ai-stack/` (llama.cpp build + models)
+- **agx-orin:** `/opt/llama.cpp/` (build), `/opt/models/` (GGUF shards)
+- **orin-nano:** `/opt/gpt-sovits/` (repo + venv)
+- **Shared multimodal:** `/opt/raphael-multimodal/` (TTS servers, adapters)
 
 ### Recent Orchestrator Changes
 
-The latest commit (`350d283`) adds a **4-zone KV cache architecture**, thread lifecycle management, and a context-aware `create_tool` gate to the orchestrator. The harness now caps consecutive tool parse/lint errors at **2 retries** before escalating.
+The latest commit (`350d283`) adds a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate, improving how the Raphael Runner manages concurrent conversations and tool-call routing across the inference nodes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:01 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:07 PM EST.*
