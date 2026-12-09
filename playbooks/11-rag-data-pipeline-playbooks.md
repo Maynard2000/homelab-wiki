@@ -30,10 +30,9 @@ The inline `harvest_dataset.py` script parses `sources.txt`, downloads each sour
 **Key paths on `pi4-worker-01`:**
 
 - `/opt/raphael-tts/dataset/` — root dataset directory
-- `/opt/raphael-tts/dataset/raw/` — raw sliced clips
-- `/opt/raphael-tts/dataset/wavs/` — final numbered WAVs
+- `/opt/raphael-tts/dataset/raw/` — raw sliced audio
+- `/opt/raphael-tts/dataset/wavs/` — final numbered clips
 - `/opt/raphael-tts/dataset/sources.txt` — URL + timestamp manifest
-- `/opt/raphael-tts/dataset/.sliced_raw.log` — incremental progress log
 - `/opt/raphael-tts/scripts/harvest_dataset.py` — harvester script
 
 ---
@@ -44,55 +43,56 @@ The inline `harvest_dataset.py` script parses `sources.txt`, downloads each sour
 
 This script processes raw WAV clips through a multi-stage quality funnel:
 
-1. **Pre-screening** — Each WAV in `/opt/raphael-tts-dataset/raw/` is analyzed for duration (must be 4–11 s) and SNR. A composite score (`snr_db − duration_penalty`) ranks clips; the top 25 are shortlisted.
-2. **Vocal stem isolation** — The shortlisted clips are passed through `audio_separator` using the `UVR-MDX-NET-Inst_HQ_3.onnx` model to extract clean vocal stems. Output lands in `/opt/raphael-tts-dataset/isolated/`.
-3. **Transcription** — Isolated vocals are sent to a local STT service at `127.0.0.1:8001` via the `/v1/audio/transcriptions` endpoint (multipart form-data POST). Transcribed text is stored alongside the clip in `/opt/raphael-tts-dataset/curated/`.
+1. **Pre-screening** — Analyzes each WAV for duration (4–11 s window) and SNR (signal-to-noise ratio computed via frame-level RMS percentiles). Clips are scored as `snr_db − duration_penalty` and the top 25 are shortlisted.
+2. **Vocal stem isolation** — Uses `audio_separator` with the `UVR-MDX-NET-Inst_HQ_3.onnx` model to strip instrumental bleed, outputting vocal-only WAVs to `/opt/raphael-tts-dataset/isolated/`.
+3. **Transcription** — Sends each isolated clip to a local Whisper STT endpoint at `127.0.0.1:8001` via multipart POST to `/v1/audio/transcriptions`. Transcribed text is paired with the clip for training label generation.
 
 **Key paths on `orin-nano`:**
 
 - `/opt/raphael-tts-dataset/raw/` — input raw clips
 - `/opt/raphael-tts-dataset/isolated/` — vocal-isolated stems
-- `/opt/raphael-tts-dataset/curated/` — final scored + transcribed clips
+- `/opt/raphael-tts-dataset/curated/` — final curated clips with metadata
 
 ---
 
 ### 3. Fine-Tuning (`run_sage_finetune.py`)
 
-**Target:** `orin-nano` (GPU node)
+**Target:** `orin-nano` (GPU node), uses GPT-SoVITS v2
 
-This script drives a full GPT-SoVITS v2 fine-tuning run for the `raphael_sage` experiment. It operates in five sequential steps:
+This script drives the full fine-tune pipeline for the custom Raphael voice model:
 
-1. **Audio preparation** — Selected isolated clips are re-encoded via `ffmpeg` (highpass 80 Hz, 32 kHz mono PCM) into `/opt/raphael-tts-dataset/train_sage/wavs/`.
-2. **Feature extraction** — Phonemes and BERT features are extracted using the GPT-SoVITS pipeline with `chinese-roberta-wwm-ext-large` and `chinese-hubert-base` pretrained models.
-3. **S2 training** — The semantic-to-mel decoder is fine-tuned from pretrained weights (`s2G2333k.pth`, `s2D2333k.pth`).
-4. **S1 training** — The BERT-to-semantic model is fine-tuned from `s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`.
-5. **Weight export** — Final weights are saved to `/opt/gpt-sovits/custom_weights/`.
+1. **Audio preparation** — Takes 8 curated vocal clips (hardcoded clip IDs like `0008`, `0009`, etc.), applies a highpass filter at 80 Hz, resamples to 32 kHz mono PCM, and copies them into `/opt/raphael-tts-dataset/train_sage/wavs/`.
+2. **Training list generation** — Writes a `train.list` file mapping each WAV to its transcript text in GPT-SoVITS format.
+3. **5-stage training** — Executes GPT-SoVITS v2 training steps (phoneme extraction, BERT features, S2 model training, etc.) using pretrained weights from `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/`.
 
 **Key paths on `orin-nano`:**
 
-- `/opt/gpt-sovits/repo/` — GPT-SoVITS source tree
+- `/opt/gpt-sovits/repo/` — GPT-SoVITS repository root
 - `/opt/gpt-sovits/venv/bin/python3` — dedicated Python venv
-- `/opt/gpt-sovits/custom_weights/` — exported model weights
-- `/opt/raphael-tts-dataset/train_sage/` — training data + logs
+- `/opt/gpt-sovits/custom_weights/` — output model weights
+- `/opt/raphael-tts-dataset/train_sage/` — training data & logs
 
 ---
 
 ## Data Flow Summary
 
 ```
-pi4-worker-01                          orin-nano
-─────────────                          ─────────
-sources.txt → yt-dlp → ffmpeg          raw/ → curate_refs.py
-  → raw/ (sliced clips)                  → isolated/ → curated/
-       │                                      │
-       └──── rsync/copy ─────────────────────┘
-                                               │
-                                        run_sage_finetune.py
-                                               │
-                                        custom_weights/ (TTS model)
+pi4-worker-01                    orin-nano
+┌─────────────────┐             ┌──────────────────────┐
+│ yt-dlp download │             │ curate_refs.py       │
+│ ffmpeg slicing  │──raw WAVs──▶│  • SNR scoring       │
+│ harvest_dataset │             │  • MDX isolation     │
+└─────────────────┘             │  • Whisper STT :8001 │
+                                └──────────┬───────────┘
+                                           │ isolated vocals
+                                ┌──────────▼───────────┐
+                                │ run_sage_finetune.py │
+                                │  • GPT-SoVITS v2     │
+                                │  • Custom weights out│
+                                └──────────────────────┘
 ```
 
-The pipeline is entirely Ansible-driven: `deploy_raphael_harvester.yml` bootstraps the harvester on `pi4-worker-01`, while `curate_refs.py` and `run_sage_finetune.py` execute on `orin-nano` once raw clips are available. All scripts are idempotent and use incremental logging to support re-runs without duplication.
+The pipeline is fully Ansible-driven: `deploy_raphael_harvester.yml` bootstraps the harvester on `pi4-worker-01`, while the curation and training scripts run manually or via separate orchestration on `orin-nano`. All audio artifacts flow left-to-right from raw harvest through isolation to final model weights.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:37 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:43 PM EST.*
