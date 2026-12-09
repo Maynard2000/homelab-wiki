@@ -29,10 +29,10 @@ Choose a node from the homelab inventory based on the service's hardware require
 | `maynard-ThinkPad-P53` | General-purpose compute |
 | `sandbox` | Testing, experimentation |
 | `ai-master` | GPU-bound AI/ML workloads |
-| `maynard-Z170N-Gaming-5` | Compute / proxy services |
-| `agx-orin` | Edge compute, code drafting |
-| `appliance` | Dedicated utility services |
-| `pi4-worker-01` | Lightweight worker tasks |
+| `maynard-Z170N-Gaming-5` | General-purpose compute |
+| `agx-orin` | Edge / embedded compute |
+| `appliance` | Dedicated appliance role |
+| `pi4-worker-01` | Lightweight worker node |
 
 ---
 
@@ -40,44 +40,34 @@ Choose a node from the homelab inventory based on the service's hardware require
 
 ### 1. Select Node
 
-Match the service's hardware profile against the inventory table above. Dedicated compute nodes handle heavy workloads; infra nodes handle DNS, proxy, and PXE duties.
+Based on the service requirements, pick the right node from the inventory above. Match hardware profile to workload demands — GPU inference to `ai-master`, lightweight DNS to `pihole`, experimental deploys to `sandbox`.
 
 ### 2. Prepare Directory
 
-Create the canonical service directory on the selected node:
+Create the service directory on the selected node:
 
 ```
 /opt/<service>
 ```
 
-This is the standard location for all service installations across the cluster.
+This is the canonical location for all service artifacts on the cluster.
 
-### 3. Deploy Service via Ansible
+### 3. Deploy Service
 
-Use the homelab's Infrastructure-as-Code repository to deploy. The playbook lives at:
+Use Ansible playbooks to deploy the service. All playbooks live in the central IaC repository:
 
 ```
 ~/homelab-iac/playbooks/<service>.yml
 ```
 
-Run it with `--check --diff` first to preview changes without mutating node state:
+Run the playbook against the target node. Ansible ensures idempotency — re-running the playbook will not duplicate or corrupt state.
 
-```bash
-ansible-playbook ~/homelab-iac/playbooks/<service>.yml --check --diff
-```
+### 4. Start Service
 
-Only after the dry-run output looks correct, execute the real deployment. This two-phase approach (dry-run then apply) is a hard rule — never skip the `--check` pass.
+Ensure the service is started and enabled using the appropriate init system:
 
-### 4. Start & Enable the Service
-
-Ensure the service is started and enabled using the appropriate init system on the target node:
-
-- **systemd** — for most nodes in the cluster.
-- **OpenRC** — for lighter-weight or non-standard distros where applicable.
-
-```bash
-systemctl enable --now <service>
-```
+- **systemd** — for most modern Linux nodes (`systemctl enable --now <service>`)
+- **OpenRC** — for lighter or embedded distributions
 
 ### 5. Verify Service
 
@@ -85,42 +75,41 @@ Check the service status and logs to confirm it is running correctly:
 
 ```bash
 systemctl status <service>
-journalctl -u <service> -n 50 --no-pager
+journalctl -u <service> -n 50
 ```
 
 ---
 
 ## Verification & Rollback
 
-| Phase | Action |
+| Action | Command / Step |
 |---|---|
-| **Health Check** | Run a service-specific health check command (e.g., `curl` against a health endpoint, a ping, or a custom probe) to verify the service is functioning. |
-| **Logs** | Review service logs for errors or warnings. Address anything unexpected before declaring success. |
-| **Rollback** | If issues are found, roll back the service deployment and troubleshoot. Revert any config changes and re-run the Ansible playbook in reverse or from a known-good commit. |
+| **Health Check** | Run a health check command to verify the service is functioning. |
+| **Logs** | Review service logs for errors or warnings. |
+| **Rollback** | If issues are found, roll back the deployment and troubleshoot. |
 
 ---
 
 ## Post-Deployment Hygiene
 
-Once the service is live and verified, close the loop:
+After a successful deployment, complete three housekeeping tasks:
 
-1. **Git Commit** — Commit all playbook changes and any new inventory entries to the `homelab-iac` repository. This keeps the IaC source of truth in sync with reality.
-2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section so the service is discoverable.
+1. **Git Commit** — Commit all changes to the `homelab-iac` repository so the deployment is reproducible.
+2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section to reflect the new service.
 3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index, ensuring the new service documentation is searchable.
 
 ---
 
-## How It All Wires Together
+## Quick Reference Card
 
-The entire bring-up process is anchored in three layers:
-
-| Layer | Component | Role |
-|---|---|---|
-| **Source of Truth** | `~/homelab-iac` Git repo | Stores all Ansible playbooks (`playbooks/<service>.yml`), hardware inventory YAMLs (`hardware/<node>.yaml`), and runbooks (`docs/runbooks/`). |
-| **Execution** | Ansible + target node | Playbooks are executed from the control node against the target. The `--check --diff` dry-run ensures idempotency before real changes land. |
-| **Knowledge & Discovery** | `wiki_manage` + Qdrant RAG | After deployment, the wiki is updated and reindexed so the RAG system can surface runbooks and service docs for future reference. Node discovery (`discover_nodes.py`) auto-syncs new or changed nodes into the hardware inventory. |
-
-Every service follows this same path: **plan → dry-run → deploy → verify → document → reindex**. No shortcuts, no snowflake servers.
+| Step | Action |
+|---|---|
+| 1 | Select node from inventory |
+| 2 | Create `/opt/<service>` directory |
+| 3 | Deploy via `~/homelab-iac/playbooks/<service>.yml` |
+| 4 | Start & enable via systemd or OpenRC |
+| 5 | Verify status and logs |
+| 6 | Commit, update wiki, reindex |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 01:56 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:50 AM EST.*
