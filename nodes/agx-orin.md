@@ -12,11 +12,11 @@ The **NVIDIA Jetson AGX Orin Developer Kit** (`agx-orin`) is a tier-2 edge AI no
 |-----------|--------|
 | **Model** | NVIDIA Jetson AGX Orin Developer Kit |
 | **Architecture** | aarch64 (ARM64) |
-| **CPU** | 12× Cortex-A78AE @ 2201.6 MHz (4 cores/cluster, 1 thread/core) |
+| **CPU** | 12× Cortex-A78AE @ 2201.6 MHz |
 | **GPU/Accelerator** | Orin (nvgpu), driver 540.4.0 |
-| **Storage** | 59.3 GB eMMC (`mmcblk0`) + 119.2 GB NVMe (`nvme0n1`, Fanxiang S501) |
-| **Network** | `eno1` — 1000 Mb/s Ethernet (nvethernet) |
-| **Wireless** | Realtek RTL8822CE 802.11ac PCIe (currently down) |
+| **Storage** | 59.3 GB eMMC + 119.2 GB NVMe |
+| **Network** | `eno1` — 1000 Mb/s Ethernet |
+| **Wireless** | Realtek RTL8822CE 802.11ac (down) |
 | **BIOS** | 36.4.7-gcid-42132812 (2025-09-18) |
 | **IP Address** | 192.168.1.128/24 |
 
@@ -42,71 +42,66 @@ The Ansible playbook performs the following on first provisioning:
 
 | Task | What It Does |
 |------|--------------|
-| **Passwordless sudo** | Grants user `maynard` full NOPASSWD sudo via `/etc/sudoers.d/maynard` |
-| **Static IP** | Sets `eno1` to 192.168.1.128/24, gateway 192.168.1.1, DNS 192.168.1.2 + 1.1.1.1 via NetworkManager (`nmcli`) |
+| **Passwordless sudo** | Grants user `maynard` full NOPASSWD sudo |
+| **Static IP** | Sets `eno1` to 192.168.1.128/24 via NetworkManager |
 | **Apt upgrade** | Updates package cache and applies safe upgrades |
-| **Baseline packages** | Installs `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv` |
-| **CUDA paths** | Writes `/etc/profile.d/cuda.sh` to export `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda` |
+| **CLI packages** | Installs curl, git, htop, tmux, cmake, build-essential, python3-venv |
+| **CUDA paths** | Writes `/etc/profile.d/cuda.sh` for PATH and LD_LIBRARY_PATH |
 | **Power mode** | Sets Jetson to MAXN (mode 0) via `nvpmodel -m 0` |
-| **Clock locking** | Creates `jetson-clocks.service` (oneshot) to run `jetson_clocks` at boot |
+| **Clock lock** | Creates `jetson-clocks.service` to lock clocks at boot |
 | **Docker** | Ensures Docker daemon is started and enabled |
 
-### 2. LLM Inference Service (`deploy-orin-llm.yml`)
+### 2. LLM Inference Service (`llama-server.service`)
 
-A dedicated playbook deploys the llama.cpp inference server:
+The node runs **llama-server** as a systemd service on port **8080**, currently serving:
 
-- **Service name:** `llama-server`
-- **Systemd unit:** `llama-server.service`
-- **Port:** `8080`
 - **Model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **Unit:** `llama-server.service`
 - **State:** enabled and running
+
+This provides OpenAI-compatible API endpoints for deep reasoning tasks assigned by the orchestrator.
+
+### 3. Future: Vision Model Service
+
+A `vision-model` service is planned (on-demand) to support the `vision-inference` role, though it is not yet deployed.
 
 ---
 
-## How It Is Wired Together
+## How It Is Deployed & Wired Together
 
-### Network Identity
+### Network Configuration
 
-| Node | IP / Endpoint |
-|------|---------------|
-| `agx-orin` | `192.168.1.128` |
-
-The node is reachable over SSH on the standard port. Its Ethernet interface (`eno1`, MAC `48:b0:2d:78:aa:6a`) is the sole active network path at 1 Gb/s.
+- **IP:** 192.168.1.128/24
+- **Gateway:** 192.168.1.1
+- **DNS:** 192.168.1.2, 1.1.1.1
+- **Interface:** `eno1` (nvethernet driver), MAC 48:b0:2d:78:aa:6a
 
 ### Systemd Units
 
-| Unit | Type | Purpose |
-|------|------|---------|
-| `jetson-clocks.service` | oneshot | Locks CPU/GPU clocks to max at boot |
-| `llama-server.service` | long-running | LLM inference on port 8080 |
-| `docker.service` | long-running | Container runtime (enabled) |
+| Unit | Purpose |
+|------|---------|
+| `jetson-clocks.service` | Locks CPU/GPU clocks to max on boot |
+| `llama-server.service` | Runs LLM inference on port 8080 |
+| `docker.service` | Container runtime (enabled) |
 
 ### Data Flow
 
-1. **Control plane** (`maynard-Z170N-Gaming-5`) orchestrates tasks via SSH and Ansible.
-2. **agx-orin** exposes an OpenAI-compatible API on `:8080` serving the Qwen4-35B model.
-3. The orchestrator routes deep-strategy and edge-AI workloads to this node based on its `tier-2-deep-strategist` role.
-4. Inference requests arrive on port 8080, are processed by llama.cpp with CUDA GPU acceleration, and responses return to the caller.
+1. **Orchestrator** (control plane) routes deep-strategist tasks to `agx-orin:8080`
+2. **llama-server** loads the Qwen4-35B model and serves inference via HTTP API
+3. **CUDA acceleration** leverages the Orin GPU for ARM64-native inference
+4. **Discovery** periodically probes the node and confirms service state (no drift detected)
 
-### Deployment Pipeline
+### Management
 
-- **IaC repo:** `~/homelab-iac`
-- **Playbooks:** `setup-agx-orin.yml` (baseline), `deploy-orin-llm.yml` (LLM service)
-- **Inventory:** `~/homelab-iac/inventory.json`
-- **Profile:** `profile_infra.yaml` tracks defined/detected/future state with drift monitoring
-
----
-
-## Future Plans
-
-- **vision-inference** — On-demand vision model service (port/unit TBD)
-- **ml-offload** — General ML workload offloading from tier-1 nodes
+- **Provisioning:** Ansible playbook `setup-agx-orin.yml` from `homelab-iac` repo
+- **Inventory:** Node registered in `profile_infra.yaml` with full hardware/service metadata
+- **Monitoring:** Service discovery confirms `llama-server` running on port 8080 with expected model loaded
 
 ---
 
-## Drift Status
+## Summary
 
-**Drift: none.** Defined and detected states are in full alignment. The node is active, the LLM service is running with the expected model, and no unplanned services or configuration deviations have been recorded.
+`agx-orin` is a fully configured edge AI node running Qwen4-35B inference on ARM64 CUDA hardware. It serves as the homelab's deep-reasoning workhorse, managed entirely through infrastructure-as-code with zero configuration drift.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:27 AM EST.*
