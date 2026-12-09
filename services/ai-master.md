@@ -37,42 +37,40 @@ The core service is **Raphael**, a Python web application serving as the homelab
 | `fastapi` 0.165 + `uvicorn` 0.55 | Async web framework & ASGI server |
 | `openai` 3.61 | Client library for LLM API calls |
 | `pywebpush` 2.5 + `py-vapid` 1.9 | Web Push notification delivery |
-| `httpx2` 2.17 + `httpcore2` 2.17 | Async HTTP client for API routing |
+| `httpx2` 2.17 + `aiohttp` 3.14 | Async HTTP client for API routing |
 | `pydantic` 2.14 | Request/response schema validation |
-| `ddgs` 9.16 | DuckDuckGo search integration |
-| `lxml` 6.2 | HTML/XML parsing for tool results |
 | `python-dotenv` 1.2 | Environment variable loading |
-| `cryptography` 51.0 | VAPID key handling for Web Push |
+| `lxml` 6.2 + `requests` 2.34 | HTML parsing & sync HTTP |
+| `ddgs` 9.16 | DuckDuckGo search integration |
 | `opentelemetry-api` 1.45 | Observability/tracing hooks |
 
 ## Deployment & Wiring
 
 ### Ansible Playbook: `deploy_ai_master.yml`
 
-The control plane is provisioned via an Ansible playbook targeting the `control` host group. The deployment sequence:
+The entire control plane is provisioned via a single Ansible playbook targeting the `control` host group. Here's the step-by-step flow:
 
-1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
-2. **Python venv** — creates a virtual environment at `~/lab-runner/.venv`
-3. **Dependencies** — copies `ai-master-requirements.txt` into the app directory and installs all pinned packages
-4. **Systemd unit** — deploys a user-level systemd service (`raphael-web.service`)
-5. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without an active login session
+1. **System packages** — Installs `python3-venv`, `python3-pip`, `git`, `ansible`, and `openssh-client` via apt.
+2. **Python venv** — Creates a virtual environment at `~/lab-runner/.venv`.
+3. **Dependencies** — Copies the pinned `ai-master-requirements.txt` into `~/lab-runner/` and installs all packages into the venv.
+4. **Systemd user unit** — Deploys `raphael-web.service` to `~/.config/systemd/user/` with a drop-in override for state configuration.
+5. **Linger** — Enables `loginctl enable-linger` so the user-level systemd service survives reboots without an active login session.
+6. **Start** — Reloads systemd, enables, and starts `raphael-web.service`.
 
 ### Service Configuration
 
-| Setting | Value |
-|---------|-------|
-| Service unit | `raphael-web.service` (user scope) |
-| Working directory | `~/lab-runner` |
-| ExecStart | `uvicorn web:app --host <node-ip> --port 8090` |
-| Threads store | `/mnt/raphael-state/chat_threads.json` |
-| Restart policy | `always` (3s delay) |
-| Stop timeout | 3 seconds |
+The `raphael-web.service` unit runs:
 
-Key details:
+```
+ExecStart=~/lab-runner/.venv/bin/uvicorn web:app --host <node-ip> --port 8090
+```
 
-- **Port 8090** — Uvicorn binds to the node's LAN IP on port 8090, serving the Raphael API
-- **Environment** — `PYTHONUNBUFFERED=1` ensures logs stream in real time; `THREADS_STORE_PATH` is injected via a systemd drop-in (`state.conf`)
-- **User scope** — runs as the deploying user (not root), with `WantedBy=default.target` for boot persistence
+Key settings:
+
+- **Port**: `8090` — Raphael's HTTP API endpoint
+- **Restart policy**: `always` with 3-second backoff
+- **State drop-in** (`state.conf`): Sets `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and `TimeoutStopSec=3`
+- **Working directory**: `~/lab-runner/`
 
 ### Data Flow
 
@@ -80,25 +78,41 @@ Key details:
 User Browser / API Client
         │
         ▼
-  ai-master:8090 (Raphael / Uvicorn)
+  ai-master:8090 (Raphael/FastAPI)
         │
-        ├──► Chat threads → /mnt/raphael-state/chat_threads.json
-        ├──► Tool harness → 4-zone KV cache + retry gate
-        ├──► Web Push → pywebpush (VAPID-signed)
+        ├──► LLM Inference ──► z170n:8080 (llama.cpp, Qwen2.5-Coder-14B, ctx 24576)
+        │                     └── thinkpad-p53 (TTS via Piper)
         │
-        ▼ (OpenAI-compatible routing)
-  z170n:8080 (llama.cpp / GTX 1080 Ti)
-  thinkpad-p53 (TTS / Piper voice)
+        ├──► Tool Execution (4-zone KV cache, 2-retry cap)
+        │
+        └──► Web Push Notifications (pywebpush)
 ```
 
-### Downstream Workers
+### Downstream Worker: `z170n`
 
-- **`z170n`** — runs `llama.cpp` on port **8080** with a GTX 1080 Ti, serving `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` at 24576 context length. Raphael routes inference requests here via the OpenAI-compatible API.
-- **`thinkpad-p53`** — hosts the Raphael TTS pipeline (Piper voice `en_US-amy-medium`) deployed via `deploy_raphael_tts_ubuntu.yml`, handling text-to-speech requests.
+The primary inference worker runs **llama.cpp** with a GTX 1080 Ti:
 
-### Statelessness
+- **Model**: `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (alias: `qwen2.5-coder-14b`)
+- **Port**: `8080`
+- **Context size**: 24,576 tokens
+- **CUDA arch**: 61 (Pascal)
+- **Directory**: `/home/maynard/ai-stack/llama.cpp`
 
-The node is designed to be **stateless**—all persistent state (chat threads) lives on a mounted path (`/mnt/raphael-state/`), and the application itself can be rebuilt from the Ansible playbook + pinned requirements at any time. This enables rapid redeployment or migration without data loss.
+### Downstream Worker: `thinkpad-p53` (TTS)
+
+A secondary worker handles text-to-speech via **Piper TTS**:
+
+- **Voice model**: `en_US-amy-medium`
+- **Directory**: `/opt/raphael-tts` with Piper at `/opt/piper`
+- **Dependencies**: `ffmpeg`, `yt-dlp`, `espeak-ng`
+
+## Recent Changes
+
+Recent commits have focused on:
+
+- **4-zone KV cache architecture** with thread lifecycle and context-aware `create_tool` gating in the orchestrator
+- **Tool error retry cap** at 2 consecutive parse/lint failures in the harness
+- **Wiki guard improvements** — mobile table linter (max 4 columns), centralized path/markdown linting, and defensive tool JSON/Markdown parsing with error recovery
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:12 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:18 PM EST.*
