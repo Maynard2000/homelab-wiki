@@ -21,87 +21,94 @@ The `z170n` node (Intel i7-6700K, NVIDIA GTX 1080 Ti) runs llama.cpp-style infer
 
 ---
 
-## 2. What Each Service Does in Plain English
-
-### Vision Analysis Tool (`vision_analyze.py`)
-
-This is a **lab-runner plugin** that lets the LLM agent "see" images. When the agent needs to understand a terminal screenshot, a technical diagram, or any visual input, it invokes this tool. The tool sends the image to the Qwen2.5-VL-7B model running on the AGX Orin, which returns a structured text description. This keeps all image data local—no cloud vision APIs are ever called.
+## 2. What Each Service Does (Plain English)
 
 ### Tiered Inference Strategy
 
-The homelab uses a **multi-tier routing** approach:
+The homelab uses a **multi-model routing** approach:
 
-- **Tier 1 — Fast everyday queries:** Routed to `z170n` (GTX 1080 Ti, 11 GB VRAM) running Qwen GGUF models via llama.cpp on port 8080. This handles simple Q&A, code snippets, and routine tool-loop calls at high token throughput.
-- **Tier 2 — Heavy reasoning:** Escalated to `agx-orin`, which runs a 32B-class model (e.g., Qwen4-35B-A3B-UD-IQ4_XS) for complex planning, multi-file refactoring, and tasks requiring deep context.
+- **Router model** (`qwen2.5-3b-router` on `orin-nano`): A lightweight model that classifies incoming requests and decides which tier should handle them. It runs fast and cheap, acting as a dispatcher.
+- **Fast tier** (`qwen2.5-coder-14b` on `z170n`): Handles everyday queries, code completion, and tool-loop interactions. The GTX 1080 Ti's 11 GB VRAM is sufficient for 14B-class models at good token rates.
+- **Heavy tier** (`agx-orin`): Reserved for complex reasoning, multi-file code surgery, and vision-language tasks that need 32B-class parameters or multimodal input.
 
-The orchestrator's recent **4-zone KV cache architecture** (commit `350d283`) manages context windows across these tiers, with thread lifecycle controls and a context-aware `create_tool` gate that decides which model tier handles each request.
+### Vision Analysis Tool
 
-### Lab-Runner Tool Registry
+The `vision_analyze.py` tool (registered in the lab-runner tool registry on `ai-master`) sends images to the AGX Orin's Qwen2.5-VL-7B endpoint. It can interpret:
 
-The `ai-master` node hosts a registry of Python-based tool plugins that the LLM agent can invoke during conversations. Key tools include:
+- Screenshots and terminal captures
+- Diagrams and architecture sketches
+- Photographs and scanned documents
 
-- **`vision_analyze.py`** — Sends images to the AGX Orin's vision model for description.
-- **`stage_netboot.py`** — Stages hands-free netboot profiles on the PXE server.
-- **`fetch_url`** — Fetches and extracts readable plain text from HTTP/HTTPS URLs.
-- **`git_sync`** — Stages, commits, and pushes changes in allowed local repos.
-- **`read_inventory`** — Lists all known cluster machines from `inventory.json`.
-- **`remember_fact`** — Appends facts to `MEMORY.md` for persistent knowledge.
-- **`save_skill`** — Saves validated multi-step runbooks to `SKILLS.md`.
-- **`web_search`** — Searches the public web for documentation and troubleshooting.
-- **`wiki_read` / `wiki_search`** — Read-only access to wiki.home Markdown pages.
+### Tool Registry & Agent Framework
 
-### Harness Error Handling
+The LLM agent (Raphael) operates through a **harness** that manages tool invocations. Recent commits have hardened this system:
 
-Recent commits added defensive parsing and error recovery to the harness layer:
+- **4-zone KV cache architecture** (commit `350d283`): The orchestrator now manages four distinct KV cache zones, enabling thread lifecycle management and context-aware tool gating via `create_tool`.
+- **Tool error capping** (commit `44e802c`): Consecutive tool parse/lint errors are capped at 2 retries, preventing runaway loops.
+- **Defensive parsing** (commit `e81bcd5`): Tool JSON and Markdown parsing now includes error recovery to handle malformed responses gracefully.
 
-- **Tool parse/lint error cap** (commit `44e802c`): Consecutive tool parse or lint errors are capped at **2 retries** before the harness gives up, preventing infinite retry loops.
-- **Defensive JSON/Markdown parsing** (commit `e81bcd5`): The harness now includes fallback parsing logic to handle malformed tool output gracefully.
+### Supporting Tools
+
+The tool registry includes several other plugins:
+
+- **`read_inventory`**: Lists all known cluster machines, their IPs, OS, hardware, RAM, and GPUs from `inventory.json`.
+- **`fetch_url`**: Fetches and extracts readable plain text from HTTP/HTTPS URLs.
+- **`git_sync`**: Stages, commits, and pushes changes in allowed local repos (`raphael` or `homelab-iac`).
+- **`remember_fact`**: Appends bullet points to `MEMORY.md` for persistent knowledge.
+- **`save_skill`**: Appends validated multi-step runbooks to `SKILLS.md` for future reuse.
+- **`stage_netboot`**: Stages hands-free netboot profiles on the PXE server.
+- **`web_search`**: Searches the public web for documentation, releases, and troubleshooting info.
+- **`wiki_read` / `wiki_search`**: Read-only access to all Markdown pages on `wiki.home`.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
-### `z170n` — GPU Inference Node
+### z170n — GPU Inference Compute Node
 
 The `z170n` node is configured via the Ansible playbook `homelab-iac/playbooks/z170n.yml`, which sets up:
 
-- **llama.cpp** serving Qwen GGUF models on **port 8080**
-- CUDA drivers and GPU libraries for the **GTX 1080 Ti**
-- The node is addressed as `z170n` in the Ansible inventory
+- **llama.cpp** server on port **8080**
+- **GTX 1080 Ti** GPU acceleration
+- GGUF model loading (currently `Qwen4-35B-A3B-UD-IQ4_XS`)
 
-### `agx-orin` — Edge AI Node
+The playbook targets `hosts: z170n` and handles GPU driver setup, model file placement, and service configuration.
 
-The AGX Orin runs heavier models natively. Based on inventory data, its hardware includes:
+### agx-orin — Edge AI Node
 
-- **CPU:** NVIDIA Xavier
-- **GPU:** NVIDIA Orin with Tensor Processing Unit (TPU) for AI inference
-- **Memory:** 12 GB DDR4
-- **Storage:** 128 GB eMMC
-- **OS:** Linux (edge computing form factor)
+The AGX Orin runs heavier models and vision workloads. Based on hardware inventory data:
 
-The AGX Orin hosts both the Qwen2.5-VL-7B vision model and the 32B-class reasoning model.
+- **CPU**: NVIDIA Xavier
+- **GPU**: NVIDIA Orin with Tensor Processing Unit (TPU) for AI inference
+- **Memory**: 12 GB DDR4
+- **Storage**: 128 GB eMMC
+- **Connectivity**: Ethernet, USB, HDMI, Camera Interfaces
+- **Power**: 12V input, 5V output
+- **Form Factor**: Compact, suitable for edge computing
+
+The node hosts both the Qwen2.5-VL-7B vision model and the 32B-class reasoning model.
+
+### orin-nano — Router Node
+
+The `orin-nano` runs the lightweight `qwen2.5-3b-router` model that classifies and dispatches incoming requests to the appropriate inference tier.
 
 ### Data Flow
 
-1. **User query** arrives at the orchestrator (via the harness).
-2. **Router model** (e.g., `qwen2.5-3b-router`) classifies the request complexity.
-3. **Simple queries** → routed to `z170n` port 8080 for fast inference.
-4. **Complex/vision queries** → escalated to `agx-orin` for heavy reasoning or image analysis.
-5. **Tool invocations** (e.g., `vision_analyze.py`) are dispatched from `ai-master`'s lab-runner registry.
-6. **KV cache zones** (4-zone architecture) manage context windows across model switches, with thread lifecycle controls ensuring clean state transitions.
+1. **User request** arrives at the harness on `ai-master`.
+2. **Router model** on `orin-nano` classifies the request (simple vs. complex vs. vision).
+3. **Simple queries** → routed to `z170n` (port 8080, GTX 1080 Ti).
+4. **Complex reasoning** → routed to `agx-orin` (32B model).
+5. **Vision tasks** → `vision_analyze.py` tool invoked, sends image to `agx-orin` (Qwen2.5-VL-7B).
+6. **Tool calls** → managed by the orchestrator with 4-zone KV cache and 2-retry error cap.
 
 ### Recent Infrastructure Changes
 
-| Commit | Area | Change |
-|:---|:---|:---|
-| `350d283` | Orchestrator | 4-zone KV cache, thread lifecycle, `create_tool` gate |
-| `44e802c` | Harness | Cap consecutive tool errors at 2 retries |
-| `e81bcd5` | Harness | Defensive tool JSON/Markdown parsing |
-| `258626f` | Inventory | Updated discovered node inventory state |
+- **Wiki guard hardening** (commits `c1c32d0`, `5c1e1ca`, `e81bcd5`): Centralized path/Markdown linting, max 4-column mobile table enforcement, and defensive error recovery in the wiki pipeline.
+- **Inventory updates** (commit `258626f`): Discovered node inventory state refreshed.
 
 ---
 
-> **Maintenance note:** This page will be updated with exact IP addresses once the Canonical Git Files include the full node inventory mapping. Run `read_inventory` to retrieve current IP assignments.
+> **Status**: Exact IP addresses for `agx-orin`, `z170n`, `orin-nano`, and `ai-master` are not present in the current Canonical Git Files. Run `read_inventory` to retrieve the authoritative
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:39 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:45 AM EST.*
