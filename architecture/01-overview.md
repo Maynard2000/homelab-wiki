@@ -16,83 +16,77 @@ The architecture promotes five core principles:
 
 ## Node Roles & Hardware Topology
 
-| Node | Hardware | Role |
-|:---|:---|:---|
-| `ai-master` (`192.168.1.102`) | i5-8500T, 15 GB RAM | Control Plane |
-| `orin-nano` (`192.168.1.116`) | Jetson Orin NX, 15.3 GB | Tier-0: Sensory & Memory |
-| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti | Tier-1: Fast Tactician |
-| `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, 30 GB | Tier-2: Deep Strategist |
-| `pihole` (`192.168.1.2`) | Pi 4B, 3.7 GB | DNS / Ad-blocking |
-| `sandbox` (`192.168.1.99`) | Pi 4B, 3.7 GB | Experimentation |
-| `appliance` (`192.168.1.167`) | Pi 4B, 7.6 GB | Utility / Edge |
-| `pi4-worker-01` (`192.168.1.196`) | Pi 4B, 3.7 GB | Worker |
+| Node | Hardware | RAM | Role |
+|:---|:---|:---|:---|
+| `ai-master` (`192.168.1.102`) | i5-8500T, no GPU | 15 GB | Control Plane |
+| `orin-nano` (`192.168.1.116`) | Jetson Orin NX, Orin GPU | 15.3 GB | Tier-0: Sensory & Memory |
+| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti | 15.1 GB | Tier-1: Fast Tactician |
+| `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, Orin GPU | 30 GB | Tier-2: Deep Strategist |
+| `pihole` (`192.168.1.2`) | Pi 4B Rev 1.1 | 3.7 GB | DNS / PXE |
+| `sandbox` (`192.168.1.99`) | Pi 4B Rev 1.5 | 3.7 GB | Experimentation |
+| `appliance` (`192.168.1.167`) | Pi 4B Rev 1.5 | 7.6 GB | Edge Appliance |
+| `pi4-worker-01` (`192.168.1.196`) | Pi 4B Rev 1.1 | 3.7 GB | PXE Worker |
 
 ---
 
 ## Service & Port Map
 
-### Tier-0 — `orin-nano` (`192.168.1.116`)
+The orchestrator's `config.py` defines every endpoint Raphael routes to. Below is the full wiring:
 
-The sensory and memory I/O hub. Runs lightweight, latency-sensitive services:
+| Service | Host | Port |
+|:---|:---|:---|
+| Router LLM (`qwen2.5-3b-router`) | `orin-nano` | 8085 |
+| STT (Whisper) | `orin-nano` | 8001 |
+| TTS (Speech Synthesis) | `orin-nano` | 8001 |
+| Mapper (Semantic Search) | `orin-nano` | 8003 |
+| Deep LLM (`Qwen4-35B-A3B`) | `agx-orin` | 8080 |
+| Vision Model | `agx-orin` | 8082 |
+| RAG / Embeddings | `agx-orin` | 8002 |
+| Fast Tactician (`qwen2.5-coder-7b`) | `maynard-Z170N-Gaming-5` | 8080 |
+| PXE HTTP Boot | `pihole` | 8081 |
 
-- **Router LLM** — `:8085/v1` — `qwen2.5-3b-router` for fast intent classification and pass-1 reasoning
-- **STT (Speech-to-Text)** — `:8001/v1/audio/transcriptions` — voice transcription endpoint
-- **TTS (Text-to-Speech)** — `:8880/v1/audio/speech` — speech synthesis endpoint
-- **Mapper** — `:8003` — semantic mapping / embedding service
+**Key details per tier:**
 
-### Tier-1 — `maynard-Z170N-Gaming-5` (`192.168.1.103`)
-
-Fast tactical inference on discrete GPU VRAM:
-
-- **llama-server** — `:8080/v1` — currently serving `qwen2.5-coder-7b` (detected), provisioned for `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` with 24 576-token context window
-- CUDA architecture `61` (Pascal), built from source via `homelab-iac/playbooks/z170n.yml`
-
-### Tier-2 — `agx-orin` (`192.168.1.128`)
-
-Deep architectural reasoning and edge AI:
-
-- **llama-server** — `:8080/v1` — serving `Qwen4-35B-A3B-UD-IQ4_XS` (multi-part GGUF)
-- **Vision** — `:8082/v1/chat/completions` — vision inference endpoint
-- **RAG** — `:8002` — semantic retrieval / vector search service
-
-### Control Plane — `ai-master` (`192.168.1.102`)
-
-- **Orchestrator** — Python/FastAPI application using `config.py` to route requests across tiers
-- **4-Zone KV Cache Architecture** — manages thread lifecycle and context-aware tool gating
-- **Harness** — caps consecutive tool parse/lint errors at 2 retries for resilience
-- **Wiki Guard** (`_wiki_guard`) — centralized path/Markdown linting with defensive JSON parsing and error recovery
+- **Tier-0 (`orin-nano`):** Runs the lightweight router model (`qwen2.5-3b-router`) on port 8085 for intent classification, plus Whisper STT (8001), TTS (8880), and a semantic mapper (8003). This node handles all sensory I/O—voice in, voice out, and fast routing decisions.
+- **Tier-1 (`maynard-Z170N-Gaming-5`):** Bare-metal `llama-server` on port 8080 serving `qwen2.5-coder-7b`. No Docker—direct CUDA access to the GTX 1080 Ti for maximum token throughput on tactical/coding tasks.
+- **Tier-2 (`agx-orin`):** Runs `llama-server.service` on port 8080 with `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B MoE model split across 2 GGUF shards). Also hosts the vision model (8082) and RAG embedding service (8002). The 30 GB unified memory accommodates the large model.
+- **Control Plane (`ai-master`):** Runs the Python/FastAPI orchestrator, tool registry, and harness. No GPU, no model weights—pure routing and state management.
 
 ---
 
-## How It's Wired Together
+## Deployment & Wiring
 
-### Configuration Flow
+### Infrastructure-as-Code
 
-All endpoint URLs are defined in `config.py` and resolved from environment variables (`.env`), with sensible defaults pointing to the canonical IPs:
+All nodes are registered in `~/homelab-iac/inventory.json` and described in `profile_infra.yaml`. The profile tracks three state layers per node:
 
-| Service | Default URL |
-|:---|:---|
-| Router | `http://192.168.1.116:8085/v1` |
-| Tier-2 LLM | `http://192.168.1.128:8080/v1` |
-| Tier-1 LLM | `http://192.168.1.103:8080/v1` |
-| STT | `http://192.168.1.116:8001` |
-| TTS | `http://192.168.1.116:8880` |
-| RAG | `http://192.168.1.128:8002` |
-| Vision | `http://192.168.1.128:8082` |
-| Mapper | `http://192.168.1.116:8003` |
+- **Defined** — operator-authored intent (authoritative)
+- **Detected** — machine-observed reality (refreshed by discovery)
+- **Future** — planned work (excluded from drift calculations)
 
-### Request Lifecycle
+Ansible playbooks in `~/homelab-iac` provision services declaratively. Each worker's `llama-server` runs as a systemd unit (`llama-server.service`, state: enabled).
 
-1. **User query** arrives at the orchestrator on `ai-master`.
-2. **Router** (`orin-nano:8085`) classifies intent — simple queries stay on Tier-1, complex planning escalates to Tier-2.
-3. **Tier-1** (`z170n:8080`) handles fast tactical execution (code generation, tool calls).
-4. **Tier-2** (`agx-orin:8080`) handles deep reasoning, architecture decisions, and multi-step planning.
-5. **RAG** (`agx-orin:8002`) provides semantic search over indexed knowledge.
-6. **Voice I/O** routes through `orin-nano` for STT/TTS when audio is involved.
+### Request Flow
 
-### Provisioning
+1. User input arrives at the orchestrator on `ai-master`.
+2. The router model on `orin-nano:8085` classifies intent.
+3. Simple queries route to `maynard-Z170N-Gaming-5:8080` (fast coder).
+4. Complex planning escalates to `agx-orin:8080` (35B strategist).
+5. Voice requests hit `orin-nano:8001` (STT) → orchestrator → `orin-nano:8880` (TTS).
+6. RAG retrieval queries `agx-orin:8002` for semantic context.
 
-All worker nodes are provisioned via **Ansible playbooks** in `~/homelab-iac`. The `z170n.yml` playbook, for example, installs build dependencies, compiles `llama.cpp` with CUDA 61 support, downloads the model GGUF, and configures a `systemd` unit. Each node runs `systemd` (or `openrc` on Alpine-based Pi nodes) and is tracked in `inventory.json` with hardware specs, OS details, and last-seen timestamps. The `profile_infra.yaml` file maintains a declarative
+### Storage & Networking Directives
+
+- **Local databases** (PostgreSQL/Immich, SQLite metadata) stay on local USB SSDs attached to family-pi nodes.
+- **Bulk media** (photos, videos, drive files, cluster artifacts) stored on SeaweedFS S3/Filer endpoint.
+- **Worker Pis boot via PXE** from `pihole` (port 8081) with no SD cards required.
+- **VLAN toggle** on the Goalake core switch remains OFF—all cluster nodes communicate freely at Layer 2.
+
+### Recent Enhancements
+
+- **4-Zone KV Cache Architecture** — the orchestrator now manages thread lifecycle with context-aware tool gating, improving multi-turn conversation quality.
+- **Tool Parse Error Cap** — consecutive tool parse/lint errors are capped at 2 retries before escalation, preventing runaway loops.
+- **Wiki Guard Linting** — centralized path/Markdown linting with defensive JSON parsing and error recovery ensures documentation integrity.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:02 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:08 AM EST.*
