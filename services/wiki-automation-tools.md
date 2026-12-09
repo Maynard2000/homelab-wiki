@@ -16,7 +16,9 @@ The Wiki Automation & Curation Tools are a suite of Python-based utilities that 
 | `wiki_manage.py` | `lab-runner/tools/wiki_manage.py` | Low-level wiki CRUD (create, read, delete pages) |
 | `wiki_read.py` | `lab-runner/tools/wiki_read.py` | Reads existing wiki page content |
 | `wiki_write.py` | `lab-runner/tools/wiki_write.py` | Publishes new or updated wiki page content |
+| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Semantic vector search over wiki content |
 | `config.py` | `lab-runner/tools/config.py` | Holds SSH connection details (`SSH_KEY_PATH`, `SSH_USER`, `WIKI_HOST`) |
+| `_wiki_guard.py` | `lab-runner/tools/_wiki_guard.py` | Centralized path/Markdown linting and error recovery |
 
 The tool is registered under the name `curate_wiki` and accepts a JSON argument object with an `action` field and an optional `subject` slug.
 
@@ -26,82 +28,57 @@ The tool is registered under the name `curate_wiki` and accepts a JSON argument 
 
 ### `curate_wiki.py` — The Orchestrator
 
-This is the brain of the operation. It accepts six actions:
+This is the top-level entry point. It implements a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate. When invoked, it:
 
-- **`status`** — Reports the current state of background curation (paused or running, last curated timestamps).
-- **`step`** — Performs a single curation pass: picks the next subject that has unmatched Git changes, reads the existing wiki page (if any), synthesizes new Markdown content via the LLM, and publishes it.
-- **`reorganize`** — Calls `optimize_taxonomy` to restructure the wiki's subject hierarchy when the infrastructure has evolved enough that the old categorization no longer fits.
-- **`pause` / `resume`** — Toggles the background curation loop on or off. When paused, no automatic steps run. When resumed, curation yields automatically when the user is chatting.
-- **`prune`** — Deletes legacy or orphan pages from the wiki that are no longer listed in the subject manifest (except `home.md`, which is always preserved).
+- Detects recent Git changes across infrastructure repos
+- Builds an LLM prompt via `_wiki_planner.py`
+- Routes the synthesis output through `_wiki_guard.py` for linting
+- Publishes results via `wiki_write.py`
 
-A threading lock (`_WORK_LOCK`) ensures only one curation step or reorganization runs at a time, preventing race conditions.
+The orchestrator also caps consecutive tool parse/lint errors at **2 retries** (via the harness) to prevent runaway loops.
 
-### `_wiki_planner.py` — Prompt Construction & Synthesis
+### `_wiki_guard.py` — Linting & Error Recovery
 
-This module does the heavy lifting of content generation. It:
+A centralized module that enforces:
 
-1. **Detects Git changes** via `git_changed_files` and `git_head`, scanning the infrastructure-as-code directory (`IAC_DIR`) and the runner directory (`RUNNER_DIR`).
-2. **Builds a system prompt** that instructs the LLM to act as "Raphael, sole author of wiki.home" and produce a 600–1100 word educational deep-dive covering what is installed, what each component does, and how everything is wired together — strictly grounded in the provided RAG snippets and Git files.
-3. **Assembles the user prompt** from four context blocks: the page title, a diff note summarizing recent Git changes, the existing wiki page content (truncated to 2500 characters), RAG knowledge hits, and canonical Git file contents.
-4. **Calls `synthesize_subject`** which sends the assembled prompt to the LLM and returns the generated Markdown.
+- **Max 4-column mobile table rule** — any table exceeding 4 columns is rejected
+- Path validation and Markdown structural linting
+- Defensive tool JSON/Markdown parsing with automatic error recovery
 
-### `_wiki_architect.py` — Taxonomy Management
+### `wiki_search.py` — Semantic Vector Search
 
-Provides `load_manifest` to read the current subject manifest (a list of subjects with slugs, titles, and watch patterns) and `optimize_taxonomy` to restructure the wiki's categorization when the infrastructure has grown or changed significantly.
-
-### `wiki_manage.py`, `wiki_read.py`, `wiki_write.py` — Wiki CRUD Layer
-
-These three modules handle direct interaction with the OtterWiki instance over SSH (using credentials from `config.py`). `wiki_read_run` fetches existing page content, `wiki_write_run` publishes or updates pages, and `wiki_manage_run` handles deletions. The write module appends a curation footer with timestamp and provenance.
+Upgraded from exact keyword/regex matching to **semantic vector retrieval**. It embeds the query via the `z170n` node and returns the top 3–5 matching Markdown chunks from the vector store. This allows Raphael to find relevant runbooks by concept without filling the 24,576-token context window.
 
 ---
 
-## How It Is Deployed and Wired Together
+## How It Is Deployed & Wired Together
+
+### Key Nodes
+
+| Node | Role |
+|---|---|
+| `agx-orin` | Runs lab-runner and curation tools |
+| `z170n` (`192.168.1.103`) | Embedding model server |
+| `sandbox` (`192.168.1.99`) | Vector store & indexer host |
+
+### Semantic Vector RAG Architecture
+
+- **Embeddings (`z170n` — `192.168.1.103`):** Serves a lightweight embedding model (nomic-embed-text or bge-small-en-v1.5) via `llama-server` or a small systemd service using minimal VRAM alongside Qwen2.5-Coder-14B.
+- **Vector Store & Indexer (`sandbox` — `192.168.1.99`):** Stores chunked Markdown embeddings in a single-file **sqlite-vec** database inside `/opt/otterwiki/app-data/` — zero external database daemons, keeping ai-master completely stateless.
+- **Auto-Sync Hook:** A Git **post-commit hook** in `/opt/otterwiki/app-data/repository` triggers a Python re-indexer whenever pages are edited via the OtterWiki UI or `wiki_write`.
 
 ### Data Flow
 
-```
-Git Repos (IAC_DIR, RUNNER_DIR)
-        │
-        ▼
-  git_changed_files() ──► pending file list
-        │
-        ▼
-  _pick_next_subject() ──► matches pending files to subject "watch" patterns
-        │
-        ▼
-  wiki_read_run() ──► existing page content (via SSH to WIKI_HOST)
-        │
-        ▼
-  synthesize_subject() ──► LLM call with system + user prompt
-        │
-        ▼
-  wiki_write_run() ──► publishes updated page (via SSH to WIKI_HOST)
-        │
-        ▼
-  _save_state() ──► persists last_curated timestamps & remaining pending files
-```
+1. Git commit detected → `curate_wiki.py` invoked
+2. `_wiki_planner.py` builds prompt with RAG context from `wiki_search.py`
+3. LLM (qwen2.5-coder-14b on `z170n`) synthesizes page content
+4. `_wiki_guard.py` lints output (table columns, Markdown structure)
+5. `wiki_write.py` publishes to OtterWiki
+6. Post-commit hook re-indexes embeddings on `sandbox`
 
-### State Management
+### Deployment
 
-The orchestrator maintains a persistent state dictionary (`st`) that tracks:
-
-- **`paused`** — boolean flag for the background loop.
-- **`last_curated`** — a dict mapping each subject slug to the UTC timestamp of its last curation.
-- **`pending_files`** — the list of Git-changed files that have not yet been incorporated into a wiki page.
-
-After each successful curation step, the state is saved, the home page is updated via `_update_home`, and the pending file list is pruned of files that were consumed.
-
-### Concurrency & Safety
-
-A `_WORK_LOCK` (threading lock) prevents overlapping curation steps. If a step is already running when a new one is requested, the tool returns immediately with a "busy" message rather than blocking. The `reorganize` action also acquires this lock, ensuring taxonomy changes don't collide with content synthesis.
-
-### Pruning Logic
-
-The `prune` action lists all remote wiki pages, compares them against the allowed set (current subject slugs plus `home.md`), and deletes any orphan pages via `wiki_manage_run(action="delete")`. This keeps the wiki clean as subjects are retired or renamed.
-
-### Connection Details
-
-All wiki interactions go over SSH to the host defined by `WIKI_HOST` in `config.py`, authenticated with the key at `SSH_KEY_PATH` as user `SSH_USER`. The wiki repository path is defined as `WIKI_REPO` in `wiki_manage.py`.
+All infrastructure (embedding service, indexer script, Git hook) is codified in **Maynard2000/homelab-iac** via Ansible playbooks before applying.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:30 AM EST.*
