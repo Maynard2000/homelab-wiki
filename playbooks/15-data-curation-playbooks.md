@@ -30,81 +30,72 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 1. **Pre-screens** all raw `.wav` files by duration (4–11 s) and signal-to-noise ratio (SNR), scoring each clip with a formula that penalizes durations far from 6.5 s.
 2. **Shortlists** the top 25 highest-scoring clips.
-3. **Runs MDX vocal isolation** using the `UVR-MDX-NET-Inst_HQ_3.onnx` model via `audio_separator` to extract clean vocal stems.
-4. **Transcribes** each isolated stem by POSTing to the local STT service at `127.0.0.1:8001/v1/audio/transcriptions` (OpenAI-compatible multipart form upload).
-5. Outputs curated clips and a manifest to `/opt/raphael-tts-dataset/curated/`.
+3. **Runs MDX vocal isolation** (`UVR-MDX-NET-Inst_HQ_3.onnx`) on each shortlisted clip to extract the vocal stem.
+4. **Transcribes** each isolated vocal via the local STT API at `127.0.0.1:8001` using a multipart POST to `/v1/audio/transcriptions`.
+5. **Outputs** cleaned, transcribed clips into `/opt/raphael-tts-dataset/curated/`.
 
 ### `filter_pure_sage.py` — Great Sage Character Filter
 
 1. **Scans** all raw `.wav` files (2.2–12 s duration window).
-2. **Transcribes locally** using `faster_whisper` (`small.en` model, CPU int8) with word-level timestamps and VAD filtering.
-3. **Matches** transcripts against a regex of Great Sage catchphrases (e.g., "Confirmed," "Analysis complete," "Notice") while **rejecting** clips containing Rimuru-era casual language ("gonna," "dude," "slime").
-4. **Isolates vocals** via MDX separation, then **normalizes** with ffmpeg: highpass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM.
-5. Writes `pure_sage_manifest.json` with transcripts and file paths.
+2. **Transcribes** each clip locally using `faster-whisper` (`small.en` model, CPU int8) with word-level timestamps and VAD filtering.
+3. **Matches** transcripts against `SAGE_START_RE` — a regex requiring the clip to begin with Great Sage catchphrases ("Notice", "Answer", "Confirmed", "Analysis complete", etc.).
+4. **Rejects** any clip containing Rimuru casual-speech noise words ("gonna", "dude", "slime", etc.) via `RIMURU_NOISE_RE`.
+5. **Isolates vocals** via MDX separation, then applies ffmpeg post-processing: highpass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM.
+6. **Writes** cleaned clips to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json` index.
 
 ### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Pipeline
 
-1. **Copies** 8 hand-picked isolated vocal clips into `train_sage/wavs/`, applying highpass at 80 Hz and resampling to 32 kHz mono.
-2. **Generates** `train.list` mapping each clip to its ground-truth transcript in GPT-SoVITS format (`path|exp_name|lang|text`).
-3. **Runs a 5-step training pipeline** using GPT-SoVITS v2 pretrained models:
+1. **Copies** 8 hand-picked isolated vocal clips into `/opt/raphael-tts-dataset/train_sage/wavs/`, applying highpass at 80 Hz and resampling to 32 kHz mono.
+2. **Generates** `train.list` mapping each clip to its exact transcript text.
+3. **Runs** the full GPT-SoVITS v2 fine-tuning sequence:
    - Phoneme & BERT feature extraction
-   - Semantic token prediction (S2) training
-   - VITS acoustic model training
-   - Export of final weights to `/opt/gpt-sovits/custom_weights/`
-4. All steps execute from `/opt/gpt-sovits/repo/GPT_SoVITS/` with `PYTHONPATH` set to include both the repo root and the GPT_SoVITS subdirectory.
+   - S2G (semantic-to-mel) model training
+   - S2D (duration predictor) training
+   - S1 (text-to-semantic) model training
+4. **Exports** final checkpoints to `/opt/gpt-sovits/custom_weights/`.
 
 ### `mine_and_align_sage.py` — Autonomous Dataset Miner
 
-Deployed and executed via the `mine-sage-dataset.yml` Ansible playbook. This script handles end-to-end mining and strict transcript alignment on orin-nano, producing aligned training pairs automatically.
+Deployed and executed via the `mine-sage-dataset.yml` Ansible playbook. Mines additional Great Sage clips from source audio and performs strict transcript alignment.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
 ### Ansible Playbooks
 
-| Playbook | Target Host | Role |
-|----------|-------------|------|
-| `mine-sage-dataset.yml` | `orin-nano` | Copies & runs `mine_and_align_sage.py` |
-| `deploy_raphael_harvester.yml` | `orin-nano` | Deploys `harvest_dataset.py` + `sources.txt` |
+| Playbook | Target Host | Function |
+|----------|-------------|----------|
+| `mine-sage-dataset.yml` | `orin-nano` | Deploys & runs `mine_and_align_sage.py` |
+| `deploy_raphael_harvester.yml` | `orin-nano` | Deploys incremental batch harvester + ffmpeg silence-slicer |
 
 ### Data Flow
 
 ```
-raw/*.wav
-  │
-  ├─► curate_refs.py ──► isolated/ ──► curated/
-  │         │
-  │         └─► STT API (127.0.0.1:8001)
-  │
-  ├─► filter_pure_sage.py ──► pure_sage/
-  │         │
-  │         └─► faster_whisper (local, CPU)
-  │
-  └─► run_sage_finetune.py
-            │
-            ├─► reads from isolated/
-            ├─► writes train_sage/train.list
-            └─► exports to custom_weights/
+Raw .wav files (/raw/)
+    │
+    ├─► curate_refs.py ──► MDX isolation ──► STT (127.0.0.1:8001) ──► /curated/
+    │
+    ├─► filter_pure_sage.py ──► faster-whisper ──► regex filter ──► MDX ──► ffmpeg ──► /pure_sage/
+    │
+    └─► mine_and_align_sage.py ──► /isolated/ (via Ansible playbook)
+                                         │
+                                         ▼
+                              run_sage_finetune.py
+                                         │
+                                         ▼
+                              /opt/gpt-sovits/custom_weights/
 ```
 
 ### Key Ports & Services
 
-- **STT API** — `127.0.0.1:8001` on orin-nano. OpenAI-compatible `/v1/audio/transcriptions` endpoint. Used by `curate_refs.py` for remote transcription.
-- **faster_whisper** — Runs in-process (no network port). Used by `filter_pure_sage.py` for local word-level transcription with VAD.
+- **STT API** — `127.0.0.1:8001` on orin-nano; accepts multipart WAV uploads at `/v1/audio/transcriptions`, returns JSON with `text` field.
+- **MDX Separation** — runs in-process via `audio_separator` Python library; no network port required.
+- **GPT-SoVITS training** — runs locally on GPU (`_CUDA_VISIBLE_DEVICES=0`); uses pretrained models from `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/`.
 
-### Audio Processing Chain
+### Harvester Playbook Details
 
-All scripts share a common ffmpeg normalization pattern:
-
-- **Highpass filter** (80–85 Hz) to remove rumble
-- **FFT denoise** (`afftdn=nf=-25`) for spectral cleanup
-- **Loudness normalization** (`loudnorm=I=-16:TP=-1.5:LRA=7`)
-- **Output format**: 32 kHz, mono, 16-bit PCM WAV
-
-### Vocal Separation Model
-
-All scripts use the same MDX model: `UVR-MDX-NET-Inst_HQ_3.onnx` loaded via the `audio_separator` Python package. Isolated stems land in `/opt/raphael-tts-dataset/isolated/` with filenames like `raphael_0008_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav`.
+The `deploy_raphael_harvester.yml` playbook writes a `sources.txt` file containing episode URLs with precise timestamp ranges for automated audio extraction, then deploys `harvest_dataset.py` — an incremental batch harvester with ffmpeg-based silence slicing — to `{{ raphael_dir }}/scripts/`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:41 AM EST.*
