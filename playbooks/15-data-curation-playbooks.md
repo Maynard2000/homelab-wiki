@@ -30,29 +30,32 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 1. **Pre-screens** all raw `.wav` files by duration (4–11 s) and signal-to-noise ratio (SNR), scoring each clip with a formula that penalizes durations far from 6.5 s.
 2. **Shortlists** the top 25 highest-scoring clips.
-3. **Runs MDX vocal isolation** (`UVR-MDX-NET-Inst_HQ_3.onnx`) on each shortlisted clip to extract the clean vocal stem.
-4. **Transcribes** each isolated clip via the local STT service at `127.0.0.1:8001` using a multipart POST to `/v1/audio/transcriptions`.
-5. **Copies** the best vocal stems into `/opt/raphael-tts-dataset/curated/` for downstream use.
+3. **Runs MDX vocal separation** (`UVR-MDX-NET-Inst_HQ_3.onnx`) on each shortlisted clip to extract the vocal stem.
+4. **Transcribes** each vocal stem via the local STT service at `127.0.0.1:8001` using a multipart form POST to `/v1/audio/transcriptions`.
+5. Outputs cleaned, transcribed clips into `/opt/raphael-tts-dataset/curated/`.
 
 ### `filter_pure_sage.py` — Great Sage Character Filter
 
-1. **Scans** all raw `.wav` files (2.2–12 s duration window).
-2. **Transcribes locally** using `faster-whisper` (`small.en` model, CPU int8) with word-level timestamps and VAD filtering.
-3. **Matches** transcripts against `SAGE_START_RE` — a regex requiring clips to begin with Great Sage catchphrases (e.g., *"Notice"*, *"Answer"*, *"Confirmed"*, *"Analysis"*).
-4. **Excludes** clips containing Rimuru casual-speech noise words (*"gonna"*, *"dude"*, *"slime"*, etc.) via `RIMURU_NOISE_RE`.
-5. **Isolates vocals** via MDX separation, then applies ffmpeg cleanup: highpass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM.
-6. **Writes** a `pure_sage_manifest.json` with clip metadata and transcripts.
+1. Scans all raw `.wav` files (2.2–12 s duration window).
+2. Transcribes each clip locally using **faster-whisper** (`small.en`, CPU int8) with word-level timestamps.
+3. Applies two regex gates:
+   - **Sage start match** — clip must begin with a Great Sage phrase (e.g., "Notice", "Answer", "Confirmed", "Analysis").
+   - **Rimuru noise exclusion** — rejects clips containing casual/human phrases ("gonna", "dude", "slime", etc.).
+4. Runs MDX vocal separation on matched clips.
+5. Post-processes with **ffmpeg**: highpass at 85 Hz, FFT denoise, loudness normalization (−16 LUFS, −1.5 dBTP), resampled to 32 kHz mono PCM.
+6. Writes results and a `pure_sage_manifest.json` to `/opt/raphael-tts-dataset/pure_sage/`.
 
 ### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Driver
 
-1. **Copies** 8 hand-picked isolated vocal stems into `train_sage/wavs/`, applying highpass at 80 Hz and resampling to 32 kHz mono.
-2. **Generates** `train.list` mapping each clip to its ground-truth transcript text.
-3. **Runs a 5-step GPT-SoVITS v2 pipeline** using pretrained models (`s2G2333k.pth`, `s2D2333k.pth`, `s1bert25hz` checkpoint, Chinese RoBERTa BERT, HuBERT):
-   - Phoneme & BERT feature extraction
-   - S2 acoustic model training
-   - S2D duration predictor training
-   - S1 text-to-semantic model training
-   - Weight export to `/opt/gpt-sovits/custom_weights/`
+1. Copies 8 hand-picked isolated vocal stems into `/opt/raphael-tts-dataset/train_sage/wavs/`, applying a highpass at 80 Hz and resampling to 32 kHz mono.
+2. Generates a `train.list` file mapping each clip to its transcript text.
+3. Runs the full GPT-SoVITS v2 fine-tuning pipeline in 5 stages:
+   - **[1/5]** Extract phonemes & BERT features
+   - **[2/5]** Extract HuBERT features
+   - **[3/5]** Train S2 (semantic) model
+   - **[4/5]** Train S2D (duration predictor)
+   - **[5/5]** Export final weights to `/opt/gpt-sovits/custom_weights/`
+4. Uses pretrained models from `gsv-v2final-pretrained` (s2G, s2D, s1bert checkpoints) plus `chinese-roberta-wwm-ext-large` and `chinese-hubert-base` BERT/HuBERT backbones.
 
 ### `mine_and_align_sage.py` — Autonomous Dataset Miner
 
@@ -64,9 +67,9 @@ Deployed and executed via the `mine-sage-dataset.yml` Ansible playbook. Mines ad
 
 ### Ansible Playbooks
 
-| Playbook | Target Host | Function |
-|----------|-------------|----------|
-| `mine-sage-dataset.yml` | `orin-nano` | Copies & runs `mine_and_align_sage.py` |
+| Playbook | Target Host | Role |
+|----------|-------------|------|
+| `mine-sage-dataset.yml` | `orin-nano` | Copies and runs `mine_and_align_sage.py` |
 | `deploy_raphael_harvester.yml` | `orin-nano` | Deploys `harvest_dataset.py` + `sources.txt` |
 
 ### Data Flow
@@ -78,13 +81,14 @@ Raw .wav files (/raw/)
   Pre-screen (duration + SNR)
         │
         ▼
-  MDX Vocal Isolation (/isolated/)
+  MDX Vocal Separation (/isolated/)
         │
         ▼
   STT Transcription (127.0.0.1:8001)
         │
         ▼
-  Curated Output (/curated/)
+  Curated clips (/curated/)
+  Pure Sage clips (/pure_sage/)
         │
         ▼
   train_sage/ (train.list + wavs/)
@@ -93,14 +97,20 @@ Raw .wav files (/raw/)
   GPT-SoVITS Fine-Tune
         │
         ▼
-  Custom Weights (/opt/gpt-sovits/custom_weights/)
+  Custom weights (/opt/gpt-sovits/custom_weights/)
 ```
 
 ### Key Ports & Services
 
-- **STT API** listens on `127.0.0.1:8001` — scripts POST multipart audio to `/v1/audio/transcriptions` with a 30-second timeout.
-- **GPT-SoVITS training** runs on GPU 0 (`_CUDA_VISIBLE_DEVICES=0`) using the dedicated venv at `/opt/gpt-sovits/venv/bin/python3`.
-- **`sources.txt`** in the dataset directory maps source URLs/IDs to timestamp ranges for the incremental batch harvester (`harvest_dataset.py`), which uses ffmpeg silence-slicing to extract candidate clips automatically.
+- **STT API** — `127.0.0.1:8001` on orin-nano; accepts multipart audio uploads at `/v1/audio/transcriptions`
+- **GPT-SoVITS training** — runs locally on GPU 0 (`_CUDA_VISIBLE_DEVICES=0`), no network exposure
+- **Ansible deployment** — scripts are copied via `ansible.builtin.copy` with mode `0755`, owned by `{{ raphael_user }}`
+
+### Dependencies
+
+- **Python packages**: `numpy`, `audio-separator` (MDX), `faster-whisper`, `torch` (via GPT-SoVITS venv)
+- **System tools**: `ffmpeg` (audio post-processing), `wave` (stdlib)
+- **Pretrained models**: UVR-MDX-NET-Inst_HQ_3 (vocal separation), Whisper small.en (STT), GSV-v2final (TTS backbone)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:08 PM EST.*
