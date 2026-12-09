@@ -2,7 +2,7 @@
 
 ## Overview
 
-`sandbox` is a dedicated staging and CI experimentation node in the homelab. It serves as a safe playground for prototyping containers, testing Ansible playbooks, and validating configurations before promoting them to production nodes like `appliance-pi`.
+`sandbox` is a dedicated staging and CI experimentation node in the homelab. It serves as a safe playground for prototyping containers, testing Ansible playbooks, and validating configurations before promoting them to production nodes like `agx-orin` or `maynard-Z170N-Gaming-5`.
 
 ---
 
@@ -10,14 +10,13 @@
 
 | Property | Value |
 |----------|-------|
-| Hostname | `sandbox` |
-| IP Address | `192.168.1.99` |
+| Node | `sandbox` (`192.168.1.99`) |
 | Model | Raspberry Pi 4 Model B Rev 1.5 |
 | Architecture | aarch64 (ARM64) |
 | CPU | Cortex-A72, 4 cores @ 1800 MHz |
 | Network | eth0 @ 1000 Mb/s (`bcmgenet`) |
 | Storage | 7.4G eMMC (`mmcblk0`) + 2G zram |
-| OS Init | systemd (via Docker) |
+| Probed | 2026-12-06T08:53:32Z |
 
 **Key Constraint:** Always verify container images support `linux/arm64` before deploying here.
 
@@ -25,143 +24,91 @@
 
 ## Role in the Homelab
 
-| Defined Role | Purpose |
-|--------------|---------|
+| Role | Purpose |
+|------|---------|
 | `staging-worker` | Pre-production testing ground |
 | `ci-sandbox` | CI/CD pipeline validation |
 
-**Status:** Active, no drift detected.
+**Status:** Active, no drift detected. No services formally defined in `profile_infra.yaml`—this node operates as an ad-hoc experimentation target.
 
 ---
 
 ## Installed Services
 
-### Currently Running
+### Nginx Container (Ansible-Deployed)
 
-| Service | Port | Status |
-|---------|------|--------|
-| Python3 HTTP | 8080 | Running (system) |
-| Nginx (Docker) | 8088 | Deployed via Ansible |
-
-### Nginx Container Details
-
-The `sandbox_nginx.yml` playbook deploys:
+The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker:
 
 - **Container Name:** `nginx_sandbox`
 - **Image:** `nginx:alpine`
 - **Port Mapping:** Host `8088` → Container `80`
 - **Restart Policy:** `unless-stopped`
+- **User:** `maynard` (added to `docker` group)
 
-**Verification:** Playbook includes a health check that polls `http://192.168.1.99:8088` until HTTP 200 is returned (10 retries, 2s delay).
+**Playbook Flow:**
 
----
+1. Ensures `docker.io` is installed and the Docker service is started/enabled
+2. Adds user `maynard` to the `docker` group
+3. Pulls and starts the `nginx:alpine` container with port mapping
+4. Runs a health check polling `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
+5. Reports verification status
 
-## Port Conflicts & Lessons Learned
+### Python3 HTTP (System)
 
-⚠️ **Port 8080 is occupied** by an existing `python3` service on `sandbox-pi`. Do not bind containers to this port.
-
-**Historical Issue (2026-11-30):**
-- Attempted to bind container port 80 to host port 8080
-- Failed with `address already in use`
-- Resolution: Use port 8088 for Nginx instead
-
----
-
-## Ansible Inventory Configuration
-
-**Inventory Path:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml`
-
-**Critical Fix Applied:**
-- ❌ **Before:** Used `ansible_connection: local` (risked local execution on `ai-master`)
-- ✅ **After:** Standard YAML structure with SSH connection
-
-**Correct Inventory Structure:**
-```yaml
-all:
-  children:
-    sandbox:
-      hosts:
-        sandbox-pi:
-          ansible_host: 192.168.1.99
-          ansible_connection: ssh
-          ansible_user: maynard
-          ansible_ssh_private_key_file: /home/maynard/.ssh/id_ed25519_homelab
-```
-
-**Pre-flight Check:**
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
-```
+A `python3` HTTP service occupies **port 8080** on this node. This is a system-level process, not containerized.
 
 ---
 
-## Docker Setup
+## Port Map
 
-The `sandbox_nginx.yml` playbook ensures:
+| Port | Service | Notes |
+|------|---------|-------|
+| 8080 | Python3 HTTP | System process; do not reuse |
+| 8088 | Nginx (Docker) | `nginx_sandbox` container |
 
-1. **Docker Installation:** `docker.io` package installed via `apt`
-2. **User Permissions:** `maynard` added to `docker` group
-3. **Service State:** Docker daemon started and enabled at boot
+⚠️ **Port 8080 is occupied.** Do not bind containers to this port.
 
 ---
 
-## Data Flow & Connectivity
+## Deployment & Wiring
+
+### Ansible Playbook: `sandbox_nginx.yml`
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  ai-master (192.168.1.x)                                    │
-│  - Runs Ansible playbooks                                   │
-│  - SSH → sandbox-pi:22                                      │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│  sandbox-pi (192.168.1.99)                                  │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │  Docker Engine                                       │   │
-│  │  ┌───────────────────────────────────────────────┐  │   │
-│  │  │  nginx_sandbox (nginx:alpine)                 │  │   │
-│  │  │  - Container Port: 80                        │  │   │
-│  │  │  - Host Port: 8088                           │  │   │
-│  │  └───────────────────────────────────────────────┘  │   │
-│  └─────────────────────────────────────────────────────┘   │
-│  System Services:                                           │
-│  - python3 HTTP server on :8080 (reserved)                 │
-└─────────────────────────────────────────────────────────────┘
+hosts: sandbox
+become: true
+```
+
+The playbook targets the `sandbox` host group and runs with elevated privileges. It uses `community.docker.docker_container` for container lifecycle management and `ansible.builtin.uri` for post-deploy verification (delegated to localhost to avoid loopback issues).
+
+### Service Bringup SOP
+
+Per the homelab runbook (`service-bringup-sop.md`), deploying a new service to `sandbox` follows:
+
+1. **Select node** — `sandbox` chosen for non-critical workloads
+2. **Prepare directory** — Create `/opt/<service>` on the node
+3. **Deploy** — Run the relevant Ansible playbook from `~/homelab-iac/playbooks/`
+4. **Start & enable** — Use systemd or Docker restart policies
+5. **Verify** — Health check + log review
+6. **Commit** — Push changes to `homelab-iac` repo
+
+### Data Flow
+
+```
+[Ansible Control Node]
+  → SSH → sandbox (192.168.1.99)
+    → Docker daemon
+      → nginx_sandbox container (:80)
+        → Exposed on host :8088
 ```
 
 ---
 
-## Deployment Workflow
+## Lessons Learned
 
-1. **Verify Inventory:** Run ping test to confirm SSH connectivity
-2. **Execute Playbook:** `ansible-playbook -i <inventory> sandbox_nginx.yml`
-3. **Automatic Verification:** Playbook polls until Nginx responds
-4. **Report Status:** Final debug message confirms deployment
-
----
-
-## Future Plans
-
-No future services are currently defined for this node. It remains available for:
-- New container experiments
-- Ansible module testing
-- Network configuration validation
+- **Port conflicts are real:** Port 8080 was already claimed by a system Python process. Always run `ss -tlnp` before assigning ports.
+- **ARM64 compatibility:** Not all Docker images ship multi-arch manifests. Verify with `docker manifest inspect <image>` before deploying.
+- **No formal service registry:** Since `sandbox` has no defined services in `profile_infra.yaml`, services deployed here are tracked only via playbooks and ad-hoc documentation. Consider formalizing if services become persistent.
 
 ---
-
-## Quick Reference Commands
-
-| Task | Command |
-|------|---------|
-| Ping test | `ansible -i <inv> sandbox -m ping` |
-| Deploy Nginx | `ansible-playbook -i <inv> sandbox_nginx.yml` |
-| Check containers | `ssh maynard@192.168.1.99 docker ps` |
-| View logs | `ssh maynard@192.168.1.99 docker logs nginx_sandbox` |
-
----
-
-*Last Updated: 2026-12-06 | Probed: 2026-12-06T08:53:32Z*
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:35 AM EST.*
