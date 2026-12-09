@@ -42,10 +42,10 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 - Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
 - Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
 - Copies application files from `files/raphael-mapper/` to the install directory.
-- Writes a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
+- Installs a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
 - Enables and starts the service immediately.
 
-**Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file or unit changes.
+**Handlers:** `Reload systemd` and `Restart raphael-mapper` are triggered on file or unit changes.
 
 ---
 
@@ -59,55 +59,52 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime |
 | **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech synthesis server tuned for a "youthful/crystalline" voice profile. The playbook:
+**What it does:** Deploys a custom text-to-speech synthesis server tuned for the "Raphael" voice character. The playbook:
 
-- Writes a self-contained `server.py` that loads the Piper ONNX model via `onnxruntime` (CPU provider).
-- Converts input text to phoneme IDs using `espeak-ng` IPA output mapped through the model's phoneme ID map.
-- Applies custom DSP post-processing: +4% pitch lift and an 11 ms harmonic shimmer (18% wet mix) for a distinctive voice character.
-- Synthesis parameters are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
+- Writes a self-contained `server.py` to `/opt/piper/` that uses `espeak-ng` for IPA phonemization and ONNX Runtime for neural inference.
+- Applies custom DSP post-processing: +4% pitch lift for a crystalline tone, plus an 11 ms harmonic shimmer effect (18% wet mix).
+- Synthesis scales are tuned for a deadpan, crisp delivery: `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`.
 - Exposes a `/health` endpoint and a synthesis endpoint via `ThreadingHTTPServer`.
-- Outputs raw PCM wrapped in a WAV header.
-
-**Note:** This playbook uses `raw` module with a heredoc rather than templated files, making it a one-shot deployment script.
+- Uses `gather_facts: false` and a `raw` module to avoid Python dependency bootstrapping on the Pi.
 
 ---
 
-### 3. `inspect-tts-env.yml` — TTS Dataset Curation Script Fetcher
+### 3. `inspect-tts-env.yml` — TTS Dataset Curation Inspector
 
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
-| **Source directory** | `/opt/raphael-tts-dataset` |
+| **Dataset root** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that pulls two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used for auditing or iterating on TTS training data pipelines without SSH-ing into the node manually.
+**What it does:** A lightweight inspection playbook that fetches two dataset curation scripts (`curate_refs.py` and `filter_pure_sage.py`) from `orin-nano` to the control node for local review. Uses `ansible.builtin.fetch` with `flat: true` to pull files without directory structure.
 
 ---
 
 ### 4. `deploy-orin-llm.yml` — LLM Server on Orin
 
-Referenced in the repository but truncated in current snapshots. This playbook compiles `llama-server` via CMake on the Orin node, indicating a from-source build of an LLM inference server (likely `llama.cpp`).
+**What it does:** Compiles and deploys `llama-server` on the Orin node. The playbook includes a CMake build step (`cmake --build`) to compile the LLM inference server from source.
 
 ---
 
 ## Service Bring-Up SOP
 
-Per the runbook (`service-bringup-sop.md`), deploying any new service follows this sequence:
+Per the standard operating procedure documented in `wiki.home/runbooks/service-bringup-sop.md`:
 
-1. **Select target node** — choose from the fleet (`orin`, `appliance`, `pi4-worker-01`).
-2. **Prepare directory** — create `/opt/<service>` on the target.
-3. **Deploy via Ansible** — run the corresponding playbook from `~/homelab-iac/playbooks/`.
-4. **Start and enable** — ensure the service is active via systemd or OpenRC.
-5. **Verify** — health check, review logs, rollback if needed.
-6. **Post-deployment hygiene** — commit changes to `homelab-iac`, update the wiki.
+1. **Select target node** (e.g., `orin`, `appliance`, `pi4-worker-01`).
+2. **Prepare directory** on the node (e.g., `/opt/<service>`).
+3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
+4. **Start and enable** the service using systemd or OpenRC.
+5. **Verify** with health checks and log review.
+6. **Post-deploy:** Git commit changes and update the wiki.
 
 ---
 
 ## Known Pitfalls & Lessons
 
-- **Sandbox inventory syntax:** Play-level list syntax with `ansible_connection: local` causes execution on `ai-master` instead of the intended target. Always use the standard `all → children` YAML structure.
-- **Reserved port `8080` on `sandbox-pi` (`192.168.1.99`):** A `python3` service already binds `0.0.0.0:8080`, so container port mappings to host `8080` will fail with `address already in use`.
-- **Always ping before deploying:** Run `ansible -i <inventory> <group> -m ping` to confirm SSH connectivity before executing staging playbooks.
+- **Sandbox inventory syntax:** Play-level list syntax with `ansible_connection: local` causes local execution instead of SSH. Always use the standard `all → children` YAML structure.
+- **Port 8080 conflict on `sandbox-pi` (`192.168.1.99`):** An existing `python3` service binds `0.0.0.0:8080`, blocking container port mappings. Choose an alternative host port.
+- **Pre-flight ping:** Always run `ansible -i <inventory> <group> -m ping` before executing new staging playbooks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:21 AM EST.*
