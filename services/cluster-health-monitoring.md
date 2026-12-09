@@ -35,60 +35,55 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Disk usage | `df -h` | Flags full or nearly-full filesystems |
 | Memory usage | `free -h` | Detects memory pressure or swap thrashing |
 
-Each task registers its output and uses the `debug` module to display it. The playbook sets `gather_facts: yes` and `changed_when: false` on all tasks, making it purely read-only and idempotent.
+Each task registers its output and uses `debug` to print it. The playbook sets `gather_facts: yes` so Ansible collects OS and hardware facts before running the checks. All tasks use `changed_when: false` since they are purely read-only.
 
 ### Python Tools (lab-runner)
 
 These tools are registered in the lab-runner tool registry and invoked programmatically. They read node addresses from `inventory.json` and execute commands over SSH.
 
-- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed systemd services, and Docker container status in a single sweep.
-- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered nodes. Useful for spotting thermal issues on compact hardware like the Orin Nano and AGX Orin.
-- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes. Recent runs confirmed Docker active on `pihole`, `sandbox`, `ai-master`, `orin-nano`, and `agx-orin`, with errors on `maynard-Z170N-Gaming-5` and `appliance`.
-- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes. Lightweight and fast for a quick "is everything alive?" check.
-- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`. More detailed than the cluster-wide sweep—useful for deep-diving one machine.
-
-### Supporting Components
-
-- **`topology.py`** — Aggregates node topology information, providing a structured view of how nodes relate to each other in the cluster.
-- **`inventory.json`** — The single source of truth for node addresses, roles, and metadata. Updated by the `discover_nodes` tool when new nodes are found on the LAN.
-- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`.
+- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed systemd services, and Docker container status in a single pass.
+- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes in `inventory.json`.
+- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes.
+- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes.
+- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`.
+- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, and updates `inventory.json` and `inventory.md`.
 
 ---
 
-## 3. How It Is Deployed and Wired Together
-
-### Execution Flow
-
-1. **Inventory discovery** (`discover_nodes`) populates `inventory.json` with node IPs, roles, and hardware details.
-2. **On-demand invocation** — The operator (or the orchestrator) calls a health tool by name through the lab-runner tool registry. The tool reads `inventory.json`, opens concurrent SSH sessions to each node, runs the relevant commands, and returns structured results.
-3. **Ansible path** — For a manual sweep, the operator runs `ansible-playbook cluster-health.yml` from `homelab-iac/`. This uses the Ansible inventory (not `inventory.json`) and targets all hosts defined there.
+## 3. How It Is Wired Together
 
 ### Data Flow
 
 ```
-inventory.json ──► Python tools ──► SSH ──► Node commands
-                                          │
-                                          ▼
-                                   Structured output
-                                   (temps, uptime,
-                                    docker ps, df, free)
+inventory.json  ──►  Python tools (SSH fan-out)  ──►  lab-runner tool registry
+       ▲                                                        │
+  discover_nodes                                       operator / AI agent
+       │                                                        │
+  LAN scan  ◄──────────────────────────────────────────────────┘
 ```
 
-The Ansible playbook follows a similar pattern but uses Ansible's own inventory and SSH transport:
+1. **Discovery** — `discover_nodes` scans the LAN, probes each host over SSH, and writes discovered nodes (hostname, IP, OS, hardware, Docker status) into `inventory.json`.
+2. **Health checks** — Each Python tool reads `inventory.json` to get the node list, then fans out SSH commands concurrently to collect metrics.
+3. **Ansible path** — `cluster-health.yml` uses the Ansible inventory (managed separately in `homelab-iac/`) and runs sequentially against all hosts.
 
-```
-Ansible inventory ──► cluster-health.yml ──► SSH ──► uptime / df -h / free -h
-                                                              │
-                                                              ▼
-                                                       debug output
-```
+### Known Node Docker Status (from last run)
 
-### Key Design Points
+| Node | Docker Status |
+|------|---------------|
+| `pihole` | Active — running `caddy:2-alpine` |
+| `sandbox` | Active — no containers |
+| `ai-master` | Active — no containers |
+| `orin-nano` | Active — running `otterwiki:2`, `qdrant:latest` |
+| `agx-orin` | Active — no containers |
+| `maynard-Z170N-Gaming-5` | Error (exit status 4) |
+| `appliance` | Error encountered |
 
-- **No persistent daemon** — All tools are stateless and invoked on demand. There is no systemd timer or cron job automating periodic runs in the current codebase.
-- **Read-only by design** — Every tool and playbook task uses `changed_when: false` or equivalent read-only commands. Nothing modifies node state.
-- **Concurrent SSH** — The Python tools open parallel SSH connections across nodes, making cluster-wide sweeps fast even with many machines.
-- **Error resilience** — Recent commits added defensive tool JSON/Markdown parsing and error recovery in `_wiki_guard`, and capped consecutive tool parse/lint errors at 2 retries in the harness, ensuring a single misbehaving node doesn't block the entire health sweep.
+### Invocation
+
+- **On demand via lab-runner**: The operator or AI agent calls any tool by name (e.g., `cluster_health()`, `check_docker()`). Results are returned inline.
+- **On demand via Ansible**: Run `ansible-playbook cluster-health.yml` from the `homelab-iac/` directory. Output is printed per-host via debug messages.
+
+There is no automated scheduling—both paths are manual, keeping the monitoring footprint minimal and avoiding unnecessary background load on the cluster.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:36 AM EST.*
