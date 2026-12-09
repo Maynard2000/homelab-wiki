@@ -34,51 +34,24 @@
 
 Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`). Two custom configs are deployed by the playbook:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` for non-Raspberry-Pi devices. Raspberry Pi MAC addresses (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`) are tagged separately and receive a "Raspberry Pi Boot" prompt instead.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC addresses are tagged separately to avoid x86 PXE boot conflicts.
 - **`05-raphael-dns.conf`** — Pins `raphael.home` to `192.168.1.2`.
-
-## Directory Structure
-
-The playbook creates the following layout under `/opt/infra`, owned by user `maynard`:
-
-- `/opt/infra/caddy/` — Caddy binary and working directory
-- `/opt/infra/caddy/data/` — Caddy certificate and runtime data
-- `/opt/infra/caddy/config/` — Caddyfile and configuration
-- `/opt/infra/pxe/` — PXE boot images (netboot.xyz)
-
-## Installed Packages
-
-The playbook installs via `apt`:
-
-- `autossh` — Maintains persistent SSH tunnels
-- `docker.io` / `docker-compose` — Container runtime
-- `tailscale` — Mesh VPN connectivity
-
-## SSH Tunnels
-
-An autossh tunnel named **raphael-tunnel** is configured on port **8090**, providing an SSH tunnel to the Raphael Web Runner on the ai-master node (`192.168.1.102`).
 
 ## Deployment & Wiring
 
-The entire node is provisioned by the Ansible playbook `~/homelab-iac/playbooks/pihole.yml`. The playbook:
+The node is provisioned entirely by the Ansible playbook `pihole.yml` in `~/homelab-iac`. Key steps:
 
-1. Installs required system packages (autossh, docker, tailscale).
-2. Enables Pi-hole v6's `/etc/dnsmasq.d` drop-in loading.
-3. Sets upstream DNS servers to Cloudflare via `pihole-FTL --config dns.upstreams`.
-4. Configures local DNS host entries via `pihole-FTL --config dns.hosts`.
-5. Deploys custom dnsmasq drop-in files (PXE, Raphael DNS) and notifies a handler to restart `pihole-FTL`.
-6. Creates the `/opt/infra` directory tree for Caddy and PXE assets.
-7. Downloads Alpine Linux and PXE boot images into `/opt/infra/pxe`.
+1. **Package install** — `apt` installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+2. **Pi-hole config** — Upstream DNS, local DNS host records, and `/etc/dnsmasq.d` loading are set via `pihole-FTL --config` CLI commands.
+3. **Drop-in files** — Custom dnsmasq configs are copied to `/etc/dnsmasq.d/` with a handler to restart `pihole-FTL` on change.
+4. **Directory structure** — `/opt/infra`, `/opt/infra/caddy` (with `data/` and `config/` subdirs), and `/opt/infra/pxe` are created, owned by the `maynard` user.
+5. **SSH tunnel** — An `autossh` tunnel named `raphael-tunnel` forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
 
-Key IP references used in the playbook:
+## Data Flow Summary
 
-| Role | IP Address |
-|------|------------|
-| pihole (this node) | `192.168.1.2` |
-| family_apps | `192.168.1.10` |
-| ai_master | `192.168.1.102` |
-
-All traffic flows through this node for DNS resolution. Clients on the network point to `192.168.1.2` as their DNS server; Pi-hole filters requests against blocklists, forwards allowed queries to Cloudflare upstream, and resolves local `.home` names from its host table. Caddy sits alongside on port 80, intercepting HTTP requests and proxying them to the appropriate internal service based on the requested hostname.
+- **DNS queries** from any LAN device hit `pihole-FTL` on port 53 → blocked if ad/tracker → forwarded to Cloudflare if clean → local overrides resolved from `dns.hosts` and dnsmasq drop-ins.
+- **HTTP requests** to `*.home` hit Caddy on port 80 → reverse-proxied to the appropriate internal service.
+- **PXE boot** requests from bare-metal clients are matched by client architecture → TFTP serves netboot.xyz images from `/opt/infra/pxe`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:32 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:37 AM EST.*
