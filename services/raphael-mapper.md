@@ -41,76 +41,72 @@ The FastAPI app receives a tarball of a repository via file upload, extracts it,
 
 Uses Python's stdlib `ast` module to extract:
 
-- **Classes** — name, base classes, line range, and all methods (including `async` flag, argument names, return annotations, and line spans).
-- **Top-level functions** — name, `async` flag, arguments, return type, line range.
-- **HTTP routes** — detects decorators like `@app.get("/path")` or `@router.post(...)` by inspecting `ast.Call` nodes whose attribute name matches a known HTTP method (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`). Records method, path, router owner, handler name, and line number.
-- **Syntax errors** — if `ast.parse()` raises a `SyntaxError`, the error message and line number are captured rather than crashing.
+- **Classes** — name, bases, methods (with async flag, args, return type, line ranges)
+- **Functions** — name, args, return type, async flag, line ranges
+- **Routes** — detects FastAPI/Flask-style decorators (`@app.get`, `@router.post`, etc.) and records HTTP method, path, router owner, handler name, and line number
+- **Syntax errors** — captures `SyntaxError` with line number and message
 
-### `contract.py` — Web Contract Validator
+### `contract.py` — Web Contract Mapper
 
-Cross-references parsed artifacts to detect broken frontend↔backend contracts:
+Cross-references parsed artifacts to detect broken front-end ↔ back-end contracts:
 
-- **HTML ID checks** — collects all `id` attributes from parsed HTML templates, then flags any JavaScript `getElementById` or `#id` selector that references a missing ID (`MISSING_HTML_ID` warning).
-- **API route checks** — collects all FastAPI route paths from Python parsers, then flags any JavaScript `fetch()` or `EventSource` call whose URL doesn't match a known route (`MISSING_API_ROUTE` warning). URL normalization strips query strings and replaces template expressions like `${id}` with `{param}` for matching against parameterized routes.
-- **Python syntax error propagation** — surfaces any syntax errors detected by `py_parser` as `PYTHON_SYNTAX_ERROR` warnings.
+- **HTML ID checks** — verifies that every `getElementById` / `#id` selector in JavaScript resolves to an ID actually defined in HTML templates
+- **API route checks** — validates that every `fetch()` or `EventSource` URL in JavaScript matches a registered FastAPI route (including parameterized routes like `/items/{item_id}`)
+- **Python syntax error surfacing** — propagates parse failures into the contract report
 
-The `render_markdown()` function produces a human-readable Markdown report listing all warnings, Python modules (routes, classes, methods, functions), and other parsed artifacts.
+Outputs a structured report with `defined_html_ids`, `defined_api_routes`, and a `warnings` list. A `render_markdown()` function produces a human-readable Markdown summary of the entire repo map.
 
-### `config_parser.py` — Config Key Map Extractor
+### `config_parser.py` — Config Key Map
 
-Handles JSON and YAML-style config files:
+Handles `.json` and YAML-style config files:
 
-- **JSON files** — parses with `json.loads()` and extracts top-level keys.
-- **YAML/INI-style files** — scans line-by-line for top-level `key: value` pairs (non-indented, non-comment lines containing a colon), recording the key name and line number.
-- Output is capped at 40 top-level keys per file to keep token counts low.
+- **JSON** — parses and extracts top-level keys
+- **YAML/INI-style** — scans for top-level `key:` lines (non-indented, non-comment), recording key name and line number
+- Returns file path, line count, and up to 40 top-level keys
 
 ---
 
-## Deployment & Wiring
+## How It Is Deployed & Wired Together
 
-### Ansible Playbook Flow (`deploy_mapper.yml`)
+### Deployment Flow (`deploy_mapper.yml`)
 
-The playbook targets `orin-nano` with `become: true` and executes these steps in order:
+1. **User creation** — Ansible ensures the `raphael` system user exists (nologin, no home)
+2. **Directory setup** — Creates `/opt/raphael-mapper` owned by `raphael`
+3. **Virtual environment** — Runs `python3 -m venv` as the `raphael` user
+4. **Dependency install** — Pip-installs all packages into the venv
+5. **App files** — Copies source from `files/raphael-mapper/` to the install directory
+6. **Systemd unit** — Writes `/etc/systemd/system/raphael-mapper.service`
+7. **Enable & start** — Activates the service with `daemon_reload`
 
-1. **Create system user** — ensures the `raphael` user exists as a system account with `/usr/sbin/nologin` shell and no home directory.
-2. **Create install directory** — `/opt/raphael-mapper` owned by `raphael:raphael`, mode `0755`.
-3. **Create Python venv** — runs `python3 -m venv` as the `raphael` user; idempotent via `creates` guard on `venv/bin/pip`.
-4. **Install dependencies** — uses `ansible.builtin.pip` to install all seven packages into the venv.
-5. **Deploy application files** — copies from `files/raphael-mapper/` in the repo to `/opt/raphael-mapper/`; triggers a restart handler on change.
-6. **Install systemd unit** — writes `/etc/systemd/system/raphael-mapper.service` with the unit definition below; triggers reload + restart handlers.
-7. **Enable and start** — activates the service with `daemon_reload: true`.
+### Systemd Unit Details
 
-### Systemd Unit
-
-```ini
-[Unit]
-Description=Raphael AST Repo & Web Contract Mapper
-After=network.target
-
-[Service]
-Type=simple
-User=raphael
-Group=raphael
-WorkingDirectory=/opt/raphael-mapper
-ExecStart=/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Key behaviors:
-- **`Restart=always`** with a 3-second delay ensures the service self-heals on crashes.
-- **`--host 0.0.0.0`** binds to all interfaces on port `8003`, making it reachable from other homelab nodes.
-- Runs entirely as the unprivileged `raphael` user — no root access at runtime.
+- **Type**: `simple`
+- **ExecStart**: `/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003`
+- **Restart policy**: `always` with 3-second delay
+- **Runs as**: `raphael:raphael`
+- **Wanted by**: `multi-user.target`
 
 ### Data Flow
 
-1. A client (typically Raphael's orchestrator) sends a **tarball** of a target repository via HTTP POST to `http://orin-nano:8003`.
-2. `main.py` extracts the tarball, skips irrelevant directories, and dispatches each file by extension to `py_parser`, the JS/tree-sitter parser, the HTML parser (BeautifulSoup), or `config_parser`.
-3. All parsed artifacts are fed into `contract.py` to produce cross-reference warnings.
-4. The final response is a compact Markdown report — typically 1.5k–3k tokens — summarizing the entire repo's structure, routes, classes, and contract violations without exposing full source code.
+```
+Client (Raphael orchestrator)
+  │  POST tarball upload
+  ▼
+FastAPI (port 8003)
+  │  Extract tarball, skip noise dirs
+  │  Dispatch each file by extension:
+  │    .py  → py_parser.py
+  │    .js  → tree-sitter parser
+  │    .html → BeautifulSoup
+  │    .css → tinycss2
+  │    .json/.yml → config_parser.py
+  ▼
+contract.py (cross-reference JS↔HTML↔Python routes)
+  ▼
+JSON response + optional Markdown render
+```
+
+The service is entirely stateless per-request (aside from the in-process LRU cache). No database, no persistent storage—just parse, map, and return.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:24 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:30 PM EST.*
