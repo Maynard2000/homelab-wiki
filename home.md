@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 09:17 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 09:19 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -30,7 +30,7 @@
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-09 07:19 AM EST |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-09 08:36 AM EST |
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-09 06:34 AM EST |
-| Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-09 06:12 AM EST |
+| Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-09 09:19 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-09 06:15 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-09 09:17 AM EST |
 | Infrastructure & Service Playbooks | [`playbooks/06-infrastructure-playbooks`](/playbooks/06-infrastructure-playbooks) | 2026-12-09 07:57 AM EST |
