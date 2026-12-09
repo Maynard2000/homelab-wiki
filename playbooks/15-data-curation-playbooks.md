@@ -8,8 +8,8 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 ## 1. What Is Installed & Configured
 
-| Component | Location | Purpose |
-|-----------|----------|---------|
+| Component | Path / Endpoint | Purpose |
+|-----------|----------------|---------|
 | Dataset root | `/opt/raphael-tts-dataset/` | Top-level directory for all artifacts |
 | Python venv | `/opt/raphael-tts-dataset/venv/` | Dedicated virtualenv for curation scripts |
 | Raw audio | `/opt/raphael-tts-dataset/raw/` | Source `.wav` files before processing |
@@ -30,78 +30,73 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 1. **Pre-screens** all raw `.wav` files by duration (4–11 s) and signal-to-noise ratio (SNR), scoring each clip with a formula that penalizes durations far from 6.5 s.
 2. **Shortlists** the top 25 highest-scoring clips.
-3. **Runs MDX vocal isolation** (`UVR-MDX-NET-Inst_HQ_3.onnx`) on each shortlisted clip to extract the clean vocal stem.
+3. **Runs MDX vocal isolation** (`UVR-MDX-NET-Inst_HQ_3.onnx`) on each shortlisted clip to extract the vocal stem.
 4. **Transcribes** each isolated vocal via the local STT API at `127.0.0.1:8001/v1/audio/transcriptions`.
-5. **Outputs** cleaned clips to `/opt/raphael-tts-dataset/curated/` with a manifest.
+5. **Outputs** cleaned clips to `/opt/raphael-tts-dataset/curated/`.
 
 ### `filter_pure_sage.py` — Great Sage Character Filter
 
 1. **Scans** all raw `.wav` files (2.2–12 s duration window).
-2. **Transcribes** each clip locally using `faster_whisper` (`small.en` model, CPU int8).
-3. **Matches** transcripts against a regex of Great Sage catchphrases (e.g., "Confirmed", "Analysis complete", "Answer.") while **rejecting** clips containing Rimuru casual speech patterns ("gonna", "dude", "slime").
-4. **Isolates vocals** via MDX separation, then applies ffmpeg cleanup: highpass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM.
-5. **Writes** cleaned clips to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json`.
+2. **Transcribes** each clip locally using `faster-whisper` (`small.en`, CPU int8) with word-level timestamps.
+3. **Matches** transcripts against a regex of Great Sage catchphrases (e.g., *"Confirmed"*, *"Analysis complete"*, *"Answer."*) while **rejecting** clips containing Rimuru casual speech (*"gonna"*, *"dude"*, *"slime"*).
+4. **Isolates vocals** via the same MDX model, then applies ffmpeg cleanup: highpass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM.
+5. **Writes** cleaned clips to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json` index.
 
-### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Pipeline
+### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Orchestrator
 
-1. **Prepares** a `train.list` file mapping isolated vocal stems to their exact transcript text.
-2. **Applies** ffmpeg highpass (80 Hz) and resamples to 32 kHz mono.
-3. **Runs** the full GPT-SoVITS v2 fine-tuning sequence:
+1. **Copies** 8 hand-picked isolated vocal clips into `train_sage/wavs/`, applying highpass + 32 kHz resample.
+2. **Builds** `train.list` mapping each clip to its ground-truth transcript.
+3. **Runs** the full GPT-SoVITS v2 pipeline in 5 stages:
    - Phoneme & BERT feature extraction
-   - S2G (semantic-to-mel) training
-   - S2D (duration predictor) training
+   - S2G (semantic-to-mel) pre-training
+   - S2D (mel-to-waveform) training
    - S1 (text-to-semantic) training
-4. **Exports** final checkpoints to `/opt/gpt-sovits/custom_weights/`.
-
-Uses pretrained models from `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/` (v2final-pretrained S2G/S2D/S1 weights, chinese-roberta-wwm-ext-large BERT, chinese-hubert-base).
+   - Weight export to `/opt/gpt-sovits/custom_weights/`
 
 ### `mine_and_align_sage.py` — Autonomous Dataset Miner
 
-Deployed via the `mine-sage-dataset.yml` Ansible playbook. Copies the script to orin-nano and runs it inside the dataset venv to mine additional Great Sage clips from source audio and align transcripts.
+Deployed and executed via the `mine-sage-dataset.yml` Ansible playbook. Mines additional Great Sage clips from source material and performs strict transcript alignment.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Ansible Playbooks
 
-| Playbook | Target Host | Action |
-|----------|-------------|--------|
-| `mine-sage-dataset.yml` | `orin-nano` | Copies & runs `mine_and_align_sage.py` |
-| `deploy_raphael_harvester.yml` | `orin-nano` | Deploys `harvest_dataset.py` + `sources.txt` |
+| Playbook | Target Host | Role |
+|----------|-------------|------|
+| `mine-sage-dataset.yml` | `orin-nano` | Deploys & runs the Sage miner |
+| `deploy_raphael_harvester.yml` | `orin-nano` | Deploys incremental batch harvester |
 
 ### Data Flow
 
 ```
-Raw .wav files (/raw/)
-    │
-    ├─► curate_refs.py ──► MDX isolation ──► STT (127.0.0.1:8001)
-    │                                        ──► /curated/
-    │
-    ├─► filter_pure_sage.py ──► faster_whisper local STT
-    │                          ──► MDX isolation ──► ffmpeg cleanup
-    │                          ──► /pure_sage/
-    │
-    └─► mine_and_align_sage.py ──► /isolated/
-                                        │
-                                        ▼
-                              run_sage_finetune.py
-                              (GPT-SoVITS v2 pipeline)
-                                        │
-                                        ▼
-                        /opt/gpt-sovits/custom_weights/
+raw/*.wav
+  │
+  ├─► curate_refs.py ──► isolated/ ──► curated/
+  │         │
+  │         └─► STT API (127.0.0.1:8001)
+  │
+  ├─► filter_pure_sage.py ──► pure_sage/
+  │         │
+  │         └─► faster-whisper (local, CPU)
+  │
+  └─► run_sage_finetune.py ──► train_sage/ ──► custom_weights/
+            │
+            └─► GPT-SoVITS v2 (5-stage pipeline)
 ```
 
 ### Key Ports & Services
 
-- **STT API** — `127.0.0.1:8001` on orin-nano (used by `curate_refs.py` for transcription)
-- **GPT-SoVITS** — runs locally on orin-nano GPU (CUDA device 0), no network port exposed during training
+- **STT API** — `127.0.0.1:8001` on orin-nano; accepts multipart WAV uploads at `/v1/audio/transcriptions` (OpenAI-compatible endpoint).
+- **MDX Separator** — loaded in-process via `audio_separator` Python library; no network port.
+- **GPT-SoVITS** — runs on GPU 0 (`_CUDA_VISIBLE_DEVICES=0`); uses pretrained models from `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/`.
 
 ### Dependencies
 
-- **Python packages**: `numpy`, `audio-separator` (MDX), `faster-whisper`, `urllib3`
-- **System tools**: `ffmpeg` (audio cleanup/resampling)
-- **Models**: `UVR-MDX-NET-Inst_HQ_3.onnx` (vocal isolation), `small.en` Whisper (local STT), GPT-SoVITS v2final pretrained checkpoints
+- Python venv at `/opt/raphael-tts-dataset/venv/` provides `numpy`, `audio_separator`, `faster-whisper`, and standard library modules.
+- ffmpeg must be available on PATH for audio cleanup and resampling steps.
+- All scripts are owned by the `raphael_user` account and deployed with mode `0755`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:47 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:53 AM EST.*
