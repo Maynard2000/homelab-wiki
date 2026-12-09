@@ -8,8 +8,8 @@ The Raphael RAG stack gives the LLM semantic memory over the homelab. It pairs a
 
 ## What Is Installed & Configured
 
-| Component | Host | Port |
-|-----------|------|------|
+| Component | Host (`IP`) | Port |
+|-----------|-------------|------|
 | Qdrant Vector DB | `agx-orin` (`192.168.1.128`) | `6333` |
 | Raphael-RAG Sidecar | `agx-orin` (`192.168.1.128`) | `8002` |
 | Sync Client (`sync_rag.py`) | ai-master | — |
@@ -39,39 +39,39 @@ Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-
 
 A FastAPI application served via Uvicorn on port `8002`. It exposes two primary endpoints:
 
-- **`POST /index`** — Accepts a batch of documents (`docs` list + optional `reset` flag). Each document is embedded using the `BAAI/bge-small-en-v1.5` model via FastEmbed, then upserted into Qdrant as `PointStruct` objects with payload fields: `source`, `path`, `text`. Returns `{"ok": true, "upserted": <count>}`.
-- **`POST /search`** — Accepts a `query` string and optional `limit`. The query is prefixed with `"query: "` for better embedding alignment, vectorized, then passed to `qdrant.query_points()` with `with_payload=True`. Returns ranked results with `score`, `source`, `path`, and `text`.
+- **`POST /index`** — Accepts a batch of documents (`docs` list with `source`, `path`, `text` fields). Each document is embedded using the `BAAI/bge-small-en-v1.5` model via FastEmbed, then upserted into Qdrant as a `PointStruct` with the original text and metadata stored in the payload. Supports a `reset` flag to wipe the collection before indexing.
+- **`POST /search`** — Accepts a query string and optional filters (`source`, `status`, `project`, `target_hw`). The query is prefixed with `"query: "` and embedded, then a cosine-similarity search runs against Qdrant. Returns the top results with `score`, `source`, `path`, and `text`.
 
-The sidecar connects to Qdrant at `http://localhost:6333` (same host). FastEmbed model weights are cached at `/opt/raphael-rag/cache` to avoid re-downloading on restart.
+The sidecar connects to Qdrant at `http://localhost:6333` (same host). The embedding model cache lives at `/opt/raphael-rag/cache` (set via `FASTEMBED_CACHE_PATH`).
 
 ### Sync Client (`sync_rag.py`)
 
-A Python tool registered as `TOOL_NAME = "sync_rag"` in the Raphael tool registry. It:
+A tool registered in the lab-runner tool registry. It performs **incremental sync** by:
 
-1. Walks `~/homelab-iac` and `~/lab-runner` for files with extensions `.md`, `.yaml`, `.yml`, `.py`
-2. Skips directories: `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`
-3. Computes a SHA-256 digest (first 16 chars) of each file's text content
-4. Compares against `~/.cache/raphael_rag_hashes.json` to identify changed files
-5. POSTs changed docs in batches of 15 to `{RAG_URL}/index`
-6. Updates the hash cache on success
+1. Walking `~/homelab-iac` and `~/lab-runner` for allowed file extensions (`.md`, `.yaml`, `.yml`, `.py`), skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
+2. Computing a SHA-256 digest (first 16 chars) of each file's text content.
+3. Comparing against `~/.cache/raphael_rag_hashes.json` to identify changed files only.
+4. POSTing changed docs in batches of 15 to `{RAG_URL}/index`.
+5. Updating the hash cache on success.
 
-A `reset=True` flag clears the collection before re-indexing (useful after large refactors).
+Supports a `reset=True` flag for full re-index.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Deployment via Ansible (`deploy-orin-rag.yml`)
+### Deployment via Ansible
 
-The playbook targets `hosts: agx-orin` with `become: true` and performs:
+The playbook `deploy-orin-rag.yml` targets `hosts: agx-orin` and performs these steps:
 
-1. **Directory creation** — `/opt/raphael-rag`, `qdrant_storage`, `cache` (owned by `maynard`)
-2. **Docker container** — Idempotent check via `docker ps -a`; runs `qdrant/qdrant:latest` with port mapping `6333:6333` and volume mount
-3. **Python venv** — Created at `/opt/raphael-rag/venv`
-4. **Pip install** — `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`
-5. **Server script** — Writes `server.py` inline via `ansible.builtin.copy`
+1. **Create directories** — `/opt/raphael-rag`, `qdrant_storage/`, `cache/` owned by `maynard`.
+2. **Launch Qdrant container** — Idempotent check via `docker ps`; runs `qdrant/qdrant:latest` with port mapping `6333:6333` and volume mount.
+3. **Create Python venv** — At `/opt/raphael-rag/venv`.
+4. **Install dependencies** — `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`.
+5. **Write `server.py`** — Inline content copied to `/opt/raphael-rag/server.py`.
+6. **Configure systemd** — A `raphael-rag.service` unit runs the Uvicorn server.
 
-### Data Flow Diagram
+### Data Flow
 
 ```
 ai-master (sync_rag.py)
@@ -79,33 +79,21 @@ ai-master (sync_rag.py)
   ▼
 agx-orin:8002 (FastAPI sidecar)
   │  embed → 384-dim vector
-  │  upsert/query via qdrant-client
+  │  upsert via qdrant-client
   ▼
 agx-orin:6333 (Qdrant Docker)
   │  cosine similarity search
   ▼
-results returned to caller
+agx-orin:8002 (returns scored results)
 ```
 
-### Key Configuration Values
+### Key Configuration
 
-| Setting | Value |
-|---------|-------|
-| Embedding model | `BAAI/bge-small-en-v1.5` |
-| Vector dimensions | 384 |
-| Distance metric | Cosine |
-| Collection name | `homelab_knowledge` |
-| Batch size (sync) | 15 documents |
-| Allowed file extensions | `.md`, `.yaml`, `.yml`, `.py` |
-
-### Systemd & Process Management
-
-- **Qdrant** — Managed by Docker's `--restart unless-stopped` policy
-- **RAG sidecar** — Deployed as a systemd service (`raphael-rag.service`) per the playbook's "Configure raphael-rag syst" task, running Uvicorn on port `8002` under user `maynard`
-
-### Pruning Note
-
-The legacy `deploy_rag.yml` (targeting `orin-nano`) and `migrate-tier0-to-orin-nano.yml` are no longer the active deployment path. All RAG services now run exclusively on `agx-orin` (`192.168.1.128`).
+- **`config.py`** sets `RAG_URL = f"http://{ORIN_HOST}:8002"` where `ORIN_HOST` defaults to `192.168.1.128`.
+- **Embedding model:** `BAAI/bge-small-en-v1.5` (384 dimensions, cached locally).
+- **Collection:** `homelab_knowledge` — auto-created on first server start if missing.
+- **Batch size:** 15 documents per HTTP POST from the sync client.
+- **Timeout:** 30 seconds per batch request.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:16 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:22 AM EST.*
