@@ -35,24 +35,22 @@ The Raphael Harvester Pipeline is an automated, multi-stage system for collectin
 
 The `deploy_raphael_harvester.yml` playbook deploys a Python script (`harvest_dataset.py`) and supporting infrastructure to the Alpine-based Raspberry Pi worker. Its job:
 
-- **Download** source audio from YouTube using base64-encoded URLs stored in playbook variables (decoded at runtime to avoid plaintext exposure).
-- **Slice** the downloaded audio into silence-delimited clips using ffmpeg, targeting specific timestamp ranges defined in a `sources.txt` manifest.
-- **Stage** the resulting clips into the dataset directory for downstream curation.
+- **Download** source audio from YouTube using base64-encoded URLs stored in playbook variables (decoded at runtime to avoid plaintext exposure in the repo).
+- **Slice** long-form audio into short clips using ffmpeg silence detection, guided by a `sources.txt` manifest that maps each source to specific timestamp ranges.
+- **Stage** all resulting clips into the dataset directory for downstream curation.
 
-The `sources.txt` manifest maps each source variable to one or more `HH:MM:SS` timestamp ranges. For example, `EP1_URL` has multiple non-contiguous ranges (e.g., `00:03:25-00:04:45`, `00:05:24-00:05:50`) so only Great Sage dialogue segments are extracted rather than entire episodes.
+The script runs as user `maynard` (the default `ansible_user`), with all files owned by that account at mode `0755`.
 
-### Curation Layer (`orin-nano`)
+### Curation Scripts (`orin-nano`)
 
-Once raw clips land on the worker, the curation scripts on `orin-nano` handle:
+Once raw clips land on the worker, the curation layer on `orin-nano` takes over:
 
-- **Voice isolation** — separating the target voice from background music/noise.
-- **Denoising & normalization** — bringing levels to a consistent target for TTS training.
-- **Speech-to-text** — generating transcripts for alignment and quality checks.
-- **Regex filtering** (`filter_pure_sage.py`) — discarding clips where the Great Sage character does not speak, ensuring dataset purity.
+- **`curate_refs.py`** — runs the full curation pipeline: voice isolation, denoising, loudness normalization, and speech-to-text transcription to validate clip content.
+- **`filter_pure_sage.py`** — applies regex-based filtering to isolate dialogue lines spoken exclusively by the Great Sage character, discarding narrator or other-character segments.
 
 ### Inspection Playbook (Control Node)
 
-The `inspect-tts-env.yml` playbook pulls the current state of curation scripts from `orin-nano` back to the control node for human review, ensuring changes are auditable before they feed into model training.
+A lightweight Ansible playbook on the control node fetches the curation scripts from `orin-nano` for manual review, ensuring the pipeline logic stays auditable without logging into the worker directly.
 
 ---
 
@@ -62,36 +60,35 @@ The `inspect-tts-env.yml` playbook pulls the current state of curation scripts f
 
 Everything is driven by a single Ansible playbook: **`deploy_raphael_harvester.yml`**.
 
-| Aspect | Detail |
-|--------|--------|
-| Target host | `pi4-worker-01` (default, overridable via `target_worker` var) |
-| Privilege escalation | `become: true` (runs as root) |
-| Runtime user | `maynard` (via `raphael_user` var) |
-| File mode | `0755` on all deployed scripts and directories |
+| Playbook Variable | Value | Role |
+|-------------------|-------|------|
+| `target_worker` | `pi4-worker-01` (default) | Target host for deployment |
+| `raphael_user` | `maynard` (default) | File ownership account |
+| `raphael_dir` | `/opt/raphael-tts` | Root working directory |
+| `dataset_dir` | `/opt/raphael-tts/dataset` | Clip staging area |
 
-### Source URL Handling
+### Source Audio Configuration
 
-YouTube URLs are stored as base64-encoded strings in playbook variables to avoid plaintext exposure in version control:
+Source URLs are stored as base64-encoded variables in the playbook to keep them out of plaintext:
 
 - `ep1_url_b64` — Episode 1 source
 - `raphael_s2_clip_b64` — Season 2 clip source
 - `ep2_url_b64` — Episode 2 source
-- `s1_full_url_b64` — Season 1 full episode source
+- `s1_full_url_b64` — Season 1 full source
 
-These are decoded at runtime inside the playbook tasks before being passed to the harvester script.
+At deploy time, these are decoded and written into a `sources.txt` manifest inside `dataset_dir`. Each line pairs a source variable with comma-separated timestamp ranges (e.g., `00:03:25-00:04:45,00:05:24-00:05:50`) that tell the slicer exactly which segments to extract.
 
 ### Data Flow
 
-1. **Playbook execution** → creates directory structure on `pi4-worker-01`.
-2. **`sources.txt` generation** → written with decoded URLs and timestamp ranges, owned by `maynard`.
-3. **`harvest_dataset.py` deployment** → copied to `/opt/raphael-tts/scripts/`, executable.
-4. **Harvester run** → downloads audio, slices by silence detection via ffmpeg, outputs clips to `/opt/raphael-tts/dataset/`.
-5. **Curation** → clips processed on `orin-nano` through isolation, denoising, STT, and filtering.
-6. **Inspection** → control node pulls curation scripts for review via `inspect-tts-env.yml`.
+1. **Playbook run** → Ansible SSHes into `pi4-worker-01`, creates `/opt/raphael-tts/` and `/opt/raphael-tts/dataset/` directories, and copies `harvest_dataset.py` into `/opt/raphael-tts/scripts/`.
+2. **Manifest generation** → The playbook writes `sources.txt` with decoded URLs and timestamp ranges, owned by `maynard`.
+3. **Harvest & slice** → `harvest_dataset.py` reads `sources.txt`, downloads each source, and uses ffmpeg silence detection to cut clips at the specified ranges. Output clips land in `dataset_dir`.
+4. **Curation** → Clips are processed on `orin-nano` via `curate_refs.py` (isolation → denoise → normalize → STT) and `filter_pure_sage.py` (regex character filtering).
+5. **Review** → The inspection playbook pulls curation scripts to the control node for audit.
 
 ### Recent Changes
 
-Recent commits have focused on orchestrator improvements (4-zone KV cache architecture, thread lifecycle, context-aware tool gating) and wiki guard enhancements (mobile table linter, centralized path/markdown linting, defensive JSON/Markdown parsing). The harvester pipeline itself remains stable with no structural changes in the latest commit cycle.
+Recent commits have focused on orchestrator improvements (4-zone KV cache architecture, thread lifecycle, context-aware tool gating) and harness reliability (capping consecutive tool parse/lint errors at 2 retries). The wiki guard has been hardened with centralized path/markdown linting, defensive JSON/Markdown parsing, and a max 4-column mobile table linter. The discovered node inventory state was also updated to reflect current infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:15 PM EST.*
