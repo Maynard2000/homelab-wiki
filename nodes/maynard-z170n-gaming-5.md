@@ -38,28 +38,26 @@ The GTX 1080 Ti's 11 GB of VRAM is the key constraint and enabler — it's what 
 
 ### llama-server
 
-The node's sole defined and detected service is **llama-server**, a llama.cpp-based inference server.
+The sole service on this node is **llama-server**, a lightweight HTTP server that hosts a GGUF-format language model and exposes an OpenAI-compatible API.
 
 - **Port:** 8080
-- **Unit:** managed via systemd (unit name resolved from inventory variable `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`)
-- **State:** enabled, running
-- **Loaded model:** `qwen2.5-coder-7b` on `:8080`
+- **Model:** `qwen2.5-coder-7b` — a 7-billion-parameter code-specialized model
+- **State:** Running (detected and confirmed active)
+- **Unit:** Managed via systemd (unit name defined in inventory variables)
+- **VRAM fit:** The 7B model fits comfortably within the GTX 1080 Ti's 11,264 MiB VRAM, enabling full GPU offload with no CPU fallback needed for inference
 
-This is a **bare-metal** deployment — no Docker containerization. The service runs directly on the host, giving it full access to the GTX 1080 Ti's CUDA drivers and the full 11 GB VRAM budget. The `qwen2.5-coder-7b` model is a 7-billion-parameter code-focused LLM, well-suited to the node's planned `code-scout` future role.
-
-**Data flow:** Requests arrive at `192.168.1.103:8080` over the wired GbE interface (`enp9s0`). The orchestrator routes inference tasks to this endpoint based on the node's `tier-1-fast-tactician` role designation.
+The service is defined as `enabled` in the IaC profile, meaning it starts automatically on boot. Discovery confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
 ---
 
-## Node Status & Drift
+## Network & Connectivity
 
-| Field | Value |
-|---|---|
-| **Defined** | active |
-| **Detected** | active |
-| **Drift** | none |
+| Interface | Role | Details |
+|---|---|---|
+| `enp9s0` | Primary (wired) | Killer E2400 GbE, 1000 Mb/s, MAC `1c:1b:0d:06:62:2b` |
+| `wlp10s0` | Secondary (wireless) | Intel Wireless 8260, MAC `44:85:00:b0:4d:de` |
 
-The node's defined intent and detected reality are in sync. The service discovery confirms `llama-server` is running on port 8080 with the expected `qwen2.5-coder-7b` model loaded — matching the `profile_infra.yaml` declaration exactly.
+The node is reachable at **192.168.1.103** over SSH (port 22) and serves inference traffic on **port 8080**.
 
 ---
 
@@ -67,43 +65,31 @@ The node's defined intent and detected reality are in sync. The service discover
 
 | Device | Model | Size | Type |
 |---|---|---|---|
-| `nvme0n1` | Samsung 970 EVO Plus | 1.8 TB | NVMe |
+| `nvme0n1` | Samsung 970 EVO Plus | 2 TB | NVMe |
 | `sda` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
-| `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
+| `sdd` | OCZ-Vector180 | 112 GB | SATA SSD |
 
-The NVMe drive is the primary boot/model storage. The three 1.8 TB HDDs provide bulk storage capacity. The older OCZ SSD likely serves as a secondary boot or cache device.
-
----
-
-## Network Interfaces
-
-- **`enp9s0`** — Qualcomm Atheros Killer E2400 GbE, state up, 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`, driver `alx`. This is the primary wired interface used for homelab traffic and inference requests.
-- **`wlp10s0`** — Intel Wireless 8260, state up, driver `iwlwifi`. Available as a wireless fallback or management interface.
+The NVMe drive is the likely home for model weights and the OS, given its speed. The three 1.8 TB HDDs provide bulk rotational storage (~5.4 TB total). The older OCZ SSD may serve as a boot or scratch device.
 
 ---
 
-## How It Fits in the Homelab
+## Drift & Status
 
-This node is one of three registered inference nodes in the cluster:
+| Field | Value |
+|---|---|
+| **Defined** | active |
+| **Detected** | active |
+| **Drift** | none |
 
-| Node | IP | Role |
-|---|---|---|
-| `maynard-Z170N-Gaming-5` | `192.168.1.103` | tier-1-fast-tactician |
-| `agx-orin` | `192.168.1.117` | tier-2-deep-strategist |
-| `orin-nano` | *(see inventory)* | edge worker |
-
-The orchestrator dispatches tasks based on tier assignment. `maynard-Z170N-Gaming-5` handles **tier-1** (fast, latency-sensitive) requests — its GTX 1080 Ti and the compact 7B coder model deliver quick responses for code-related tasks, while the larger `agx-orin` node handles deeper strategic workloads with a 35B model.
+The node's defined intent and detected reality are in sync. The `llama-server` service is both declared in IaC and confirmed running by discovery. No configuration drift exists.
 
 ---
 
-## Key Takeaways
+## How It Fits the Homelab
 
-1. **Single-purpose, well-configured node** — one service, one model, zero drift.
-2. **Bare-metal deployment** maximizes GPU utilization without container overhead.
-3. **RAM is the upgrade path** — 2 of 4 DIMM slots are free, supporting up to 64 GB total if larger models are considered in the future.
-4. **Planned `code-scout` role** aligns with the currently loaded `qwen2.5-coder-7b` model, suggesting this node will take on code analysis duties as the homelab evolves.
+This node occupies the **tier-1-fast-tactician** slot — the fast, low-latency inference tier. Compared to the **agx-orin** (`192.168.1.117`), which runs a larger 35B MoE model as a tier-2-deep-strategist, maynard handles quicker, lighter workloads. The `code-scout` role is planned for future activation, which would leverage the `qwen2.5-coder-7b` model for code analysis tasks in the orchestrator's tool-calling pipeline.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:36 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:42 AM EST.*
