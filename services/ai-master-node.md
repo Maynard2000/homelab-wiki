@@ -42,24 +42,17 @@ Installed via `apt`:
 
 The playbook creates the following directories under user `maynard`:
 
-- `/home/maynard/lab-runner` — root of the Raphael runner workspace
-- `/home/maynard/lab-runner/tools` — tool definitions and scripts
-- `/home/maynard/.config/systemd/user` — user-level systemd unit files
+- **`/home/maynard/lab-runner/`** — root of the Raphael runner workspace
+- **`/home/maynard/lab-runner/tools/`** — tool definitions and scripts the AI agent can invoke
+- **`/home/maynard/.config/systemd/user/`** — user-level systemd unit files for the Raphael service
 
-All directories are owned by `maynard:maynard` with mode `0775`.
+### 3. Python Virtual Environment
 
-### 3. Raphael Runner
+A Python venv is created inside the runner directory, and Raphael's dependencies are installed into it. This isolates the AI agent's Python packages from the system Python.
 
-A Python virtual environment is created inside the runner directory, and the Raphael application is installed into it. The runner exposes a **FastAPI web interface on port 8090** (`raphael_port: 8090`). This is the AI agent interface that orchestrates tool calls, manages conversation context, and coordinates with other homelab services.
+### 4. Raphael Runner Service
 
-### 4. Recent Orchestrator Enhancements
-
-Per recent commits, the orchestrator now includes:
-
-- **4-zone KV cache architecture** — manages context windows across multiple zones for efficient memory use
-- **Thread lifecycle management** — handles creation, persistence, and cleanup of conversation threads
-- **Context-aware `create_tool` gate** — dynamically decides when to instantiate new tools based on conversation context
-- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before escalation
+The Raphael runner is a **FastAPI application** that exposes an AI agent interface on **port 8090**. It is managed as a **user-level systemd service** (unit files live in `~/.config/systemd/user/`). The service is started and enabled via systemd's user session.
 
 ---
 
@@ -67,36 +60,50 @@ Per recent commits, the orchestrator now includes:
 
 ### Deployment Flow
 
-1. **Provisioning:** The playbook `ai-master.yml` targets `hosts: ai-master` with `become: true` (root escalation). It installs packages, creates directories, sets up the Python venv, and installs Raphael.
-2. **Service Management:** Raphael runs as a **user-level systemd service** under `maynard`, with unit files stored in `~/.config/systemd/user/`. This keeps the service isolated from system-level daemons.
-3. **Wiki Guard:** A `_wiki_guard` module enforces path/Markdown linting, mobile table constraints (max 4 columns), and defensive JSON/Markdown parsing with error recovery.
+1. **Ansible playbook** `ai-master.yml` targets `hosts: ai-master` with `become: true`.
+2. Key variables:
+   - `ctrl_user`: `maynard`
+   - `ctrl_home`: `/home/maynard`
+   - `runner_dir`: `/home/maynard/lab-runner`
+   - `raphael_port`: `8090`
+3. Tasks run in order: install packages → create directories → set up venv → install Raphael → configure systemd unit → start and enable the service.
 
-### Key Ports & Endpoints
+### Network & Ports
 
 | Service | Port | Protocol |
 |---------|------|----------|
-| Raphael Runner | `8090` | HTTP (FastAPI) |
+| Raphael Runner | 8090 | HTTP (FastAPI) |
 
-### Data Flow
+The Raphael runner listens on `192.168.1.102:8090` and is accessible from other nodes on the LAN. It acts as the entry point for AI agent interactions — receiving prompts, orchestrating tool calls, and returning results.
 
-- **Inbound:** User requests hit the Raphael FastAPI endpoint on port 8090. The orchestrator processes them, manages thread context via the 4-zone KV cache, and dispatches tool calls as needed.
-- **Outbound:** Tool calls may reach other homelab nodes (e.g., inference nodes running `llama-server`). Results flow back through the orchestrator to the user.
-- **Ansible:** The `ai-master` node itself runs Ansible playbooks to configure other nodes in the cluster, making it the IaC execution host.
+### Recent Architecture Changes
 
-### Variables Reference
+Per recent commits, the orchestrator now features:
 
-| Variable | Value |
-|----------|-------|
-| `ctrl_user` | `maynard` |
-| `ctrl_home` | `/home/maynard` |
-| `runner_dir` | `/home/maynard/lab-runner` |
-| `raphael_port` | `8090` |
+- **4-zone KV cache architecture** — manages context windows across four memory zones for more efficient long-conversation handling
+- **Thread lifecycle management** — tracks and manages conversation threads
+- **Context-aware `create_tool` gate** — dynamically decides when to create new tools based on conversation context
+- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before the harness gives up, preventing runaway error loops
+
+### Role in the Cluster
+
+The AI Master Node does **not** run inference locally. Instead, it:
+
+- Orchestrates infrastructure via Ansible playbooks across all homelab nodes
+- Hosts the Raphael AI agent interface that can invoke tools and coordinate tasks
+- Routes inference requests to GPU-equipped nodes (e.g., `z170n` with GTX 1080 Ti running `llama-server`)
+- Manages wiki content and service documentation through the `_wiki_guard` linting pipeline
+
+### Service Bring-Up SOP
+
+Following the standard runbook, bringing up or updating a service on this node involves:
+
+1. Selecting the target node (`ai-master`)
+2. Preparing the service directory (e.g., `/opt/<service>`)
+3. Deploying via Ansible playbook
+4. Starting and enabling the service via systemd
+5. Verifying health checks and reviewing logs
+6. Committing changes to `homelab-iac` and updating the wiki
 
 ---
-
-## Summary
-
-The AI Master Node is a lean, CPU-only orchestration hub. It doesn't run inference itself — instead, it coordinates the cluster: executing Ansible playbooks, serving the Raphael AI agent interface on port 8090, and managing tool lifecycles with recent improvements to caching, thread management, and error handling. Its single-DIMM configuration leaves room for a RAM upgrade, but the lack of a discrete GPU means it will always remain a control-plane node rather than a compute node.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:04 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:10 AM EST.*
