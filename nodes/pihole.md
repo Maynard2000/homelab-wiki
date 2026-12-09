@@ -39,19 +39,29 @@ Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled v
 
 ## Deployment & Wiring
 
-The node is provisioned entirely by the Ansible playbook `pihole.yml` in `~/homelab-iac`. Key steps:
+The node is provisioned entirely by the Ansible playbook `pihole.yml` in `~/homelab-iac/playbooks/`. Key tasks:
 
-1. **Package install** — `apt` installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
-2. **Pi-hole config** — Upstream DNS, local DNS host records, and `/etc/dnsmasq.d` loading are set via `pihole-FTL --config` CLI commands.
-3. **Drop-in files** — Custom dnsmasq configs are copied to `/etc/dnsmasq.d/` with a handler to restart `pihole-FTL` on change.
-4. **Directory structure** — `/opt/infra`, `/opt/infra/caddy` (with `data/` and `config/` subdirs), and `/opt/infra/pxe` are created, owned by the `maynard` user.
-5. **SSH tunnel** — An `autossh` tunnel named `raphael-tunnel` forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
+1. **Package install** — `autossh`, `docker.io`, `docker-compose`, and `tailscale` are installed via apt.
+2. **Pi-hole v6 config** — Upstream DNS, local host records, and dnsmasq drop-in loading are set via `pihole-FTL --config` CLI commands (idempotent, `check_mode: false`).
+3. **Directory structure** — `/opt/infra/caddy`, `/opt/infra/caddy/data`, `/opt/infra/caddy/config`, and `/opt/infra/pxe` are created owned by user `maynard`.
+4. **SSH tunnel** — An autossh tunnel (`raphael-tunnel`) forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
 
-## Data Flow Summary
+### Data Flow
 
-- **DNS queries** from any LAN device hit `pihole-FTL` on port 53 → blocked if ad/tracker → forwarded to Cloudflare if clean → local overrides resolved from `dns.hosts` and dnsmasq drop-ins.
-- **HTTP requests** to `*.home` hit Caddy on port 80 → reverse-proxied to the appropriate internal service.
-- **PXE boot** requests from bare-metal clients are matched by client architecture → TFTP serves netboot.xyz images from `/opt/infra/pxe`.
+```
+Client → eth0:53 → pihole-FTL (block/allow)
+                  → upstream 1.1.1.1 / 1.0.0.1
+Client → eth0:80 → caddy → reverse-proxy → internal services
+PXE client → TFTP → /opt/infra/pxe → netboot.xyz images
+```
+
+## Drift Status
+
+| Defined | Detected | Drift |
+|---------|----------|-------|
+| active | active | none |
+
+All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are both defined and detected with no future roles planned.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:37 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:44 AM EST.*
