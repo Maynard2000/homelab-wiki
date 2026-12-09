@@ -42,46 +42,41 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data.
-- **qdrant** — Vector similarity database; stores embeddings for retrieval-augmented generation. Data lives under `/opt/raphael-rag/qdrant_storage`.
-- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` with the `small.en` model (int8 quantized). Accepts audio uploads at `POST /v1/audio/transcriptions` and returns transcriptions. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
-- **raphael-tts** — Text-to-speech sidecar powered by Kokoro-82M ONNX. Serves synthesized audio at port 8880. Uses a custom DSP profile (`raphael_dsp.json`) with tuned pitch lift (1.08), pre-emphasis, and multi-tap reverb for the "Great Sage" voice character.
-- **raphael-rag** — RAG API server that queries Qdrant and assembles context for LLM calls. Runs at port 8002.
-- **raphael-mapper** — Entity/concept mapper service at port 8003; resolves references and enriches queries before RAG retrieval.
-- **otterwiki** — Lightweight Markdown wiki engine serving the homelab's knowledge base at port 8080.
-- **raphael-router** — Lightweight LLM router running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` at port 8085. Performs fast intent classification and request triage before dispatching to heavier tier-1/tier-2 models on other nodes.
+- **qdrant** — Vector similarity database; stores embeddings for RAG retrieval. Data lives at `/opt/raphael-rag/qdrant_storage`.
+- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` with the `small.en` model (int8 quantised). Exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint. A homelab vocabulary prompt primes Whisper for technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX. Model and voices are pre-staged from `ai-master` and copied to `/opt/raphael-multimodal/tts/kokoro`. A custom DSP profile (`raphael_dsp.json`) applies pitch lift, pre-emphasis, and multi-tap reverb to produce the "Great Sage" voice character.
+- **raphael-rag** — FastAPI-based RAG API that queries Qdrant and assembles context windows for downstream LLM inference.
+- **raphael-mapper** — Entity/concept mapping service (port 8003) that normalises references across the knowledge graph.
+- **otterwiki** — Lightweight Markdown wiki for homelab documentation, served on port 8080.
+- **raphael-router** — Currently runs `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (detected on port 8085). This is the active fast-triage model; the node's *future* role is to become the dedicated tier-0 intent classifier.
 
 ## Deployment & Wiring
 
 ### Ansible Playbook
 
-All services are provisioned by the `migrate-tier0-to-orin-nano.yml` playbook targeting `hosts: orin-nano` with `become: true`. Key deployment steps:
+All Tier-0 services are deployed via `migrate-tier0-to-orin-nano.yml`, which targets `hosts: orin-nano` with `become: true`. Key steps:
 
-1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
-2. **Directory structure** — Creates `/opt/raphael-multimodal` (STT/TTS) and `/opt/raphael-rag` (Qdrant + cache) on NVMe, owned by `maynard`.
-3. **Python venv** — Isolated virtualenv at `/opt/raphael-multimodal/venv` with `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voice bundle (`voices-v1.0.bin`) from ai-master to `/opt/raphael-multimodal/tts/kokoro/`.
-5. **Service scripts** — Writes FastAPI server scripts for STT and TTS, each exposing `/health` and inference endpoints.
+1. **System deps** — installs `python3-venv`, `ffmpeg`, `libsndfile1`, `curl`.
+2. **Directory scaffold** — creates `/opt/raphael-multimodal/{stt,tts}` and `/opt/raphael-rag/{qdrant_storage,cache}` owned by `maynard`.
+3. **Python venv** — isolated venv at `/opt/raphael-multimodal/venv` with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`.
+4. **Model staging** — Kokoro-82M ONNX model and voices bundle copied from `ai-master`'s `/tmp/kokoro-stage/`.
+5. **Server scripts** — STT and TTS FastAPI servers written in-place with homelab-specific prompts and DSP parameters.
 
 ### Data Flow
 
 ```
-Audio Input → raphael-stt (:8001) → transcript
-                                        ↓
-raphael-router (:8085) → intent classification → dispatch to tier-1/tier-2
-                                        ↓
-raphael-mapper (:8003) → entity resolution
-                                        ↓
-raphael-rag (:8002) → queries qdrant (:6333) → context assembly
-                                        ↓
-raphael-tts (:8880) → spoken response
+Microphone → raphael-stt (:8001) → transcript
+  → raphael-router (:8085, Qwen2.5-3B triage)
+  → raphael-rag (:8002) ← qdrant (:6333) embeddings
+  → agx-orin llama-server (:8080, Qwen4-35B deep reasoning)
+  → raphael-tts (:8880) → speaker
 ```
 
-### Network & Storage
+The Orin Nano handles the **fast path** (STT, triage, retrieval, TTS) while delegating heavy reasoning to `agx-orin` (`192.168.1.117`). NFS exports on port 2049 allow other nodes to access shared NVMe data without duplicating storage.
 
-- **Primary interface:** `enP8p1s0` at 1000 Mb/s, IP `192.168.1.116`
-- **NFS exports:** NVMe storage shared to other homelab nodes on port 2049
-- **Loaded model:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on `:8085` (raphael-router)
-- **Drift status:** None — all defined services confirmed running
+### Drift Status
+
+**Drift: none.** All eight defined services are detected running. The only gap is the *future* role (tier-0-fast-triage-router as a dedicated classification-only service), which is not yet separated from the current `raphael-router` instance.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:45 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:51 PM EST.*
