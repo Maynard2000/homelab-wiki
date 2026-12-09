@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Raphael Harvester Service** is a batch data-collection pipeline deployed on the homelab's Alpine worker node (`pi4-worker-01`). Its job is to download specific segments from YouTube videos, slice them into individual WAV clips using silence detection, and stage them as a training dataset for the Raphael Piper TTS voice model. It is entirely provisioned and managed through an Ansible playbook—no manual setup is required on the worker.
+The **Raphael Harvester Service** is a batch data-collection pipeline deployed on the homelab's Alpine worker node. Its job is to download specific segments from YouTube videos, slice them into individual WAV clips using silence detection, and stage them as a training dataset for the Raphael Piper TTS voice model. It is entirely provisioned and managed through an Ansible playbook—no manual setup is required on the worker.
 
 ---
 
@@ -16,7 +16,7 @@ The **Raphael Harvester Service** is a batch data-collection pipeline deployed o
 | **WAV Output Dir** | `/opt/raphael-tts/dataset/wavs/` | Final sliced WAV clips ready for TTS training |
 | **Sources Manifest** | `/opt/raphael-tts/dataset/sources.txt` | Maps YouTube URLs to specific time ranges |
 | **Harvester Script** | `/opt/raphael-tts/scripts/harvest_dataset.py` | Python script that parses sources, downloads, and slices audio |
-| **Done Log** | `/opt/raphael-tts/dataset/.sliced_raw.log` | Tracks which raw segments have already been processed (incremental runs) |
+| **Done Log** | `/opt/raphael-tts/dataset/.sliced_raw.log` | Tracks which raw segments have already been processed |
 
 All files and directories are owned by `raphael_user` (defaults to `maynard`, the Ansible user) with `0755` permissions.
 
@@ -26,41 +26,48 @@ All files and directories are owned by `raphael_user` (defaults to `maynard`, th
 
 ### `sources.txt` — The Source Manifest
 
-This is a simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to pull. The playbook populates it with four base64-encoded URLs (decoded at deploy time) covering segments from the English dub of *The Great Sage / Raphael* series:
+This is a simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook populates it with four base64-encoded URLs pointing to English Dub segments (Episode 1, Season 2 clip, Episode 2, and Season 1 full), decoded at deploy time.
 
-- **EP1** — five short segments (dialogue clips)
-- **S2 Clip** — one continuous clip (00:00:00–00:02:15)
-- **EP2** — one segment (00:01:30–00:08:30)
-- **S1 Full** — five segments spread across a longer episode
+### `harvest_dataset.py` — The Batch Harvester & Slicer
 
-### `harvest_dataset.py` — The Batch Pipeline
+A self-contained Python 3 script that:
 
-A self-contained Python 3 script that runs the full harvest cycle:
+- **Parses** `sources.txt` into a list of `(url, [ranges])` tuples.
+- **Downloads** each time range from YouTube using `yt-dlp` (or equivalent) into the `raw/` directory.
+- **Slices** each raw file into individual clips using `ffmpeg` silence detection, writing numbered `raphael_NNN.wav` files into `wavs/`.
+- **Tracks progress** via `.sliced_raw.log` so re-runs skip already-processed segments (incremental operation).
+- **Auto-indexes** clip numbers by scanning existing `raphael_*.wav` files and continuing from the highest index found.
 
-1. **Parse sources** — reads `sources.txt`, skipping comments and blank lines, splitting each line on `|` into a URL and a list of time ranges.
-2. **Download** — uses `yt-dlp` (via `subprocess`) to pull the specified time range from each YouTube URL into `/opt/raphael-tts/dataset/raw/`.
-3. **Slice** — applies `ffmpeg` silence detection to chop each raw file into individual utterance-level WAV clips, written to `/opt/raphael-tts/dataset/wavs/` with sequential names like `raphael_001.wav`, `raphael_002.wav`, etc.
-4. **Incremental tracking** — maintains `.sliced_raw.log` so re-runs skip already-processed segments. The `next_clip_index()` function scans existing WAV files to determine the next sequential number, ensuring no naming collisions.
+### Directory Layout
+
+```
+/opt/raphael-tts/
+├── scripts/
+│   └── harvest_dataset.py
+└── dataset/
+    ├── sources.txt
+    ├── .sliced_raw.log
+    ├── raw/          ← intermediate downloads
+    └── wavs/         ← final training clips
+```
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Deployment Method
 
-The entire service is provisioned by a single Ansible playbook:
+The entire service is provisioned via a single Ansible playbook:
 
-```
-homelab-iac/playbooks/deploy_raphael_harvester.yml
-```
+- **Playbook**: `deploy_raphael_harvester.yml`
+- **Target host**: `pi4-worker-01` (configurable via `target_worker` variable)
+- **Privilege escalation**: `become: true` (runs as root to create `/opt` paths)
 
-**Target host:** `pi4-worker-01` (configurable via `target_worker` variable).
+### Playbook Task Flow
 
-**Key playbook tasks in order:**
-
-1. **Create directories** — `ansible.builtin.file` loop creates `dataset/`, `dataset/raw/`, and `dataset/wavs/` with correct ownership and `0755` mode.
-2. **Populate `sources.txt`** — decodes four base64-encoded YouTube URLs at runtime, writes the manifest via a heredoc, and sets ownership.
-3. **Deploy `harvest_dataset.py`** — uses `ansible.builtin.copy` to write the full Python script inline to `/opt/raphael-tts/scripts/`, executable mode `0755`.
+1. **Create directories** — Ensures `dataset/`, `dataset/raw/`, and `dataset/wavs/` exist with correct ownership and `0755` permissions.
+2. **Populate `sources.txt`** — Decodes four base64-encoded YouTube URLs, writes them with their time-range mappings into the manifest file, and sets ownership.
+3. **Deploy `harvest_dataset.py`** — Copies the full Python script inline (via `ansible.builtin.copy` with `content:` block) to `/opt/raphael-tts/scripts/`, making it executable.
 
 ### Variables
 
@@ -68,27 +75,30 @@ homelab-iac/playbooks/deploy_raphael_harvester.yml
 |---|---|---|
 | `target_worker` | `pi4-worker-01` | Ansible host to deploy on |
 | `raphael_user` | `maynard` | File ownership user |
-| `raphael_dir` | `/opt/raphael-tts` | Root install prefix |
+| `raphael_dir` | `/opt/raphael-tts` | Root install path |
 | `dataset_dir` | `/opt/raphael-tts/dataset` | Dataset staging root |
 
 ### Data Flow
 
 ```
-YouTube URLs (base64 in playbook vars)
+YouTube URLs + time ranges
         │
-        ▼
-  sources.txt ──► harvest_dataset.py
-                        │
-              ┌─────────┴─────────┐
-              ▼                   ▼
-         raw/ (downloads)    wavs/ (sliced clips)
-              │                   │
-              └── .sliced_raw.log ◄── (incremental guard)
+        ▼ (yt-dlp / ffmpeg download)
+  dataset/raw/  ─── intermediate audio files
+        │
+        ▼ (ffmpeg silence-detect slice)
+  dataset/wavs/ ─── raphael_NNN.wav clips
+        │
+        ▼ (consumed by)
+  Piper TTS training pipeline
 ```
 
-### No Systemd Unit or Network Exposure
+### Operational Notes
 
-This service is **not** a long-running daemon. It has no systemd unit, no listening ports, and no reverse-proxy integration. It is invoked manually (or via cron) on the worker node after deployment. The output WAV files in `/opt/raphael-tts/dataset/wavs/` are consumed downstream by the Piper TTS training pipeline.
+- **No systemd unit** is defined in the playbook—the harvester is run manually or via cron on the worker.
+- **Incremental by design**: The `.sliced_raw.log` ensures that re-running the script only processes new or unprocessed segments.
+- **No network ports** are opened; this is a purely batch/offline pipeline.
+- **Idempotent**: Re-running the playbook will not overwrite existing WAV clips or corrupt the done log.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:02 PM EST.*
