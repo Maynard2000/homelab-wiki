@@ -43,23 +43,25 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 ---
 
-## Scout & Surgeon AST Code-Editing Workflow
+## Scout & Surgeon AST Code-Editing Pipeline
 
-The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases (`~/lab-runner`, `~/homelab-iac`, and future edge/microcontroller repositories) across the 3-tier homelab cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
+The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
 
 ### 3-Tier Execution Pipeline
 
 | Stage | Node | Role |
 |---|---|---|
-| **Map** | `orin-nano` (`192.168.1.116:8003`) | AST/Contract map |
-| **Scout** | `z170n` (`192.168.1.103:8080`) | Target file ID |
-| **Surgeon** | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
+| **Map** | `orin-nano` (`192.168.1.116:8003`) | Packages repo, returns AST/Contract map |
+| **Scout** | `z170n` (`192.168.1.103:8080`) | Identifies minimal target files/line ranges |
+| **Surgeon** | `agx-orin` (`192.168.1.128:8080`) | Generates search/replace hunks |
 
-- **Stage 1 — Map:** `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. `orin-nano` returns the compact Markdown AST/Contract map plus structured line spans.
-- **Stage 2 — Scout:** `z170n` runs `Qwen2.5-Coder-14B`. It identifies only the minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (returning full files when ≤ 140 lines to preserve surrounding block context).
-- **Stage 3 — Surgeon:** `agx-orin` runs `Qwen2.5-32B`. It generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match on pass 1.
-- **Stage 4 — Sandbox Verification & Staging:** `verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, and re-POSTs the patched tree to `orin-nano:8003/map`. Rejects any patch that introduces a `PYTHON_SYNTAX_ERROR`. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
-- **Stage 5 — Human Approval Gate:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live repository files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
+**Stage details:**
+
+- **Stage 1 — Map:** `mapper_client.build_repo_tarball()` streams the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) to `POST /map`. Returns compact Markdown AST/Contract map plus structured line spans.
+- **Stage 2 — Scout:** `Qwen2.5-Coder-14B` identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines).
+- **Stage 3 — Surgeon:** `Qwen2.5-32B` generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
+- **Stage 4 — Sandbox Verification:** `verify_and_diff_edits()` copies the repo to `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, re-POSTs to `orin-nano:8003/map`, rejects patches with `PYTHON_SYNTAX_ERROR`, and writes verified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+- **Stage 5 — Human Approval Gate:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files update only after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
 
 ---
 
@@ -72,7 +74,7 @@ Key lessons from container prototyping on `sandbox-pi` (`192.168.1.99`) and depl
 - **Port `8080` is reserved** on `sandbox-pi` — an existing `python3` service listens on `0.0.0.0:8080`. Use `8088` or another free port.
 - **Docker module:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER`.
 - **SSH connectivity:** Both `sandbox-pi` and `appliance-pi` connect over passwordless SSH using `/home/maynard/.ssh/id_ed25519_homelab`. Always verify `ansible_connection` is SSH (never `local`) before running playbooks.
-- **`host_vars` precedence:** Stale `host_vars` files can override `hosts.yml` settings. Remove stale overrides when changing connection methods.
+- **Inventory precedence:** Stale `host_vars` files can override `hosts.yml`. Remove stale overrides and verify with `ansible -i <inventory> <host> -m ping` before running new playbooks.
 
 ---
 
@@ -82,10 +84,10 @@ Key lessons from container prototyping on `sandbox-pi` (`192.168.1.99`) and depl
 
 A planned migration of the OtterWiki container to a new target node:
 
-1. **Stop Container on Source** — `docker-compose -f /opt/otterwiki/docker-compose.yml down`
-2. **Sync Data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/`
-3. **Update Ansible Playbooks** — Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
-4. **Verify and Clean Up** — Confirm `http://wiki.home` loads pages and logins correctly, then decommission the old host.
+1. **Stop Container on Source:** `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync Data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/`
+3. **Update Ansible Playbooks:** Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
+4. **Verify and Clean Up:** Confirm `http://wiki.home` loads pages and logins correctly, then decommission the old host.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:36 PM EST.*
