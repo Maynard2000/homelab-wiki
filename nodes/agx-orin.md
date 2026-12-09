@@ -48,24 +48,23 @@ The Ansible playbook performs the following on first provisioning:
 | **CLI packages** | Installs curl, git, htop, tmux, cmake, build-essential, python3-venv |
 | **CUDA paths** | Writes `/etc/profile.d/cuda.sh` with PATH and LD_LIBRARY_PATH |
 | **Power mode** | Sets Jetson to MAXN (mode 0) via `nvpmodel -m 0` |
-| **Clock locking** | Creates `jetson-clocks.service` to lock CPU/GPU clocks at boot |
+| **Clock lock** | Creates `jetson-clocks.service` to lock clocks at boot |
 | **Docker** | Ensures Docker daemon is started and enabled |
 
-### 2. LLM Inference Service
+### 2. LLM Inference Service (`llama-server.service`)
 
-The node runs a **llama.cpp server** as a systemd-managed service:
+The primary workload on this node is a **llama.cpp inference server** serving a quantized Qwen4-35B model:
 
-- **Service name:** `llama-server`
-- **Systemd unit:** `llama-server.service`
+- **Unit:** `llama-server.service` (systemd, enabled)
 - **Port:** `8080`
-- **State:** enabled and running
-- **Loaded model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **State:** Running and detected active
 
-This is the primary inference endpoint for the homelab's tier-2 deep-strategist workload. The model is a quantized Qwen4 35B (A3B architecture) in IQ4_XS format, split across two GGUF shards.
+This service exposes an OpenAI-compatible API on port 8080, allowing the orchestrator and other homelab agents to route deep-reasoning tasks to this node.
 
-### 3. Future Services (Planned)
+### 3. Future: Vision Model (Planned)
 
-- **Vision model** — on-demand inference service (port/unit TBD via inventory variables)
+A `vision-model` service is defined as a future addition with state `on-demand`. This aligns with the planned `vision-inference` role and will handle multimodal workloads when deployed.
 
 ---
 
@@ -73,28 +72,26 @@ This is the primary inference endpoint for the homelab's tier-2 deep-strategist 
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`homelab-iac/playbooks/setup-agx-orin.yml`) targets `hosts: agx-orin` with `become: true`
-2. Network is configured first (static IP via `nmcli`), then packages, then CUDA environment
-3. A custom `jetson-clocks.service` systemd unit is written to `/etc/systemd/system/` and enabled via handler
-4. Docker is ensured running for containerized workloads
-
-### Systemd Units on This Node
-
-| Unit | Purpose |
-|------|---------|
-| `jetson-clocks.service` | Oneshot; locks CPU/GPU to max clocks at boot |
-| `llama-server.service` | Runs llama.cpp inference on port 8080 |
-| `docker.service` | Container runtime daemon |
+1. **Inventory registration** — `agx-orin` is registered in `profile_infra.yaml` with its endpoint, hardware specs, and role definitions.
+2. **Ansible provisioning** — `setup-agx-orin.yml` is executed against the `agx-orin` host group, applying baseline configuration (networking, packages, CUDA, power management, Docker).
+3. **Systemd services** — `jetson-clocks.service` locks CPU/GPU clocks at boot for maximum inference throughput. `llama-server.service` starts the LLM inference endpoint.
+4. **Discovery** — The homelab discovery process probes the node, confirms roles match defined intent, and records the loaded model on port 8080.
 
 ### Network & Data Flow
 
-- **Inbound:** The orchestrator reaches `agx-orin` at `192.168.1.128:8080` for LLM inference requests
-- **Outbound:** DNS resolves via `192.168.1.2` (Pi-hole) and `1.1.1.1` (Cloudflare); gateway is `192.168.1.1`
-- **SSH:** Standard port 22 for Ansible management and operator access
+- **Inbound:** The orchestrator connects to `agx-orin` at `192.168.1.128:8080` for LLM inference requests.
+- **SSH:** Standard port 22 for Ansible management and remote access.
+- **Outbound:** DNS resolves via `192.168.1.2` and `1.1.1.1`; gateway at `192.168.1.1`.
+
+### Key Systemd Units
+
+- `jetson-clocks.service` — oneshot, locks clocks after `multi-user.target`
+- `llama-server.service` — long-running, serves Qwen4-35B on port 8080
+- `docker.service` — container runtime, enabled at boot
 
 ### Drift Status
 
-The node reports **zero drift** — defined roles match detected roles, and the defined service (`llama-server` on port 8080) is confirmed running with the expected model loaded. The node is fully aligned with operator intent.
+**Drift: None.** Defined and detected states are fully aligned. The node is active, serving its intended model, with no configuration gaps.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:46 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:52 PM EST.*
