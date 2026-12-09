@@ -14,7 +14,7 @@ The **NVIDIA Jetson AGX Orin Developer Kit** (`agx-orin`) is a tier-2 edge AI no
 | **Architecture** | aarch64 (ARM64) |
 | **CPU** | 12× Cortex-A78AE @ 2201.6 MHz |
 | **GPU/Accelerator** | Orin (nvgpu), driver 540.4.0 |
-| **Storage** | 59.3 GB eMMC + 119.2 GB NVMe |
+| **Storage** | 59.3 GB eMMC + 119.2 GB NVMe (Fanxiang S501) |
 | **Network** | `eno1` — 1000 Mb/s Ethernet |
 | **Wireless** | Realtek RTL8822CE 802.11ac (down) |
 | **BIOS** | 36.4.7-gcid-42132812 (2025-09-18) |
@@ -48,22 +48,22 @@ The Ansible playbook performs the following on first provisioning:
 | **CLI packages** | Installs curl, git, htop, tmux, cmake, build-essential, python3-venv |
 | **CUDA paths** | Writes `/etc/profile.d/cuda.sh` for PATH and LD_LIBRARY_PATH |
 | **Power mode** | Sets Jetson to MAXN (mode 0) via `nvpmodel -m 0` |
-| **Clock lock** | Creates `jetson-clocks.service` to lock clocks at boot |
+| **Clock lock** | Creates `jetson-clocks.service` to lock clocks at max on boot |
 | **Docker** | Ensures Docker daemon is started and enabled |
 
 ### 2. LLM Inference Service (`llama-server.service`)
 
-The node runs **llama-server** as a systemd service on port **8080**, currently serving:
+The node runs a llama.cpp-based inference server on port **8080**, managed by a systemd unit named `llama-server.service`.
 
-- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-- **Unit:** `llama-server.service`
-- **State:** enabled and running
+- **Model loaded:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **Port:** 8080
+- **State:** enabled and running (detected)
 
-This provides OpenAI-compatible API endpoints for deep reasoning tasks assigned by the orchestrator.
+This is the primary service fulfilling the `tier-2-deep-strategist` role — handling complex reasoning tasks that benefit from the larger 35B-parameter model with quantized weights.
 
-### 3. Future: Vision Model Service
+### 3. Future: Vision Model (planned)
 
-A `vision-model` service is planned (on-demand) to support the `vision-inference` role, though it is not yet deployed.
+A `vision-model` service is planned for on-demand activation. Port and unit details are templated in inventory and not yet deployed.
 
 ---
 
@@ -71,37 +71,41 @@ A `vision-model` service is planned (on-demand) to support the `vision-inference
 
 ### Network Configuration
 
-- **IP:** 192.168.1.128/24
+- **Interface:** `eno1` (driver: `nvethernet`)
+- **Static IP:** 192.168.1.128/24
 - **Gateway:** 192.168.1.1
 - **DNS:** 192.168.1.2, 1.1.1.1
-- **Interface:** `eno1` (nvethernet driver), MAC 48:b0:2d:78:aa:6a
+- **Connection name:** "Wired connection 1" (NetworkManager)
 
 ### Systemd Units
 
 | Unit | Purpose |
 |------|---------|
-| `jetson-clocks.service` | Locks CPU/GPU clocks to max on boot |
-| `llama-server.service` | Runs LLM inference on port 8080 |
-| `docker.service` | Container runtime (enabled) |
+| `jetson-clocks.service` | Oneshot; locks CPU/GPU clocks to max performance at boot |
+| `llama-server.service` | Runs the Qwen4-35B inference server on port 8080 |
+| `docker.service` | Container runtime (enabled, started) |
 
 ### Data Flow
 
-1. **Orchestrator** (control plane) routes deep-strategist tasks to `agx-orin:8080`
-2. **llama-server** loads the Qwen4-35B model and serves inference via HTTP API
-3. **CUDA acceleration** leverages the Orin GPU for ARM64-native inference
-4. **Discovery** periodically probes the node and confirms service state (no drift detected)
+1. **Control plane** (orchestrator) sends inference requests to `agx-orin:8080`
+2. **llama-server** loads the Qwen4-35B GGUF model (split across 2 shards) into GPU memory via CUDA
+3. Responses stream back to the orchestrator for further routing or user delivery
 
-### Management
+### Deployment Pipeline
 
-- **Provisioning:** Ansible playbook `setup-agx-orin.yml` from `homelab-iac` repo
-- **Inventory:** Node registered in `profile_infra.yaml` with full hardware/service metadata
-- **Monitoring:** Service discovery confirms `llama-server` running on port 8080 with expected model loaded
-
----
-
-## Summary
-
-`agx-orin` is a fully configured edge AI node running Qwen4-35B inference on ARM64 CUDA hardware. It serves as the homelab's deep-reasoning workhorse, managed entirely through infrastructure-as-code with zero configuration drift.
+- **Inventory:** Node registered in `profile_infra.yaml` with full hardware specs, roles, and service definitions
+- **Provisioning:** `setup-agx-orin.yml` Ansible playbook handles first-boot configuration
+- **State tracking:** `defined` vs `detected` roles and services are compared for drift — currently **zero drift**
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:27 AM EST.*
+
+## Service Summary
+
+| Service | Port | Model |
+|---------|------|-------|
+| `llama-server` | 8080 | Qwen4-35B-A3B-UD-IQ4_XS |
+
+The node is healthy, fully aligned with its intended role, and ready to accept deep-reasoning workloads from the orchestrator.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:33 AM EST.*
