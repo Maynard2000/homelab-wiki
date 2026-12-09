@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 03:46 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 03:48 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -55,7 +55,7 @@
 | RAG Reference Curation Pipeline | [`services/curate-refs-pipeline`](/services/curate-refs-pipeline) | 2026-12-09 02:59 AM EST |
 | SAGE Dataset Filtering & Finetuning Pipeline | [`services/sage-dataset-pipeline`](/services/sage-dataset-pipeline) | 2026-12-09 03:17 AM EST |
 | SAGE Fine-Tune Runner | [`services/sage-finetune-runner`](/services/sage-finetune-runner) | 2026-12-09 03:46 AM EST |
-| Pure SAGE Filter | [`services/filter-pure-sage`](/services/filter-pure-sage) | 2026-12-09 12:44 AM EST |
+| Pure SAGE Filter | [`services/filter-pure-sage`](/services/filter-pure-sage) | 2026-12-09 03:48 AM EST |
 | Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-09 02:43 AM EST |
 | Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-09 02:54 AM EST |
 | Raphael Train Scripts & Fine-Tuning | [`services/raphael-train-scripts`](/services/raphael-train-scripts) | 2026-12-09 03:25 AM EST |
