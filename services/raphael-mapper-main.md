@@ -47,21 +47,21 @@ Handles three web technologies:
 
 | Language | What It Extracts |
 |---|---|
-| **HTML** | Structural elements, IDs, classes, links |
-| **CSS** | Selectors, properties, media queries |
-| **JS** | Functions, exports, DOM references |
+| **HTML** | Element tags, IDs, classes, `src`/`href` references |
+| **CSS** | Selectors, property declarations, media queries |
+| **JavaScript** | Function declarations, `fetch`/`axios` calls, DOM queries |
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat inventory of all configuration keys and their values across the repository.
+Parses `.json`, `.yml`, and `.yaml` files to extract key-value configuration pairs, enabling the pipeline to understand project settings without reading full config files.
 
 ### 5. Contract Builder (`contract.py`)
 
-Assembles the final outputs:
+Three key functions:
 
-- **`build_contract_report()`** — Merges all parsed data into a unified contract report (routes, classes, config keys, web elements).
-- **`render_markdown()`** — Produces LLM-ready Markdown from the parsed data and contract.
-- **`render_config_section()`** — Appends a dedicated config summary section.
+- **`build_contract_report(parsed)`** — Cross-references all parsed data to produce a structured contract: which routes exist, which templates they reference, which CSS classes are used, and any mismatches (e.g., a route references a template that doesn't exist).
+- **`render_markdown(parsed, contract)`** — Converts the full parsed output into compact, LLM-ready Markdown for token-efficient prompting.
+- **`render_config_section(parsed)`** — Appends a config summary section to the Markdown output.
 
 ---
 
@@ -69,71 +69,43 @@ Assembles the final outputs:
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`:
-   - Creates `/opt/raphael-mapper` with an isolated Python `venv`
-   - Copies application source files (`main.py`, `contract.py`, `parsers/`)
-   - Installs dependencies (FastAPI, uvicorn, BeautifulSoup, etc.)
-   - Sets ownership to the `raphael` system user
-   - Writes and enables `raphael-mapper.service` via systemd
+The Ansible playbook `deploy_mapper.yml` handles provisioning:
 
-2. **Systemd unit** (`raphael-mapper.service`) manages the process lifecycle — starts uvicorn serving the FastAPI app on port `8003`, restarts on failure.
+1. Creates `/opt/raphael-mapper` with the `raphael` user as owner
+2. Sets up an isolated Python `venv` and installs FastAPI + uvicorn
+3. Copies application source files (`main.py`, `parsers/`, `contract.py`)
+4. Writes the `raphael-mapper.service` systemd unit
+5. Enables and starts the service
 
-### Data Flow
+### Systemd Unit
+
+The `raphael-mapper.service` runs uvicorn bound to `0.0.0.0:8003`, restarts on failure, and runs as the unprivileged `raphael` user.
+
+### Request Data Flow
 
 ```
-Client (Raphael AI)
-  │
-  │  POST /map  (tarball of repo)
-  ▼
-FastAPI (port 8003)
-  │
-  ├── SHA-256 hash of tarball → cache lookup
-  │     └── HIT → return cached response instantly
-  │     └── MISS → parse ↓
-  │
-  ├── Extract tar → iterate files
-  │     ├── .py  → py_parser   → AST map
-  │     ├── .html/.htm → web_parser → HTML map
-  │     ├── .css → web_parser  → CSS map
-  │     ├── .js  → web_parser  → JS map
-  │     └── .json/.yml/.yaml → config_parser → Config map
-  │
-  ├── build_contract_report() → unified contract
-  ├── render_markdown() + render_config_section() → LLM text
-  │
-  └── Return JSON response (contract + parsed + markdown)
+Tarball Upload → POST /map
+  → SHA-256 digest computed
+  → Cache check (OrderedDict, max 16 entries)
+  → If miss: iterate tar members
+    → Skip .git, __pycache__, venv, node_modules, dotfiles
+    → Filter by extension: .py, .html, .htm, .css, .js, .json, .yml, .yaml
+    → Dispatch to appropriate parser
+  → build_contract_report() cross-references all parsed data
+  → render_markdown() + render_config_section() produce LLM text
+  → Return JSON: {sha256, cache_hit, files_parsed, contract, parsed, markdown}
 ```
 
-### Caching
+### Caching Strategy
 
-- An `OrderedDict`-based LRU cache holds up to **16 entries** keyed by SHA-256 of the uploaded tarball.
-- Cache hits return instantly with `"cache_hit": true`.
-- Eviction is FIFO (oldest entry dropped when capacity exceeded).
+An `OrderedDict`-based LRU cache (max 16 entries) keyed by SHA-256 of the raw tarball bytes. On cache hit, the response is returned immediately with `cache_hit: true`, avoiding re-parsing. Eviction uses `popitem(last=False)` to drop the oldest entry.
 
 ### Ignored Paths
 
-The mapper skips files inside `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directories — keeping the map focused on source code.
+The mapper skips these directories during tarball traversal:
 
-### Supported File Extensions
-
-- `.py` — Python AST parsing
-- `.html`, `.htm` — HTML structure extraction
-- `.css` — CSS selector/property mapping
-- `.js` — JavaScript function/export analysis
-- `.json`, `.yml`, `.yaml` — Config key inventory
+- `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`
+- Any path component starting with `.` (dotfiles/dot-directories)
 
 ---
-
-## Quick Verification
-
-```bash
-# Health check
-curl -s http://192.168.1.116:8003/health
-
-# Map a repo (example)
-tar czf /tmp/repo.tar.gz -C /path/to/project .
-curl -s -X POST http://192.168.1.116:8003/map \
-  -F "archive=@/tmp/repo.tar.gz" | jq '.contract'
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:43 AM EST.*
