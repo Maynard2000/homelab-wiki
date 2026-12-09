@@ -54,18 +54,19 @@ Three baseline services are enabled and started by the playbook:
 - **acpid** — ACPI event handler (power button, etc.)
 - **syslog** — System logging
 
-No application-level services are defined or detected. The `services` array in the node YAML is empty (`defined: []`, `detected: []`), confirming this is a bare utility node.
+No application-level services are defined or detected. The `services` array in the node YAML is empty across all states (`defined: []`, `detected: []`, `future: []`).
 
 ---
 
-## Roles & Future Plans
+## Role & Future Plans
 
-| Status | Role |
+| State | Role |
 |---|---|
-| **Defined / Detected** | `diskless-alpine-node` |
+| **Defined** | `diskless-alpine-node` |
+| **Detected** | `diskless-alpine-node` |
 | **Future** | `seaweedfs-volume` |
 
-The node is currently assigned the role **diskless-alpine-node** — both in defined intent and detected reality. A future role of **seaweedfs-volume** is planned but not yet provisioned. No services, models, or ports are associated with this node today.
+The node's defined and detected roles are in sync (no drift). The future role of `seaweedfs-volume` indicates a planned expansion to serve as a distributed storage volume node, but no SeaweedFS packages, services, or ports are currently configured.
 
 ---
 
@@ -75,30 +76,30 @@ The node is currently assigned the role **diskless-alpine-node** — both in def
 
 The node is provisioned via `~/homelab-iac/playbooks/appliance.yml`:
 
-- **Host target:** `appliance` (from `inventory.json`)
-- **Privilege escalation:** `become: true` (runs as root)
+- **Target host:** `appliance`
+- **Privilege escalation:** `become: true` (root)
 - **Package manager:** `community.general.apk` (Alpine's `apk`)
 - **Tasks:** Install packages → patch sudoers → enable OpenRC services
 
+### Service Bringup SOP
+
+Per the homelab's standard operating procedure, any future service deployment on `appliance` would follow:
+
+1. Select node based on resource requirements
+2. Create service directory (e.g., `/opt/<service>`)
+3. Deploy via Ansible playbook
+4. Start and enable using OpenRC
+5. Verify health, review logs, rollback if needed
+
 ### Network & Access
 
-- **IP:** `192.168.1.167`
 - **SSH:** Standard port 22 via `sshd`
-- **No application ports** are open or configured
+- **IP:** `192.168.1.167` on the `192.168.1.0/24` LAN
+- **No additional ports** are open or configured
 
-### Data Flow
+### Drift Status
 
-There is no active data flow. The node is a passive utility — reachable over SSH, capable of running scripts or network tasks, but not serving any workloads. When the future SeaweedFS role is activated, it will require a service directory (e.g., `/opt/seaweedfs`), an OpenRC unit, and disk provisioning (currently absent — no block devices detected).
-
----
-
-## Drift Status
-
-| Defined | Detected | Drift |
-|---|---|---|
-| active | active | **none** |
-
-The node's defined and detected states are in sync. No configuration drift has been recorded.
+The node reports **no drift** — defined state matches detected state. It is registered, reachable, and operating as expected for its current minimal role.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:02 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:08 PM EST.*
