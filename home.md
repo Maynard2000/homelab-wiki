@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 05:25 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 05:27 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -26,7 +26,7 @@
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-09 04:32 AM EST |
 | Node Deep-Dive: pi4-worker-01 | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-09 04:45 AM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-09 02:40 AM EST |
-| Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-09 02:22 AM EST |
+| Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-09 05:27 AM EST |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-09 04:13 AM EST |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-09 02:24 AM EST |
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-09 03:28 AM EST |
