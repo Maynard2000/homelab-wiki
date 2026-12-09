@@ -42,7 +42,7 @@ A single Nginx container is deployed as a staging test workload:
 | **Container port** | `80` |
 | **Restart policy** | `unless-stopped` |
 
-Port `8080` was originally attempted but **rejected** because a `python3` service already listens on `0.0.0.0:8080` on this node. Port `8088` was chosen instead after confirming it was free.
+Port `8080` was originally attempted but failed with `address already in use` because an existing `python3` service already listens on `0.0.0.0:8080` on this node. Port `8088` was chosen as the working alternative.
 
 ---
 
@@ -50,47 +50,48 @@ Port `8080` was originally attempted but **rejected** because a `python3` servic
 
 ### Ansible Inventory
 
-The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure:
+The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure (`all → children → sandbox / appliance`). SSH connectivity uses the key `/home/maynard/.ssh/id_ed25519_homelab`. An earlier version used `ansible_connection: local`, which risked executing playbooks locally on `ai-master` instead of reaching the Pi over the network — this was corrected and is now a documented lesson.
+
+**Pre-flight check pattern:**
 
 ```
-all → children → sandbox / appliance
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-- **Connection:** SSH (never `local`) using key `/home/maynard/.ssh/id_ed25519_homelab`
-- **Pre-flight check:** Always run `ansible -i .../hosts.yml sandbox -m ping` before executing new playbooks to confirm SSH reachability.
+Always run this before executing any new staging playbook.
 
 ### Playbook: `sandbox_nginx.yml`
 
-The deployment playbook runs against the `sandbox` host group with `become: true` (root privileges). Here is the task flow:
+The deployment playbook runs against the `sandbox` host group with `become: true` (root privileges). It executes these tasks in order:
 
 1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present with cache update.
 2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
-3. **Start Docker service** — `ansible.builtin.service` enables and starts the `docker` systemd unit.
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, starts it with port mapping `8088:80`, and sets restart policy to `unless-stopped`.
-5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay, expecting HTTP 200.
+3. **Start Docker service** — `ansible.builtin.service` sets `docker` to `started` and `enabled: true` (systemd unit).
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, binds `8088:80`, and sets restart policy to `unless-stopped`.
+5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` (delegated to localhost) up to 10 retries with 2-second delays, expecting HTTP 200.
 6. **Report status** — `ansible.builtin.debug` outputs the final verification result.
 
-### Data Flow Summary
+### Data Flow
 
 ```
-ai-master (Ansible controller)
-  │
-  ├─ SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │                                │
-  │                                ├─ systemd: docker.service (enabled, started)
-  │                                ├─ docker group: maynard
-  │                                └─ container: nginx_sandbox
-  │                                     └─ 0.0.0.0:8088 → 80/tcp (nginx:alpine)
-  │
-  └─ HTTP probe (localhost) ──► 192.168.1.99:8088 (verification)
+ai-master ──SSH──▶ sandbox-pi (192.168.1.99)
+                        │
+                        ├── systemd: docker.service (boot-enabled)
+                        │
+                        └── Docker Engine
+                              └── nginx_sandbox container
+                                    ├── listens on container port 80
+                                    └── mapped to host port 8088
+                                          │
+                                          ▼
+                              LAN clients → 192.168.1.99:8088
 ```
 
-### Lessons Learned & Guardrails
+### Key Lessons Encoded
 
-- **Inventory syntax matters:** An earlier version used play-level list syntax and `ansible_connection: local`, which would have executed tasks locally on `ai-master` instead of SSH-ing to the Pi. This was corrected to standard group-based YAML with explicit SSH.
-- **Port conflicts:** Port `8080` is occupied by a `python3` service on `sandbox-pi`. Always verify port availability before assigning container bindings.
-- **ARM64 image requirement:** All container images must have `linux/arm64` manifests. The `nginx:alpine` image satisfies this; always check before deploying new workloads.
-- **`appliance-pi` contrast:** The production node (`appliance-pi` at `192.168.1.167`) runs Alpine Linux with `apk` + OpenRC (no `systemd`, busybox userland). Playbooks targeting it must use `community.general.apk` and `ansible.builtin.service` with OpenRC semantics — never assume `systemd` availability.
+- **Port conflicts:** Always check for existing listeners before binding host ports. Port `8080` is occupied by a `python3` service on this node.
+- **ARM64 images only:** Verify `linux/arm64` support before pulling any image.
+- **SSH not local:** Inventory must use SSH connection to `192.168.1.99`, never `ansible_connection: local`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:15 AM EST.*
