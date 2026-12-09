@@ -34,60 +34,73 @@ The orchestrator now implements a **4-zone KV cache architecture** with thread l
 | `cluster_health` | Fast read-only health check across all nodes |
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
+| `read_inventory` | List all known cluster machines, IPs, OS, hardware, RAM, GPUs |
+
+### Discovery & Networking
+
+| Tool | What It Does |
+|------|--------------|
 | `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
-| `read_inventory` | Lists all known machines, IPs, OS, hardware, RAM, GPUs |
-
-### Documentation & Knowledge
-
-| Tool | What It Does |
-|------|--------------|
-| `wiki_read` | List or read Markdown pages on wiki.home |
-| `wiki_search` | Read-only keyword search across wiki pages |
-| `remember_fact` | Appends a bullet to `MEMORY.md` |
-| `save_skill` | Appends a validated runbook to `SKILLS.md` |
-
-### External & Utility
-
-| Tool | What It Does |
-|------|--------------|
-| `fetch_url` | Fetches and extracts plain text from an HTTP/HTTPS URL |
-| `web_search` | Searches the public web for docs, releases, troubleshooting |
-| `git_sync` | Stage, commit, and push changes in allowed repos |
+| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
 | `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
-| `create_tool` | Build a new tool (gated—only on explicit user request) |
+
+### Knowledge & Memory
+
+| Tool | What It Does |
+|------|--------------|
+| `remember_fact` | Append a bullet point to `MEMORY.md` |
+| `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
+| `wiki_read` | List or read a specific Markdown page on `wiki.home` |
+| `wiki_search` | Read-only keyword search across wiki pages |
+| `web_search` | Search the public web for docs, releases, or troubleshooting |
+
+### Automation & Tooling
+
+| Tool | What It Does |
+|------|--------------|
+| `git_sync` | Stage, commit, and push changes in an allowed repo |
+| `create_tool` | Build a new tool module (only on explicit user request) |
 
 ---
 
-## (3) How It Is Wired Together
+## (3) How It Is Deployed and Wired Together
 
-### Orchestrator & Thread Lifecycle
+### Orchestrator Architecture
 
-The orchestrator sits at the top of the call chain. Recent architecture (commit `350d283`) introduces:
+The orchestrator is the central dispatcher. It uses a **4-zone KV cache** to manage context across multi-step tool invocations:
 
-- **4-Zone KV Cache** — Context is partitioned into four zones (system prompt, inventory state, conversation history, tool results) to manage token budget efficiently.
-- **Thread Lifecycle** — Each user request spawns a thread that tracks state through classification → routing → execution → response.
-- **Context-Aware `create_tool` Gate** — The `create_tool` tool is only unlocked when the orchestrator detects an explicit user intent to build something new, preventing accidental tool generation.
+- **Zone 1–3**: Short-term, working, and session context zones that hold recent tool outputs and user intent.
+- **Zone 4**: Persistent context for long-lived facts and skill references.
 
-### Error Handling & Guard Rails
+Thread lifecycle management ensures each conversation thread maintains its own cache state, preventing context bleed between independent tasks.
 
-- **Tool Parse/Lint Cap** (commit `44e802c`): Consecutive tool parse or lint errors are capped at **2 retries** before the orchestrator aborts and surfaces the failure. This prevents runaway loops on malformed tool output.
-- **`_wiki_guard.py`** (commits `5c1e1ca`, `e81bcd5`, `c1c32d0`): Centralizes all path validation, Markdown linting, and error recovery. Enforces a **max 4-column mobile table** rule and provides defensive JSON/Markdown parsing with graceful fallback.
+### Context-Aware `create_tool` Gate
+
+The `create_tool` tool is gated behind a context-aware check: it is **only invoked when the user explicitly asks** to create, build, or make a new tool. This prevents accidental tool generation during normal operations.
+
+### Error Handling & Linting
+
+Recent commits hardened the suite with defensive parsing and error recovery:
+
+- **Tool parse/lint errors** are capped at **2 consecutive retries** before the harness aborts, preventing runaway error loops.
+- **`_wiki_guard.py`** centralizes all path validation, Markdown linting, and error recovery logic. It enforces a **max 4-column mobile table linter**, ensuring all wiki output remains mobile-friendly.
+- Defensive JSON/Markdown parsing catches malformed tool outputs before they propagate.
 
 ### Data Flow
 
 1. **User request** arrives at the orchestrator.
 2. Orchestrator classifies intent and selects the appropriate tool.
-3. Tool executes via `run(**kwargs)`, reading from `inventory.json` or live nodes as needed.
-4. Results flow back through the orchestrator's KV cache zones.
-5. If the tool produces wiki content, `_wiki_guard.py` validates formatting before output.
+3. Tool executes via `run(**kwargs)`, typically SSH-ing into cluster nodes or reading local files.
+4. Results are cached in the orchestrator's KV zones and returned to the user.
+5. For wiki output, `_wiki_guard.py` validates formatting before publishing.
 
 ### Inventory Management
 
-`discover_nodes` performs LAN scans, detects OS/init system/hardware/RAM/GPU/Docker status, and writes both `inventory.json` (machine-readable) and `inventory.md` (human-readable). All cluster-facing tools (`cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node`) read from this inventory to know which nodes to target.
+`inventory.json` is the single source of truth for cluster node data. It is updated by `discover_nodes` and read by most inspection tools. `inventory.md` is a human-readable mirror generated from the same data.
 
-### Git Sync
+### Git Integration
 
-`git_sync` keeps the wiki and documentation repositories (`raphael` or `homelab-iac`) in sync with remote, staging and committing changes automatically after wiki generation or manual edits.
+`git_sync` handles version control for allowed repositories (`raphael` and `homelab-iac`), enabling automated commits of configuration changes, inventory updates, and wiki edits.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:41 AM EST.*
