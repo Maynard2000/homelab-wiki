@@ -30,47 +30,74 @@ The Autonomous Voice Optimizer is a self-tuning pipeline that continuously impro
 
 Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`) that GPT-SoVITS consumes during fine-tuning.
 
-### 2. Evaluation & Benchmarking
+### 2. Nightly Evaluation Cycle
 
-The optimizer synthesizes three fixed benchmark prompts via the TTS backend at `127.0.0.1:9880`. Each generated WAV is scored using:
+The optimizer script synthesizes three benchmark prompts via the TTS backend at `127.0.0.1:9880`, then scores each output using:
 
-- **Word accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcription.
-- **Audio fingerprinting** — a 24-band log-spectral mean/std vector computed from the output WAV, used to detect drift or regression against a reference fingerprint.
+- **Word Accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcribed words.
+- **Audio Fingerprinting** — a log-mel-band spectral vector computed from the generated WAV, used to detect drift or degradation between model versions.
 
 Results are appended to `history.jsonl` for longitudinal tracking.
 
 ### 3. Hyperparameter Sweep & Retraining
 
-The script iterates over a grid of GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.), invoking the training pipeline via `subprocess.run` with the GPT-SoVITS venv. Each experiment writes checkpoints to `…/logs/raphael_sage/`.
+The script iterates over a grid of GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.), invoking training via the GPT-SoVITS venv. Each experiment writes checkpoints to `…/logs/raphael_sage/`. After training completes, the best-performing checkpoint's weights are copied into `/opt/gpt-sovits/custom_weights` and a `best_voice_profile.json` snapshot is written.
 
-### 4. Promotion Logic
+### 4. Service Control
 
-After scoring all experiments, the optimizer promotes the best-performing weights to `/opt/gpt-sovits/custom_weights` and writes `best_voice_profile.json` — a JSON snapshot capturing the winning hyperparameters and model paths.
+The script uses `sudo systemctl` to restart the TTS backend service after promoting new weights, ensuring the live inference endpoint picks up the latest model without manual intervention.
+
+### 5. Kokoro TTS Engine (Orin Node)
+
+Deployed via `deploy-orin-kokoro.yml`, a FastAPI service runs the Kokoro-82M model on the Orin node. It exposes:
+
+- `GET /health` — returns engine status, active voice, and DSP config.
+- `POST /v1/audio/speech` — accepts a `SpeechRequest` (text input, voice name, response format) and returns synthesized WAV audio with peak-normalized stereo output.
+
+This serves as a lightweight, low-latency TTS option alongside the heavier GPT-SoVITS pipeline.
+
+### 6. Training Data Pipeline (Z170N Node)
+
+Deployed via `deploy_raphael_train_z170n.yml`, this playbook runs a multi-stage audio preparation pipeline:
+
+- **Normalization** — ffmpeg applies silence removal (`-32dB` threshold), loudness normalization (`-16 LUFS`), and resamples to mono 22050 Hz.
+- **Speaker Filtering** — ECAPA-TDNN (SpeechBrain) classifies speaker embeddings to isolate the target voice.
+- **Transcription** — faster-whisper generates aligned text for training pairs.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Execution Model
+### Data Flow
 
-The optimizer is a standalone Python 3 script invoked (typically via cron or a systemd timer). It manages service lifecycle internally using `sudo systemctl` calls through the `svc_ctl` helper, restarting the TTS backend between experiments as needed.
+```
+Source Audio → mine_and_align_sage.py → sage_train.list + wavs/
+                                              ↓
+                              GPT-SoVITS Training (venv)
+                                              ↓
+                              logs/raphael_sage/ checkpoints
+                                              ↓
+                    autonomous_voice_optimizer.py evaluates
+                                              ↓
+                    custom_weights/ + best_voice_profile.json
+                                              ↓
+                    systemctl restart → 127.0.0.1:9880 live
+```
 
-### Key Data Flows
+### Key Ports and Endpoints
 
-- **Source audio** → `mine_and_align_sage.py` → `train_sage/wavs/` + `sage_train.list`
-- **Training** → GPT-SoVITS repo via `/opt/gpt-sovits/venv/bin/python3` → experiment checkpoints in `logs/raphael_sage/`
-- **Evaluation** → HTTP POST to `127.0.0.1:9880` (TTS backend) → WAV output → fingerprint + word-accuracy scoring
-- **Promotion** → best weights copied to `custom_weights/` → `best_voice_profile.json` updated
+- **`127.0.0.1:9880`** — GPT-SoVITS inference API on the training node. The optimizer script calls this to synthesize benchmark prompts during evaluation.
+- **Orin Kokoro API** — FastAPI service on the Orin node exposing `/v1/audio/speech` for lightweight synthesis requests.
 
-### Environment & Dependencies
+### Deployment Mechanism
 
-- `PYTHONPATH` is set to include both the repo root and `GPT_SoVITS/` subdirectory for every subprocess call.
-- The script uses only standard-library modules (`subprocess`, `json`, `wave`, `urllib`) plus `numpy` and `yaml` — no heavy ML frameworks at the orchestration layer.
-- Audio fingerprinting operates on raw PCM via Python's `wave` module, avoiding external audio libraries.
+- **GPT-SoVITS stack** — managed directly on the training node; the optimizer script invokes `subprocess.run` with the appropriate venv Python binary and sets `PYTHONPATH` to include both the repo root and `GPT_SoVITS` subdirectory.
+- **Kokoro (Orin)** — deployed via Ansible playbook `deploy-orin-kokoro.yml`.
+- **Training pipeline (Z170N)** — deployed via Ansible playbook `deploy_raphael_train_z170n.yml`, which installs dependencies and runs the audio preparation stages.
 
-### Related Services
+### Environment and Dependencies
 
-The Kokoro TTS engine (deployed via `deploy-orin-kokoro.yml`) exposes a compatible `/v1/audio/speech` endpoint with a `/health` check, serving as an alternative or fallback synthesis backend. The training pipeline on Z170N (`deploy_raphael_train_z170n.yml`) handles dataset preparation including ECAPA-TDNN speaker filtering and faster-whisper transcription for quality control.
+The optimizer script imports `numpy`, `yaml`, and standard library modules (`wave`, `urllib`, `subprocess`, `itertools`). It relies on two separate virtualenvs — one for GPT-SoVITS inference/training and one for dataset mining — keeping dependency trees isolated. The `run_cmd` helper propagates `PYTHONPATH` and optional extra environment variables into each subprocess invocation, ensuring the correct module resolution regardless of the caller's working directory.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:35 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:43 PM EST.*
