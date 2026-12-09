@@ -41,15 +41,31 @@ These modules run inside the `lab-runner` Python virtual environment on **ai-mas
 
 ### Stage 2 — Scout (`z170n`)
 
-The Scout receives the compact map and user task. It identifies only the minimal target files and line ranges (e.g., `{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}`). `mapper_client.slice_lines()` extracts numbered code slices—returning full files when ≤ 140 lines to preserve surrounding block context.
+The Scout receives the compact map and user task, then identifies only the minimal target files and line ranges:
+
+```json
+{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
+```
+
+`mapper_client.slice_lines()` extracts numbered code slices — returning full files when ≤ 140 lines to preserve surrounding block context.
 
 ### Stage 3 — Surgeon (`agx-orin`)
 
-The Surgeon receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks (`{"summary": "...", "edits": [...]}`). A 1-shot automatic self-heal retry fires if a search block fails to match on pass 1.
+The Surgeon receives the Contract Map and exact code slices, then generates verbatim `search` / `replace` hunks:
+
+```json
+{"summary": "...", "edits": [...]}
+```
+
+A 1-shot automatic self-heal retry fires if a search block fails to match on pass 1.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. Any patch introducing a `PYTHON_SYNTAX_ERROR` is rejected; broken HTML/JS/FastAPI contracts are reported. Verified unified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. The system:
+
+- **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
+- **Reports** any broken HTML/JS/FastAPI contracts
+- **Writes** verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
@@ -57,21 +73,12 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ---
 
-## Data Flow Summary
+## How It Is Wired Together Under the Hood
 
-1. **Tarball → Mapper** — `ai-master` streams repo tarball to `orin-nano:8003/map`
-2. **Map → Scout** — Compact AST map sent to `z170n:8080` for slice identification
-3. **Slices → Surgeon** — Numbered code slices sent to `agx-orin:8080` for edit generation
-4. **Edits → Sandbox** — Edits applied in `/tmp/raphael_surgery_*`, re-verified via `orin-nano`
-5. **Diff → UI** — Staged JSON diff rendered in web UI; human approves or discards
-
----
-
-## Recent Enhancements
-
-- **4-Zone KV Cache Architecture** — The orchestrator now manages a 4-zone KV cache with thread lifecycle and context-aware `create_tool` gating (commit `350d283`).
-- **Tool Parse/Lint Error Cap** — Consecutive tool parse/lint errors are capped at 2 retries to prevent runaway loops (commit `44e802c`).
-- **Defensive Parsing & Error Recovery** — Tool JSON/Markdown parsing now includes defensive handling with centralized path/markdown linting in `_wiki_guard` (commits `e81bcd5`, `5c1e1ca`, `c1c32d0`).
+1. **Deployment:** The `ai-master.yml` Ansible playbook provisions `~/lab-runner/.venv`, installs Python dependencies, and registers `raphael.service` as a user-level systemd unit on port 8090.
+2. **Data flow:** `scout_and_surgery.py` orchestrates all five stages sequentially. `mapper_client.py` handles all HTTP communication — tarball uploads to `orin-nano`, inference calls to `z170n` and `agx-orin`, and contract re-verification.
+3. **Staging:** Verified patches are persisted as JSON files in `~/lab-runner/.pending_tools/` with a timestamp-based naming convention, making them inspectable and reversible before approval.
+4. **Hot-reload:** Once a patch is approved and applied, `reload_registry()` refreshes the live service registry so new endpoints or tool definitions take effect immediately without a full restart.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:17 PM EST.*
