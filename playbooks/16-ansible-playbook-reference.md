@@ -30,20 +30,20 @@ The inventory file is the single source of truth for which hosts Ansible targets
 
 ### SSH Connectivity
 
-Both target nodes accept passwordless SSH using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. The public key was installed via `ssh-copy-id` onto `maynard@192.168.1.99` (sandbox-pi) and the equivalent user on `appliance-pi`. Passwordless `sudo` is configured on both nodes, allowing Ansible to execute privileged tasks without interactive prompts.
+Passwordless SSH is established using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. This key was pushed to both `sandbox-pi` and `appliance-pi` via `ssh-copy-id`. Passwordless `sudo` is configured on both targets, allowing Ansible to execute privileged tasks without interactive prompts.
 
 ### Docker on `sandbox-pi`
 
-Docker is active on `sandbox-pi` and serves as the container runtime for prototyping services. One known constraint: **port `8080` is already occupied** on `sandbox-pi` by an existing `python3` service bound to `0.0.0.0:8080`. Any container that attempts to bind host port `8080` will fail with `address already in use`. Plan port mappings accordingly.
+Docker is active on `sandbox-pi` (`192.168.1.99`) and serves as the container runtime for prototyping services. A known constraint: **port `8080` is reserved** on `sandbox-pi` because an existing `python3` service already binds `0.0.0.0:8080`. Container port mappings must avoid this port to prevent `address already in use` failures.
 
 ### Playbook Storage & Execution
 
-Playbooks live under `/home/maynard/.hermes/playbooks/`. The standard workflow for bringing up a new service follows a defined SOP:
+Playbooks live under `/home/maynard/.hermes/playbooks/`. The standard workflow for bringing up a new service follows the runbook SOP:
 
-1. **Select target node** from inventory (e.g., `sandbox`, `appliance`).
-2. **Prepare directory** on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** playbook (e.g., `~/homelab-iac/playbooks/<service>.yml`).
-4. **Start and verify** the service is running.
+1. Select the target node (e.g., `sandbox-pi`, `appliance-pi`).
+2. Create the service directory on the node (e.g., `/opt/<service>`).
+3. Deploy via Ansible playbook (e.g., `~/homelab-iac/playbooks/<service>.yml`).
+4. Start and verify the service.
 
 ---
 
@@ -51,46 +51,41 @@ Playbooks live under `/home/maynard/.hermes/playbooks/`. The standard workflow f
 
 ### Inventory Structure
 
-The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` uses this hierarchy:
+The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` uses a clean YAML group hierarchy:
 
 ```
 all
  └── children
-      ├── sandbox      → sandbox-pi (192.168.1.99)
-      └── appliance    → appliance-pi (192.168.1.167)
+      ├── sandbox    → sandbox-pi (192.168.1.99)
+      └── appliance  → appliance-pi (192.168.1.167)
 ```
 
-Each group maps to a single node. Ansible resolves SSH connections using the key at `/home/maynard/.ssh/id_ed25519_homelab`.
+Each group maps to its target node. Ansible resolves connections via SSH using the homelab key — no `ansible_connection: local` overrides exist.
 
 ### Pre-Flight Verification
 
-Before running any new playbook against a target, always verify connectivity:
+Before running any new staging playbook, always verify connectivity:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms SSH reachability and Python availability on the remote node before any state-changing tasks execute.
+This confirms SSH reachability and correct group targeting before any state-changing tasks execute.
 
-### Known Pitfalls & Lessons Learned
+### Port Constraints on `sandbox-pi`
 
-- **`ansible_connection: local` override:** A leftover `host_vars/sandbox-pi.yml` file silently forced local execution on `ai-master` instead of SSH-ing to `sandbox-pi`. This file has been removed. Always check for stray `host_vars` overrides when debugging unexpected local execution.
-- **Port `8080` conflict on `sandbox-pi`:** A `python3` process already binds `0.0.0.0:8080`. Container port mappings must avoid this port or use an alternative host port.
-- **Play-level list syntax:** The original inventory used inline list syntax at the play level, which is error-prone. The current standard YAML group structure (`all → children`) is the verified working pattern.
+| Port | Status |
+|---|---|
+| `8080` | **Reserved** — `python3` service active |
+| Other ports | Available for container mapping |
 
-### Data Flow Summary
+When deploying Docker containers via Ansible on `sandbox-pi`, avoid binding host port `8080`. Use alternative ports (e.g., `8081`, `9090`) to prevent conflicts.
 
-```
-ai-master (192.168.1.102)
-  │
-  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │                                   └── Docker containers
-  │
-  └── SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
-                                      └── Production services
-```
+### Known Pitfalls & Lessons
 
-All Ansible tasks originate from `ai-master`, authenticate via the dedicated SSH key, and execute remotely on the target node. No local execution fallback should exist — if `ansible_connection: local` appears anywhere in inventory or host vars, it is a misconfiguration that must be removed.
+- **Stale `host_vars` overrides:** A leftover `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently overrode the corrected `hosts.yml`, causing playbooks to run on `ai-master` instead of the intended target. Always audit `host_vars/` directories when debugging unexpected execution behavior.
+- **Play-level list syntax:** Using inline host lists in plays instead of inventory groups led to connection misconfiguration. The fix was converting to standard `all → children` YAML structure.
+- **Port collisions:** Container deployments on `sandbox-pi` must account for the pre-existing `python3` listener on `8080`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:54 AM EST.*
