@@ -37,21 +37,20 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 
 ### 2. Nginx Container Test & Reserved Port `8080` (2026-11-30)
 
-**Problem:** Binding container port `80` to host port `8080` failed with `address already in use` on `sandbox-pi` because an existing `python3` service already listens on `0.0.0.0:8080`. Additionally, `ansible.builtin.docker_container` is invalid — the correct module is `community.docker.docker_container`, and Docker port mappings must follow `HOST:CONTAINER` order.
+**Problem:** Binding a container port `80` to host port `8080` on `sandbox-pi` failed with `address already in use` — an existing `python3` service already listens on `0.0.0.0:8080`. Additionally, `ansible.builtin.docker_container` was used (invalid module).
 
-**Fix:** Switched sandbox staging port to `8088:80` and delegated the `ansible.builtin.uri` HTTP check to `localhost` (`ai-master`) to verify end-to-end LAN reachability.
+**Fix:**
+- Switched sandbox staging port to `8088:80`.
+- Replaced `ansible.builtin.docker_container` with `community.docker.docker_container`.
+- Delegated the `ansible.builtin.uri` HTTP check to `localhost` (`ai-master`) to verify end-to-end LAN reachability.
 
-**Verified pattern:**
-- Avoid port `8080` on `192.168.1.99`.
-- Use `community.docker.docker_container` (not `ansible.builtin`).
-- Check `ss -tulpn` before assigning sandbox ports.
-- Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
+**Verified pattern:** Avoid port `8080` on `192.168.1.99`. Run `ss -tulpn` before assigning sandbox ports. Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
 
 ---
 
 ### 3. SSH Key & `host_vars` Precedence (2026-11-30)
 
-**Problem:** Even after fixing `hosts.yml`, a leftover `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` file with `ansible_connection: local` overrode `hosts.yml` and ran playbooks on `ai-master` (`192.168.1.102`) instead of the intended target.
+**Problem:** A leftover `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` file with `ansible_connection: local` overrode `hosts.yml` and silently ran playbooks on `ai-master` (`192.168.1.102`) instead of `sandbox-pi`.
 
 **Fix:** Removed the stale `host_vars` override and installed `/home/maynard/.ssh/id_ed25519_homelab.pub` onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker are now active on `192.168.1.99`.
 
@@ -65,11 +64,9 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 |:---|:---|
 | ARM64 check | All images on `sandbox-pi` must support `linux/arm64` |
 | Alpine packages | Use `community.general.apk` on `appliance-pi` |
-| No systemd | `appliance-pi` uses OpenRC + busybox |
-| SSH key | `/home/maynard/.ssh/id_ed25519_homelab` |
-| Inventory path | `/home/maynard/.hermes/inventories/sandbox/hosts.yml` |
-| Port `8080` | Reserved on `sandbox-pi` — use `8088` instead |
-| Docker module | `community.docker.docker_container` only |
+| Inventory connection | Always verify SSH (never `local`) before playbooks |
+| Port `8080` | Reserved on `sandbox-pi` — use `8088` or higher |
+| Docker module | Use `community.docker.docker_container`, not `builtin` |
 
 ---
 
@@ -78,4 +75,4 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 The `future-projects.md` file in the wiki remains a placeholder. No planned projects have been documented yet. This section will be populated as new initiatives are scoped and prioritized.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:00 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:06 AM EST.*
