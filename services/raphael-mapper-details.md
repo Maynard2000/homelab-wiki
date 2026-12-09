@@ -24,47 +24,52 @@ The mapper ships three parser modules, each targeting a different file family:
 - **`parsers/web_parser.py`** — Handles `.html`, `.css`, and `.js` files. Extracts HTML IDs, defined API routes, CSS selectors, and contract warnings from web assets.
 - **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of available settings without reading raw config files.
 
+### Output Contract
+
+Each parse request returns a single JSON payload containing:
+
+- **AST summary** — per-file class/function signatures, import graph
+- **Web contract map** — route definitions, DOM IDs, CSS selectors
+- **Config key map** — flattened key paths with file origin
+
+This compact output lets Raphael reason about an entire project structure in a single tool call, staying well within the 24,576-token context window.
+
 ## How It Is Deployed & Wired Together
 
 ### Deployment
 
-Following the homelab **Service Bringup SOP**, `raphael-mapper` was deployed via an Ansible playbook in `homelab-iac/playbooks/`. The standard procedure applies:
+The service follows the homelab's standard bringup SOP:
 
-1. **Node selected** — `orin-nano` (`192.168.1.116`) chosen for its always-on availability and sufficient resources.
-2. **Directory prepared** — `/opt/raphael-mapper` created on the node.
-3. **Service deployed** — Ansible playbook copies the application code, sets up the Python `venv`, and installs dependencies.
-4. **Service started** — systemd unit enabled and started on the node.
-5. **Verified** — Health check confirmed the service responds on port `8003`.
+1. **Node selection** — Deployed on `orin-nano` (`192.168.1.116`), chosen for its always-on availability and sufficient resources for lightweight Python workloads.
+2. **Directory preparation** — Service directory created at `/opt/raphael-mapper` with ownership assigned to the `raphael` user.
+3. **Ansible playbook** — Deployed via a playbook in `~/homelab-iac/playbooks/`, which copies application code, sets up the Python `venv`, and installs dependencies.
+4. **Systemd unit** — A dedicated systemd service unit starts the FastAPI app on boot and manages restarts. The unit runs as the unprivileged `raphael` user.
+5. **Verification** — Post-deploy health check confirms the service responds on port `8003`.
 
 ### Data Flow
 
 ```
-Raphael (orchestrator)
-  │
-  ├─► POST tarball ──► raphael-mapper:8003
-  │                        │
-  │                        ├─► py_parser.py    → AST map
-  │                        ├─► web_parser.py   → Web Contract Map
-  │                        └─► config_parser.py → Config Key Map
-  │
-  ◄── JSON response (1.5k–3k tokens) ◄──┘
+Raphael (tool call)
+  → tarball of target repo
+    → POST to orin-nano:8003
+      → FastAPI extracts & routes files to parsers
+        → JSON response (AST + Web + Config maps)
+          → Raphael consumes compact output
 ```
 
-Raphael sends a repository tarball via HTTP POST. The mapper extracts, parses, and returns a compact JSON summary. The in-process cache (keyed by content hash, max 16 entries) means repeated submissions of the same repo return instantly without re-parsing.
+### Integration Points
 
-### Port & Network
+- **Orchestrator** — Recent commits (`350d283`) added a 4-zone KV cache architecture and a `create_tool` gate, meaning `raphael-mapper` is now invoked through the orchestrator's context-aware tool dispatch rather than direct calls.
+- **Harness error handling** — Commit `44e802c` caps consecutive tool parse/lint errors at 2 retries, so if `raphael-mapper` returns malformed output, the harness will retry up to twice before escalating.
+- **Wiki guard** — Commits `c1c32d0`, `5c1e1ca`, and `e81bcd5` added defensive tool JSON/Markdown parsing and error recovery in `_wiki_guard`, ensuring that mapper output consumed by wiki tooling is validated before rendering.
 
-- **Port `8003`** — FastAPI/uvicorn listens on this port on `orin-nano`. It is reachable only within the `192.168.1.0/24` homelab LAN; no external exposure is configured.
+### Port & Network Summary
 
-### Security Posture
+| Service | Endpoint | Protocol |
+|---|---|---|
+| `raphael-mapper` | `orin-nano:8003` | HTTP (FastAPI) |
 
-- Runs as the `raphael` system user with a `nologin` shell—no interactive login possible.
-- Python dependencies are isolated in a dedicated `venv`, preventing conflicts with system packages.
-- The service is **stateless by design**: no persistent database or on-disk state beyond the in-memory cache, which is cleared on restart.
-
-### Integration with the Broader Stack
-
-`raphael-mapper` plugs into Raphael's tool-use pipeline. When the orchestrator needs to understand a codebase before making edits, it invokes the mapper as a tool call. The compact AST and contract maps feed directly into the **Scout** phase (identify what to change) and the **Surgeon** phase (apply targeted edits), keeping token usage well within the orchestrator's context window budget.
+The service is reachable only within the `192.168.1.0/24` homelab network. No external exposure is configured.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:15 PM EST.*
