@@ -29,54 +29,34 @@ All Python tools share a common architectural pattern: they read `~/lab-runner/i
 
 Performs a fast, read-only health check across all discovered cluster nodes. For each node it:
 
-- **Detects the init system** (systemd, etc.) to determine how to query services.
-- **Checks core vitals** — CPU load, memory usage, and disk space.
-- **Reports role-aware status** based on the node's assigned role in the inventory.
-
-This is the go-to "is everything okay?" tool. It is safe to run at any time and makes no changes.
+- **Detects the init system** (systemd, etc.) to determine which services to query.
+- **Checks core system vitals** — memory usage, disk space, and load averages.
+- **Reports role-aware status** — adjusts checks based on the node's assigned role in the inventory (e.g., GPU nodes get VRAM checks, Docker hosts get container counts).
+- Returns a consolidated text summary suitable for display or further processing.
 
 ### `cluster_temps.py`
 
-Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes. Useful for:
-
-- Spotting thermal throttling before it causes instability.
-- Verifying cooling effectiveness after physical maintenance.
-- Monitoring GPU temperatures during inference or transcoding workloads.
+Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes. This is critical for thermal monitoring in a dense homelab environment where overheating can cause silent throttling or hardware damage. The tool reads sensor data via SSH on each node and aggregates results into a single report.
 
 ### `check_docker.py`
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. It answers two questions:
-
-- Is the Docker daemon running on each node?
-- Which containers are currently active?
-
-This is essential for verifying that services deployed via Docker (reverse proxies, media servers, monitoring stacks) are alive after reboots or updates.
+Checks the status of the Docker service and lists running containers on all cluster nodes. This provides a quick overview of containerized workloads across the cluster — useful for verifying that services like Pi-hole, Jellyfin, or other containers are running as expected after a reboot or deployment.
 
 ### `cluster_uptime.py`
 
-Reports uptime and 1-minute load average across all nodes. A quick way to:
-
-- Confirm nodes have not unexpectedly rebooted.
-- Identify nodes under heavy load that may need investigation.
+Reports uptime and 1-minute load average across all nodes in `inventory.json`. This is the simplest diagnostic — useful for quickly confirming which nodes recently rebooted or are under heavy load.
 
 ### `audit_node.py`
 
-Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. It captures:
-
-- Disk usage and partition layout.
-- System baseline information for comparison over time.
-
-Useful before and after maintenance windows to verify no unintended changes occurred.
+Runs a safe, read-only baseline and disk audit on a target node. Unlike the cluster-wide tools, this focuses on a single node and provides deeper inspection of disk usage, partition layout, and system configuration — useful when onboarding a new node or troubleshooting storage issues.
 
 ### `discover_nodes.py`
 
-Scans the local LAN to discover SSH-accessible cluster nodes. For each discovered node it detects:
+Scans the local LAN to discover SSH-accessible cluster nodes. It detects each node's OS, init system, hardware specs, RAM, GPU, and Docker status, then updates both `inventory.json` and `inventory.md`. This is the bootstrap tool — it populates the inventory that all other tools depend on.
 
-- OS and init system
-- Hardware specs (CPU, RAM, GPU)
-- Docker status
+### `cluster-health.yml` (Ansible Playbook)
 
-Results are written to both `inventory.json` and `inventory.md`, keeping the central registry current as nodes are added or removed.
+An Ansible playbook in `homelab-iac/playbooks/` that performs uptime, disk, and memory checks across the cluster. This serves as an alternative to the Python tools for operators who prefer Ansible-native workflows.
 
 ---
 
@@ -84,36 +64,47 @@ Results are written to both `inventory.json` and `inventory.md`, keeping the cen
 
 ### Inventory-Driven Architecture
 
-All tools depend on `~/lab-runner/inventory.json` as the single source of truth for node addresses, roles, and capabilities. The discovery tool (`discover_nodes.py`) populates this file; all other tools consume it.
+The entire tool suite is driven by `~/lab-runner/inventory.json`. This file is the single source of truth for which nodes exist, their IP addresses, roles, and capabilities. The workflow is:
 
-### Parallel Execution Model
-
-Each tool uses `concurrent.futures.ThreadPoolExecutor` with a maximum of 8 workers to SSH into nodes in parallel. This keeps diagnostic runs fast even as the cluster grows. Results are collected and returned as formatted text.
+1. **Bootstrap:** Run `discover_nodes.py` to scan the LAN and populate `inventory.json`.
+2. **Monitor:** Run any of the cluster-wide tools (`cluster_health`, `cluster_temps`, `check_docker`, `cluster_uptime`) which read the inventory and SSH into each node in parallel.
+3. **Audit:** Use `audit_node.py` for deep-dive inspection of a specific node.
 
 ### Orchestration Layer
 
-Tools are not invoked directly from the command line. Instead, they expose a `run(**kwargs)` entry point consumed by the lab-runner orchestration layer. This allows the orchestrator to:
+The tools are not designed for direct CLI invocation. Instead, they expose a `run(**kwargs)` entry point consumed by the lab-runner orchestration layer. This means:
 
-- Call tools programmatically during automated health checks.
-- Apply a 4-zone KV cache architecture for context-aware tool execution.
-- Gate tool creation through a `create_tool` function that only fires when explicitly requested.
-- Cap consecutive tool parse/lint errors at 2 retries to prevent runaway loops.
+- Tools are called programmatically, not via `python3 cluster_health.py`.
+- The orchestrator handles tool selection, argument passing, and result formatting.
+- Recent orchestrator updates (commit `350d283`) added a 4-zone KV cache architecture, thread lifecycle management, and a context-aware `create_tool` gate — improving how the orchestrator manages tool execution state and prevents runaway tool creation.
 
-### Ansible Playbook
+### Error Handling & Resilience
 
-The `cluster-health.yml` playbook in `homelab-iac/playbooks/` provides an alternative path for uptime, disk, and memory checks using Ansible's native SSH transport. This is useful for:
+Recent commits have hardened the tool execution pipeline:
 
-- Ad-hoc checks from a management node without Python dependencies.
-- Integrating health checks into CI/CD or scheduled cron jobs via `ansible-playbook`.
+- **Tool parse/lint error cap** (commit `44e802c`): The harness now caps consecutive tool parse or lint errors at 2 retries before giving up, preventing infinite retry loops.
+- **Defensive parsing** (commit `e81bcd5`): Added defensive tool JSON/Markdown parsing and error recovery to handle malformed responses gracefully.
+- **Wiki guard centralization** (commits `c1c32d0`, `5c1e1ca`): Path and Markdown linting, along with error recovery, are centralized in `_wiki_guard` with a max 4-column mobile table linter enforced.
 
-### Recent Changes
+### Data Flow Summary
 
-Recent commits have focused on hardening the orchestration layer:
+```
+LAN Scan → discover_nodes.py → inventory.json
+                                    ↓
+                    ┌───────────────┼───────────────┐
+                    ↓               ↓               ↓
+             cluster_health   cluster_temps    check_docker
+                    ↓               ↓               ↓
+              SSH (parallel, ThreadPoolExecutor, max 8 workers)
+                    ↓               ↓               ↓
+                Node 1          Node 2          Node N
+                    ↓               ↓               ↓
+              Formatted text results → orchestrator → user
+```
 
-- **4-zone KV cache architecture** with thread lifecycle management for better context handling.
-- **Defensive tool JSON/Markdown parsing** with error recovery to prevent crashes on malformed responses.
-- **Centralized path/markdown linting** in `_wiki_guard` for consistent output formatting.
-- **Node inventory state updates** ensuring the registry reflects current cluster membership.
+### Service Bringup Context
+
+When new services are added to the cluster, the **Service Bringup SOP** (`homelab-iac/runbooks/service-bringup-sop.md`) applies. It requires node selection based on resource requirements, memory/VRAM budget verification, port availability checks, and secure secrets handling. The monitoring tools described here are used post-deployment to verify service health across the cluster.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:46 PM EST.*
