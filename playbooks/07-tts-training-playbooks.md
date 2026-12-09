@@ -28,81 +28,89 @@ The homelab maintains a custom text-to-speech voice — the **"Great Sage"** —
 
 ### GPT-SoVITS v2 Engine (orin-nano)
 
-The primary synthesis engine. It uses a two-stage architecture: a BERT-based text encoder feeds a GPT-style autoregressive model that generates mel spectrograms, which a SoVITS decoder converts to waveform audio. The engine listens on **port 9880** and exposes endpoints for synthesis, weight hot-swap (`/set_gpt_weights`, `/set_sovits_weights`), and health checks.
+The core synthesis engine. GPT-SoVITS v2 performs zero-shot and few-shot voice cloning: given a short reference audio clip, it can generate speech in that voice for arbitrary text. The engine exposes an HTTP API on **port 9880** with endpoints for synthesis (`/tts`), weight hot-swap (`/set_gpt_weights`, `/set_sovits_weights`), and health checks.
 
 ### TTS Adapter Sidecar (orin-nano)
 
-A FastAPI application at `/opt/raphael-multimodal/tts` that sits in front of the GPT-SoVITS backend. It provides:
+A FastAPI application (`tts_adapter_server.py`) that sits in front of the GPT-SoVITS engine. It provides:
 
-- **Voice profile management** — loads `/opt/gpt-sovits/custom_weights/best_voice_profile.json` for reference audio, sampling parameters (top_k=5, top_p=0.85, temperature=0.55), and speed factor (1.06×).
-- **Weight hot-swap** — before each synthesis request, it checks whether the profile's GPT/SoVITS weight paths differ from what's currently loaded and calls the backend's swap endpoints if needed.
-- **Cadence normalization** — rewrites "Great Sage" speech patterns (e.g., converting "Notice." to "Notice," for natural prosody).
-- **Streaming responses** — chunks backend audio in 4096-byte segments for low-latency playback.
+- **OpenAI-compatible endpoint** at `/v1/audio/speech` for drop-in compatibility
+- **Cadence normalization** — rewrites Great Sage catchphrases ("Notice." → "Notice,") for natural prosody
+- **Weight hot-swap** — reads `/opt/gpt-sovits/custom_weights/best_voice_profile.json` and syncs GPT/SoVITS weights to the backend automatically
+- **DSP post-processing** — applies speed factor (default 1.06×) and optional pitch/shimmer effects
+- **Streaming support** — chunks audio back to the client as it's generated
+
+Default voice profile uses reference clip `sage_0026_trim.wav` with `top_k=5`, `top_p=0.85`, `temperature=0.55`.
 
 ### Piper TTS Server (pi4-worker-01)
 
-A lightweight fallback using the `en_US-amy-medium` ONNX model via `onnxruntime` with CPU execution. It applies custom DSP:
+A lightweight fallback using ONNX Runtime on CPU. Deployed via `deploy_tts.yml`, it:
 
-- **+4% pitch lift** for a youthful/crystalline tone
-- **11ms harmonic shimmer** at 18% wet mix for a subtle "Voice of the World" effect
-- **Deadpan synthesis scales**: noise_scale=0.25, length_scale=0.88, noise_w=0.30
-
-Text is phonemized via `espeak-ng` IPA output, mapped through the model's phoneme ID map, then fed to the ONNX session.
+- Loads `en_US-amy-medium.onnx` model
+- Converts text → IPA phonemes via `espeak-ng`
+- Applies **Raphael DSP**: +4% pitch lift (youthful/crystalline tone) and an 11ms harmonic shimmer at 18% wet mix
+- Uses tuned inference scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence)
+- Serves WAV over a simple `ThreadingHTTPServer` with `/health` and `/synthesize` endpoints
 
 ### Piper Training Pipeline (z170n)
 
-Deployed via `deploy_raphael_train_z170n.yml`. Installs system dependencies (ffmpeg, espeak-ng, libsndfile, build-essential), creates a Python venv at `/opt/raphael-train/.venv`, and downloads a base checkpoint from Hugging Face (`rhasspy/piper-checkpoints`). Used for supplementary voice model experiments on the GTX 1080 Ti.
+Deployed via `deploy_raphael_train_z170n.yml`. Installs system dependencies (ffmpeg, espeak-ng, libsndfile, build-essential) and sets up a Python venv at `/opt/raphael-train/.venv`. Downloads pre-trained Piper checkpoints from HuggingFace for continued fine-tuning on Great Sage source material.
 
 ### Nightly Training Loop (orin-nano)
 
-`nightly_tts_trainer.py` orchestrates autonomous fine-tuning:
+`nightly_tts_trainer.py` orchestrates autonomous model improvement:
 
-1. **Prepares** 8 verified clips (IDs 0008–0161) — trims silence, applies 80Hz highpass, resamples to 32kHz mono.
-2. **Fine-tunes** via `run_sage_finetune.py` (5-step pipeline: phoneme extraction → BERT features → GPT training → SoVITS training → weight export).
-3. **Evaluates** candidate output against 3 benchmark prompts using MFCC profile similarity (20-dim MFCC mean+std vectors, cosine-normalized).
-4. **Promotes** the best checkpoint to `custom_weights/` with a backup of the previous best in `backup_prev/`.
-5. **Tracks** state in `state.json` and appends history to `history.jsonl`.
+1. **Prepares training clips** — trims, high-pass filters, and resamples 8 verified Great Sage WAV clips to 32kHz mono
+2. **Runs fine-tune** — invokes `run_sage_finetune.py` (5-step GPT-SoVITS pipeline: phoneme extraction → BERT features → S2 GPT training → S2D discriminator → final checkpoint export)
+3. **Evaluates** — synthesizes 3 benchmark prompts, computes MFCC similarity against reference clips
+4. **Promotes** — if evaluation score exceeds threshold, copies new weights to `custom_weights/` and backs up previous best to `backup_prev/`
+5. **Tracks history** — appends results to `history.jsonl` and updates `state.json`
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Ansible Playbooks
+### Deployment Playbooks
 
 | Playbook | Target | Function |
 |----------|--------|----------|
 | `deploy_tts.yml` | `pi4-worker-01` | Writes Piper server.py, restarts service |
-| `deploy_raphael_train_z170n.yml` | `z170n` | Full training env setup |
-| `deploy-orin-multimodal.yml` | `orin-nano` | Deploys TTS sidecar + multimodal stack |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Installs deps, sets up training venv |
+| `deploy-orin-multimodal.yml` | `orin-nano` | Deploys TTS sidecar adapter |
 
-### Data Flow
+### Data Flow & Ports
 
 ```
-User Request
-    → TTS Adapter (orin-nano, FastAPI)
-        → normalize text cadence
-        → sync weights to GPT-SoVITS backend (port 9880)
-        → stream synthesis response
-    ← WAV chunks (4096 bytes each)
+Client Request
+      │
+      ▼
+┌─────────────────────────────────────────┐
+│  TTS Adapter (orin-nano)               │
+│  FastAPI :8080 (or configured port)    │
+│  /v1/audio/speech                      │
+│    • normalize cadence                 │
+│    • sync weights → backend            │
+│    • proxy to GPT-SoVITS              │
+└───────────────┬─────────────────────────┘
+                │ HTTP
+                ▼
+┌─────────────────────────────────────────┐
+│  GPT-SoVITS v2 (orin-nano)            │
+│  :9880                                 │
+│  • /tts (synthesis)                    │
+│  • /set_gpt_weights (hot-swap)         │
+│  • /set_sovits_weights (hot-swap)      │
+└─────────────────────────────────────────┘
 
-Fallback Path:
-User Request
-    → Piper Server (pi4-worker-01)
-        → espeak-ng phonemization
-        → ONNX inference (CPU)
-        → DSP (pitch + shimmer)
-    ← WAV bytes
+Fallback path:
+Client → Piper (pi4-worker-01) :5000
+         • espeak-ng → ONNX → DSP → WAV
 ```
 
-### Key Ports & Endpoints
+### Key File Paths
 
-- **GPT-SoVITS backend**: `127.0.0.1:9880` on orin-nano (internal only)
-- **TTS Adapter**: exposed via the multimodal stack on orin-nano
-- **Piper server**: `pi4-worker-01` (HTTP, ThreadingHTTPServer)
-
-### Training Data Pipeline
-
-Source audio lives in `/opt/raphael-tts-dataset/isolated/` as UVR-separated vocal stems (MDX-NET-Inst_HQ_3). The fine-tune runner copies and processes these into `/opt/raphael-tts-dataset/train_sage/wavs/` with naming convention `sage_{clip_id}.wav`. A `train.list` file maps each WAV to its transcript text for supervised training.
+- **Voice profile**: `/opt/gpt-sovits/custom_weights/best_voice_profile.json` — controls which weights and reference audio the adapter uses
+- **DSP config**: `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json` — pitch/shimmer
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:10 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:16 AM EST.*
