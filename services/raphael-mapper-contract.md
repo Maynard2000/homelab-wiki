@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that serves as the **eyes** of Raphael's Scout & Surgeon code-editing pipeline. It ingests a tarball of a live source repository, parses every relevant file into structured AST data, cross-references frontend and backend contracts, and returns a compact Markdown map — all in a single HTTP round-trip. This allows the downstream LLM stages (Scout and Surgeon) to reason about multi-file projects using ~1,500–3,000 tokens instead of reading entire files.
+`raphael-mapper` is a stateless FastAPI microservice that serves as the **eyes** of Raphael's Scout & Surgeon code-editing pipeline. It ingests a tarball of a live source repository, parses every relevant file into structured AST data, cross-references frontend and backend contracts, and returns a compact Markdown map — all in a single HTTP round-trip. This allows the downstream LLM stages to reason about multi-file projects using ~1,500–3,000 tokens instead of reading entire files.
 
 ---
 
@@ -12,12 +12,18 @@
 |---|---|
 | **Target Host** | `orin-nano` (`192.168.1.116`) |
 | **Port** | `8003` |
-| **Install Directory** | `/opt/raphael-mapper` (isolated Python `venv`) |
+| **Install Dir** | `/opt/raphael-mapper` (isolated `venv`) |
 | **System User** | `raphael` — unprivileged, `nologin` shell |
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
-| **Framework** | FastAPI (`v1.0.0`) |
-| **Python Parsers** | stdlib `ast`, BeautifulSoup, `tinycss2`, `tree-sitter-javascript` |
+| **Framework** | FastAPI `v1.0.0` |
+
+**Python Parsers (stdlib + lightweight deps):**
+
+- `ast` — Python source parsing (routes, classes, functions)
+- `BeautifulSoup` — HTML ID extraction
+- `tinycss2` — CSS parsing
+- `tree-sitter-javascript` — JS DOM/fetch reference extraction
 
 The service is deployed via Ansible, which provisions the venv, copies the source tree, and enables the systemd unit. The `raphael` system user ensures the process runs without root privileges.
 
@@ -30,40 +36,29 @@ The service is deployed via Ansible, which provisions the venv, copies the sourc
 The entry point. Exposes two endpoints:
 
 - **`GET /health`** — Returns service status and current cache size. Used for liveness checks.
-- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it iterates every file in the tarball, dispatches to the appropriate parser by extension (`.py`, `.html`, `.css`, `.js`, `.json`, `.yml`, `.yaml`), builds a contract report, renders Markdown, and stores the full response in the cache.
+- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it iterates every file in the tarball, dispatches to the appropriate parser by extension (`.py`, `.html`, `.css`, `.js`, `.json`/`.yml`/`.yaml`), then calls `build_contract_report` and `render_markdown` to produce the final structured response.
 
-Directories like `.git`, `__pycache__`, `venv`, `node_modules`, and dotfiles are skipped via `_should_skip()`.
+Directories like `.git`, `node_modules`, `__pycache__`, and `venv` are skipped automatically.
 
-### `parsers/py_parser.py` — Python AST Extractor
+### `contract.py` — Cross-Reference Engine
 
-Uses Python's built-in `ast` module to extract:
+This module performs the **contract validation** that makes the mapper more than a simple file summarizer:
 
-- **Classes** with inheritance bases and exact `start_line`–`end_line` spans.
-- **Functions/methods** (sync and async) with full argument signatures and line ranges.
-- **FastAPI routes** (`@app`/`@router` decorators) with HTTP method, path, and handler name.
-- **Syntax errors** — flags `PYTHON_SYNTAX_ERROR` if a file fails AST compilation.
+- **HTML ↔ JS check** — Collects all `id` attributes from parsed HTML templates, then verifies every `getElementById` / `#id` selector in JavaScript files resolves to a real HTML element. Missing references produce `MISSING_HTML_ID` warnings.
+- **JS ↔ Python route check** — Gathers all FastAPI route paths from Python files, then validates every `fetch()` or `EventSource` URL in JavaScript against those routes. Unmatched calls produce `MISSING_API_ROUTE` warnings.
+- **Python syntax check** — Flags any file that failed `ast.parse` with a `PYTHON_SYNTAX_ERROR` warning.
 
-### `parsers/web_parser.py` — HTML, CSS & JavaScript Extractor
+The `render_markdown` function then serializes the full parsed AST (routes, classes, methods, functions, HTML IDs, CSS rules, JS references) into a compact Markdown document suitable for LLM consumption.
 
-Three sub-parsers using specialized libraries:
+### Parsers (`parsers/` package)
 
-- **HTML** (BeautifulSoup): Maps element `id="..."`, `class="..."`, `data-*` attributes, `<script src>`, and `<link href>` references.
-- **CSS** (`tinycss2`): Maps `--custom-properties` (`:root` variables), `.class`, and `#id` selectors.
-- **JavaScript** (`tree-sitter-javascript`): Maps function declarations/arrow functions, `getElementById`, `querySelector(All)`, `fetch()`, and `EventSource` endpoints.
+| Parser | Extracts |
+|---|---|
+| `py_parser` | Routes, classes, methods, functions, line ranges |
+| `web_parser` | HTML IDs, CSS rules, JS DOM refs & fetch calls |
+| `config_parser` | JSON/YAML key-value structure |
 
-### `parsers/config_parser.py` — Config & Data Indexer
-
-Indexes top-level keys from `.json`, `.yml`, and `.yaml` files, producing a flat config key map for the LLM to reference.
-
-### `contract.py` — Cross-File Contract Checker & Markdown Renderer
-
-This is the intelligence layer. It performs three contract checks:
-
-1. **JS DOM IDs vs. HTML IDs** — Every `getElementById` / `#id` reference in JavaScript is validated against IDs actually defined in HTML templates. Mismatches produce `MISSING_HTML_ID` warnings.
-2. **JS fetch/EventSource URLs vs. FastAPI routes** — Every API call in JavaScript is matched against Python route paths using parameterized regex matching (e.g., `/items/{item_id}` matches `/items/42`). Unmatched calls produce `MISSING_API_ROUTE` warnings.
-3. **Python syntax errors** — Propagated from `py_parser` as `PYTHON_SYNTAX_ERROR` warnings.
-
-It then renders the full structured data into a compact Markdown document (`render_markdown`) and appends a config section (`render_config_section`).
+Each parser returns a structured dict that feeds into the contract engine and Markdown renderer.
 
 ---
 
@@ -71,52 +66,27 @@ It then renders the full structured data into a compact Markdown document (`rend
 
 ### Deployment Flow
 
-```
-Ansible (deploy_mapper.yml)
-  └─► Creates /opt/raphael-mapper + venv
-  └─► Copies source tree (main.py, contract.py, parsers/)
-  └─► Installs pip dependencies (fastapi, beautifulsoup4, tinycss2, tree-sitter-javascript)
-  └─► Enables raphael-mapper.service (systemd, user=raphael, port=8003)
-```
+1. **Ansible playbook** (`deploy_mapper.yml`) runs on `orin-nano` (`192.168.1.116`).
+2. It creates `/opt/raphael-mapper`, provisions a Python venv, installs FastAPI and parser dependencies, and copies the source tree.
+3. A **systemd unit** (`raphael-mapper.service`) is installed and enabled, running the FastAPI app under the unprivileged `raphael` user on port `8003`.
 
-### Data Flow in the Scout & Surgeon Pipeline
+### Data Flow (Single Request)
 
-The mapper is **Stage 1** of a 3-tier execution pipeline:
+1. **Caller** (Raphael orchestrator) sends `POST /map` with a tarball of the target repo.
+2. **`main.py`** computes SHA-256 → checks LRU cache → on miss, extracts and parses each file.
+3. **Parsers** produce structured dicts per file type.
+4. **`contract.py`** cross-references HTML IDs, API routes, and syntax errors.
+5. **`render_markdown`** produces the final compact Markdown map.
+6. Response is cached and returned with `sha256`, `files_parsed`, `contract` warnings, raw `parsed` data, and the `markdown` string.
 
-| Stage | Host | Role |
-|---|---|---|
-| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns compact Markdown + structured line spans. |
-| **2 — Scout** | `z170n` (`192.168.1.103:8080`, Qwen2.5-Coder-14B) | Receives the compact map and user task. Identifies which files need editing. |
-| **3 — Surgeon** | (downstream) | Applies targeted edits using the line spans and contract data. |
+### Cache Behavior
 
-### Request Lifecycle (`POST /map`)
+- **Type:** In-memory `OrderedDict` LRU, max 16 entries.
+- **Key:** SHA-256 of the raw tarball bytes.
+- **Eviction:** Oldest entry popped when capacity exceeded.
+- **Hit response:** Returns stored result with `cache_hit: true` flag.
 
-1. Client streams a tarball → `main.py` reads raw bytes into memory.
-2. SHA-256 digest computed → LRU cache checked (max 16 entries, `OrderedDict`).
-3. **Cache hit:** Return stored response with `cache_hit: true`.
-4. **Cache miss:** Open tarball in-memory (`io.BytesIO`), iterate members, skip ignored paths, dispatch by extension to the correct parser.
-5. `build_contract_report()` cross-references all parsed data and generates warnings.
-6. `render_markdown()` + `render_config_section()` produce the final Markdown.
-7. Full response dict (sha256, files_parsed, contract, parsed, markdown) is cached and returned.
-
-### Response Structure
-
-```json
-{
-  "sha256": "<digest>",
-  "cache_hit": false,
-  "files_parsed": 42,
-  "contract": {
-    "defined_html_ids": [...],
-    "defined_api_routes": [...],
-    "warnings": [...]
-  },
-  "parsed": { "python": [...], "html": [...], "css": [...], "js": [...], "config": [...] },
-  "markdown": "# Repo AST & Web Contract Map\n..."
-}
-```
-
-The service is entirely stateless between restarts — the in-memory cache is ephemeral, and all parsing happens on-demand per request.
+This design means repeated mappings of unchanged repos return in milliseconds, while the first parse of any repo completes in a single HTTP round-trip with no persistent storage required.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 03:10 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:15 AM EST.*
