@@ -32,93 +32,90 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
   - **Model:** `/opt/piper/voices/en_US-amy-medium.onnx`
   - **Config:** `/opt/piper/voices/en_US-amy-medium.onnx.json`
 - Installs and enables a systemd unit (`raphael-tts`) configured with `WantedBy=multi-user.target`, ensuring it starts on boot.
-- Performs a health check by polling `http://localhost:8880/health` (up to 10 retries, 1-second delay) to confirm the service is live before declaring success.
-
-**Service port:** `8880`
-**Systemd unit:** `raphael-tts`
+- Performs a health check by polling `http://localhost:8880/health` (up to 10 retries, 1-second delay) to confirm the service is live.
 
 ---
 
 ### 2. `deploy-orin-multimodal.yml`
 
-**What it does:** Deploys the full Raphael Multimodal Sidecar stack on the AGX Orin — covering Speech-to-Text (STT), Text-to-Speech (TTS), and on-demand Vision (Qwen2.5-VL-7B).
+**What it does:** Deploys three multimodal sidecar services — STT (speech-to-text), TTS (text-to-speech), and an on-demand vision model — on the AGX Orin node.
 
-**Target host:** `agx-orin` (becomes root via `become: true`)
+**Target:** `agx-orin` (runs with `become: true` for root privileges)
 
 **Key variables:**
 
-- `multimodal_root`: `/opt/raphael-multimodal`
-- `models_dir`: `/opt/models`
-- `llama_bin`: `/opt/llama.cpp/build/bin/llama-server`
+| Variable | Value |
+|---|---|
+| `multimodal_root` | `/opt/raphael-multimodal` |
+| `models_dir` | `/opt/models` |
+| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
 
 **Service ports:**
 
-- STT: `8001`
-- TTS: `8880`
-- Vision: `8082`
+| Service | Port |
+|---|---|
+| STT | `8001` |
+| TTS | `8880` |
+| Vision | `8082` |
 
 **Key actions:**
 
-- Installs system dependencies: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
-- Creates the directory structure under `/opt/raphael-multimodal/` (owned by `maynard`).
-- Deploys a **Vision Sidecar** systemd unit (`raphael-vision.service`) that runs Qwen2.5-VL-7B via `llama-server`:
-  - Model: `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`
-  - Multimodal projection: `mmproj-F16.gguf`
-  - Flags: `-ngl 99` (full GPU offload), `-c 8192` context, `-ctk q8_0`, `-ctv q8_0`, `-fa on` (flash attention)
-  - `RuntimeMaxSec=3600` — auto-stops after 1 hour of continuous use
-  - `TimeoutStopSec=15`
-  - Requires `raphael-vision.socket` for socket activation
-  - `WantedBy=multi-user.target`
-
-**Systemd units:** `raphael-vision.service` (socket-activated)
+- **System dependencies:** Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, and `curl` via `apt`.
+- **Directory structure:** Creates `/opt/raphael-multimodal/` and subdirectories (`stt/`, etc.) owned by user `maynard` with mode `0755`.
+- **Vision sidecar (`raphael-vision.service`):** Deploys a systemd unit that runs Qwen2.5-VL-7B via `llama-server`:
+  - **Model:** `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf` from `/opt/models/qwen2.5-vl-7b/`
+  - **Multimodal projector:** `mmproj-F16.gguf`
+  - **Inference flags:** `-ngl 99` (full GPU offload), context length `8192`, KV-cache quantized to `q8_0`, flash attention enabled (`-fa on`)
+  - **Socket activation:** Requires `raphael-vision.socket` (starts on demand)
+  - **Safety limits:** `TimeoutStopSec=15`, `RuntimeMaxSec=3600` (auto-stops after 1 hour)
+  - **User:** Runs as `maynard`
+- Reloads systemd after unit installation.
 
 ---
 
 ### 3. `deploy-orin-llm.yml`
 
-**What it does:** Builds and deploys a CUDA-enabled `llama-server` running a 32B parameter model on the AGX Orin.
+**What it does:** Builds and deploys a CUDA-accelerated `llama-server` running a 32B parameter model on the AGX Orin. This is the primary LLM inference endpoint for the homelab.
 
-**Target host:** AGX Orin
+**Target:** AGX Orin
 
-This playbook handles the full build pipeline for `llama.cpp` with CUDA support, producing the binary at `/opt/llama.cpp/build/bin/llama-server` that other playbooks (like the multimodal sidecar) reference.
+**Key actions:**
+
+- Compiles `llama.cpp` with CUDA support from source.
+- Deploys the resulting `llama-server` binary to `/opt/llama.cpp/build/bin/`.
+- Configures and runs the 32B model for high-capacity language generation tasks.
 
 ---
 
 ### 4. `deploy-gpt-sovits.yml`
 
-**What it does:** Deploys the GPT-SoVITS v2/v3 TTS engine on `orin-nano` for high-quality voice synthesis.
+**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node, providing higher-fidelity voice synthesis compared to the Piper-based TTS.
 
 ---
 
 ### 5. `finetune-gpt-sovits.yml`
 
-**What it does:** Fine-tunes GPT-SoVITS v2 on verified Great Sage voice clips stored on `orin-nano`.
+**What it does:** Fine-tunes a GPT-SoVITS v2 model on custom voice clips on the `orin-nano` node, enabling personalized voice output.
 
 ---
 
 ### 6. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker nodes for audio harvesting pipelines.
+**What it does:** Creates dataset staging directories on worker nodes, used by the data harvesting pipeline to collect and organize training or reference data.
 
 ---
 
-## Service Port Summary
+## How It All Fits Together
 
-| Service | Port | Host |
-|---|---|---|
-| Raphael TTS (Piper) | `8880` | Ubuntu nodes |
-| Raphael TTS (Multimodal) | `8880` | `agx-orin` |
-| Raphael STT | `8001` | `agx-orin` |
-| Raphael Vision (Qwen2.5-VL) | `8082` | `agx-orin` |
+The playbooks form a layered deployment strategy:
 
----
+1. **Base TTS** (`deploy_raphael_tts_ubuntu.yml`) provides lightweight, always-on speech synthesis on Ubuntu nodes via Piper.
+2. **Multimodal stack** (`deploy-orin-multimodal.yml`) layers STT, TTS, and vision capabilities on the AGX Orin using `llama-server` and dedicated systemd units with socket activation for on-demand vision inference.
+3. **LLM inference** (`deploy-orin-llm.yml`) delivers the heavy 32B model serving capability, also on AGX Orin.
+4. **High-fidelity TTS** (`deploy-gpt-sovits.yml` / `finetune-gpt-sovits.yml`) on `orin-nano` offers premium voice cloning and synthesis.
+5. **Data pipeline** (`deploy_raphael_harvester.yml`) supports the training data lifecycle across worker nodes.
 
-## How It All Wires Together
-
-1. **`deploy-orin-llm.yml`** builds the `llama-server` binary with CUDA support — this is the inference engine used by both the LLM and vision sidecars.
-2. **`deploy-orin-multimodal.yml`** depends on that binary and deploys STT, TTS, and Vision as systemd services on `agx-orin`. The vision service uses socket activation (`raphael-vision.socket`) so it only spins up when a request arrives, conserving GPU resources.
-3. **`deploy_raphael_tts_ubuntu.yml`** provides a lighter-weight Piper TTS option for standard Ubuntu nodes that don't need the full multimodal stack.
-4. **GPT-SoVITS playbooks** handle the voice cloning/fine-tuning pipeline on `orin-nano`, producing custom voice models that can be served by the TTS engines.
+All services use systemd for lifecycle management, bind to `0.0.0.0` for network accessibility, and are owned by dedicated service users (`maynard` on Orin nodes, `raphael_user` on Ubuntu nodes).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:44 AM EST.*
