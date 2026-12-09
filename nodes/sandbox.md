@@ -62,7 +62,7 @@ The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker
 | `eth0` | up | 1000 Mb/s | `bcmgenet` |
 | `wlan0` | down | n/a | `brcmfmac` |
 
-All homelab traffic routes over wired `eth0`. Wi-Fi is present but unused.
+The node uses wired Ethernet exclusively. Wi-Fi is present but disabled.
 
 ---
 
@@ -77,43 +77,38 @@ No additional block devices or PCI storage are attached.
 
 ## Deployment & Wiring
 
-### How sandbox Fits into the IaC Pipeline
+### How It Fits Into the Homelab Pipeline
 
-1. **Inventory Registration:** `sandbox` is registered in `profile_infra.yaml` with roles `staging-worker` and `ci-sandbox`. Its endpoint details resolve from `inventory.json` via variable interpolation.
-2. **Service Definition:** The `services.defined` list is intentionally empty—no persistent services are declared at the profile level. This keeps the node clean for ad-hoc experiments.
-3. **Playbook Execution:** Services are deployed via targeted Ansible playbooks (e.g., `sandbox_nginx.yml`) rather than a global site-wide playbook. This follows the homelab's service bring-up SOP: prepare directory → deploy via playbook → start → verify → commit to `homelab-iac`.
-4. **Drift Detection:** The discovery process probes hardware specs and records them in `sandbox.yaml`. Since no services are formally defined, drift is reported as `none`.
+Per the **Service Bringup SOP** (`runbooks/service-bringup-sop.md`), new services follow a standard flow:
 
-### Data Flow
+1. **Select target node** — `sandbox` is chosen for pre-production validation
+2. **Prepare directory** — create `/opt/<service>` on the node
+3. **Deploy via Ansible** — playbooks live in `~/homelab-iac/playbooks/`
+4. **Start & enable** — via systemd or Docker restart policies
+5. **Verify** — health check + log review
+6. **Commit to Git** — update `homelab-iac` repo and wiki
 
-```
-Operator workstation
-  └─► Ansible (sandbox_nginx.yml)
-        └─► sandbox (192.168.1.99)
-              ├─► docker.io (package)
-              ├─► nginx_sandbox container (:8088→:80)
-              └─► Health check (localhost polls :8088)
-```
+### Service Registry Gap
 
----
+`sandbox` has **no formally defined services** in `profile_infra.yaml` (`services.defined: []`). The Nginx container deployed by `sandbox_nginx.yml` is not registered in the profile. This means:
 
-## Key Differences from Production Nodes
+- Drift detection won't flag it
+- It won't appear in automated service discovery
+- It's effectively an **unmanaged workload** until formally registered
 
-| Aspect | sandbox | agx-orin / maynard |
-|--------|---------|---------------------|
-| Arch | aarch64 (Pi 4) | aarch64 (Orin) / x86_64 |
-| Services defined | None | llama-server |
-| GPU | None | nvgpu / GTX 1080 Ti |
-| Role | Staging/CI | Inference/Strategy |
+### No LLM or Inference Workloads
+
+Unlike `agx-orin` (running `llama-server` on port 8080 with Qwen4-35B) or `maynard-Z170N-Gaming-5` (running `llama-server` on port 8080 with qwen2.5-coder-7b), `sandbox` has no `loaded_models` and no GPU hardware (`gpu_lines: []`). It is purely a container/web staging target.
 
 ---
 
-## Operational Notes
+## Key Takeaways
 
-- **No systemd units** are managed on this node beyond Docker itself.
-- **No LLM models** are loaded—`loaded_models` is empty.
-- **Future roles** list is empty; no planned expansions are tracked.
-- Use this node to validate ARM64 container compatibility before promoting workloads to `agx-orin`.
+- **Lightweight ARM64 node** — ideal for testing container compatibility before x86 or Jetson deployment
+- **Docker-based deployments** — no systemd units; services run as containers with `unless-stopped` restart policy
+- **Single exposed port** — `8088/tcp` for Nginx; no other services detected
+- **Unmanaged state** — services deployed here aren't tracked in `profile_infra.yaml`, creating a blind spot for drift detection
+- **No accelerator** — CPU-only; not suitable for ML inference testing
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:05 PM EST.*
