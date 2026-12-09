@@ -14,7 +14,7 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 | CODE | Status checks, git ops, single-file scripts | 14B (z170n) |
 | STRATEGY | Architecture, Ansible, multi-file surgery | 32B (agx-orin) |
 
-Routing uses keyword triggers first, then falls back to a 3B model call (2.5 s timeout) for ambiguous prompts.
+Routing uses keyword triggers first, then falls back to a 3B model call (2.5 s timeout) for ambiguous prompts. Explicit overrides like `@router`, `@14b`, or `@32b` bypass heuristics entirely.
 
 ## Complete Tool Table
 
@@ -35,61 +35,60 @@ Routing uses keyword triggers first, then falls back to a 3B model call (2.5 s t
 
 | Tool | Signature | Purpose |
 |------|-----------|---------|
-| `scout_and_surgery.py` | `run(repo, task)` | Multi-file patch via AST map → scout → draft |
+| `create_tool.py` | `run(tool_name, spec)` | Draft a new tool and stage for approval |
+| `git_sync.py` | `run(repo, message)` | Stage, commit, tag & push (no deletes) |
 | `grep_repo.py` | `run(repo, pattern, glob, context)` | Regex search across repos |
-| `repo_map.py` | `run(repo)` | Full file list, AST functions, config keys |
-| `read_file.py` | `run(path)` | Read local text/MD/YAML/Python file |
-| `git_sync.py` | `run(repo, message)` | Stage, commit, push (non-destructive) |
+| `read_file.py` | `run(path)` | Read local text/YAML/Python file |
+| `repo_map.py` | `run(repo)` | Full file list, AST functions, web contracts |
+| `scout_and_surgery.py` | `run(repo, task)` | Map → scout → draft patches → stage diff |
 | `restart_service.py` | `run(service, confirmed)` | Restart allowlisted service (raphael-web) |
-| `create_tool.py` | `run(tool_name, spec)` | Draft a new read-only tool for approval |
 
-### Knowledge & Wiki
+### Knowledge & Memory
 
 | Tool | Signature | Purpose |
 |------|-----------|---------|
 | `rag_search.py` | `run(query)` | Semantic vector search (Qdrant on orin-nano) |
-| `sync_rag.py` | `run(reset)` | Rebuild/update Qdrant RAG index |
-| `wiki_read.py` | `run(page)` | List or read wiki.home Markdown pages |
-| `wiki_write.py` | `run(page, content)` | Create/update wiki page + git commit |
-| `wiki_search.py` | `run(keyword)` | Keyword search across OtterWiki .md pages |
-| `wiki_manage.py` | `run(action, src, dst)` | Move/delete/reindex wiki pages |
-| `curate_wiki.py` | `run(**kwargs)` | Wiki curation pipeline |
-| `search_history.py` | `run(query, limit)` | Search past chat threads |
+| `sync_rag.py` | `run(reset)` | Rebuild or incrementally update RAG index |
 | `remember_fact.py` | `run(fact, confidence, evidence)` | Stage behavioral inference for approval |
-| `save_skill.py` | `run(title, steps)` | Append runbook to SKILLS.md |
+| `save_skill.py` | `run(title, steps)` | Append validated runbook to SKILLS.md |
+| `search_history.py` | `run(query, limit)` | Search past chat threads for decisions |
 
-### External & Specialized
+### Wiki (OtterWiki / wiki.home)
+
+| Tool | Signature | Purpose |
+|------|-----------|---------|
+| `wiki_read.py` | `run(page)` | List or read a Markdown page |
+| `wiki_write.py` | `run(page, content)` | Create/update page and commit to Git |
+| `wiki_search.py` | `run(keyword)` | Keyword search across all .md pages |
+| `wiki_manage.py` | `run(action, src, dst)` | Move/delete pages or trigger re-index |
+| `curate_wiki.py` | `run(**kwargs)` | Wiki curation operations |
+
+### Web & Vision
 
 | Tool | Signature | Purpose |
 |------|-----------|---------|
 | `web_search.py` | `run(query)` | Public web search for docs/releases |
-| `fetch_url.py` | `run(url)` | Extract readable text from URL |
-| `vision_analyze.py` | `run(image_path, question)` | Image analysis via Qwen2.5-VL-7B on agx-orin |
-| `update_topology_cfg.py` | `run(node, ...)` | Edit node services, mounts, alert thresholds |
-| `stage_netboot.py` | `run(**kwargs)` | Stage netboot configuration |
+| `fetch_url.py` | `run(url)` | Extract readable text from a URL |
+| `vision_analyze.py` | `run(image_path, question)` | Image analysis via Qwen2.5-VL-7B |
+
+### Topology & Provisioning
+
+| Tool | Signature | Purpose |
+|------|-----------|---------|
+| `update_topology_cfg.py` | `run(node, ...)` | Edit node services, mounts, alerts |
+| `stage_netboot.py` | `run(**kwargs)` | Stage network boot configuration |
 
 ## Deployment & Wiring
 
-**Control Plane** — Deployed via `deploy_ai_master.yml` as a systemd user service (`raphael-web.service`) running Uvicorn on `ai-master`:
+The control plane runs as a systemd user service (`raphael-web.service`) on `ai-master`, launched via Uvicorn:
 
-- **Unit**: `~/.config/systemd/user/raphael-web.service`
-- **ExecStart**: `uvicorn web:app --host <web_host> --port <web_port>`
-- **Restart**: always, 3 s delay
+```
+ExecStart=<venv>/bin/uvicorn web:app --host <web_host> --port <web_port>
+```
 
-**AST Mapper** — Deployed on `orin-nano` via `deploy_mapper.yml`:
+Deployed by the Ansible playbook `deploy_ai_master.yml`. The AST mapper service (`raphael-mapper`) runs on `orin-nano` at port **8003**, deployed by `deploy_mapper.yml` under `/opt/raphael-mapper` with its own Python venv and system user.
 
-- **Service user**: `raphael` (system, nologin)
-- **Install dir**: `/opt/raphael-mapper`
-- **Port**: `8003`
-- **Venv**: Python 3 virtualenv under install dir
-
-**TTS Service** — Deployed on Ubuntu nodes via `deploy_raphael_tts_ubuntu.yml` with system deps: `ffmpeg`, `yt-dlp`, `espeak-ng`, `python3-venv`.
-
-**RAG Pipeline** — `sync_rag.py` indexes canonical Git files from `homelab-iac` and `lab-runner` into Qdrant on `orin-nano`. `rag_search.py` queries that index for architecture questions, IP/port layouts, and runbooks.
-
-**Surgery Flow** — `scout_and_surgery.py` orchestrates a three-node pipeline: AST mapping on `orin-nano` → line-range scouting on `z170n` (14B) → patch drafting on `agx-orin` (32B) → unified diff staged for operator approval.
-
-**Git Safety** — `git_sync.py` refuses any commit that deletes tracked files. `restart_service.py` requires explicit `confirmed: true` and operator confirmation before restarting `raphael-web`.
+Recent commits added a wiki guard linter (`_wiki_guard.py`) enforcing max 4-column mobile tables and centralized path/markdown linting, plus a harness cap of 2 consecutive tool parse/lint errors before aborting.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-08 11:30 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-08 11:37 PM EST.*
