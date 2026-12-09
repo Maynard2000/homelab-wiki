@@ -32,15 +32,15 @@ The app exposes three HTTP endpoints:
 
 ### Embedding Pipeline
 
-The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server needed. Model weights are cached at `/opt/raphael-rag/cache` (set via the `FASTEMBED_CACHE_PATH` environment variable). Each document chunk is prefixed with its `[source/path]` tag before embedding, giving the model structural context.
+The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. It produces 384-dimensional vectors. The model cache is pinned to `/opt/raphael-rag/cache` so weights persist across restarts and Ansible re-deploys.
 
-### Markdown Chunking (`chunk_markdown`)
+### Chunking Strategy
 
-Documents are split into ~900-character chunks with 140-character overlap. The chunker is heading-aware: it merges short blocks, keeps headings attached to their body text, and applies sliding-window splitting for oversized blocks. This ensures no semantic section is lost at chunk boundaries.
+The `chunk_markdown()` function splits documents into ~900-character chunks with 140-character overlap. It intelligently preserves Markdown structure by keeping headings attached to their following content blocks and merging short fragments. Oversized blocks are split with a sliding window.
 
-### Deduplication & Upsert Logic
+### Document Deduplication
 
-Before indexing, each chunk is hashed (SHA-256 of whitespace-normalized text, truncated to 16 chars). On re-index, existing points for the same `source`/`path` are deleted via a Qdrant filter before new points are upserted—preventing stale duplicates.
+Before upserting, the server deletes any existing points matching the same `source` + `path` pair (unless `reset` mode is active). Each chunk gets a deterministic MD5-based point ID derived from `source:path:chunk_index`, and a SHA-256 content hash for change detection.
 
 ---
 
@@ -48,39 +48,23 @@ Before indexing, each chunk is hashed (SHA-256 of whitespace-normalized text, tr
 
 ### Deployment
 
-The service is provisioned by the Ansible playbook **`deploy-orin-rag.yml`**, which:
-
-1. Writes `server.py` to the target node
-2. Configures a **systemd unit** (`raphael-rag.service`) to run the FastAPI app via uvicorn
-3. Ensures the model cache directory exists at `/opt/raphael-rag/cache`
-
-### Network & Ports
-
-| Service | Endpoint |
-|---------|----------|
-| RAG API | `localhost:8000` (uvicorn) |
-| Qdrant | `localhost:6333` |
-
-Both run on the same node—no cross-network latency.
+The service is provisioned via the Ansible playbook **`deploy-orin-rag.yml`** in the `homelab-iac` repository. The playbook writes `server.py` to disk, configures a **systemd unit** for the FastAPI process, and ensures the Qdrant instance is reachable at `localhost:6333`.
 
 ### Data Flow
 
-1. **Indexing:** A caller (e.g., wiki planner) POSTs documents to `/index`. The server chunks → embeds → upserts into Qdrant.
-2. **Retrieval:** A caller POSTs a query to `/search`. The server embeds the query → hits Qdrant → returns ranked results.
-3. **Health:** Monitoring tools poll `/health` for point counts and status.
+1. **Indexing:** A caller (e.g., wiki planner or `wiki_write` hook) POSTs documents to `/index`. The server chunks, embeds, and upserts into Qdrant.
+2. **Retrieval:** Raphael's orchestrator or tools POST a query to `/search`. The server embeds the query and returns the top-K semantically similar passages.
+3. **Health:** Monitoring or startup checks hit `/health` to confirm the service is up and report the indexed point count.
 
-### Sibling Service on Orin Nano
+### Key Ports & Paths
 
-The same node also hosts the **TTS Adapter** (`tts_adapter_server.py`), a FastAPI sidecar for GPT-SoVITS voice synthesis. It proxies to a backend at `127.0.0.1:9880`, manages voice profiles from `/opt/gpt-sovits/custom_weights/best_voice_profile.json`, and exposes `/v1/audio/speech` for text-to-speech requests. This is a separate service from the RAG server but shares the Orin Nano node.
+- **FastAPI app:** served via systemd (port assigned by uvicorn config in the playbook)
+- **Qdrant:** `http://localhost:6333` (same-node, no external DB daemon)
+- **Model cache:** `/opt/raphael-rag/cache`
 
----
+### Relationship to Other Nodes
 
-## Key Design Decisions
-
-- **Local embeddings, no GPU server** — FastEmbed runs the BGE model in-process, keeping the stack lightweight.
-- **Single Qdrant collection** — All homelab knowledge lives in one `homelab_knowledge` collection with cosine similarity, simplifying queries.
-- **Idempotent re-indexing** — The delete-then-upsert pattern means callers can safely re-index without manual cleanup.
-- **BGE query prefix** — Queries are prefixed with the standard BGE retrieval instruction, improving recall over raw queries.
+Per the semantic vector RAG upgrade plan, embedding services may also run on **`z170n`** (`192.168.1.103`) alongside the primary LLM, and vector storage was planned for **`sandbox`** (`192.168.1.99`) using sqlite-vec. However, the **canonical deployed configuration** runs entirely on the Orin Nano with a local Qdrant instance—keeping the RAG sidecar self-contained and stateless from the orchestrator's perspective.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:14 AM EST.*
