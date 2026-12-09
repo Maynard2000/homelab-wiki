@@ -31,30 +31,30 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 |------|--------------|
 | `audit_node` | Safe read-only baseline and disk audit on a target node |
 | `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health` | Fast read-only health check across all nodes |
+| `cluster_health` | Fast read-only health check across all discovered nodes |
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
 | `read_inventory` | List all known machines, IPs, OS, hardware, RAM, GPUs |
 | `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
 
-### Knowledge & Content
+### Knowledge & Memory
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract readable plain text from a URL |
-| `web_search` | Search the public web for docs, releases, troubleshooting |
+| `remember_fact` | Appends a bullet point to `MEMORY.md` |
+| `save_skill` | Appends a validated runbook/workflow to `SKILLS.md` |
 | `wiki_read` | List or read Markdown pages on `wiki.home` |
 | `wiki_search` | Read-only keyword search across wiki pages |
-| `remember_fact` | Append a bullet point to `MEMORY.md` |
-| `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
 
-### Infrastructure & Deployment
+### External & Deployment
 
 | Tool | What It Does |
 |------|--------------|
-| `create_tool` | Build a new tool module (explicit user request only) |
+| `fetch_url` | Fetch and extract plain text from an HTTP/HTTPS URL |
+| `web_search` | Search the public web for docs, releases, troubleshooting |
 | `git_sync` | Stage, commit, and push in `raphael` or `homelab-iac` repos |
 | `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
+| `create_tool` | Only fires on explicit user request to build a new tool |
 
 ---
 
@@ -62,53 +62,31 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 
 ### Orchestrator & Thread Lifecycle
 
-The orchestrator sits between the user request and the tool modules. It uses a **4-zone KV cache** to maintain context across multi-step interactions:
-
-- **Zone 1** — Session metadata (user intent, active thread ID)
-- **Zone 2** — Tool dispatch state (which tool is running, kwargs)
-- **Zone 3** — Intermediate results (partial outputs from multi-tool chains)
-- **Zone 4** — Persistent memory references (facts, skills, inventory deltas)
-
-Thread lifecycle management ensures that each conversation thread is isolated, with cache zones scoped per-thread to prevent cross-contamination.
+The orchestrator sits between the user (or AI assistant) and the tool modules. It uses a **4-zone KV cache** to maintain context across multi-step interactions—storing recent tool outputs, intermediate state, and conversation history in separate cache zones to avoid context overflow. Thread lifecycle management ensures that each conversation thread is properly initialized, maintained, and torn down.
 
 ### Context-Aware `create_tool` Gate
 
-The `create_tool` tool is gated behind a context-aware check. It will **only** fire when the user explicitly asks to "create," "build," or "make" a new tool. This prevents accidental tool generation during routine operations.
+The `create_tool` tool is gated behind a context-aware check. It will **only** activate when the user explicitly uses language like "create," "build," or "make" a new tool. This prevents accidental tool scaffolding during normal operations.
 
-### Error Recovery & Linting
+### Error Handling & Retry Cap
 
-The `_wiki_guard.py` module centralizes:
+The harness enforces a **2-retry cap** on consecutive tool parse or lint errors. If a tool invocation fails to parse its output or fails Markdown linting twice in a row, the harness aborts the chain rather than entering a runaway retry loop. This is complemented by `_wiki_guard.py`, which centralizes:
 
-- **Path validation** — Ensures file paths reference allowed locations
-- **Markdown linting** — Enforces formatting rules (including the max 4-column mobile table rule)
-- **Tool JSON/Markdown parsing** — Defensive parsing with error recovery
-- **Retry cap** — The harness allows a maximum of **2 consecutive** parse/lint errors before halting execution
+- Path validation and Markdown linting
+- Defensive JSON/Markdown parsing
+- Error recovery logic
 
 ### Inventory Data Flow
 
-```
-discover_nodes → LAN scan → inventory.json + inventory.md
-                                    ↓
-read_inventory / cluster_* tools ← inventory.json (source of truth)
-```
+1. `discover_nodes` scans the LAN via SSH, detecting OS, init system, hardware, RAM, GPU, and Docker status.
+2. Results are written to `inventory.json` (machine-readable) and `inventory.md` (human-readable).
+3. All other cluster tools (`cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node`) read from `inventory.json` to determine target nodes.
 
-All cluster-level tools (`cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`) read node lists from `inventory.json`. The `discover_nodes` tool is the only tool that mutates the inventory—it scans the local LAN, detects OS, init system, hardware, RAM, GPU, and Docker status, then writes both `inventory.json` and `inventory.md`.
+### Git Sync & Wiki Integration
 
-### Git Sync & Wiki Pipeline
-
-- `git_sync` pushes changes to the `raphael` (wiki) or `homelab-iac` (infrastructure) repositories.
-- `wiki_read` and `wiki_search` serve as read-only interfaces to the published wiki at `http://wiki.home`.
-- The `_wiki_guard` linter runs on every wiki write operation, enforcing structural rules before content is committed.
-
-### Tool Module Interface
-
-Every tool follows a uniform contract:
-
-- `TOOL_NAME` — Unique string identifier
-- `TOOL_DESC` — Human-readable description
-- `run(**kwargs)` — Entry point accepting keyword arguments, returning structured output
-
-This standard interface allows the orchestrator to dispatch any tool without tool-specific logic, keeping the system modular and extensible.
+- `git_sync` pushes changes to the `raphael` or `homelab-iac` repositories.
+- `wiki_read` and `wiki_search` interface with `http://wiki.home` for documentation access.
+- `_wiki_guard` enforces a max 4-column mobile table linter and centralized path/Markdown validation on all wiki output.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:54 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:00 PM EST.*
