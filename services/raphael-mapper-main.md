@@ -53,42 +53,55 @@ Handles three web technologies:
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat dictionary of all configuration keys and their values across the repo.
+Parses `.json`, `.yml`, and `.yaml` files to extract key-value configuration pairs. This feeds the **Config Key Map** so the AI pipeline knows what settings exist without reading full config files.
 
 ### 5. Contract Builder (`contract.py`)
 
-Assembles the final outputs:
+Three key functions:
 
-- **`build_contract_report()`** — Merges all parsed data into a unified contract report (routes, classes, endpoints, config keys).
-- **`render_markdown()`** — Produces LLM-ready Markdown summarizing the repo structure.
-- **`render_config_section()`** — Appends a dedicated config key/value section to the Markdown.
+- **`build_contract_report(parsed)`** — Cross-references all parsed data to produce a structured contract report (API routes, component relationships, config keys).
+- **`render_markdown(parsed, contract)`** — Generates LLM-ready Markdown summarizing the entire repo in a compact format.
+- **`render_config_section(parsed)`** — Appends a config summary section to the Markdown output.
 
 ---
 
-## How It Is Deployed & Wired Together
+## How It Is Wired Together
 
-### Deployment Flow
+### Request Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) pushes the source to `/opt/raphael-mapper`, creates an isolated Python `venv`, installs FastAPI + uvicorn, and writes the systemd unit file.
-2. **Systemd** (`raphael-mapper.service`) runs uvicorn bound to `0.0.0.0:8003` under the `raphael` user.
-3. The service is enabled at boot and auto-restarts on failure.
+1. **Tarball upload** → `POST /map` receives a `.tar.gz` or `.tar` archive via multipart form.
+2. **SHA-256 dedup** → The raw bytes are hashed. If the digest matches a cached entry, the cached response is returned immediately with `cache_hit: true`.
+3. **Tar extraction** → The archive is opened in-memory (`io.BytesIO`). Each member file is checked against skip rules (`.git`, `__pycache__`, `venv`, `node_modules`, dotfiles).
+4. **Extension filter** → Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are processed.
+5. **Dispatch to parsers** → Each file is routed to the appropriate parser based on extension. Results accumulate in a `parsed` dict keyed by language.
+6. **Contract + Markdown** → `build_contract_report()` and `render_markdown()` produce the final structured output.
+7. **Cache store** → The response is stored in an `OrderedDict` LRU cache (max 16 entries). Oldest entries are evicted on overflow.
 
-### Request Data Flow
+### Response Shape
 
-1. Client sends `POST /map` with a `.tar.gz` archive of a repo.
-2. `main.py` computes a **SHA-256 digest** of the raw bytes.
-3. **Cache check** — if the digest exists in the in-memory LRU cache (max 16 entries), the cached response is returned immediately with `cache_hit: true`.
-4. On cache miss, the tarball is extracted in-memory. Files are filtered by extension (`.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`) and directory (`.git`, `node_modules`, `venv`, etc. are skipped).
-5. Each file is dispatched to the appropriate parser.
-6. Results are merged into a contract report and rendered as Markdown.
-7. The full response (parsed data + contract + Markdown) is cached and returned as JSON.
+```json
+{
+  "sha256": "<hash>",
+  "cache_hit": false,
+  "files_parsed": 42,
+  "contract": { ... },
+  "parsed": { "python": [...], "html": [...], ... },
+  "markdown": "..."
+}
+```
+
+### Deployment Details
+
+- **Ansible playbook** (`deploy_mapper.yml`) provisions the `/opt/raphael-mapper` directory, creates the isolated `venv`, installs dependencies, and deploys the systemd unit.
+- **Systemd unit** (`raphael-mapper.service`) runs the FastAPI app via `uvicorn` on port `8003`, bound to `0.0.0.0`.
+- **System user** `raphael` is unprivileged with `nologin` shell — the service runs in a locked-down context.
+- **No external database** — all state is in-process memory (the LRU cache). Restarting the service clears the cache.
 
 ### Key Design Decisions
 
-- **Stateless & ephemeral** — no database; the LRU cache is in-process memory only, capped at 16 entries.
-- **In-memory tarball extraction** — archives are never written to disk, reducing I/O and cleanup concerns.
-- **Extension-based routing** — only recognized file types are parsed; everything else is silently skipped.
-- **Dotfile exclusion** — any path component starting with `.` is skipped, keeping hidden config and VCS metadata out of the map.
+- **Stateless by design** — The cache is a performance optimization, not a source of truth. Any node can serve any request.
+- **In-memory tar handling** — Archives are never written to disk; everything flows through `io.BytesIO`, reducing I/O and cleanup complexity.
+- **Token-efficient output** — The Markdown rendering is specifically tuned so the AI pipeline can consume it within a 1.5k–3k token budget, avoiding the need to read entire source files.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:02 PM EST.*
