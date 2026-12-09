@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `homelab-iac` repository is an Ansible-driven infrastructure-as-code collection that provisions, deploys, and maintains services across a heterogeneous fleet of nodes — from an NVIDIA AGX Orin (`orin-nano`) to a Raspberry Pi 4 worker (`pi4-worker-01`) and a sandbox node (`sandbox-pi`). All playbooks are orchestrated from a single control node under the user `maynard`, using a shared inventory and SSH key (`/home/maynard/.ssh/id_ed25519_homelab`).
+The `homelab-iac` repository is an Ansible-driven infrastructure-as-code collection that provisions, deploys, and maintains services across a heterogeneous fleet of nodes. All playbooks are orchestrated from a single control node under the user `maynard`, using a shared inventory and SSH key (`/home/maynard/.ssh/id_ed25519_homelab`).
 
 ---
 
@@ -57,14 +57,17 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Install directory** | `/opt/piper` |
 | **Model** | `en_US-amy-medium.onnx` (Piper TTS) |
 | **Runtime** | Python `ThreadingHTTPServer` with ONNX Runtime (CPU) |
+| **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech server on the Pi 4 worker. The server:
+**What it does:** Deploys a custom text-to-speech server tuned for the "Raphael" voice persona. Key characteristics:
 
-- Uses `espeak-ng` for IPA phonemization, then feeds phoneme IDs into a Piper ONNX model via `onnxruntime`.
-- Applies custom DSP: +4% pitch lift for a crystalline tone, plus an 11 ms harmonic shimmer (18% wet mix).
-- Synthesis scales are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
-- Exposes a `/health` endpoint and serves WAV audio via HTTP.
-- Privilege escalation uses `doas` or `sudo` fallback; the playbook also sets the system clock before deployment.
+- Uses `espeak-ng` for IPA phoneme generation, then feeds phoneme IDs into a Piper ONNX model via `onnxruntime`.
+- Applies custom DSP: +4% pitch lift for a crystalline tone, plus an 11 ms harmonic shimmer (18% wet mix) for a signature "Voice of the World" effect.
+- Synthesis scales are tuned for a deadpan, crisp delivery: `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`.
+- Outputs 16-bit mono WAV with a hand-crafted RIFF header.
+- Exposes a `/health` endpoint for monitoring.
+
+The playbook uses `gather_facts: false` and a `raw` module with a heredoc to push the entire `server.py` in one shot, then restarts the service.
 
 ---
 
@@ -76,27 +79,27 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Dataset root** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that fetches two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` to the control node for review. Uses `ansible.builtin.fetch` with `flat: true`.
+**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull two dataset curation scripts — `curate_refs.py` and `filter_pure_sage.py` — from `orin-nano` back to the control node. Useful for auditing TTS training data quality without SSH-ing into the node manually.
 
 ---
 
 ## Playbook Validation Pipeline
 
-All playbooks pass through an automated gate (`iac_gate.py`) before execution:
+All playbooks pass through a three-stage gate (`lab-runner/iac_gate.py`) before execution:
 
-| Check | Tool |
-|---|---|
-| YAML linting | `yamllint` (max line length 140) |
-| Ansible linting | `ansible-lint` |
-| Syntax check | `ansible-playbook --syntax-check` |
+1. **yamllint** — enforces a 140-character line-length limit.
+2. **ansible-lint** — runs with profile mode (`-p`).
+3. **Syntax check** — `ansible-playbook --syntax-check` against the live inventory.
 
----
-
-## Key Conventions
-
-- **Hardware-agnostic playbooks:** Use `ansible_facts`, filesystem `UUID=` labels, and capability checks (`command -v nvidia-smi`) rather than hardcoded paths.
-- **Hardware inventory:** `~/homelab-iac/hardware/<node>.yaml` is the sole source of truth for hardware specs; `profile_infra.yaml` remains declarative for roles and intended services.
-- **Sandbox connectivity:** Always ping-verify sandbox targets before running staging playbooks to avoid accidental local execution.
+This ensures structural correctness and style consistency before any playbook touches a node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-08 11:27 PM EST.*
+
+## Design Principles
+
+- **Hardware-agnostic playbooks:** Use `ansible_facts`, filesystem `UUID=` labels, and capability checks (`command -v nvidia-smi`) rather than hardcoded hardware assumptions.
+- **Declarative infra profile:** `profile_infra.yaml` declares roles and intended services; `~/homelab-iac/hardware/<node>.yaml` is the sole source of truth for hardware specs.
+- **Idempotent deploys:** Services use `creates:` guards on venv creation, systemd `enabled: true` + `state: started`, and handler-based restarts only on actual changes.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-08 11:28 PM EST.*
