@@ -37,20 +37,31 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 
 A lightweight 3B-parameter model (`Qwen2.5-3B-Instruct`) that answers one question: *"Which tier should handle this prompt?"* It returns a single word — `CHAT`, `CODE`, or `STRATEGY` — which the orchestrator uses to route the full request to the correct backend.
 
-The router uses a **two-pass classification** strategy:
+The router uses a **two-phase classification** strategy:
 
-1. **Keyword fast-path** — Before ever calling the model, `router_triage.py` checks for explicit `@`-mentions (`@router`, `@14b`, `@32b`), trigger words (`architect`, `refactor`, `deploy`), and prompt length (≥601 chars → STRATEGY). This avoids a network round-trip for obvious cases.
-2. **Model inference** — If keywords are ambiguous, the prompt (truncated to 500 chars) is sent to the 3B model with `max_tokens: 6` and `temperature: 0.0` for deterministic single-word output. Timeout is 2.5 seconds; on failure it falls back to keyword matching.
+1. **Keyword/regex fast-path** — checks for explicit `@router`, `@14b`, `@32b`, `@strategist` tags, prompt length (≥601 chars → STRATEGY), and curated trigger-word lists for strategy and tool-use patterns.
+2. **LLM fallback** — if keywords are ambiguous, it sends the first 500 characters to the 3B model with a strict system prompt and `max_tokens: 6`, `temperature: 0.0`. A 2.5-second timeout ensures it never blocks the pipeline.
+
+This means the 3B model is only invoked when cheap heuristics can't decide — keeping latency near zero for most requests.
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
 
-Runs `qwen2.5-coder-7b` on a GTX 1080 Ti (11 GB VRAM). This tier handles **CODE** requests: single-file scripts, shell commands, tool lookups, git operations, and status checks. It's the workhorse for day-to-day automation tasks — fast enough for interactive use, smart enough for code generation.
+Runs **`qwen2.5-coder-7b`** on a GTX 1080 Ti (11 GB VRAM). This tier handles `CODE`-classified prompts: single-file scripts, shell commands, tool lookups, git operations, status checks, and file/memory searches. It's the workhorse for day-to-day operational tasks — fast enough for interactive use, smart enough for code generation.
+
+Deployed via the `z170n.yml` Ansible playbook, which compiles llama.cpp with CUDA support and configures a `llama-server.service` systemd unit.
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-Runs `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B MoE model, IQ4_XS quantized) on the Jetson AGX Orin's 32 GB unified memory. This tier handles **STRATEGY** requests: architecture design, multi-file refactoring, Ansible playbook authoring, root-cause diagnosis, and system planning. The model is split across two GGUF shards (`00001-of-00002`).
+The heavyweight tier. Currently running **`Qwen4-35B-A3B-UD-IQ4_XS`** (a 35B-parameter Mixture-of-Experts model with ~3B active parameters per token, quantized to IQ4_XS). This handles `STRATEGY`-classified prompts: architecture design, multi-file refactoring, Ansible playbook authoring, root-cause diagnosis, and system planning.
 
-The playbook (`deploy-orin-llm.yml`) provisions a **16 GB NVMe swapfile** at `/swapfile` to give the unified memory architecture headroom when loading large models.
+The `deploy-orin-llm.yml` playbook provisions this node with:
+- A **16 GB NVMe swapfile** at `/swapfile` for unified memory headroom (critical for large models on Jetson's shared memory architecture)
+- Models stored in `/opt/models/`
+- llama.cpp compiled from source at `/opt/llama.cpp`
+- Context size of **16,384 tokens**
+- A `llama-server.service` systemd unit (enabled, running)
+
+> **Note:** The original playbook targeted `Qwen2.5-32B-Instruct-Q4_K_M.gguf` (~19.8 GB). The currently loaded model has been updated to `Qwen4-35B-A3B-UD-IQ4_XS` (split across two shards), reflecting an upgrade to a newer, more capable architecture.
 
 ---
 
@@ -58,16 +69,16 @@ The playbook (`deploy-orin-llm.yml`) provisions a **16 GB NVMe swapfile** at `/s
 
 ### Deployment Pipeline
 
-Each tier is deployed via a dedicated Ansible playbook:
+Each tier is provisioned by a dedicated Ansible playbook:
 
-- **`z170n.yml`** — Configures the Z170N node: compiles llama.cpp from source with CUDA support, downloads the 7B model, and creates a `llama-server.service` systemd unit.
-- **`deploy-orin-llm.yml`** — Targets `agx-orin`: creates the 16 GB swapfile, compiles llama-server from `/opt/llama.cpp`, downloads models to `/opt/models/`, and installs the systemd unit at `/etc/systemd/system/llama-server.service`.
+- **`z170n.yml`** → Tier-1 on `maynard-Z170N-Gaming-5` (x86_64, CUDA)
+- **`deploy-orin-llm.yml`** → Tier-2 on `agx-orin` (aarch64, CUDA)
 
-Key deployment details:
-- Models are stored in `/opt/models/` (owned by `maynard:maynard`, mode `0755`)
-- Compilation uses `cmake --build` with `-j {{ ansible_processor_vcpus }}` for full core utilization
-- The systemd service is enabled and auto-starts on boot
-- Context size is set to **16,384 tokens** on the AGX Orin
+Both playbooks follow the same pattern:
+1. Clone/compile llama.cpp with CUDA (`cmake --build build --target llama-server`)
+2. Download the GGUF model to `/opt/models/`
+3. Write `/etc/systemd/system/llama-server.service`
+4. Enable and start the service
 
 ### Request Flow
 
@@ -75,20 +86,21 @@ Key deployment details:
 User Prompt
     │
     ▼
-router_triage.py ──► classify_tier()
-    │
-    ├─ CHAT ──────► orin-nano:8085 (3B, direct answer)
-    ├─ CODE ──────► maynard-Z170N:8080 (7B coder)
-    └─ STRATEGY ──► agx-orin:8080 (35B MoE)
+router_triage.py ──► classify_tier(prompt)
+    │                      │
+    │  keyword fast-path   │  LLM fallback (3B on orin-nano:8085)
+    │                      │
+    ├── CHAT ──────────────┼──► (handled locally or Tier-0)
+    ├── CODE ──────────────┼──► maynard-Z170N-Gaming-5:8080
+    └── STRATEGY ──────────┼──► agx-orin:8080
 ```
 
-The orchestrator reads all endpoint URLs from `config.py`, which loads from environment variables (`.env` file) with sensible defaults. Each URL follows the pattern `http://<host>:<port>/v1`, pointing to the standard OpenAI-compatible API.
+The orchestrator reads endpoint URLs from `config.py`, which resolves them from environment variables with sensible defaults:
 
-### Recent Architecture Additions
-
-Per commit `350d283`, the orchestrator now implements a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate. This means the system maintains separate key-value cache zones for different context windows, preventing cache pollution between tiers and enabling efficient context switching when the router escalates between CHAT → CODE → STRATEGY within a single session.
-
-The harness (commit `44e802c`) caps consecutive tool parse/lint errors at **2 retries**, preventing runaway loops when a model produces malformed tool calls.
+- `ROUTER_URL` → `http://192.168.1.116:8085/v1`
+- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
+- `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1`
+- `VISION_URL` → `http://192.168.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:37 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:43 PM EST.*
