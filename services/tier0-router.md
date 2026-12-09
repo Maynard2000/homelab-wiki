@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Tier-0 Router is the fast-triage LLM service running on the **Orin Nano** node. It provides low-latency, lightweight language-model inference using a quantized Qwen2.5-3B model served via `llama-server` from the llama.cpp project. Its role in the homelab architecture is to act as a quick-response "router" — the first brain that triages incoming requests before they are escalated to larger models or specialized sidecars.
+The Tier-0 Router is the fast-triage LLM service running on the **Orin Nano** node. It provides low-latency, lightweight language-model inference using a quantized Qwen2.5-3B model served via `llama-server` from the llama.cpp project. Its role is to act as a quick-response "router" — the first brain that triages incoming requests before they are escalated to larger models or specialized sidecars.
 
 ---
 
@@ -14,7 +14,6 @@ The Tier-0 Router is the fast-triage LLM service running on the **Orin Nano** no
 | **Model** | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 | **Model Source** | Hugging Face (`Qwen/Qwen2.5-3B-Instruct-GGUF`) |
 | **Inference Engine** | `llama-server` (precompiled ARM64 SM87 binaries) |
-| **Binary Origin** | Built on `agx-orin`, archived, fetched to control plane, then deployed |
 | **Listen Port** | `8085` (all interfaces, `0.0.0.0`) |
 | **Context Window** | 8192 tokens |
 | **GPU Layers** | 99 (full offload to GPU) |
@@ -22,7 +21,6 @@ The Tier-0 Router is the fast-triage LLM service running on the **Orin Nano** no
 | **User** | `maynard` |
 | **Binary Path** | `/opt/llama.cpp/build/bin/llama-server` |
 | **Model Path** | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| **Library Path** | `LD_LIBRARY_PATH` includes `/opt/llama.cpp/build/bin` and `/usr/local/cuda/lib64` |
 
 ---
 
@@ -30,51 +28,77 @@ The Tier-0 Router is the fast-triage LLM service running on the **Orin Nano** no
 
 ### The Router LLM (Qwen2.5-3B)
 
-This is a 3-billion-parameter instruction-tuned language model, quantized to 4-bit (Q4_K_M) to fit comfortably in the Orin Nano's memory budget while still delivering useful reasoning. It answers the question: *"What should we do with this request?"* — routing tasks to the appropriate downstream service (voice, RAG, or a larger model) without the latency cost of a heavyweight model.
+A 3-billion-parameter instruction-tuned language model, quantized to 4-bit (Q4_K_M) to fit comfortably in the Orin Nano's memory budget while still delivering useful reasoning. It answers: *"What should we do with this request?"* — routing tasks to the appropriate downstream service (voice, RAG, or a larger model) without the latency cost of a 32B-parameter model.
 
 ### llama-server
 
-The `llama-server` binary from the llama.cpp project exposes an OpenAI-compatible HTTP API. It loads the GGUF model file, offloads all layers to the GPU (`--n-gpu-layers 99`), and listens on port `8085` for inference requests. It handles tokenization, context management (8192 tokens), and response generation.
+The HTTP inference server from llama.cpp. It loads the GGUF model into GPU VRAM (all 99 layers offloaded), exposes an OpenAI-compatible API on port `8085`, and handles token generation with an 8192-token context window.
 
 ### raphael-router.service
 
-A systemd unit that ensures the router is always running. It starts on boot (`WantedBy=multi-user.target`), runs as user `maynard`, and automatically restarts after 5 seconds if it crashes (`Restart=always`, `RestartSec=5`).
+A systemd unit that ensures the router is always running. It sets `LD_LIBRARY_PATH` to include both the llama.cpp build directory and CUDA libraries, runs as user `maynard`, and auto-restarts on failure with a 5-second delay.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Pipeline (deploy_tier0_router.yml)
+### Deployment Pipeline (Two-Playbook Architecture)
 
-The Ansible playbook uses a **two-host build-and-deploy pattern**:
+The deployment uses a **build-once, deploy-many** pattern split across two Ansible playbooks:
 
-1. **Build on `agx-orin`** — The playbook first archives the precompiled `/opt/llama.cpp/build/bin` directory on the AGX Orin (which has a full CUDA toolchain) into `/tmp/llama-bin-orin.tar.gz`, then fetches it to the control plane.
+**Playbook 1 — Package from `agx-orin` (`192.168.1.117`):**
 
-2. **Deploy on `orin-nano`** — The tarball is unarchived into `/opt/llama.cpp/build/` on the Orin Nano. The Qwen2.5-3B GGUF model is downloaded from Hugging Face to `/opt/models/`. The systemd unit file is written to `/etc/systemd/system/raphael-router.service`, then enabled and started.
+- Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz` on the AGX Orin (which has the same ARM64 SM87 architecture)
+- Fetches the archive to the control plane at `/tmp/llama-bin-orin.tar.gz`
+
+**Playbook 2 — Deploy to `orin-nano` (`deploy_tier0_router.yml`):**
+
+1. Creates directories `/opt/llama.cpp/build` and `/opt/models` (owned by `maynard`)
+2. Unarchives the precompiled ARM64 binaries into `/opt/llama.cpp/build/`
+3. Downloads the Qwen2.5-3B Q4_K_M GGUF model from Hugging Face (300s timeout)
+4. Writes the `raphael-router.service` systemd unit file
+5. Enables and starts the service with `daemon_reload`
+
+### Systemd Unit Details
+
+```ini
+[Service]
+Type=simple
+User=maynard
+WorkingDirectory=/opt/llama.cpp/build/bin
+Environment="LD_LIBRARY_PATH=/opt/llama.cpp/build/bin:/usr/local/cuda/lib64"
+ExecStart=/opt/llama.cpp/build/bin/llama-server \
+  -m /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf \
+  --host 0.0.0.0 --port 8085 \
+  --ctx-size 8192 --n-gpu-layers 99
+Restart=always
+RestartSec=5
+```
 
 ### Data Flow
 
 ```
-Client Request → orin-nano:8085 (llama-server)
-                    ↓
-              Qwen2.5-3B triage decision
-                    ↓
-         Route to downstream service
-         (STT :8001, TTS :8880, RAG :8002, or AGX Orin :8080)
+Incoming request → orin-nano:8085 (llama-server)
+  → Qwen2.5-3B triages intent
+  → Routes to downstream service:
+      • agx-orin:8080  (Qwen2.5-32B deep reasoning)
+      • agx-orin:8082  (Qwen2.5-VL-7B vision)
+      • orin-nano:8001 (STT sidecar)
+      • orin-nano:8880 (TTS sidecar)
+      • orin-nano:8002 (RAG API)
 ```
 
-### Co-located Services on Orin Nano
+### Key Ports on the Orin Nano Ecosystem
 
-The Orin Nano also hosts Tier-0 sidecars deployed via `migrate-tier0-to-orin-nano.yml`:
+| Service | Port | Unit / Process |
+|---------|------|----------------|
+| Tier-0 Router | `8085` | `raphael-router.service` |
+| STT (Whisper) | `8001` | FastAPI/uvicorn |
+| TTS (Kokoro) | `8880` | FastAPI/uvicorn |
+| RAG API | `8002` | FastAPI/uvicorn |
+| Qdrant Vector DB | `6333` | Qdrant server |
 
-| Service | Port | Role |
-|---------|------|------|
-| STT (faster-whisper) | `8001` | Speech-to-text transcription |
-| TTS (Kokoro-82M) | `8880` | Text-to-speech synthesis |
-| Qdrant | `6333` | Vector store for RAG |
-| RAG API | `8002` | Retrieval-augmented generation |
-
-These sidecars run in a shared Python venv at `/opt/raphael-multimodal/venv` and are orchestrated alongside the router to form the complete Tier-0 sensory and response stack on the edge device.
+The Tier-0 Router is the **entry point** for all LLM-driven triage. It runs persistently via systemd, auto-restarts on crash, and serves as the low-latency front door before requests are escalated to heavier compute on `agx-orin` or specialized sidecars on the same Orin Nano node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:28 AM EST.*
