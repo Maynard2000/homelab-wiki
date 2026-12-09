@@ -21,61 +21,74 @@ The `z170n` node (Intel i7-6700K, NVIDIA GTX 1080 Ti) runs llama.cpp-style infer
 
 ---
 
-## 2. What Each Service Does
+## 2. What Each Service Does (Plain English)
 
 ### `z170n` — GPU Inference Compute Node
 
-- **Hardware:** Intel i7-6700K, NVIDIA GTX 1080 Ti (11 GB VRAM)
-- **Role:** Serves as the **fast-path inference engine**. Everyday chat queries, tool-call loops, and lightweight reasoning are routed here for low-latency responses.
-- **Inference Stack:** llama.cpp (or compatible GGUF server) on port **8080**, loaded with quantized Qwen models.
-- **Playbook:** `homelab-iac/playbooks/z170n.yml` — an Ansible playbook titled *"Configure z170n GPU Inference Compute Node (llama.cpp + GTX 1080 Ti)"* that provisions the node's inference stack.
+- **Hardware:** Intel i7-6700K CPU, NVIDIA GTX 1080 Ti (11 GB VRAM)
+- **Role:** Serves as the **fast-path inference engine**. Everyday chat queries, tool-call loops, and lightweight reasoning tasks are routed here.
+- **Software:** llama.cpp (or compatible GGUF runtime) exposed on **port 8080**.
+- **Model:** Currently loaded with `Qwen4-35B-A3B-UD-IQ4_XS` (a Mixture-of-Experts model quantized to IQ4_XS, split across 2 GGUF shards).
+- **Playbook:** Configured via `homelab-iac/playbooks/z170n.yml`, which sets up the GPU inference stack as an Ansible-managed compute node.
 
 ### `agx-orin` — Edge AI Node
 
-- **Hardware:** NVIDIA Xavier CPU, NVIDIA Orin GPU, 12 GB DDR4, 128 GB eMMC, Tensor Processing Unit (TPU) for AI acceleration.
-- **Role:** Handles **heavy reasoning** (32B-class models) and **vision-language tasks** (Qwen2.5-VL-7B). The TPU provides dedicated AI inference acceleration.
-- **Form Factor:** Compact edge-computing device, 12V input, Ethernet + USB + HDMI + camera interfaces.
+- **Hardware:** NVIDIA Xavier CPU, NVIDIA Orin GPU, 12 GB DDR4, 128 GB eMMC, with a dedicated Tensor Processing Unit (TPU) for AI acceleration.
+- **Role:** Handles **heavy reasoning** (32B-class models) and **vision-language tasks** that require multimodal understanding.
+- **Vision Tool:** Runs Qwen2.5-VL-7B for image understanding—screenshots, diagrams, terminal captures, and other visual inputs.
+- **Connectivity:** Ethernet, USB, HDMI, camera interfaces; 12V power input.
 
 ### Tool Registry (`ai-master`)
 
-The lab-runner tool registry on `ai-master` exposes Python-based tool plugins that the LLM agent can invoke during conversation:
+The lab-runner tool registry on `ai-master` provides Python-based tool plugins that the LLM agent can invoke during conversations:
 
 - **`vision_analyze.py`** — Sends images to the AGX Orin's vision model for analysis.
 - **`stage_netboot.py`** — Stages hands-free netboot profiles on the PXE server.
 - **`read_inventory`** — Lists all known cluster machines, IPs, OS, hardware, RAM, and GPUs from `inventory.json`.
 - **`fetch_url`** — Fetches and extracts readable plain text from HTTP/HTTPS URLs.
 - **`git_sync`** — Stages, commits, and pushes changes in allowed local repos.
-- **`remember_fact`** — Appends facts to `MEMORY.md`.
-- **`save_skill`** — Appends validated runbooks to `SKILLS.md`.
+- **`remember_fact`** — Appends facts to `MEMORY.md` for persistent knowledge.
+- **`save_skill`** — Saves validated multi-step runbooks to `SKILLS.md`.
 - **`web_search`** — Searches the public web for documentation and troubleshooting.
 - **`wiki_read` / `wiki_search`** — Read-only access to wiki.home Markdown pages.
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It's Deployed & Wired Together
 
-### Tiered Inference Routing
+### Inference Routing (Tiered Strategy)
 
-The orchestrator implements a **tiered model routing** strategy:
+The orchestrator uses a **multi-tier routing** approach:
 
-1. **Router model** (`qwen2.5-3b-router` on `orin-nano`) — lightweight first-pass classification.
-2. **Fast inference** (`qwen2.5-coder-14b` on `z170n`) — handles everyday queries and tool loops.
-3. **Heavy reasoning** (32B-class on `agx-orin`) — escalates complex multi-file code surgery and planning tasks.
+1. **Router model** (`qwen2.5-3b-router` on `orin-nano`) — Lightweight first-pass classifier that determines query complexity.
+2. **Fast path** (`qwen2.5-coder-14b` on `z170n`) — Handles everyday queries and tool loops at high token rates.
+3. **Heavy path** (32B-class model on `agx-orin`) — Escalates complex planning, multi-file code surgery, and vision tasks.
 
-Recent commits show the orchestrator now features a **4-zone KV cache architecture**, thread lifecycle management, and a context-aware `create_tool` gate. The harness caps consecutive tool parse/lint errors at **2 retries** to prevent runaway loops.
+Recent commits show the orchestrator now features a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate, improving multi-turn conversation handling.
 
-### Data Flow
+### Tool Execution Safety
 
-- User query arrives → router model classifies complexity → routed to `z170n` (fast) or `agx-orin` (heavy).
-- If the query involves an image, the agent invokes `vision_analyze.py`, which forwards the image to the AGX Orin's Qwen2.5-VL-7B endpoint.
-- Tool calls are parsed from the LLM's output, validated, and executed by the lab-runner on `ai-master`.
-- All traffic stays on the LAN / Tailscale mesh—no external API calls.
+The harness caps consecutive tool parse/lint errors at **2 retries** (commit `44e802c`), preventing runaway tool-call loops. Defensive JSON/Markdown parsing with error recovery was added in commit `e81bcd5`.
 
-### Deployment
+### Deployment Method
 
-- **`z170n`** is provisioned via the Ansible playbook `homelab-iac/playbooks/z170n.yml`.
-- **`agx-orin`** hardware details are tracked in `inventory.json` and were gathered via the `hardware_inve` tool during a recent inventory update (commit `258626f`).
-- Wiki guard tooling (`_wiki_guard`) enforces max 4-column mobile table formatting and centralized path/Markdown linting with error recovery.
+- **`z170n`** is configured via the Ansible playbook `homelab-iac/playbooks/z170n.yml`, which sets up the llama.cpp inference stack on the GTX 1080 Ti.
+- **`agx-orin`** hardware details were gathered and saved to `inventory.json` via the `hardware_inve` tool during a prior session.
+- All node inventory is tracked in `inventory.json` and `inventory.md`, updated via the `read_inventory` tool.
+
+### Data Flow Summary
+
+```
+User Query
+  → Router (orin-nano, 3B)
+    → Fast path (z170n, 14B, port 8080)
+    → Heavy path (agx-orin, 32B)
+      → Vision tool (agx-orin, Qwen2.5-VL-7B)
+  → Tool calls via ai-master registry
+  → Response returned over LAN / Tailscale HTTPS
+```
+
+All inference stays **100% local**—no external API calls are made for model inference or vision analysis.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:52 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:58 PM EST.*
