@@ -2,7 +2,7 @@
 
 ## Overview
 
-The homelab's voice synthesis stack has evolved through several iterations—from a lightweight Piper-based TTS server on the Pi 4 to a full GPT-SoVITS v2 fine-tuning pipeline with autonomous nightly retraining on the Orin Nano. This page documents what is installed, what each component does, and how everything is wired together.
+The homelab's voice synthesis stack has evolved from a lightweight Piper-based TTS server on the Pi 4 to a full GPT-SoVITS v2 fine-tuning pipeline with autonomous nightly retraining on the Orin Nano. This page documents what is installed, what each component does, and how everything is wired together.
 
 ---
 
@@ -10,8 +10,7 @@ The homelab's voice synthesis stack has evolved through several iterations—fro
 
 | Component | Node | Purpose |
 |-----------|------|---------|
-| Piper TTS (legacy) | `pi4-worker-01` | Lightweight ONNX voice serving "Amy" model |
-| Raphael TTS (Alpine ONNX) | `pi4-worker-01` | Native ONNX inference + audio extraction |
+| Piper TTS (legacy) | `pi4-worker-01` | Lightweight ONNX "Amy" voice server |
 | GPT-SoVITS v2 Engine | `orin-nano` | Neural TTS with fine-tuned weights, port **9880** |
 | Raphael TTS Sidecar | `orin-nano` | Fast Piper-based sidecar, port **8880** |
 | Nightly Voice Optimizer | `orin-nano` | Retraining at 03:00 AM via systemd timer |
@@ -33,67 +32,72 @@ A FastAPI application deployed via `deploy-orin-multimodal.yml` that serves the 
 - `GET /health` — returns status and whether the voice model is loaded
 - `POST /v1/audio/speech` — accepts a `SpeechRequest` (input text, voice name, response format) and returns synthesized audio
 
-The voice model lives at `/opt/raphael-multimodal/tts/voices/raphael.onnx` with its config alongside. It runs as the `raphael-tts` systemd service on port **8880**.
+The voice model is lazily loaded on first request from `/opt/raphael-multimodal/tts/voices/raphael.onnx` with its companion JSON config. Runs as the `raphael-tts` systemd service.
 
 ### GPT-SoVITS v2 Engine (`orin-nano`)
 
-A full neural TTS engine deployed by `deploy-gpt-sovits.yml`. The playbook:
+A full neural text-to-speech pipeline deployed via `deploy-gpt-sovits.yml`. Key details:
 
-- Installs CUDA 12.6 libraries, cuDNN 9, and JetPack 6 PyTorch/Torchaudio wheels
-- Clones the GPT-SoVITS repo to `/opt/gpt-sovits/repo`
-- Creates a Python venv at `/opt/gpt-sovits/venv` with locked JetPack 6 CUDA wheels
-- Runs as `gpt-sovits-backend` systemd service on port **9880**
+- Cloned from `RVC-Boss/GPT-SoVITS` (main branch) into `/opt/gpt-sovits/repo`
+- Runs in a dedicated venv at `/opt/gpt-sovits/venv` with JetPack 6 CUDA 12.6 PyTorch 2.8.0 wheels for aarch64
+- Installs cuDNN 9, cuDSS, cuSPARSELt, and CUDA 12.6 libraries for GPU inference
+- Serves on port **9880** as `gpt-sovits-backend` systemd service
+- Uses fine-tuned weights from `/opt/gpt-sovits/custom_weights`
 
 ### Fine-Tuning Pipeline (`run_sage_finetune.py`)
 
-Deployed by `finetune-gpt-sovits.yml`, this script performs a 5-step fine-tuning process on `orin-nano`:
+A five-stage training script that:
 
-1. **Dataset prep** — extracts isolated vocal clips from `/opt/raphael-tts-dataset/isolated/`, applies highpass filtering and resampling to 32kHz mono WAV
-2. **Phoneme & BERT feature extraction** — using Chinese RoBERTa and HuBERT pretrained models
-3. **SoVITS (S2) training** — FP32 fine-tuning of the vocal synthesis model
-4. **GPT (S1) training** — fine-tuning the text-to-phoneme sequence model
-5. **Weight export** — copies final weights to `/opt/gpt-sovits/custom_weights/`
+1. Extracts isolated vocal clips from `/opt/raphael-tts-dataset/isolated/` (UVR-MDX-NET separated stems)
+2. Preprocesses audio via ffmpeg (highpass 80 Hz, 32 kHz mono PCM)
+3. Extracts phonemes and BERT features using Chinese-RoBERTa and HuBERT pretrained models
+4. Fine-tunes the SoVITS model (s2G/s2D) in FP32 on GPU 0
+5. Fine-tunes the GPT stage and exports final weights to `/opt/gpt-sovits/custom_weights`
 
-The playbook stops `raphael-tts` and `gpt-sovits-backend` during training to free the Orin Nano's unified memory, then restarts both services and waits for port 9880 to open.
+Deployed and executed by `finetune-gpt-sovits.yml`, which stops inference services first to free unified memory, runs training asynchronously (30-min timeout), then restarts services.
 
-### Autonomous Nightly Optimizer (`orin-nano`)
+### Nightly Voice Optimizer (`autonomous_voice_optimizer.py`)
 
-Deployed by `nightly-tts-train.yml`. Runs `autonomous_voice_optimizer.py` daily at **03:00 AM** via the `raphael-tts-nightly-train.timer` systemd unit. The optimizer can restart TTS services autonomously via a scoped sudoers rule (`/etc/sudoers.d/raphael-tts-train`) that grants `maynard` passwordless control over only `gpt-sovits-backend` and `raphael-tts` start/stop/restart.
+An autonomous retraining script deployed by `nightly-tts-train.yml`. It:
+
+- Runs as a `oneshot` systemd service (`raphael-tts-nightly-train.service`)
+- Triggered daily at **03:00 AM** by `raphael-tts-nightly-train.timer`
+- Runs as user `maynard` with passwordless sudo for TTS service control only
+- Sets full CUDA library paths for GPU access during training
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It's Deployed & Wired Together
 
-### Deployment Playbooks
+### Playbook Execution Flow
 
-| Playbook | Target | What It Does |
-|----------|--------|--------------|
-| `deploy_tts.yml` | `pi4-worker-01` | Pushes Piper server script |
-| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Alpine ONNX TTS setup |
-| `deploy-gpt-sovits.yml` | `orin-nano` | Full GPT-SoVITS install |
+| Playbook | Target | Role |
+|----------|--------|------|
+| `deploy_tts.yml` | `pi4-worker-01` | Legacy Piper server setup |
+| `deploy-gpt-sovits.yml` | `orin-nano` | Full GPT-SoVITS engine install |
+| `finetune-gpt-sovits.yml` | `orin-nano` | One-shot fine-tuning run |
+| `nightly-tts-train.yml` | `orin-nano` | Nightly retraining timer |
 | `deploy-orin-multimodal.yml` | `orin-nano` | Raphael TTS sidecar |
-| `finetune-gpt-sovits.yml` | `orin-nano` | Fine-tune on Sage clips |
-| `nightly-tts-train.yml` | `orin-nano` | Nightly timer + optimizer |
-
-### Key Ports & Services
-
-- **Port 8880** — Raphael TTS sidecar (FastAPI, `raphael-tts.service`)
-- **Port 9880** — GPT-SoVITS backend (`gpt-sovits-backend.service`)
-
-### Data Flow
-
-1. Text input arrives at the TTS sidecar (`:8880`) or GPT-SoVITS backend (`:9880`)
-2. The sidecar uses the lightweight `raphael.onnx` Piper model for fast synthesis
-3. The backend uses the full GPT-SoVITS v2 neural engine for higher-quality output
-4. Nightly at 03:00, the optimizer retrains on updated clips, producing new weights in `/opt/gpt-sovits/custom_weights/`
-5. After training, both services restart automatically to pick up the latest weights
 
 ### Systemd Units on `orin-nano`
 
-- `raphael-tts.service` — sidecar inference server
-- `gpt-sovits-backend.service` — neural TTS engine
-- `raphael-tts-nightly-train.service` — oneshot training unit
-- `raphael-tts-nightly-train.timer` — 03:00 AM daily trigger
+- **`raphael-tts`** — Raphael TTS sidecar (FastAPI, port 8880)
+- **`gpt-sovits-backend`** — GPT-SoVITS inference server (port 9880)
+- **`raphael-tts-nightly-train.service`** — oneshot retraining job
+- **`raphael-tts-nightly-train.timer`** — daily 03:00 AM trigger
+
+### Data Flow
+
+1. **Training data** lives in `/opt/raphael-tts-dataset/isolated/` (vocal stems) and `/opt/raphael-tts-dataset/train_sage/` (processed wavs + logs)
+2. **Fine-tuning** produces weights in `/opt/gpt-sovits/custom_weights/`
+3. **Inference** services load from those weights; the sidecar loads `raphael.onnx` from `/opt/raphael-multimodal/tts/voices/`
+4. **Memory management**: `finetune-gpt-sovits.yml` explicitly stops both inference services before training to reclaim Orin Nano's unified memory, then restarts them after completion (waits up to 120s for port 9880)
+
+### Key Paths on `orin-nano`
+
+- `/opt/gpt-sovits/` — engine repo, venv, pretrained models, custom weights
+- `/opt/raphael-tts-dataset/` — training clips and experiment logs
+- `/opt/raphael-multimodal/tts/` — sidecar voice models and config
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:27 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:33 AM EST.*
