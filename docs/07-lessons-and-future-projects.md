@@ -31,20 +31,20 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 
 **Fix:** The inventory was restructured into standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connections using `/home/maynard/.ssh/id_ed25519_homelab`.
 
-**Verified pattern:** Always run `ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping` before executing new staging playbooks.
+**Verified pattern:** Always run `ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping` before running new staging playbooks.
 
 ---
 
-### 2. Nginx Container Test & Reserved Port 8080 (2026-11-30)
+### 2. Nginx Container Test & Reserved Port `8080` (2026-11-30)
 
-**Problem:** Binding a container port `80` to host port `8080` on `sandbox-pi` failed with `address already in use` — an existing `python3` service already listens on `0.0.0.0:8080`. Additionally, `ansible.builtin.docker_container` is invalid (must use `community.docker.docker_container`), and Docker port mappings must follow `HOST:CONTAINER` order.
+**Problem:** Binding container port `80` to host port `8080` failed with `address already in use` on `sandbox-pi` because an existing `python3` service already listens on `0.0.0.0:8080`. Additionally, `ansible.builtin.docker_container` is invalid — the correct module is `community.docker.docker_container`, and Docker port mappings must follow `HOST:CONTAINER` order.
 
 **Fix:** Switched sandbox staging port to `8088:80` and delegated the `ansible.builtin.uri` HTTP check to `localhost` (`ai-master`) to verify end-to-end LAN reachability.
 
 **Verified pattern:**
 - Avoid port `8080` on `192.168.1.99`.
 - Use `community.docker.docker_container` (not `ansible.builtin`).
-- Run `ss -tulpn` before assigning sandbox ports.
+- Check `ss -tulpn` before assigning sandbox ports.
 - Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
 
 ---
@@ -63,17 +63,19 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 
 | Rule | Detail |
 |:---|:---|
-| ARM64 check | Verify `linux/arm64` image support for `sandbox-pi` |
+| ARM64 check | All images on `sandbox-pi` must support `linux/arm64` |
 | Alpine packages | Use `community.general.apk` on `appliance-pi` |
-| Inventory connection | Always confirm SSH (never `local`) before playbooks |
-| Port 8080 | Reserved on `192.168.1.99` — use `8088` instead |
-| Docker module | Use `community.docker.docker_container` |
+| No systemd | `appliance-pi` uses OpenRC + busybox |
+| SSH key | `/home/maynard/.ssh/id_ed25519_homelab` |
+| Inventory path | `/home/maynard/.hermes/inventories/sandbox/hosts.yml` |
+| Port `8080` | Reserved on `sandbox-pi` — use `8088` instead |
+| Docker module | `community.docker.docker_container` only |
 
 ---
 
-## Future Projects
+## Future Roadmap
 
-The file `future-projects.md` currently exists as a placeholder with no content. It is tracked in the wiki repository and will be populated as new homelab initiatives are scoped and prioritized.
+The `future-projects.md` file in the wiki remains a placeholder. No planned projects have been documented yet. This section will be populated as new initiatives are scoped and prioritized.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:53 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:00 AM EST.*
