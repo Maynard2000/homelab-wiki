@@ -50,48 +50,44 @@ Port `8080` was originally attempted but failed with `address already in use` be
 
 ### Ansible Inventory
 
-The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure (`all → children → sandbox / appliance`). SSH connectivity uses the key `/home/maynard/.ssh/id_ed25519_homelab`. An earlier version used `ansible_connection: local`, which risked executing playbooks locally on `ai-master` instead of reaching the Pi over the network — this was corrected and is now a documented lesson.
+The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure (`all → children → sandbox / appliance`). SSH connectivity uses the key `/home/maynard/.ssh/id_ed25519_homelab`. An earlier version used `ansible_connection: local`, which risked executing playbooks on `ai-master` instead of reaching the Pi over the network. This was corrected and is now a standing rule: always verify SSH connectivity before running playbooks.
 
-**Pre-flight check pattern:**
+**Verified pre-flight command:**
 
-```
+```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-Always run this before executing any new staging playbook.
-
 ### Playbook: `sandbox_nginx.yml`
 
-The deployment playbook runs against the `sandbox` host group with `become: true` (root privileges). It executes these tasks in order:
+The deployment playbook runs against the `sandbox` host group with `become: true` (root privileges). Here is the task sequence:
 
-1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present with cache update.
+1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present with `update_cache: true`.
 2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
-3. **Start Docker service** — `ansible.builtin.service` sets `docker` to `started` and `enabled: true` (systemd unit).
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, binds `8088:80`, and sets restart policy to `unless-stopped`.
-5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` (delegated to localhost) up to 10 retries with 2-second delays, expecting HTTP 200.
+3. **Start Docker service** — `ansible.builtin.service` sets `docker` to `started` and `enabled: true` (systemd on Raspberry Pi OS).
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, starts it with port mapping `8088:80`, and sets `restart_policy: unless-stopped`.
+5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay, expecting HTTP 200.
 6. **Report status** — `ansible.builtin.debug` outputs the final verification result.
 
-### Data Flow
+### Data Flow Summary
 
 ```
-ai-master ──SSH──▶ sandbox-pi (192.168.1.99)
-                        │
-                        ├── systemd: docker.service (boot-enabled)
-                        │
-                        └── Docker Engine
-                              └── nginx_sandbox container
-                                    ├── listens on container port 80
-                                    └── mapped to host port 8088
-                                          │
-                                          ▼
-                              LAN clients → 192.168.1.99:8088
+ai-master (Ansible controller)
+  │  SSH (id_ed25519_homelab)
+  ▼
+sandbox-pi (192.168.1.99)
+  ├── systemd: docker.service (enabled, started)
+  ├── user: maynard ∈ docker group
+  └── container: nginx_sandbox
+        └── nginx:alpine → host 8088 → container 80
 ```
 
 ### Key Lessons Encoded
 
-- **Port conflicts:** Always check for existing listeners before binding host ports. Port `8080` is occupied by a `python3` service on this node.
-- **ARM64 images only:** Verify `linux/arm64` support before pulling any image.
-- **SSH not local:** Inventory must use SSH connection to `192.168.1.99`, never `ansible_connection: local`.
+- **Port conflicts matter.** Always check for existing listeners before binding a host port. The `python3` service on `8080` is a known occupant.
+- **ARM64 image compatibility.** Every image must be multi-arch or explicitly built for `linux/arm64`.
+- **Inventory integrity.** Never use `ansible_connection: local` for remote nodes — always SSH.
+- **Pre-flight ping.** Run the ping module against the target group before any staging playbook to confirm reachability.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:22 AM EST.*
