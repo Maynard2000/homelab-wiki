@@ -56,45 +56,48 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other homelab host.
+- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other registered host in the inventory.
 
-### Phase 2 — Raphael Runner
+### Phase 2 — Raphael Web Service
 
-The `raphael-web` service is deployed as a systemd unit (`raphael-web.service`), configured to start on boot and listen on port **8090**. This provides the web-based dashboard for lab operations.
+The `raphael-web.service` systemd unit is deployed and enabled, binding to port **8090**. This serves the Raphael dashboard, which provides the operator with a browser-based interface for monitoring and interacting with the lab.
 
 ---
 
 ## How It Is Wired Together
 
-### Network Position
+### Inventory & Identity
 
-`ai-master` sits at `192.168.1.102` on the lab's Gigabit Ethernet segment. It acts as the **Ansible control node**, SSH-ing into every other registered node to apply configuration. Its network interface (`eno1`) is a standard Intel I219-V at 1000 Mb/s—sufficient for orchestration traffic but not designed for bulk data transfer.
+`ai-master` is registered in `~/homelab-iac/inventory.json` and described in `profile_infra.yaml`. Its endpoint details (IP, SSH port, FQDN) are resolved from inventory variables at runtime. The node's hardware facts are captured in `ai-master.yaml` via automated probing (last probed: 2026-12-06).
 
 ### Orchestration Flow
 
-1. **Inventory source:** `~/homelab-iac/inventory.json` defines all nodes and their endpoints.
-2. **Playbook execution:** `ai-master` runs playbooks from `~/homelab-iac/playbooks/` targeting each node by hostname.
-3. **Service bring-up SOP:** Per the runbook, services are deployed by creating the service directory on the target node, applying the relevant Ansible playbook, starting the service via systemd, and verifying health.
+1. **Operator triggers** a playbook run from `ai-master` (or via the Raphael UI).
+2. **Ansible reads** `~/homelab-iac/inventory.json` to resolve target hosts and their variables.
+3. **Playbooks execute** against remote nodes (e.g., `z170n.yml` deploys `llama-server` to `maynard-Z170N-Gaming-5` at port 8080; `agx-orin` runs its own `llama-server` on port 8080).
+4. **State is reconciled** against `profile_infra.yaml`, which tracks defined vs. detected vs. future roles and services for drift detection.
 
-### Relationship to Other Nodes
+### Data Flow Summary
 
-| Node | IP | Role |
-|------|----|------|
-| `ai-master` | `192.168.1.102` | Control plane / orchestrator |
-| `maynard-Z170N-Gaming-5` | *(inventory)* | Tier-1 inference (GTX 1080 Ti) |
-| `agx-orin` | *(inventory)* | Tier-2 edge AI (Jetson AGX Orin) |
-
-`ai-master` does **not** run `llama-server` or any inference workload. It delegates all GPU work to the nodes above. Its only user-facing service is `raphael-web` on port 8090.
+- **Inbound:** HTTP on port 8090 (Raphael web UI) from the operator's browser.
+- **Outbound:** SSH to all managed nodes for Ansible task execution.
+- **No inference traffic** passes through this node—it is purely a control-plane broker.
 
 ### Drift Status
 
-Per `profile_infra.yaml`, `ai-master` reports **zero drift**—defined roles and detected roles are in perfect alignment. No models are loaded on this node (`loaded_models: []`), confirming it is purely a control-plane host.
+Per `profile_infra.yaml`, `ai-master` reports **zero drift**: defined roles and detected roles are in perfect alignment. The node is active across all lifecycle states (defined, detected, future).
 
 ---
 
-## Summary
+## Recent Changes
 
-`ai-master` is the brain, not the muscle. It runs Ansible, hosts the Raphael dashboard on port 8090, and keeps every other node in the lab configured correctly. With 16 GB RAM, a 6-core i5-8500T, and no GPU, it is intentionally minimal—doing exactly one job well.
+Recent commits touching the orchestrator and tooling layer include:
+
+- **4-zone KV cache architecture** with thread lifecycle and context-aware `create_tool` gate (orchestrator feature).
+- **Tool parse/lint error cap** at 2 consecutive retries in the harness.
+- **Wiki guard** enhancements: mobile table linter (max 4 columns), centralized path/markdown linting, and defensive JSON/Markdown parsing with error recovery.
+
+These changes affect the Raphael orchestration layer running on this node, improving reliability of automated tool invocations and wiki generation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:54 PM EST.*
