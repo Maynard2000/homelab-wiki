@@ -31,26 +31,26 @@ The STT sidecar accepts an audio file upload and returns a transcription. It use
 
 ### Text-to-Speech (TTS) — Port 8880
 
-The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an ONNX-exported neural TTS model. What makes Raphael's voice distinctive is a **mathematically fitted DSP layer** (`raphael_dsp.json`) applied post-synthesis:
-
-- **Pitch lift** (1.08×) — subtly raises the fundamental frequency
-- **Pre-emphasis** (0.085) — adds crispness to consonants
-- **Three-tap delay** (8.0, 15.5, 24.0 ms with gains 0.315, 0.216, 0.128) — creates a sense of space
-- **Stereo widening** (6.8 ms) — adds subtle stereo spread
-
-The server lazily loads the Kokoro engine and DSP config on first request, then keeps them in memory.
+The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an ONNX-exported neural TTS model. Raw model output is then post-processed through a **fitted DSP chain** ("Great Sage Crystalline DSP") that applies pitch lift, pre-emphasis, multi-tap reverb, and stereo widening to give Raphael's voice a distinctive character.
 
 - **Endpoint:** `POST /v1/audio/speech` (OpenAI-compatible)
 - **Health:** `GET /health`
 - **Config reference:** `TTS_URL` in `config.py` points to `http://{ORIN_NANO_HOST}:8880/v1/audio/speech`
 
-### Legacy Piper TTS (Retired)
+**DSP parameters** (stored in `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json`):
 
-Earlier deployments used **Piper** with the `en_US-amy-medium` ONNX voice on `thinkpad-p53` and `pi4-worker-01`. The `migrate-raphael-voice.yml` playbook explicitly **stops and disables** the legacy `raphael-tts` systemd service on both nodes. These are no longer active.
+- `pitch_lift`: 1.08 (subtle pitch increase)
+- `pre_emphasis`: 0.085 (high-frequency crispness)
+- `taps_ms`: [8.0, 15.5, 24.0] with gains [0.315, 0.2163, 0.1275] (reverb taps)
+- `stereo_ms`: 6.8 (stereo width)
 
-### Autonomous Voice Optimizer
+### Legacy Piper TTS (Worker Nodes)
 
-A nightly **GPT-SoVITS** training job runs on `orin-nano` via a systemd oneshot service (`raphael-tts-nightly-train.service`) triggered by a timer at **03:00 AM daily**. It runs `autonomous_voice_optimizer.py` from `/opt/raphael-tts-dataset/train_sage/` and has passwordless sudo to restart `raphael-tts` and `gpt-sovits-backend` services.
+Earlier deployments used **Piper** with the `en_US-amy-medium` ONNX voice model on `thinkpad-p53` and `pi4-worker-01`. These have been **retired** via the `migrate-raphael-voice.yml` playbook, which stops and disables the `raphael-tts` systemd unit on both nodes. The fine-tuned checkpoint was exported to ONNX and deployed to the AGX Orin's voice directory.
+
+### Nightly Voice Training — GPT-SoVITS
+
+An **autonomous voice optimizer** runs nightly at 03:00 on `orin-nano` via the `raphael-tts-nightly-train` systemd timer. It uses GPT-SoVITS to iteratively improve voice quality. A sudoers rule (`/etc/sudoers.d/raphael-tts-train`) grants passwordless `systemctl` control over `gpt-sovits-backend` and `raphael-tts` services only.
 
 ---
 
@@ -62,16 +62,17 @@ A nightly **GPT-SoVITS** training job runs on `orin-nano` via a systemd oneshot 
 |---|---|---|
 | `deploy-orin-multimodal.yml` | `agx-orin` | Initial STT + TTS + Vision deploy |
 | `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M TTS with DSP |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Promote STT/TTS/RAG to Orin Nano |
-| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS nightly training |
+| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 migration |
+| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS training timer |
+| `migrate-raphael-voice.yml` | `thinkpad-p53` → `agx-orin` | Voice export & retirement |
 
 ### Data Flow
 
-1. **Raphael orchestrator** calls `STT_URL` (`:8001`) with an uploaded audio file → gets back transcription text.
-2. **Raphael orchestrator** calls `TTS_URL` (`:8880`) with text → gets back WAV audio bytes.
-3. The Kokoro server applies `apply_raphael_dsp()` to the raw audio array before returning it — pitch shifting, pre-emphasis, multi-tap reverb, and stereo widening all happen in NumPy before the WAV is encoded.
+1. **Audio in** → STT server receives WAV/MP3 via multipart upload → faster-whisper transcribes → JSON text response.
+2. **Text out** → TTS server receives text + voice params → Kokoro-82M generates raw audio → DSP chain applies pitch/reverb/stereo → WAV bytes returned.
+3. **Config wiring** → `config.py` resolves `STT_URL` and `TTS_URL` from `ORIN_NANO_HOST` env var (default `192.168.1.116`), so any service calling Raphael's voice pipeline hits the correct node automatically.
 
-### Key File Paths on `orin-nano`
+### Key File Paths on `orin-nano` (`192.168.1.116`)
 
 - **STT server:** `/opt/raphael-multimodal/stt/server.py`
 - **TTS server:** `/opt/raphael-multimodal/tts/server.py`
@@ -82,8 +83,9 @@ A nightly **GPT-SoVITS** training job runs on `orin-nano` via a systemd oneshot 
 
 ### Systemd Units
 
-- `raphael-tts` — the TTS sidecar service (restarted after voice migration)
-- `raphael-tts-nightly-train.service` — oneshot GPT-SoVITS optimizer, triggered by `raphael-tts-nightly-train.timer` at 03:00 daily
+- `raphael-tts` — main TTS service (restarted after voice migration)
+- `raphael-tts-nightly-train` — oneshot service triggered by timer at 03:00 daily
+- `gpt-sovits-backend` — GPT-SoVITS inference backend for training pipeline
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:44 PM EST.*
