@@ -22,54 +22,56 @@ The mapper ships three parser modules, each targeting a different file family:
 
 - **`parsers/py_parser.py`** — Uses Python's stdlib `ast` module to extract classes, functions, imports, and decorators from `.py` files. Produces structured per-file AST metadata.
 - **`parsers/web_parser.py`** — Handles `.html`, `.css`, and `.js` files. Extracts HTML IDs, defined API routes, CSS selectors, and contract warnings from web assets.
-- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of available settings without reading raw config files.
-
-### Output Contract
-
-Each parse request returns a single JSON payload containing:
-
-- **AST summary** — per-file class/function signatures, import graph
-- **Web contract map** — route definitions, DOM IDs, CSS selectors
-- **Config key map** — flattened key paths with file origin
-
-This compact output lets Raphael reason about an entire project structure in a single tool call, staying well within the 24,576-token context window.
+- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of available settings and their current values without reading full config files.
 
 ## How It Is Deployed & Wired Together
 
 ### Deployment
 
-The service follows the homelab's standard bringup SOP:
+Following the **Service Bringup SOP**, the mapper was deployed via an Ansible playbook in `homelab-iac/playbooks/`. The standard flow:
 
-1. **Node selection** — Deployed on `orin-nano` (`192.168.1.116`), chosen for its always-on availability and sufficient resources for lightweight Python workloads.
-2. **Directory preparation** — Service directory created at `/opt/raphael-mapper` with ownership assigned to the `raphael` user.
-3. **Ansible playbook** — Deployed via a playbook in `~/homelab-iac/playbooks/`, which copies application code, sets up the Python `venv`, and installs dependencies.
-4. **Systemd unit** — A dedicated systemd service unit starts the FastAPI app on boot and manages restarts. The unit runs as the unprivileged `raphael` user.
-5. **Verification** — Post-deploy health check confirms the service responds on port `8003`.
+1. **Node selected:** `orin-nano` (`192.168.1.116`) — chosen for its always-on availability and sufficient resources.
+2. **Directory prepared:** `/opt/raphael-mapper` created on the target node.
+3. **Service deployed:** Ansible playbook copies the application code, creates the Python `venv`, and installs dependencies.
+4. **Systemd unit:** A dedicated unit file manages the FastAPI process (via `uvicorn`), ensuring it starts on boot and restarts on failure.
+5. **Verification:** Health check against port `8003` confirms the service is responding.
 
 ### Data Flow
 
 ```
-Raphael (tool call)
-  → tarball of target repo
-    → POST to orin-nano:8003
-      → FastAPI extracts & routes files to parsers
-        → JSON response (AST + Web + Config maps)
-          → Raphael consumes compact output
+Raphael (orchestrator)
+  │
+  ├─► POST tarball ──► raphael-mapper:8003
+  │                        │
+  │                        ├─► py_parser.py    → AST metadata
+  │                        ├─► web_parser.py   → Web Contract Map
+  │                        ├─► config_parser.py → Config Key Map
+  │                        │
+  │◄── JSON response ──────┘
+  │    (structured, ~1.5k–3k tokens)
 ```
 
-### Integration Points
+Raphael sends a repository tarball via HTTP POST. The mapper parses every relevant file, caches the result by content hash, and returns a compact JSON payload. This lets Raphael reason about an entire project's structure without consuming its full context window on raw source code.
 
-- **Orchestrator** — Recent commits (`350d283`) added a 4-zone KV cache architecture and a `create_tool` gate, meaning `raphael-mapper` is now invoked through the orchestrator's context-aware tool dispatch rather than direct calls.
-- **Harness error handling** — Commit `44e802c` caps consecutive tool parse/lint errors at 2 retries, so if `raphael-mapper` returns malformed output, the harness will retry up to twice before escalating.
-- **Wiki guard** — Commits `c1c32d0`, `5c1e1ca`, and `e81bcd5` added defensive tool JSON/Markdown parsing and error recovery in `_wiki_guard`, ensuring that mapper output consumed by wiki tooling is validated before rendering.
+### Port & Network
 
-### Port & Network Summary
-
-| Service | Endpoint | Protocol |
+| Endpoint | Port | Protocol |
 |---|---|---|
-| `raphael-mapper` | `orin-nano:8003` | HTTP (FastAPI) |
+| `orin-nano` (`192.168.1.116`) | `8003` | HTTP (FastAPI/uvicorn) |
 
-The service is reachable only within the `192.168.1.0/24` homelab network. No external exposure is configured.
+The service is reachable only on the local `192.168.1.0/24` network. No external exposure is configured.
+
+### Integration with the Broader Stack
+
+- **Orchestrator:** The recent commit `350d283` added a **4-zone KV cache architecture** with thread lifecycle and a context-aware `create_tool` gate. The mapper is one of the tools Raphael can invoke during code-analysis phases.
+- **Harness error handling:** Commit `44e802c` caps consecutive tool parse/lint errors at **2 retries**, preventing runaway loops if the mapper returns malformed output.
+- **Wiki & RAG:** The mapper's output feeds into Raphael's reasoning but is not itself indexed in the Semantic Vector RAG store (which lives on `sandbox` (`192.168.1.99`) using sqlite-vec). The mapper is a **runtime tool**, not a persistent knowledge source.
+
+### Key Design Decisions
+
+- **Stateless by design:** No database, no persistent storage beyond the in-process LRU cache. Restarts lose nothing critical.
+- **Unprivileged user:** Runs as `raphael` with `nologin` shell—no interactive access, minimal attack surface.
+- **Token efficiency:** The entire point is compression. A 50-file repo that would cost ~50k tokens to read raw comes back as ~2k tokens of structured metadata.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:15 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:21 PM EST.*
