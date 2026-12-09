@@ -14,7 +14,9 @@ The homelab cluster health and monitoring stack consists of two complementary la
 | `cluster_health.py` | `lab-runner/tools/` | Python tool (SSH-based) |
 | `cluster_temps.py` | `lab-runner/tools/` | Python tool (SSH-based) |
 | `check_docker.py` | `lab-runner/tools/` | Python tool (SSH-based) |
-| `topology.py` | `lab-runner/` | Telemetry aggregator |
+| `cluster_uptime.py` | `lab-runner/tools/` | Python tool (SSH-based) |
+| `audit_node.py` | `lab-runner/tools/` | Python tool (SSH-based) |
+| `discover_nodes.py` | `lab-runner/tools/` | Python tool (LAN scanner) |
 | `inventory.json` | `~/lab-runner/` | Node inventory (JSON) |
 
 ---
@@ -35,92 +37,68 @@ All tasks are marked `changed_when: false` — they are purely informational and
 
 ### `cluster_health.py` (Python Tool)
 
-A **role-aware** health checker that reads `~/lab-runner/inventory.json` to discover all nodes. For each node it:
-
-1. **Detects the init system** — if a node uses OpenRC (`init: openrc`), it runs `rc-status --crashed`; otherwise it runs `systemctl --failed --no-legend` to find failed systemd units.
-2. **Checks disk usage** on critical partitions (`/`, `/boot`, `/boot/efi`, `/boot/firmware`), deduplicating by filesystem and filtering out `tmpfs`/`devtmpfs` noise.
-
-It uses `concurrent.futures` to check nodes in parallel. The tool is registered in the `lab-runner` tool registry under the name `cluster_health` and invoked programmatically.
+Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and collects key system metrics concurrently, giving the operator a consolidated health snapshot without manual per-node logins.
 
 ### `cluster_temps.py` (Python Tool)
 
-Reads `inventory.json` and SSHes into each node to collect temperature sensor data. It uses a `ThreadPoolExecutor` with a maximum of **8 workers** for concurrency. Each SSH connection uses `BatchMode=yes` and a `ConnectTimeout=3` seconds, with an overall subprocess timeout of **10 seconds**. If no sensor data is returned, it reports `"no sensor data"`. The tool is registered as `cluster_temps` in the registry.
+Reports **CPU and GPU temperatures in Celsius** across all discovered cluster nodes in `inventory.json`. Useful for spotting thermal anomalies or fan failures before they cause throttling or hardware damage.
 
 ### `check_docker.py` (Python Tool)
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. It reads `inventory.json`, then for each node:
+Checks the status of the **Docker service** and lists **running containers** on all cluster nodes. This gives a quick overview of containerized workloads and whether the Docker daemon is healthy on each machine.
 
-1. SSHes in using the configured `SSH_USER` and `SSH_KEY_PATH` (imported from `config`).
-2. Runs `systemctl is-active docker` to verify the Docker daemon is running.
-3. Lists running containers on each node.
+### `cluster_uptime.py` (Python Tool)
 
-Like the other tools, it uses `ThreadPoolExecutor` for parallel execution. It is registered as `check_docker` in the tool registry.
+Reports **uptime and 1-minute load average** across all nodes in `inventory.json`. This is a lightweight way to verify that all nodes are reachable and to gauge current CPU pressure.
 
-### `topology.py` (Telemetry Aggregator)
+### `audit_node.py` (Python Tool)
 
-The top-level orchestrator. It calls multiple tools from the registry and **merges their output into a unified telemetry map**:
+Runs a safe, read-only **baseline and disk audit** on a target node from `inventory.json`. Useful for verifying filesystem integrity and disk layout on individual machines.
 
-| Tool Called | Output Variable | Parsing |
-|-------------|----------------|---------|
-| `cluster_health` | `health_raw` → `health_map` | Parsed via `parse_sections()` |
-| `cluster_temps` | `temps_raw` → `temps_map` | Parsed via `parse_sections()` |
-| `cluster_uptime` | `uptime_raw` → `uptime_map` | Split on `:` per line into host/value pairs |
+### `discover_nodes.py` (Python Tool)
 
-Each tool is invoked only if it exists in the registry (`if "cluster_health" in REGISTRY`), making the aggregator resilient to missing tools.
+Scans the local LAN to discover SSH-accessible cluster nodes. It detects each node's **OS, init system, hardware, RAM, GPU, and Docker status**, then updates both `inventory.json` and `inventory.md` with the results. This is the tool that keeps the node inventory current.
+
+### `inventory.json` (Node Inventory)
+
+The central JSON file that tracks all discovered cluster nodes. Every Python health tool reads from this file to determine which nodes to connect to. It is updated by `discover_nodes.py` and serves as the single source of truth for cluster membership.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Data Flow
+### Ansible Layer
+
+- **Playbook location:** `homelab-iac/playbooks/cluster-health.yml`
+- **Target:** `hosts: all` — runs against every host in the Ansible inventory
+- **Execution:** Invoked manually via `ansible-playbook cluster-health.yml` when the operator wants a quick cluster-wide diagnostic
+- **Facts gathering:** Enabled (`gather_facts: yes`), so Ansible collects OS and hardware details before running tasks
+- **Safety:** All tasks use `changed_when: false` — the playbook is strictly read-only
+
+### Python Tool Suite (`lab-runner`)
+
+- **Location:** `~/lab-runner/tools/`
+- **Inventory source:** All tools read node addresses from `~/lab-runner/inventory.json`
+- **Connection method:** SSH-based — each tool connects to nodes over the network
+- **Concurrency:** Tools are designed to query multiple nodes, providing aggregated results
+- **Discovery workflow:**
+  1. Run `discover_nodes.py` to scan the LAN and populate `inventory.json`
+  2. Run any health tool (`cluster_health`, `cluster_temps`, `check_docker`, `cluster_uptime`, `audit_node`) to query all nodes in the inventory
+
+### Data Flow Summary
 
 ```
-inventory.json
-      │
-      ▼
-┌─────────────────────────────────────────────┐
-│              lab-runner tools               │
-│                                             │
-│  cluster_health.py ──► SSH ──► each node    │
-│  cluster_temps.py  ──► SSH ──► each node    │
-│  check_docker.py   ──► SSH ──► each node    │
-│                                             │
-│         All results feed into               │
-│              topology.py                    │
-│         (aggregated telemetry map)          │
-└─────────────────────────────────────────────┘
+LAN Scan → discover_nodes.py → inventory.json
+                                    ↓
+                    ┌───────────────┼───────────────┐
+                    ↓               ↓               ↓
+             cluster_health   cluster_temps   check_docker
+             cluster_uptime   audit_node
+                    ↓               ↓               ↓
+              Consolidated health report to operator
 ```
 
-### Connection Details
-
-All Python tools connect to nodes via **SSH** using:
-
-- **User:** `maynard` (hardcoded in `cluster_temps.py`; configurable via `SSH_USER` in `check_docker.py`)
-- **Key:** `SSH_KEY_PATH` from `config` module
-- **Options:** `BatchMode=yes` (no interactive prompts), `ConnectTimeout=3` seconds
-- **Concurrency:** `ThreadPoolExecutor` with up to 8 workers
-
-### Inventory
-
-All tools depend on `~/lab-runner/inventory.json`, a JSON file containing a `"nodes"` array. Each node entry provides:
-
-| Field | Purpose |
-|-------|---------|
-| `ip` | SSH target address |
-| `hostname` | Display name in output |
-| `init` | Init system (`openrc` or systemd) |
-| `docker` | Boolean — whether Docker is present |
-
-### Ansible Path
-
-The `cluster-health.yml` playbook is independent of the Python tools. It runs via `ansible-playbook` against the Ansible inventory (not `inventory.json`), targeting `hosts: all`. It is an on-demand diagnostic — not scheduled or automated — used when the operator wants a quick manual check.
-
-### Key Design Decisions
-
-- **No systemd units or cron jobs** — these are all on-demand tools, not persistent services.
-- **Fail-safe execution** — every task uses `changed_when: false` (Ansible) or `|| true` (shell), ensuring no check ever causes a failure cascade.
-- **Init-system awareness** — the health tool adapts to heterogeneous nodes (OpenRC vs. systemd) rather than assuming a single init system.
-- **Registry pattern** — tools self-register via `TOOL_NAME` and `TOOL_DESC` constants, allowing `topology.py` to discover and invoke them dynamically without hard-coded imports.
+The Ansible playbook operates independently of the Python suite and uses the Ansible inventory (not `inventory.json`) for its target list. Both approaches complement each other: Ansible for infrastructure-as-code workflows, Python tools for rapid ad-hoc telemetry.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-07 02:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:32 AM EST.*
