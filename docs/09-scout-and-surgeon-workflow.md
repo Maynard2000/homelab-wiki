@@ -37,35 +37,35 @@ These modules run inside the `lab-runner` Python virtual environment on **ai-mas
 
 ### Stage 1 — Map (`orin-nano`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans.
+`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans describing every function, class, and cross-file import.
 
 ### Stage 2 — Scout (`z170n`)
 
-The Scout receives the compact map and user task, then identifies only the minimal target files and line ranges:
+The Scout receives the compact map and the user's task description. It identifies only the **minimal target files and line ranges**, returning a structured response like:
 
 ```json
-{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
+{"slices": [{"file": "web.py", "start_line": 10, "end_line": 45}]}
 ```
 
-`mapper_client.slice_lines()` extracts numbered code slices — returning full files when ≤ 140 lines to preserve surrounding block context.
+`mapper_client.slice_lines()` then extracts numbered code slices. When a target file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
 
 ### Stage 3 — Surgeon (`agx-orin`)
 
-The Surgeon receives the Contract Map and exact code slices, then generates verbatim `search` / `replace` hunks:
+The Surgeon receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks:
 
 ```json
-{"summary": "...", "edits": [...]}
+{"summary": "Add GET /api/profiles endpoint", "edits": [...]}
 ```
 
-A 1-shot automatic self-heal retry fires if a search block fails to match on pass 1.
+A **1-shot automatic self-heal retry** fires if a search block fails to match on pass 1. The harness also caps consecutive tool parse/lint errors at **2 retries** before aborting.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. The system:
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. The pipeline:
 
 - **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
 - **Reports** any broken HTML/JS/FastAPI contracts
-- **Writes** verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
+- Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
@@ -73,12 +73,26 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ---
 
-## How It Is Wired Together Under the Hood
+## Data Flow Summary
 
-1. **Deployment:** The `ai-master.yml` Ansible playbook provisions `~/lab-runner/.venv`, installs Python dependencies, and registers `raphael.service` as a user-level systemd unit on port 8090.
-2. **Data flow:** `scout_and_surgery.py` orchestrates all five stages sequentially. `mapper_client.py` handles all HTTP communication — tarball uploads to `orin-nano`, inference calls to `z170n` and `agx-orin`, and contract re-verification.
-3. **Staging:** Verified patches are persisted as JSON files in `~/lab-runner/.pending_tools/` with a timestamp-based naming convention, making them inspectable and reversible before approval.
-4. **Hot-reload:** Once a patch is approved and applied, `reload_registry()` refreshes the live service registry so new endpoints or tool definitions take effect immediately without a full restart.
+```
+User Task
+  → ai-master (orchestrator)
+    → orin-nano:8003  [Stage 1: tarball → AST map]
+    → z170n:8080      [Stage 2: Scout selects slices]
+    → agx-orin:8080   [Stage 3: Surgeon generates hunks]
+    → orin-nano:8003  [Stage 4: sandbox re-verification]
+    → .pending_tools/  [staged diff JSON]
+    → Web UI           [Stage 5: human approve/discard]
+```
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:17 PM EST.*
+
+## Recent Enhancements
+
+- **4-Zone KV Cache Architecture** — The orchestrator now manages a four-zone KV cache with thread lifecycle and context-aware `create_tool` gating, improving multi-turn editing sessions.
+- **Tool Error Cap** — Consecutive tool parse/lint errors are capped at 2 retries to prevent runaway loops.
+- **Wiki Guard Hardening** — Centralized path/Markdown linting with defensive tool JSON/Markdown parsing and error recovery, plus a max 4-column mobile table linter.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:23 PM EST.*
