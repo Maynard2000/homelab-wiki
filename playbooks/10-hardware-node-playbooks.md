@@ -26,62 +26,70 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 
 - **pihole** (`192.168.1.2`) — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
 - **sandbox** (`192.168.1.99`) — General-purpose experiment node. Same Pi 4 form factor but clocked slightly higher at 1800 MHz, with a 7.4 GB mmcblk0 card and 2 GB zram swap.
-- **appliance** (`192.168.1.167`) — Lightweight Alpine-based utility node. Runs `dnsmasq`, `iptables`, and baseline tooling. Uses `bcmgenet` on `eth0` at 1000 Mb/s.
+- **appliance** (`192.168.1.167`) — Lightweight Alpine Linux appliance. Runs `dnsmasq`, `iptables`, and `openssh`. Provisioned via a dedicated Ansible playbook (`appliance.yml`). Uses `bcmgenet` on `eth0` at 1000 Mb/s, plus a USB gadget interface (`usb0`) and `brcmfmac` Wi-Fi (`wlan0`), both currently down.
 
 ### NVIDIA Jetson Nodes
 
-- **orin-nano** (`192.168.1.116`) — Jetson Orin NX Dev Kit. 8× Cortex-A78AE cores. Used for GPU-accelerated inference workloads.
-- **agx-orin** (`192.168.1.128`) — Jetson AGX Orin Dev Kit. 12× Cortex-A78AE cores, 32 GB memory, NVMe storage, running Ubuntu 26.04.1 LTS. Primary LLM inference node.
-
----
-
-## Services on `agx-orin` (`192.168.1.128`)
-
-| Service | Port | Systemd Unit | State |
-|---|---|---|---|
-| qwen2.5-32b | 8080 | `qwen2.5-32b.service` | enabled |
-| qwen2.5-vl-7b | 8082 | `qwen2.5-vl-7b.service` | enabled |
-
-- **qwen2.5-32b** — Large language model serving endpoint on port 8080.
-- **qwen2.5-vl-7b** — Vision-language model on port 8082 for multimodal inference.
+- **orin-nano** (`192.168.1.116`) — Jetson Orin NX Dev Kit. 8× Cortex-A78AE cores. Used for edge AI / inference workloads.
+- **agx-orin** (`192.168.1.128`) — Jetson AGX Orin Dev Kit. 12× Cortex-A78AE cores, 32 GB memory, NVMe storage, running Ubuntu 26.04.1 LTS. Designated as the **deep-strategist** role. Hosts two LLM inference services:
+  - `qwen2.5-32b.service` on port **8080** (enabled)
+  - `qwen2.5-vl-7b.service` on port **8082** (enabled)
 
 ---
 
 ## Hardware Inventory Files
 
-Each node's YAML under `homelab-iac/hardware/` captures:
+Each node's hardware YAML (e.g., `pihole.yaml`) is auto-probed and captures:
 
-- **system** — Device tree model (e.g., `Raspberry Pi 4 Model B Rev 1.5`)
-- **cpu_lines** — Architecture, core count, clock speeds, NUMA topology
-- **block_devices** — Storage devices with size and type (mmc, zram)
-- **nic_lines** — Network interfaces with MAC, driver, speed, and state
-- **probed_utc** — Timestamp of last hardware probe
+- **System model** (`dt_model`) — board revision
+- **CPU topology** — architecture, core count, clock speeds, NUMA layout
+- **Block devices** — storage size, type (mmc, NVMe), zram swap
+- **NIC details** — interface state, link speed, MAC address, kernel driver
+- **Probe timestamp** — `probed_utc` confirms freshness
 
-These files are auto-generated and feed Ansible's inventory, ensuring playbooks always target accurate hardware specs.
+These files are the canonical source consumed by Ansible's inventory system. No manual spec entry—everything is discovered and committed.
 
 ---
 
-## Provisioning Playbook: `appliance.yml`
+## Provisioning Playbooks
 
-The `appliance` node is provisioned via an Ansible playbook that:
+### Appliance Playbook (`appliance.yml`)
 
-1. **Installs baseline packages** via `community.general.apk` (Alpine package manager): `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `python3`, `sudo`, and others.
-2. **Configures sudoers** — Ensures `/etc/sudoers.d` is included and grants passwordless sudo to user `maynard` and the `wheel` group.
-3. **Enables OpenRC services** — `sshd`, `acpid`, and `syslog` are enabled and started.
+The `appliance` node runs Alpine Linux and is provisioned via a dedicated Ansible playbook targeting `hosts: appliance` with `become: true`.
 
-The playbook targets `hosts: appliance` with `become: true` for root privileges.
+**Installed packages:**
+
+- `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv`
+- `dnsmasq` (DNS/DHCP), `iptables` (firewall)
+- `openssh`, `openssh-client`, `openssl`
+- `dosfstools`, `e2fsprogs` (filesystem tools)
+- `sudo`
+
+**Configuration tasks:**
+
+- Ensures `/etc/sudoers` includes `#includedir /etc/sudoers.d`
+- Grants passwordless sudo to user `maynard` and the `wheel` group via `/etc/sudoers.d/wheel`
+- Enables and starts OpenRC services: `sshd`, `acpid`, `syslog`
+
+### Jetson Node Services
+
+The `agx-orin` node runs LLM inference as systemd services:
+
+| Service | Port | Unit | State |
+|---|---|---|---|
+| `qwen2.5-32b` | 8080 | `qwen2.5-32b.service` | enabled |
+| `qwen2.5-vl-7b` | 8082 | `qwen2.5-vl-7b.service` | enabled |
+
+These are referenced in the orchestrator inventory via variable interpolation (e.g., `${INVENTORY.agx-orin.services.llm.port}`), keeping port and unit names DRY across playbooks and orchestration configs.
 
 ---
 
 ## How It All Wires Together
 
-1. **Hardware probing** generates YAML files with live specs (CPU, NICs, storage).
-2. **Ansible inventory** reads these YAMLs to determine node capabilities and roles.
-3. **Playbooks** (like `appliance.yml`) apply role-specific configuration—packages, services, users.
-4. **Systemd/OpenRC units** manage long-running services (LLM inference on Jetsons, DNS on Pi-hole).
-5. **Network topology** — All nodes communicate over `eth0` at gigabit speeds on the `192.168.1.0/24` subnet.
-
-The system is fully declarative: hardware state is probed, inventory is generated, and playbooks enforce desired configuration. Drift detection compares defined vs. detected service states to flag discrepancies.
+1. **Hardware probing** — Each node's specs are auto-discovered and committed as YAML under `homelab-iac/hardware/`.
+2. **Ansible inventory** — Hardware YAMLs feed into Ansible's inventory, making node specs available as variables.
+3. **Playbooks** — Per-node or per-role playbooks (like `appliance.yml`) apply configuration: packages, services, users, firewall rules.
+4. **Service orchestration** — The orchestrator references inventory variables to wire LLM service endpoints, ensuring port/unit consistency across the stack.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:41 PM EST.*
