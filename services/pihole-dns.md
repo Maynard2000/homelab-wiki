@@ -47,58 +47,74 @@ The playbook configures upstreams and local DNS host records via `pihole-FTL --c
 - `raphael.home`
 - `wiki.home`
 
-Pi-hole v6 is explicitly configured to load drop-in files from `/etc/dnsmasq.d` via `pihole-FTL --config misc.etc_dnsmasq_d true`.
+Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d` (via `pihole-FTL --config misc.etc_dnsmasq_d true`), which enables the custom dnsmasq configurations below.
 
-### 2. Dnsmasq Drop-In Configs
+### 2. Dnsmasq Drop-In Configurations
 
-Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf`** — PXE boot support:
-- Matches BIOS (client-arch 0) and EFI x86_64 (client-arch 7/9) boot requests.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and excludes them from netboot.xyz PXE boot.
-- Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients.
+**`02-pxe.conf` — PXE Boot Support**
 
-**`05-raphael-dns.conf`** — Custom DNS record:
-- Maps `raphael.home` → `192.168.1.2`.
+This file enables TFTP-based network booting for x86 machines on the LAN. It:
 
-Changes to drop-in files trigger a `pihole-FTL` restart via handler.
+- Matches BIOS (client-arch 0) and EFI x86_64 (client-arch 7/9) boot requests
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and excludes them from PXE boot
+- Enables TFTP with root at `/opt/infra/pxe`
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2`
+- Logs all DHCP activity
 
-### 3. autossh — SSH Tunnel to ai-master
+**`05-raphael-dns.conf` — Raphael DNS Record**
 
-An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection to `ai-master` (`192.168.1.102`) on **port 8090**, running as user `maynard`. This provides remote access to the Raphael Web Runner service.
+A single-line override: `address=/raphael.home/192.168.1.2`, ensuring `raphael.home` resolves to the Pi-hole host.
 
-### 4. Docker & Caddy — Reverse Proxy
+### 3. Autossh — SSH Tunnel to `ai-master`
 
-Docker and Docker Compose are installed via apt. The directory structure under `/opt/infra/caddy` (with `data/` and `config/` subdirectories) is prepared for a Caddy reverse proxy container, owned by user `maynard`.
+An autossh tunnel named **`raphael-tunnel`** maintains a persistent SSH connection to `ai-master` (`192.168.1.102`) as user `maynard`, forwarding local port **8090**. This exposes the Raphael Web Runner service running on `ai-master` through the Pi-hole host.
 
-### 5. Tailscale — VPN Mesh
+### 4. Caddy Reverse Proxy
 
-Tailscale is installed to provide VPN mesh networking across the homelab, enabling secure remote access and inter-node communication.
+Docker and Docker Compose are installed to run Caddy as a reverse proxy. The directory structure under `/opt/infra/caddy` (with `data/` and `config/` subdirectories) is owned by user `maynard`. Caddy sits in front of internal services, providing TLS termination and routing.
 
-### 6. TFTP / PXE Boot
+### 5. TFTP Server
 
-The TFTP server (enabled through dnsmasq) serves PXE boot files from `/opt/infra/pxe`, allowing bare-metal x86 machines on the network to boot via netboot.xyz.
+The TFTP service is enabled via the dnsmasq drop-in and serves PXE boot files from `/opt/infra/pxe`. The playbook also downloads Alpine Linux netboot images into this directory.
+
+### 6. Tailscale
+
+Tailscale is installed via `apt` to provide VPN mesh networking, allowing the Pi to participate in a zero-config WireGuard-based overlay network alongside other homelab nodes.
 
 ---
 
-## How It's Wired Together
+## How It Is Deployed & Wired Together
 
-| Service | Port / Protocol | Notes |
+### Deployment Method
+
+Everything is provisioned by the Ansible playbook **`pihole.yml`**, targeting `hosts: pihole` with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
+
+### Key Ports & Data Flows
+
+| Service | Port | Direction |
 |---|---|---|
-| Pi-hole FTL | 53 (DNS) | Primary resolver for LAN |
-| TFTP | 69 (UDP) | PXE boot files |
-| autossh tunnel | 8090 (TCP) | To `ai-master` (`192.168.1.102`) |
+| Pi-hole DNS | 53 (UDP/TCP) | Inbound — all LAN clients |
+| TFTP | 69 (UDP) | Inbound — PXE boot clients |
+| Autossh tunnel | 8090 (TCP) | Outbound to `ai-master` (`192.168.1.102`) |
+| Caddy (Docker) | 80/443 (TCP) | Inbound — reverse proxy |
 
-**Deployment flow:**
+### Directory Layout
 
-1. Ansible playbook `pihole.yml` targets `hosts: pihole` with `become: true`.
-2. Packages (`autossh`, `docker.io`, `docker-compose`, `tailscale`) are installed via apt.
-3. Pi-hole FTL is configured via CLI commands for upstreams, local DNS hosts, and dnsmasq.d loading.
-4. Custom dnsmasq drop-ins are copied to `/etc/dnsmasq.d/`, triggering an FTL restart.
-5. The `/opt/infra` directory tree is created for Caddy and PXE assets.
+- `/opt/infra/` — base directory (owner: `maynard`)
+  - `/opt/infra/caddy/` — Caddy config, data, and runtime
+  - `/opt/infra/pxe/` — PXE boot images (netboot.xyz, Alpine)
+- `/etc/dnsmasq.d/` — custom dnsmasq drop-ins (`02-pxe.conf`, `05-raphael-dns.conf`)
 
-**Data flow:** All LAN DNS queries hit Pi-hole on port 53 → blocked domains are sinkholed → unresolved queries forward to Cloudflare (1.1.1.1 / 1.0.0.1). Local `.home` names resolve directly to `192.168.1.2`. PXE clients receive boot instructions via DHCP/TFTP from the same host.
+### Configuration Flow
+
+1. Ansible installs packages (`autossh`, `docker.io`, `docker-compose`, `tailscale`)
+2. Pi-hole FTL is configured via CLI commands for upstreams and local DNS hosts
+3. Dnsmasq drop-ins are copied to `/etc/dnsmasq.d/`, triggering a `pihole-FTL` restart via handler
+4. Directory structure is created under `/opt/infra/`
+5. PXE boot images are downloaded to `/opt/infra/pxe/`
+6. Autossh tunnel is established to `ai-master` on port 8090
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:27 AM EST.*
