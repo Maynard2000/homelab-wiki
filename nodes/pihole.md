@@ -34,45 +34,43 @@
 
 Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`). Two custom configs are deployed by the playbook:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC addresses (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`) are tagged to skip x86 PXE boot.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC addresses are tagged separately to avoid x86 PXE boot conflicts.
 - **`05-raphael-dns.conf`** — Pins `raphael.home` to `192.168.1.2`.
+
+Upstream DNS resolvers are set to Cloudflare (`1.1.1.1`, `1.0.0.1`) via `pihole-FTL --config dns.upstreams`.
 
 ## Directory Layout
 
 The playbook creates the following directory tree under `/opt/infra`, owned by user `maynard`:
 
-- `/opt/infra` — root of all infrastructure assets
+- `/opt/infra` — root of infrastructure assets
 - `/opt/infra/caddy` — Caddy binary and working directory
 - `/opt/infra/caddy/data` — Caddy certificate and runtime data
 - `/opt/infra/caddy/config` — Caddyfile and configuration
-- `/opt/infra/pxe` — TFTP root for PXE boot images
+- `/opt/infra/pxe` — PXE boot images (netboot.xyz)
 
-## Deployment
+## Installed Packages
 
-The node is provisioned entirely by the Ansible playbook `~/homelab-iac/playbooks/pihole.yml`, targeting `hosts: pihole` with `become: true`. Key tasks in order:
+The playbook installs via `apt`:
 
-1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt.
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — Cloudflare resolvers via `pihole-FTL --config dns.upstreams`.
-4. **Set local DNS hosts** — Five `*.home` records via `pihole-FTL --config dns.hosts`.
-5. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
-6. **Create directory structure** — Ensures `/opt/infra/{caddy,caddy/data,caddy/config,pxe}` exist with correct ownership.
+- **autossh** — persistent SSH tunnel management
+- **docker.io** + **docker-compose** — container runtime
+- **tailscale** — mesh VPN connectivity
 
-Secrets are loaded from `../vars/secrets.yml`. The playbook also configures an autossh tunnel (`raphael-tunnel` on port 8090) to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
+## Deployment & Wiring
 
-## Data Flow Summary
+Everything on this node is provisioned by a single Ansible playbook: `~/homelab-iac/playbooks/pihole.yml`. The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`.
 
-```
-Client device
-  → DNS query → pihole-FTL :53 (UDP/TCP)
-    → ad/tracker blocklist check
-    → local hosts (pihole.home, etc.) → 192.168.1.2
-    → upstream fallback → 1.1.1.1 / 1.0.0.1
+**Task flow:**
 
-HTTP request → caddy :80
-  → reverse-proxy by hostname → internal service
+1. Install system packages (autossh, docker, tailscale).
+2. Enable Pi-hole v6 drop-in directory loading (`misc.etc_dnsmasq_d true`).
+3. Set upstream DNS servers and local DNS host records via `pihole-FTL --config` CLI.
+4. Deploy custom dnsmasq drop-in files (`02-pxe.conf`, `05-raphael-dns.conf`) to `/etc/dnsmasq.d/`, triggering a `pihole-FTL` restart on change.
+5. Create the `/opt/infra` directory structure for Caddy and PXE assets.
+6. Download Alpine Linux and PXE boot images into `/opt/infra/pxe`.
 
-PXE boot (BIOS/EFI x86) → TFTP → /opt/infra/pxe/netboot.xyz.*
+**Data flow:** Client devices on the network use `192.168.1.2` as their DNS resolver. Pi-hole intercepts queries, blocks known ad/tracker domains, and forwards the rest to Cloudflare. For `*.home` hostnames, Caddy on port 80 terminates HTTP and reverse-proxies to the appropriate backend service. PXE clients on the network receive DHCP offers with boot file references pointing back to `192.168.1.2` over TFTP.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:56 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:03 PM EST.*
