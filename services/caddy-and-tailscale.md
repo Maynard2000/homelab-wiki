@@ -41,74 +41,62 @@ All resolve to the Pi-hole box itself because Caddy sits in front and reverse-pr
 
 ### Caddy (Reverse Proxy)
 
-Caddy runs in Docker and listens on `:80`. It routes traffic by hostname to the correct backend service:
+Caddy runs in Docker and listens on `:80`. It routes traffic by hostname to the correct backend:
 
-| Route | Backend |
+| Hostname | Proxied To |
 |---|---|
+| `pihole.home` | `host.docker.internal:8080` |
+| `jellyfin.home` | `192.168.1.10:8096` |
 | `immich.home` | `192.168.1.10:2283` |
 | `raphael.home` | `host.docker.internal:8090` |
-| `wiki.home` | `192.168.1.116:8080` |
+| `wiki.home` | `192.168.1.99:8080` |
 
-- **`raphael.home`** is protected with HTTP Basic Auth (credentials from `secrets.yml`).
-- **`:8081`** serves a PXE file browser rooted at `/srv/pxe`.
-- Caddy config and TLS data persist under `/opt/infra/caddy/config/` and `/opt/infra/caddy/data/`.
+The `raphael.home` route is protected by HTTP Basic Auth (`basic_auth` with credentials from `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
 
-### autossh (SSH Tunnels)
+### autossh (Persistent Tunnels)
 
-The playbook defines an autossh tunnel named `raphael-tunnel` that forwards port `8090` to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This is how Caddy reaches `host.docker.internal:8090` — the tunnel makes the remote service appear as a local port on the Pi-hole box.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This is how Caddy on the Pi-hole box can reach the Raphael service running on a different machine.
 
 ### Tailscale (Mesh VPN)
 
-Tailscale is installed to provide WireGuard-based mesh networking, allowing remote access to the homelab without port forwarding. It is installed via `apt` and managed as a systemd service.
+Tailscale is installed to provide WireGuard-based mesh networking, enabling secure access to the homelab from outside the LAN.
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Ansible Playbook Flow
+### Ansible Playbook Structure
 
-The playbook (`pihole.yml`) executes these steps in order:
+The playbook (`pihole.yml`) targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key variables:
 
-1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale`.
-2. **Enable Pi-hole v6 dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — Cloudflare `1.1.1.1` and `1.0.0.1`.
-4. **Set local DNS hosts** — five `.home` entries all pointing to `192.168.1.2`.
-5. **Deploy dnsmasq drop-ins** — two config files:
-   - `02-pxe.conf` — PXE boot support (netboot.xyz for BIOS/EFI, TFTP for Raspberry Pi).
-   - `05-raphael-dns.conf` — explicit `address=/raphael.home/192.168.1.2`.
-6. **Create directory structure** — `/opt/infra/caddy/{config,data}` and `/opt/infra/pxe`, owned by `maynard`.
-7. **Deploy Caddyfile & Docker Compose** — Caddy runs as a container with host networking.
-8. **Configure autossh** — persistent tunnel for port `8090` to `ai-master`.
+- `pihole_ip`: `192.168.1.2`
+- `family_apps_ip`: `192.168.1.10`
+- `ai_master_ip`: `192.168.1.102`
+- `tunnel_user`: `maynard`
 
-### Data Flow Diagram
+### Pi-hole Configuration Flow
 
-```
-Client Device
-  → DNS query to Pi-hole (192.168.1.2)
-  → Resolves wiki.home → 192.168.1.2
-  → HTTP request hits Caddy :80
-  → Caddy reverse-proxies to 192.168.1.116:8080
-```
+1. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+2. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`
+3. **Set local DNS hosts** — `pihole-FTL --config dns.hosts '[...]'`
+4. **Deploy dnsmasq drop-ins** — two files copied to `/etc/dnsmasq.d/`:
+   - `02-pxe.conf` — PXE boot support (netboot.xyz for BIOS/EFI, TFTP for Raspberry Pi)
+   - `05-raphael-dns.conf` — explicit `address=/raphael.home/192.168.1.2`
+5. **Restart pihole-FTL** via handler if drop-ins changed
 
-For `raphael.home`, the flow includes the autossh tunnel:
+### Caddy Deployment
+
+The playbook creates the directory structure under `/opt/infra/caddy/` (owned by `maynard`), then copies the `Caddyfile` into place. Caddy runs as a Docker container with `host.docker.internal` allowing it to reach services on the host network.
+
+### Data Flow Summary
 
 ```
-Client → Caddy :80 → host.docker.internal:8090
-  → autossh tunnel → ai-master (192.168.1.102):8090
+Client → Pi-hole DNS (resolves *.home → 192.168.1.2)
+       → Caddy :80 (routes by hostname)
+       → Backend service (local or remote via autossh tunnel)
 ```
 
-### Key Ports
-
-| Port | Service |
-|---|---|
-| `:80` | Caddy HTTP reverse proxy |
-| `:8081` | PXE file browser |
-| `:8090` | autossh tunnel → Raphael |
-| `:53` | Pi-hole DNS |
-
-### Secrets & Variables
-
-Sensitive values (auth hashes, SSH keys) are loaded from `../vars/secrets.yml`. Infrastructure IPs are defined as playbook vars: `pihole_ip`, `family_apps_ip`, `ai_master_ip`.
+The PXE configuration in `02-pxe.conf` enables network booting: BIOS/EFI clients receive `netboot.xyz` boot images served via TFTP from `/opt/infra/pxe`, while Raspberry Pi MAC addresses are tagged separately for Pi-specific boot handling.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-08 11:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 01:08 AM EST.*
