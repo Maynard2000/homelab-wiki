@@ -32,15 +32,15 @@ The app exposes three HTTP endpoints:
 
 ### Embedding Pipeline
 
-The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. Model weights are cached at `/opt/raphael-rag/cache` so they survive restarts without re-downloading. Each document is embedded with a context prefix (`[source/path]`) to improve retrieval relevance.
+The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. It produces 384-dimensional vectors. The model cache is pinned to `/opt/raphael-rag/cache` via the `FASTEMBED_CACHE_PATH` environment variable so weights persist across restarts without re-downloading.
 
-### Chunking Strategy (`chunk_markdown`)
+### Chunking Strategy
 
-Documents are split into ~900-character chunks with 140-character overlap. The chunker is Markdown-aware: it keeps headings attached to their following content and avoids splitting on frontmatter boundaries. Oversized blocks are further split with a sliding window.
+The `chunk_markdown()` function splits documents at paragraph boundaries (double newlines), merging short blocks and headings with their following content. Chunks target ~900 characters with 140-character overlap. Oversized blocks are split with a sliding window. Each chunk is prefixed with `[source/path]` context before embedding to improve retrieval relevance.
 
-### Qdrant Vector Store
+### Deduplication & Idempotent Indexing
 
-A local Qdrant instance at `localhost:6333` stores all embeddings in the `homelab_knowledge` collection (384-dimensional vectors, cosine distance). On startup, `ensure_collection()` auto-creates the collection if it doesn't exist. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, enabling idempotent upserts.
+Before upserting, the server deletes any existing points matching the same `source` + `path` pair (via a Qdrant filter). Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, so re-indexing the same document overwrites rather than duplicates.
 
 ---
 
@@ -48,42 +48,36 @@ A local Qdrant instance at `localhost:6333` stores all embeddings in the `homela
 
 ### Deployment
 
-The service is deployed via the Ansible playbook **`deploy-orin-rag.yml`**, which:
-
-1. Copies `server.py` to the Orin Nano.
-2. Configures a **systemd unit** (`raphael-rag.service`) to run the FastAPI app.
-3. Ensures the model cache directory exists at `/opt/raphael-rag/cache`.
+The service is provisioned by the Ansible playbook **`deploy-orin-rag.yml`** in the `homelab-iac` repository. The playbook writes `server.py` to the Orin Nano, configures a **systemd unit** (`raphael-rag.service`), and ensures the Qdrant instance is reachable at `localhost:6333`.
 
 ### Data Flow
 
 ```
-Wiki/Docs → POST /index → chunk_markdown() → FastEmbed → Qdrant upsert
-User Query → POST /search → FastEmbed (BGE prefix) → Qdrant query → ranked results
+Wiki/Docs ──► POST /index ──► chunk_markdown()
+                                    │
+                                    ▼
+                            FastEmbed (bge-small)
+                                    │
+                                    ▼
+                            Qdrant upsert (384-dim)
+                                    │
+                                    ▼
+Raphael Tool ──► POST /search ──► embed query ──► Qdrant query_points
+                                                        │
+                                                        ▼
+                                                Ranked passages + scores
 ```
 
-1. **Indexing:** Wiki pages or runbooks are sent as JSON batches to `/index`. Each document is chunked, prefixed with its source path, embedded, and stored in Qdrant. Existing points for the same `source`/`path` are deleted first (unless `reset: true` wipes everything).
-2. **Searching:** A query string is embedded with the BGE search prefix, then Qdrant performs an approximate nearest-neighbor lookup. Results include the score, source, path, and chunk text.
+### Key Ports & Endpoints
 
-### Port & Network
+- **Qdrant:** `localhost:6333` (HTTP REST)
+- **RAG Server:** FastAPI default (typically `8000`), managed by systemd
 
-| Service | Listen Address |
-|---------|---------------|
-| RAG API | `localhost:8000` (FastAPI default) |
-| Qdrant | `localhost:6333` |
+### Integration with Other Services
 
-Both services run on the same node (`orin-nano`), communicating over loopback—no external network exposure required.
+The RAG server is a **sidecar**—it does not run the LLM itself. Instead, Raphael's orchestrator calls `/search` to retrieve relevant documentation chunks, then injects those passages into the LLM prompt as context. This keeps the context window small while providing accurate, up-to-date homelab knowledge.
 
-### Integration with Other Components
-
-- **Orchestrator** — The 4-zone KV cache architecture and context-aware `create_tool` gate can invoke `/search` to pull relevant documentation into the LLM context window before generating responses.
-- **Wiki Planner / OtterWiki** — When pages are edited, a re-indexer can push updated content to `/index`, keeping the vector store in sync with the latest documentation.
-- **Harness** — Tool parse/lint error retries (capped at 2) ensure that if a RAG search result is malformed, the system gracefully retries rather than cascading failures.
-
-### Key Files
-
-- `server.py` — Main FastAPI application (chunking, embedding, indexing, search)
-- `deploy-orin-rag.yml` — Ansible playbook for systemd configuration and deployment
-- `/opt/raphael-rag/cache` — Persistent model weight cache
+The upgrade plan (documented in `semantic-vector-rag.md`) envisions embedding serving on **`z170n` (`192.168.1.103`)** and vector storage on **`sandbox` (`192.168.1.99`)** using sqlite-vec for a fully stateless ai-master architecture. However, the current production deployment runs entirely on the Orin Nano with Qdrant as the vector store.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:27 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:33 PM EST.*
