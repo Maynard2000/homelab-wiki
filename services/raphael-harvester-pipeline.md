@@ -29,85 +29,62 @@ The `deploy_raphael_harvester.yml` playbook deploys a Python script (`harvest_da
 - **Slice** the downloaded audio into silence-delimited clips using ffmpeg, targeting specific timestamp ranges defined in a `sources.txt` manifest.
 - **Stage** the resulting clips into the dataset directory for downstream curation.
 
-The slicing uses precise time-range definitions per source, such as:
+The `sources.txt` manifest maps each source variable to one or more timestamp ranges. For example:
 
-- **EP1**: Multiple ranges (e.g., `00:03:25-00:04:45`, `00:09:40-00:11:45`)
-- **S2 Clip**: `00:00:00-00:02:15`
-- **EP2**: `00:01:30-00:08:30`
-- **S1 Full**: Five ranges spanning `00:50:00` through `09:20:00`
+- `EP1_URL` → five ranges (e.g., `00:03:25–00:04:45`, `00:09:40–00:11:45`, etc.)
+- `S2_CLIP` → one range (`00:00:00–00:02:15`)
+- `EP2_URL` → one range (`00:01:30–00:08:30`)
+- `S1_FULL` → five ranges spread across a long-form source
 
-### Curation Pipeline (`orin-nano`)
+The `harvest_dataset.py` script is deployed as an executable (`mode: 0755`) owned by the `raphael_user` account and accepts command-line arguments via `argparse` for incremental batch harvesting.
 
-On the Orin Nano, the curation scripts take raw harvested clips and produce clean, labeled training samples:
+### Curation Scripts (`orin-nano`)
 
-- **`curate_refs.py`** runs the full pipeline: vocal isolation → denoising → normalization → speech-to-text transcription.
-- **`filter_pure_sage.py`** applies regex-based content filtering to isolate only Great Sage dialogue lines, discarding narration or other characters.
-- A dedicated Python virtual environment (`{{ curator_venv }}`) holds all audio/ML dependencies.
+On the Orin Nano, the curation layer takes the raw clips and applies:
+
+- **Voice isolation** – separating the target voice from background noise/music.
+- **Denoising & normalization** – cleaning and level-matching clips for consistent training quality.
+- **Speech-to-text transcription** – generating reference transcripts for alignment.
+- **Regex filtering** (`filter_pure_sage.py`) – selecting only dialogue lines attributable to the Great Sage character.
+
+### Inspection Playbook (Control Node)
+
+`inspect-tts-env.yml` pulls scripts from `orin-nano` back to the control node for human review, ensuring the curation logic stays auditable.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook: `deploy_raphael_harvester.yml`
+### Deployment Mechanism
 
-| Setting | Value |
-|---------|-------|
-| Target host | `pi4-worker-01` (default) |
-| Privilege escalation | `become: true` |
-| User | `{{ raphael_user }}` (defaults to `maynard`) |
-| Base directory | `/opt/raphael-tts` |
-| Dataset directory | `/opt/raphael-tts/dataset` |
-
-**Deployment flow:**
-
-1. **Create staging directories** – The playbook loops over required paths, creating them with `0755` permissions owned by `raphael_user`.
-2. **Write `sources.txt`** – A heredoc generates the timestamp manifest mapping each source variable to its slice ranges, then `chown`s it to the raphael user.
-3. **Deploy `harvest_dataset.py`** – The main Python script is copied inline via `ansible.builtin.copy` with mode `0755`. It imports `argparse`, `re`, `subprocess`, and `pathlib`, reads from `DATASET_DIR`, and orchestrates ffmpeg slicing.
-
-### Source URL Variables (Base64-Encoded)
-
-| Variable | Decoded Target |
-|----------|---------------|
-| `ep1_url_b64` | `youtube.com/watch?v=aNJeqk_J6xY` |
-| `raphael_s2_clip_b64` | `youtube.com/watch?v=UQCAR5IYYqs=` |
-| `ep2_url_b64` | `youtube.com/watch?v=kjgpvdc20Ow=` |
-| `s1_full_url_b64` | `youtube.com/watch?v=O5PE RIDGduY=` |
-
-URLs are stored base64-encoded in the playbook's `vars` block and decoded at runtime by the harvester script before passing them to the download tool.
-
-### Data Flow Summary
+Everything is driven by **Ansible playbooks** in the `homelab-iac` repo. The primary playbook is:
 
 ```
-YouTube Sources
-      │
-      ▼ (base64 decode → download)
-pi4-worker-01: /opt/raphael-tts/dataset/
-      │
-      │  ffmpeg silence-slicing per sources.txt ranges
-      ▼
-Raw audio clips (silence-delimited)
-      │
-      ▼ (transfer to orin-nano)
-orin-nano: /opt/raphael-tts-dataset/
-      │
-      ├─ filter_pure_sage.py → Great Sage lines only
-      ├─ curate_refs.py → isolate → denoise → normalize → STT
-      ▼
-Clean labeled training samples for Piper TTS
+homelab-iac/playbooks/deploy_raphael_harvester.yml
 ```
 
-### Inspection & Review
+Key deployment details:
 
-The `inspect-tts-env.yml` playbook on the control node fetches the curation scripts from `orin-nano` for manual review, ensuring the pipeline code stays auditable without direct SSH access to the worker.
+- **Target host** defaults to `pi4-worker-01` (overridable via `target_worker` variable).
+- **Privilege escalation** via `become: true`.
+- **User context** defaults to `maynard` (via `ansible_user`), stored in `raphael_user`.
+- **Directory creation** – the playbook creates staging directories under `/opt/raphael-tts/` and `/opt/raphael-tts/dataset/` with `0755` permissions.
+- **Source URLs** are stored as base64-encoded strings in playbook vars (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`) and decoded at runtime.
+- **`sources.txt`** is generated via an `INNER_EOF` heredoc block, written to the dataset directory, and chowned to `raphael_user`.
+- **`harvest_dataset.py`** is deployed via `ansible.builtin.copy` with inline content, set executable.
+
+### Data Flow
+
+1. **Ansible** pushes the harvester script and `sources.txt` manifest to `pi4-worker-01`.
+2. **`harvest_dataset.py`** downloads YouTube sources, slices them by timestamp using ffmpeg's silence detection, and writes clips to `/opt/raphael-tts/dataset/`.
+3. Raw clips are transferred (manually or via sync) to `orin-nano` at `/opt/raphael-tts-dataset/`.
+4. **`curate_refs.py`** runs the full curation chain (isolation → denoise → normalize → transcribe).
+5. **`filter_pure_sage.py`** applies regex rules to retain only Great Sage dialogue.
+6. Final curated clips are ready for Piper TTS training.
+
+### No Persistent Services or Systemd Units
+
+The pipeline is **batch-oriented** — it runs on demand via manual or scheduled Ansible invocations. There are no long-running systemd services, network listeners, or open ports associated with the harvester itself. All interaction is file-based and script-driven.
 
 ---
-
-## Key Design Decisions
-
-- **Base64 URL encoding** keeps source references out of plaintext logs and shell history.
-- **Timestamp-range slicing** avoids manual editing—adding a new source only requires appending a line to `sources.txt`.
-- **Two-host split** leverages the Pi's low power for bulk I/O (downloading/slicing) while the Orin Nano's GPU handles ML-intensive curation (isolation, denoising, STT).
-- **Inline script deployment** via Ansible `copy` with heredoc content means no separate artifact repository is needed—the playbook is the single source of truth.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:56 AM EST.*
