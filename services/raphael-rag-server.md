@@ -32,15 +32,15 @@ The app exposes three HTTP endpoints:
 
 ### Embedding Pipeline
 
-The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. It produces 384-dimensional vectors. The model cache is pinned to `/opt/raphael-rag/cache` via the `FASTEMBED_CACHE_PATH` environment variable so weights persist across restarts without re-downloading.
+The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. Model weights are cached at `/opt/raphael-rag/cache` so they survive restarts without re-downloading. Each document is embedded with a context prefix (`[source/path]`) to improve retrieval relevance.
 
 ### Chunking Strategy
 
-The `chunk_markdown()` function splits documents at paragraph boundaries (double newlines), merging short blocks and headings with their following content. Chunks target ~900 characters with 140-character overlap. Oversized blocks are split with a sliding window. Each chunk is prefixed with `[source/path]` context before embedding to improve retrieval relevance.
+The `chunk_markdown()` function splits documents into ~900-character chunks with 140-character overlap. It intelligently keeps headings attached to their body text and handles oversized blocks by sliding-window splitting.
 
-### Deduplication & Idempotent Indexing
+### Qdrant Vector Store
 
-Before upserting, the server deletes any existing points matching the same `source` + `path` pair (via a Qdrant filter). Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, so re-indexing the same document overwrites rather than duplicates.
+Qdrant runs locally on port **6333**. The collection `homelab_knowledge` uses 384-dimensional vectors with cosine distance. Each point stores the source, path, chunk index, a normalized content hash, and the raw text payload.
 
 ---
 
@@ -48,36 +48,41 @@ Before upserting, the server deletes any existing points matching the same `sour
 
 ### Deployment
 
-The service is provisioned by the Ansible playbook **`deploy-orin-rag.yml`** in the `homelab-iac` repository. The playbook writes `server.py` to the Orin Nano, configures a **systemd unit** (`raphael-rag.service`), and ensures the Qdrant instance is reachable at `localhost:6333`.
+The service is deployed via the Ansible playbook **`deploy-orin-rag.yml`**, which:
+
+1. Copies `server.py` to the Orin Nano
+2. Installs Python dependencies (FastAPI, FastEmbed, Qdrant client)
+3. Configures a **systemd unit** (`raphael-rag.service`) to run the FastAPI app
+4. Ensures the model cache directory exists at `/opt/raphael-rag/cache`
 
 ### Data Flow
 
 ```
-Wiki/Docs ──► POST /index ──► chunk_markdown()
-                                    │
-                                    ▼
-                            FastEmbed (bge-small)
-                                    │
-                                    ▼
-                            Qdrant upsert (384-dim)
-                                    │
-                                    ▼
-Raphael Tool ──► POST /search ──► embed query ──► Qdrant query_points
-                                                        │
-                                                        ▼
-                                                Ranked passages + scores
+Wiki/Docs → POST /index → chunk_markdown() → FastEmbed → Qdrant upsert
+Query     → POST /search → FastEmbed (query prefix) → Qdrant query → ranked results
 ```
 
-### Key Ports & Endpoints
+### Port & Connectivity
 
-- **Qdrant:** `localhost:6333` (HTTP REST)
-- **RAG Server:** FastAPI default (typically `8000`), managed by systemd
+| Service | Port | Protocol |
+|---------|------|----------|
+| RAG API | 8000 (default) | HTTP |
+| Qdrant | 6333 | HTTP |
 
-### Integration with Other Services
+The RAG server connects to Qdrant via `http://localhost:6333`—both run on the same Orin Nano node.
 
-The RAG server is a **sidecar**—it does not run the LLM itself. Instead, Raphael's orchestrator calls `/search` to retrieve relevant documentation chunks, then injects those passages into the LLM prompt as context. This keeps the context window small while providing accurate, up-to-date homelab knowledge.
+### Integration with Other Components
 
-The upgrade plan (documented in `semantic-vector-rag.md`) envisions embedding serving on **`z170n` (`192.168.1.103`)** and vector storage on **`sandbox` (`192.168.1.99`)** using sqlite-vec for a fully stateless ai-master architecture. However, the current production deployment runs entirely on the Orin Nano with Qdrant as the vector store.
+- **Orchestrator** calls `/search` to retrieve relevant runbooks before generating responses
+- **Wiki tools** call `/index` to keep the vector store in sync with documentation changes
+- The **TTS Adapter** (`tts_adapter_server.py`) also runs on Orin Nano but is a separate service for voice synthesis via GPT-SoVITS
+
+### Key Design Decisions
+
+- **Local embeddings** avoid network latency and GPU contention with the main LLM
+- **Cosine distance** with BGE-small provides good retrieval quality at minimal compute cost
+- **Per-document deduplication** via `_delete_doc_points()` ensures re-indexing doesn't create duplicates
+- **Deterministic point IDs** (MD5 of source:path:index) enable idempotent upserts
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:33 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:40 PM EST.*
