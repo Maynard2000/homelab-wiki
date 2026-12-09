@@ -30,24 +30,13 @@ Every playbook must pass a **three-stage gate** before execution:
 
 An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying anything.
 
-If any stage fails, the playbook is blocked from execution.
-
----
-
-## Node Inventory
-
-| Node | IP | Role |
-|---|---|---|
-| `sandbox-pi` | `192.168.1.99` | Sandbox / staging |
-| `ai-master` | — | Control node |
-
-> **Note:** The full node inventory (including `orin`, `appliance`, `pi4-worker-01`) is maintained in the discovered node inventory state and referenced by Ansible inventory groups.
+If any stage fails, the playbook is **blocked** — it never reaches the target node.
 
 ---
 
 ## Inventory Structure
 
-The inventory file at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` uses a standard YAML hierarchy:
+Inventory files live under `/home/maynard/.hermes/inventories/`. The canonical structure uses standard YAML grouping:
 
 ```
 all
@@ -56,10 +45,11 @@ all
       └── appliance
 ```
 
-- **Connection method:** SSH using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`
-- **Anti-pattern (fixed):** Previously used play-level list syntax with `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to the target node. This was corrected to ensure proper remote execution.
+SSH connections use the dedicated key at `/home/maynard/.ssh/id_ed25519_homelab`.
 
-**Verified working pattern:** Always run a connectivity check before executing new staging playbooks:
+> **Lesson learned:** An earlier version used play-level list syntax and `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to the target. This was corrected to the standard group-based structure.
+
+**Always verify connectivity before running a new playbook:**
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
@@ -69,26 +59,53 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ## Service Deployment Workflow
 
-Playbooks follow a standard bring-up SOP:
+Per the **Service Bringup SOP**, deploying a new service follows a strict five-step sequence:
 
-1. **Select target node** from the inventory (e.g., `sandbox-pi`, `orin`, `appliance`, `pi4-worker-01`).
-2. **Prepare directory** on the target node (e.g., `/opt/<service>`).
-3. **Deploy service** using the relevant playbook at `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start and enable** the service via systemd or OpenRC.
-5. **Verify** — check service status, review logs, run health checks.
-6. **Rollback** if issues are found.
+1. **Select the target node** from the inventory (e.g., `orin`, `appliance`, `pi4-worker-01`).
+2. **Prepare the directory** on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** using the playbook at `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start and enable** the service using the appropriate init system (systemd or OpenRC).
+5. **Verify** by checking service status and logs.
 
 ### Post-Deployment Hygiene
-- Commit all changes to the `homelab-iac` repository.
-- Update the wiki with the new service runbook.
+
+- **Git commit** all changes to the `homelab-iac` repository.
+- **Update the wiki** — link the runbook in `home.md` and update the service inventory.
 
 ---
 
-## Lessons Learned & Gotchas
+## Known Port Constraints
 
-- **Reserved ports:** On `sandbox-pi` (`192.168.1.99`), port `8080` is already occupied by a `python3` service listening on `0.0.0.0:8080`. Attempting to bind a container to that port will fail with `address already in use`. Always check for port conflicts before deploying.
-- **Inventory syntax matters:** Use standard `all → children → group` YAML structure. Avoid play-level list syntax or `ansible_connection: local` unless you explicitly intend local execution.
-- **Always ping first:** Run `ansible -m ping` against the target group before any new playbook to confirm SSH connectivity and key validity.
+Port conflicts are a recurring pitfall. A documented lesson from `sandbox-pi` (`192.168.1.99`):
+
+- Port **8080** is already occupied by an existing `python3` service listening on `0.0.0.0:8080`.
+- Attempting to bind a container to host port `8080` will fail with `address already in use`.
+- Always check for port availability before assigning host-level bindings.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 12:49 AM EST.*
+
+## How It All Wires Together
+
+```
+profile_infra.yaml          ← declares desired state
+        │
+        ▼
+  iac_gate.py               ← validates (yamllint → ansible-lint → syntax-check)
+        │
+        ▼
+  inventory (hosts.yml)     ← resolves target nodes + SSH config
+        │
+        ▼
+  playbooks/<service>.yml   ← executes on target, reads hardware_inventory
+        │
+        ▼
+  systemd / OpenRC          ← service started, enabled, verified
+        │
+        ▼
+  git commit + wiki update  ← post-deploy hygiene
+```
+
+The IaC gate sits between intent (the manifest) and execution (the playbook run), ensuring nothing reaches a node without passing validation first.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 03:54 AM EST.*
