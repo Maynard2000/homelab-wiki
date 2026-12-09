@@ -2,7 +2,7 @@
 
 ## Overview
 
-The homelab runs a heterogeneous fleet of five ARM64 nodes—three Raspberry Pi 4s and two NVIDIA Jetson boards—managed entirely through Ansible playbooks and hardware inventory YAML files. This page documents what each node is, what's installed on it, and how provisioning is wired together under the hood.
+The homelab runs a heterogeneous fleet of ARM64 nodes—three Raspberry Pi 4s and two NVIDIA Jetson boards—managed entirely through Ansible playbooks and hardware inventory YAML files. This page documents what each node is, what's installed on it, and how provisioning is wired together under the hood.
 
 ---
 
@@ -25,53 +25,76 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 ### Raspberry Pi 4 Nodes
 
 - **pihole** (`192.168.1.2`) — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **sandbox** (`192.168.1.99`) — General-purpose experiment node. Same Pi 4 form factor but clocked slightly higher at 1800 MHz, with a 7.4 GB mmcblk0 card and 2 GB zram swap.
-- **appliance** (`192.168.1.167`) — Lightweight Alpine Linux appliance node. Runs OpenRC (not systemd) and hosts `dnsmasq` for DNS/DHCP duties.
+- **sandbox** (`192.168.1.99`) — General-purpose experiment node. Same Pi 4 form factor but clocked slightly higher at 1800 MHz, with a 7.4 GB mmcblk0 card and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
+- **appliance** (`192.168.1.167`) — Lightweight Alpine Linux appliance. Pi 4 Model B Rev 1.5 at 1500 MHz. Gigabit Ethernet via `bcmgenet` on `eth0`. Also has `usb0` (gadget mode via `configfs-gadget.pi4_appliance`) and `wlan0` (down).
 
 ### NVIDIA Jetson Nodes
 
-- **orin-nano** (`192.168.1.116`) — Compact Jetson Orin NX with 8× Cortex-A78AE cores. Used for GPU-accelerated inference workloads.
-- **agx-orin** (`192.168.1.128`) — High-performance Jetson AGX Orin with 12× Cortex-A78AE cores. The most powerful node in the fleet, configured for maximum sustained performance.
+- **orin-nano** (`192.168.1.116`) — Jetson Orin NX Dev Kit. 8× Cortex-A78AE cores at 1984 MHz. Used for edge AI / inference workloads.
+- **agx-orin** (`192.168.1.128`) — Jetson AGX Orin Dev Kit. 12× Cortex-A78AE cores at 2201 MHz, 32 GB memory, NVMe storage, running Ubuntu 26.04.1 LTS. Primary LLM inference node.
+
+---
+
+## Services on agx-orin
+
+| Service | Port | Systemd Unit | State |
+|---|---|---|---|
+| `qwen2.5-32b` | 8080 | `qwen2.5-32b.service` | enabled |
+| `qwen2.5-vl-7b` | 8082 | `qwen2.5-vl-7b.service` | enabled |
+
+- **qwen2.5-32b** — Large language model served on port 8080. This is the primary text-generation endpoint for the homelab's AI stack.
+- **qwen2.5-vl-7b** — Vision-language model served on port 8082. Handles multimodal (image + text) inference tasks.
+
+Both services run as systemd units, are set to `enabled` (start on boot), and are managed via the node's role definition as `deep-strategist`.
 
 ---
 
 ## Provisioning Playbooks
 
-### `setup-agx-orin.yml`
+### appliance.yml — Alpine Appliance Configuration
 
-This playbook configures the AGX Orin for peak GPU compute. It performs three key tasks:
+The `appliance.yml` playbook targets the `appliance` host and performs full baseline configuration:
 
-1. **CUDA environment setup** — Writes `/etc/profile.d/cuda.sh` to export `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda/bin` and `/usr/local/cuda/lib64`.
-2. **Power mode lock** — Runs `nvpmodel -m 0` to set the Jetson to MAXN (mode 0), ensuring all 12 cores and the GPU run at maximum clock.
-3. **Clock-lock systemd service** — Creates `/etc/systemd/system/jetson-clocks.service`, a oneshot unit that executes `/usr/bin/jetson_clocks` at boot (`After=multi-user.target`). A handler enables and starts it with `daemon_reload: true`.
-4. **Docker** — Ensures the Docker service is started and enabled.
+**Packages installed** (via `community.general.apk`):
+- `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv`
+- `dnsmasq` (DNS/DHCP), `iptables` (firewall)
+- `openssh`, `openssh-client`, `openssl`
+- `dosfstools`, `e2fsprogs` (filesystem tools)
+- `sudo`
 
-**Data flow:** Ansible SSH → node → writes profile script, runs `nvpmodel`, copies systemd unit, triggers handler to `systemctl enable --now jetson-clocks`.
+**Configuration tasks:**
+- Ensures `/etc/sudoers` includes `#includedir /etc/sudoers.d`
+- Grants passwordless sudo to user `maynard` and the `wheel` group via `/etc/sudoers.d/wheel`
+- Enables and starts OpenRC services: `sshd`, `acpid`, `syslog`
 
-### `appliance.yml`
-
-This playbook provisions the Alpine-based appliance node:
-
-1. **Package install** — Uses `community.general.apk` to install baseline packages: `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `openssl`, `python3`, `py3-pip`, `sudo`, and others.
-2. **Sudoers config** — Ensures `/etc/sudoers` includes `#includedir /etc/sudoers.d`, then writes `/etc/sudoers.d/wheel` granting passwordless sudo to user `maynard` and the `wheel` group.
-3. **OpenRC services** — Enables and starts `sshd`, `acpid`, and `syslog` via the `ansible.builtin.service` module (which maps to OpenRC on Alpine).
-
-**Key difference from other nodes:** The appliance uses **OpenRC** as its init system, not systemd. Service management goes through `ansible.builtin.service` which auto-detects the init system.
+The playbook uses `become: true` (runs as root) and validates sudoers changes with `visudo -cf` before applying.
 
 ---
 
-## Hardware Inventory Files
+## Hardware Inventory Files — Structure
 
 Each `*.yaml` file under `homelab-iac/hardware/` captures:
 
-- **system** — Device tree model (e.g., `Raspberry Pi 4 Model B Rev 1.5`)
-- **cpu_lines** — Architecture, core count, max/cur MHz, NUMA topology
-- **block_devices** — MMC cards with size and serial
-- **nic_lines** — Interface state, speed, MAC, driver (e.g., `bcmgenet` for Pi Ethernet, `brcmfmac` for WiFi)
-- **gpu_lines** — GPU info (empty for Pi nodes; populated on Jetsons)
-- **probed_utc** — Timestamp of last hardware probe
+- **system** — `dt_model` (device tree board model)
+- **cpu_lines** — architecture, core count, clock speeds (max/cur kHz)
+- **memory** — slot count and capacity (empty on Pi nodes where it's soldered)
+- **block_devices** — storage devices with size, model, and type
+- **nic_lines** — network interfaces with state, speed, MAC, and driver
+- **gpu_lines** — GPU info (empty on Pi nodes; populated on Jetsons)
+- **pci_devices** — PCI device enumeration
+- **probed_utc** — timestamp of last hardware probe
 
-These files are consumed by the `read_inventory` tool and feed `inventory.json` / `inventory.md` for cluster-wide awareness.
+These files are auto-generated by a probing script and feed directly into Ansible's dynamic inventory, ensuring playbooks always target nodes with accurate, up-to-date hardware facts.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 02:17 AM EST.*
+
+## How It All Wires Together
+
+1. **Probe scripts** run on each node, collecting hardware facts and writing them to `homelab-iac/hardware/<hostname>.yaml`.
+2. **Ansible inventory** reads these YAML files, mapping each node's hostname, IP, and hardware specs.
+3. **Playbooks** (like `appliance.yml`) target hosts by name and apply role-specific configuration—packages, services, users, and network settings.
+4. **Systemd/OpenRC units** on each node keep services running persistently across reboots.
+5. **Service definitions** on `agx-orin` reference inventory variables (e.g., `${INVENTORY.agx-orin.services.llm.port}`) to keep port/unit config DRY and centrally managed.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:22 AM EST.*
