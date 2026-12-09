@@ -30,74 +30,74 @@ An OpenAI-compatible inference server built from the llama.cpp repository. It se
 - **Port:** `8080` (bound `0.0.0.0`)
 - **Context:** 24 576 tokens
 - **KV-cache:** `q8_0` quantized for both K and V
-- **Chat template:** `qwen2.5-coder-tools.jinja` (tool-calling via Jinja)
+- **Chat template:** `qwen2.5-coder-tools.jinja` (Jinja-enabled via `--jinja`)
+- **Parallelism:** 1 slot (`--parallel 1`)
 - **Alias:** `qwen2.5-coder-14b`
-- **Systemd unit:** `llama-server.service`, `Restart=always`, `RestartSec=5`
-- The playbook also **disables `snap.ollama.listener`** to prevent VRAM contention.
+- **Systemd unit:** `llama-server.service` (system-level, `Restart=always`, `RestartSec=5`)
+- **GPU conflict guard:** `snap.ollama.listener` is explicitly stopped and disabled to prevent VRAM contention
 
 ### llama-server on agx-orin (Qwen4-35B-A3B)
 
-A CUDA-accelerated llama.cpp server running the **Qwen4-35B-A3B-UD-IQ4_XS** model (split GGUF, 2 shards) on the Jetson AGX Orin.
+A CUDA-accelerated llama.cpp inference server running the **Qwen4-35B-A3B** model (UD-IQ4_XS quantized, 2-shard GGUF) on the Jetson AGX Orin.
 
 - **Port:** `8080` (bound `0.0.0.0`)
 - **Context:** 32 768 tokens
-- **KV-cache:** `q8_0` K/V, flash-attention enabled (`-fa on`)
-- **Speculative decoding:** draft-MTP with `--spec-draft-n-max 2`
-- **Offload strategy:** `per_layer_token_embd=CPU` (embedding layer on CPU to save VRAM)
-- **Load mode:** `mmap` with `--lazy-mode on`
-- **Metrics & slots:** enabled for observability
-- **Systemd unit:** `llama-server.service`, ordered after `jetson-clocks.service`
+- **KV-cache:** `q8_0` for both K and V
+- **Flash attention:** enabled (`-fa on`)
+- **Load mode:** `mmap` with lazy loading (`--lazy-mode on`)
+- **Offload:** `-ngl 99` (full GPU), with token embeddings pinned to CPU (`-ot per_layer_token_embd=CPU`)
+- **Speculative decoding:** draft-MTP with 2 draft tokens (`--spec-type draft-mtp`, `--spec-draft-n-max 2`)
+- **Parallelism:** 1 slot with `--slots` and `--metrics` enabled
+- **Systemd unit:** `llama-server.service` (system-level, ordered after `jetson-clocks.service`)
 
-### Kokoro-82M TTS (agx-orin)
+### Kokoro-82M TTS Sidecar (agx-orin)
 
-A lightweight ONNX-based text-to-speech sidecar using the **Kokoro-82M** model with a custom "Great Sage Crystalline DSP" post-processing chain.
+A lightweight text-to-speech service using the **Kokoro-82M ONNX** model with a custom "Great Sage Crystalline DSP" post-processing layer. Deployed as a FastAPI sidecar within the `/opt/raphael-multimodal` venv.
 
 - **Port:** `8880`
-- **Framework:** FastAPI + `kokoro-onnx` + `soundfile`
-- **DSP parameters:** mathematically fitted pitch lift (1.08), pre-emphasis, multi-tap reverb, stereo widening—stored in `raphael_dsp.json`
-- **Model files:** `kokoro-v1.0.onnx`, `voices-v1.0.bin` in `/opt/raphael-multimodal/tts/kokoro/`
-- **Venv:** shared multimodal venv at `/opt/raphael-multimodal/venv`
+- **Model files:** `kokoro-v1.0.onnx` + `voices-v1.0.bin` in `/opt/raphael-multimodal/tts/kokoro/`
+- **DSP parameters:** `raphael_dsp.json` with pitch lift (1.08), pre-emphasis (0.085), 3-tap reverb, stereo widening (6.8 ms), and MSE loss (0.201)
+- **Dependencies:** `kokoro-onnx`, `soundfile` installed into the multimodal venv
 
-### GPT-SoVITS (orin-nano)
+### GPT-SoVITS TTS Engine (orin-nano)
 
-A high-quality voice-cloning TTS engine (v2/v3) running on the Orin Nano with JetPack 6 CUDA 12.6.
+A full GPT-SoVITS v2/v3 voice-cloning TTS engine deployed on the Orin Nano edge device.
 
 - **Root:** `/opt/gpt-sovits`
 - **Venv:** `/opt/gpt-sovits/venv` (Python 3.10)
-- **PyTorch:** 2.8.0 aarch64 wheels from `jp6-cu126` release
-- **Dependencies:** `ffmpeg`, `sox`, `libopenblas`, CUDA 12.6 libs, cuDNN 9
-- **Lock mechanism:** `.jp6_cudss0_locked` sentinel file prevents re-installation; `LD_LIBRARY_PATH` pinned to cuDSS/cuSPARSELt paths
+- **PyTorch:** JetPack 6 CUDA 12.6 wheels (`torch 2.8.0`, `torchaudio 2.8.0` for aarch64)
+- **System deps:** ffmpeg, sox, libopenblas, CUDA 12.6 libraries, cuDNN 9
+- **Lock file:** `.jp6_cudss0_locked` ensures cuDSS/cuSPARSELt runtime libs stay pinned
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Deployment Method
 
-All services are deployed via **Ansible playbooks** in the `homelab-iac` repository. Each playbook is idempotent—tasks use `creates:` guards, `state: present`, and systemd `daemon_reload` to ensure safe re-runs.
+All services are deployed via **Ansible playbooks** in the `homelab-iac` repository. Each playbook is idempotent—verified with `--check --diff` before apply—and uses `become: true` for system-level tasks.
 
-### Port Map
+### Service Wiring
 
-| Node | Service | Port |
-|------|---------|------|
-| `ai-master` | Raphael Runner | `8090` |
-| `z170n` | llama-server | `8080` |
-| `agx-orin` | llama-server | `8080` |
-| `agx-orin` | Kokoro TTS | `8880` |
+| Service | Host | Port | Systemd Unit |
+|---------|------|------|--------------|
+| Raphael Runner | `ai-master` | `8090` (localhost) | User-level (linger) |
+| llama-server | `z170n` | `8080` | `llama-server.service` |
+| llama-server | `agx-orin` | `8080` | `llama-server.service` |
+| Kokoro TTS | `agx-orin` | `8880` | FastAPI sidecar |
+| GPT-SoVITS | `orin-nano` | — | `/opt/gpt-sovits` |
 
 ### Data Flow
 
-1. **User → ai-master:** Chat requests hit the Raphael Runner on port `8090`.
-2. **ai-master → inference nodes:** The runner forwards LLM requests to `z170n:8080` or `agx-orin:8080` depending on model routing.
-3. **ai-master → TTS:** Speech synthesis requests route to `agx-orin:8880` (Kokoro) or `orin-nano` (GPT-SoVITS).
-4. **Response → User:** Audio/text streams back through the runner.
+1. **User → Raphael Runner** (`ai-master:8090`): Chat requests enter via the FastAPI gateway.
+2. **Raphael → Inference nodes**: The runner routes LLM requests to `z170n:8080` or `agx-orin:8080` depending on model selection.
+3. **Raphael → TTS nodes**: Speech synthesis requests are dispatched to `agx-orin:8880` (Kokoro) or `orin-nano` (GPT-SoVITS) based on voice profile.
+4. **Thread persistence**: Chat history is written to `/mnt/raphael-state/chat_threads.json` on ai-master.
 
-### Systemd & Persistence
+### Key Directories
 
-- All inference servers run as **system-level** units (`/etc/systemd/system/`) under user `maynard`.
-- Raphael Runner runs as a **user-level** unit with `loginctl enable-linger maynard`.
-- Every service uses `Restart=always` with a 5-second backoff for crash resilience.
-- The z170n playbook explicitly **stops and disables** `snap.ollama.listener` to free GPU VRAM for llama-server.
+- **z170n:** `/home/maynard/ai-stack/` (llama.cpp build, models, GGUF files)
+- **agx-orin:** `/opt/llama.cpp/` (CUDA build), `/opt/models/` (Qwen4 GGUF shards), `/opt/raphael-multimodal/` (Kokoro TTS
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:55 AM EST.*
