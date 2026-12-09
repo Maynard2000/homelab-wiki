@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 05:51 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 05:54 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -37,7 +37,7 @@
 | Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-09 05:22 AM EST |
 | Cluster Health & Monitoring Playbooks | [`playbooks/14-cluster-health-playbooks`](/playbooks/14-cluster-health-playbooks) | 2026-12-09 05:38 AM EST |
 | Ansible Playbook Catalog | [`playbooks/09-ansible-playbook-catalog`](/playbooks/09-ansible-playbook-catalog) | 2026-12-09 05:09 AM EST |
-| Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | 2026-12-09 02:48 AM EST |
+| Ansible Playbook Reference – Full Catalog with Variables and Usage | [`playbooks/16-ansible-playbook-reference`](/playbooks/16-ansible-playbook-reference) | 2026-12-09 05:54 AM EST |
 | Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | 2026-12-09 03:38 AM EST |
 | Ansible Playbook Overview | [`playbooks/ansible-playbook-overview`](/playbooks/ansible-playbook-overview) | 2026-12-09 03:54 AM EST |
 
