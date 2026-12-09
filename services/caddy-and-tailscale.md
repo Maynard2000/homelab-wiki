@@ -43,7 +43,7 @@ All resolve to the Pi-hole box itself because Caddy sits in front and reverse-pr
 
 Caddy runs in Docker and listens on `:80`. It routes traffic by hostname to the correct backend:
 
-| Hostname | Backend Target |
+| Virtual Host | Proxied To |
 |---|---|
 | `pihole.home` | `host.docker.internal:8080` |
 | `jellyfin.home` | `192.168.1.10:8096` |
@@ -51,52 +51,51 @@ Caddy runs in Docker and listens on `:80`. It routes traffic by hostname to the 
 | `raphael.home` | `host.docker.internal:8090` |
 | `wiki.home` | `192.168.1.99:8080` |
 
-The `raphael.home` route is protected by HTTP Basic Auth (credentials stored in `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is protected by HTTP Basic Auth (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`). The `host.docker.internal` references point back to services running on the Pi-hole host itself (or on the AI master via the autossh tunnel).
 
-### autossh (Persistent Tunnels)
+### autossh (SSH Tunnels)
 
-An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection from the Pi-hole host to the `ai-master` node (`192.168.1.102`), forwarding local port `8090`. This is how Caddy reaches the Raphael web runner service running on the AI master without exposing it directly on the LAN.
+The playbook defines one autossh tunnel:
+
+- **`raphael-tunnel`** — a persistent SSH tunnel forwarding local port `8090` to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This is what Caddy proxies `raphael.home` to via `host.docker.internal:8090`.
 
 ### Tailscale (Mesh VPN)
 
-Tailscale is installed to provide WireGuard-based mesh networking, enabling secure remote access to the homelab without port forwarding.
+Tailscale is installed to provide WireGuard-based mesh networking, allowing remote access to the homelab without exposing ports to the internet.
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Directory Structure
 
-The playbook (`pihole.yml`) executes these steps in order:
+The playbook creates `/opt/infra/` with subdirectories owned by `maynard`:
 
-1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale`
-2. **Enable Pi-hole v6 dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
-3. **Set upstream DNS** — Cloudflare resolvers via `pihole-FTL --config dns.upstreams`
-4. **Set local DNS hosts** — all `.home` entries via `pihole-FTL --config dns.hosts`
-5. **Deploy dnsmasq drop-ins** — PXE boot config (`02-pxe.conf`) and Raphael DNS override (`05-raphael-dns.conf`)
-6. **Create directory structure** — `/opt/infra/caddy/`, `/opt/infra/caddy/data`, `/opt/infra/caddy/config`, `/opt/infra/pxe`
-7. **Deploy Caddyfile** — written to `/opt/infra/caddy/Caddyfile` owned by `maynard`
-8. **Start Caddy container** — Docker Compose with host networking
+- `/opt/infra/caddy/` — Caddyfile, data, and config
+- `/opt/infra/pxe/` — PXE boot files (TFTP root)
 
-### Key Ports & Data Flows
+### dnsmasq Drop-in Files
 
-- **Port 53** — Pi-hole DNS (all LAN clients point here)
-- **Port 80** — Caddy reverse proxy (catches all `.home` HTTP traffic)
-- **Port 8090** — autossh tunnel endpoint → forwarded to `ai-master` (`192.168.1.102`) Raphael service
-- **Port 8080** — Raphael web runner on `ai-master` (local side of tunnel)
+Two custom configs are deployed to `/etc/dnsmasq.d/`:
 
-### PXE Boot Support
+- **`02-pxe.conf`** — PXE boot support: matches BIOS/EFI client architectures, identifies Raspberry Pi MACs, enables TFTP from `/opt/infra/pxe`, and serves `netboot.xyz` boot images for non-Pi clients.
+- **`05-raphael-dns.conf`** — A redundant `address=/raphael.home/192.168.1.2` entry ensuring Raphael DNS resolution.
 
-The `02-pxe.conf` dnsmasq drop-in enables TFTP serving from `/opt/infra/pxe` with PXE boot support for BIOS and EFI x86_64 clients. Raspberry Pi MAC addresses are matched separately for Pi-specific boot handling via `netboot.xyz`.
+### Data Flow
 
-### Node Inventory (Referenced)
+1. A client on the LAN queries `wiki.home` → Pi-hole resolves to `192.168.1.2`.
+2. The request hits Caddy on port `:80`.
+3. Caddy matches the `Host` header and reverse-proxies to `192.168.1.99:8080` (OtterWiki).
+4. For `raphael.home`, Caddy proxies to `host.docker.internal:8090`, which is the autossh tunnel endpoint forwarding to `ai-master` (`192.168.1.102`).
 
-| Node | IP | Role |
-|---|---|---|
-| `pihole` | `192.168.1.2` | DNS, proxy, PXE |
-| `family_apps` | `192.168.1.10` | Jellyfin, Immich |
-| `ai_master` | `192.168.1.102` | Raphael, LLM inference |
-| `wiki` | `192.168.1.99` | Wiki service |
+### Key Variables
+
+| Variable | Value |
+|---|---|
+| `pihole_ip` | `192.168.1.2` |
+| `family_apps_ip` | `192.168.1.10` |
+| `ai_master_ip` | `192.168.1.102` |
+| `tunnel_user` | `maynard` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:13 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:19 AM EST.*
