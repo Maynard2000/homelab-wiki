@@ -29,6 +29,7 @@ The core service is **Raphael**, a Python web application serving as the homelab
 - **Retry logic** capped at 2 consecutive tool parse/lint errors before aborting
 - **Web Push notifications** via `pywebpush` + `py-vapid`
 - **OpenAI-compatible API routing** to downstream inference nodes
+- **Dynamic LLM node routing** with mode-aware Auto routing and dedicated Profile/Machines tabs
 
 ### Key Python Dependencies
 
@@ -37,62 +38,63 @@ The core service is **Raphael**, a Python web application serving as the homelab
 | `fastapi` 0.165 + `uvicorn` 0.55 | Async web framework & ASGI server |
 | `openai` 3.61 | Client library for LLM API calls |
 | `pywebpush` 2.5 + `py-vapid` 1.9 | Web Push notification delivery |
-| `httpx2` 2.17 + `aiohttp` 3.14 | Async HTTP client for upstream calls |
+| `httpx2` 2.17 + `aiohttp` 3.14 | Async HTTP client for node routing |
 | `pydantic` 2.14 | Request/response schema validation |
 | `python-dotenv` 1.2 | Environment variable loading |
 | `ddgs` 9.16 | DuckDuckGo search integration |
 | `lxml` 6.2 | HTML/XML parsing for tool results |
-| `cryptography` 51.0 | VAPID key handling for push |
-| `opentelemetry-api` 1.45 | Observability/tracing hooks |
+| `opentelemetry-api` 1.45 | Observability instrumentation |
 
 ## Deployment & Wiring
 
 ### Ansible Playbook: `deploy_ai_master.yml`
 
-The entire control plane is provisioned via a single Ansible playbook targeting the `control` host group. Here's the step-by-step flow:
+The control plane is provisioned via an Ansible playbook targeting the `control` host group. The playbook performs these steps in order:
 
 1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, and `openssh-client` via apt.
 2. **Python venv** — creates a virtual environment at `~/lab-runner/.venv`.
 3. **Pinned dependencies** — copies `ai-master-requirements.txt` into the app directory and installs all packages into the venv.
-4. **Systemd user unit** — deploys `raphael-web.service` to `~/.config/systemd/user/` with the following configuration:
+4. **Systemd user unit** — deploys `raphael-web.service` to `~/.config/systemd/user/`.
+5. **State drop-in** — adds `state.conf` setting `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and `TimeoutStopSec=3`.
+6. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without an active login session.
+7. **Enable & start** — reloads user systemd, enables the unit, and starts it immediately.
 
-```ini
-ExecStart=~/lab-runner/.venv/bin/uvicorn web:app --host <node-ip> --port 8090
-Restart=always
-RestartSec=3
+### Service Configuration
+
+The `raphael-web.service` unit runs:
+
+```
+uvicorn web:app --host <node-ip> --port 8090
 ```
 
-5. **State drop-in** — a `state.conf` override injects `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and sets `TimeoutStopSec=3`.
-6. **Linger** — enables `loginctl enable-linger` so the user-level systemd service survives reboots without an active login session.
-7. **Enable & start** — reloads the user systemd daemon, enables `raphael-web.service`, and starts it immediately.
-
-### Service Details
-
-| Setting | Value |
-|---------|-------|
-| Unit name | `raphael-web.service` (user scope) |
-| Listen address | `192.168.1.102:8090` |
-| Working directory | `~/lab-runner` |
-| App entrypoint | `web:app` (FastAPI ASGI) |
-| State file | `/mnt/raphael-state/chat_threads.json` |
-| Restart policy | Always, 3-second delay |
+- **Working directory:** `~/lab-runner`
+- **Restart policy:** `always` with 3-second delay
+- **Environment:** `PYTHONUNBUFFERED=1`, `THREADS_STORE_PATH` set via drop-in
 
 ### Data Flow
 
-- **Inbound**: Users hit `http://ai-master:8090` for the chat UI or OpenAI-compatible API endpoints.
-- **Outbound (inference)**: Raphael routes completion requests to GPU worker nodes. For example, `z170n` runs llama.cpp on port `8080` serving `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` with a 24,576-token context window.
-- **Outbound (TTS)**: The `thinkpad-p53` worker runs a Piper TTS pipeline (deployed via `deploy_raphael_tts_ubuntu.yml`) using the `en_US-amy-medium` voice model at `/opt/raphael-tts`.
-- **Notifications**: Web Push payloads are sent to subscribed browsers using VAPID-signed messages.
-- **State persistence**: Chat threads are serialized to a JSON file on `/mnt/raphael-state/`, keeping the node stateless—only the thread store needs to survive redeployment.
+```
+Browser/PWA → :8090 (Uvicorn) → Raphael FastAPI app
+  ├─ Chat threads → /mnt/raphael-state/chat_threads.json
+  ├─ LLM inference → z170n :8080 (llama.cpp, Qwen2.5-Coder-14B)
+  ├─ TTS pipeline → thinkpad-p53 (Piper, en_US-amy-medium)
+  ├─ Web Push → pywebpush → browser push subscriptions
+  └─ Tool harness → 4-zone KV cache → context-aware execution
+```
 
-### Tool Execution Harness
+### Downstream Worker Nodes
 
-Recent commits added significant orchestration intelligence:
+| Node | Role |
+|------|------|
+| `z170n` | GPU inference (llama.cpp + GTX 1080 Ti, port 8080) |
+| `thinkpad-p53` | TTS server (Piper voice pipeline) |
 
-- **4-zone KV cache architecture** — partitions context into four zones for efficient memory management during multi-turn conversations.
-- **Thread lifecycle management** — tracks conversation state across sessions with proper creation, continuation, and archival.
-- **Context-aware `create_tool` gate** — only exposes tool-creation capabilities when the conversation context warrants it, reducing hallucinated tool calls.
-- **Parse/lint error cap** — the harness aborts after 2 consecutive tool parse or lint failures, preventing runaway retry loops.
+The `z170n` node runs `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` with a 24,576-token context window, built from source with CUDA architecture 61. The `thinkpad-p53` runs a Piper TTS server deployed via `deploy_raphael_tts_ubuntu.yml` using the `en_US-amy-medium` voice model, with `ffmpeg` and `yt-dlp` installed for audio processing.
+
+### Port Summary
+
+- **8090** — Raphael FastAPI control plane (Uvicorn on `ai-master`)
+- **8080** — llama.cpp inference server (on `z170n`)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:24 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:49 PM EST.*
