@@ -36,19 +36,13 @@ A FastAPI server wrapping **faster-whisper** with the `small.en` model at `int8`
 
 The server runs inside an isolated Python venv at `/opt/raphael-multimodal/venv`, launched via `uvicorn`.
 
-**Deployed by:** `deploy-orin-multimodal.yml`
-
 ### TTS Sidecar — Text-to-Speech
 
-A **piper-tts** service serving synthesized speech on port `8880`. It shares the same Python venv and directory tree (`/opt/raphael-multimodal/tts/`) as the STT sidecar, with voice model files stored under `tts/voices/`.
+A **piper-tts** service serving synthesized speech on port `8880`. Voice model files are stored under `/opt/raphael-multimodal/tts/voices/`. Like the STT sidecar, it runs in the shared Python venv.
 
-**Deployed by:** `deploy-orin-multimodal.yml`
+### Vision Model — On-Demand Multimodal
 
-### Vision Model — On-Demand Multimodal Inference
-
-A **Qwen2.5-VL-7B-Instruct** model (quantized `Q4_K_M`) with its multimodal projection file (`mmproj-F16.gguf`), served on port `8082`. Models are downloaded from Hugging Face into `/opt/models/qwen2.5-vl-7b/`. This enables image understanding and visual question-answering at the edge.
-
-**Deployed by:** `deploy-orin-multimodal.yml`
+**Qwen2.5-VL-7B-Instruct** (quantized `Q4_K_M`) with its `mmproj-F16` projection file, served via `llama-server` on port `8082`. Models are downloaded from HuggingFace (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) into `/opt/models/qwen2.5-vl-7b/`. This enables image understanding and multimodal prompts on the edge node.
 
 ---
 
@@ -58,29 +52,28 @@ A **Qwen2.5-VL-7B-Instruct** model (quantized `Q4_K_M`) with its multimodal proj
 
 Two playbooks target `agx-orin`:
 
-- **`deploy-orin-llm.yml`** — installs `llama.cpp`, downloads the Qwen4-35B-A3B GGUF shards, and configures the CUDA-accelerated server on port `8080`.
-- **`deploy-orin-multimodal.yml`** — installs system audio dependencies (`ffmpeg`, `libsndfile1`), creates the `/opt/raphael-multimodal/` directory tree, sets up a Python venv, installs `faster-whisper`, `piper-tts`, `FastAPI`, `uvicorn`, and `onnxruntime`, downloads the Qwen2.5-VL-7B GGUF + mmproj files, and writes the STT/TTS server scripts.
+- **`deploy-orin-llm.yml`** — installs `llama.cpp`, downloads the Qwen4-35B-A3B GGUF shards, and configures the core inference server on port `8080`.
+- **`deploy-orin-multimodal.yml`** — installs system audio dependencies (`ffmpeg`, `libsndfile1`), creates the `/opt/raphael-multimodal/` directory tree, sets up the Python venv, installs `faster-whisper`, `piper-tts`, `FastAPI`, `uvicorn`, and `onnxruntime`, downloads the Qwen2.5-VL-7B GGUF + mmproj files, and writes the STT/TTS server scripts.
 
 ### Directory Layout
 
 | Path | Contents |
 |---|---|
-| `/opt/raphael-multimodal/` | Root for sidecars |
-| `/opt/raphael-multimodal/stt/` | STT server script |
+| `/opt/raphael-multimodal/` | STT, TTS, and venv root |
+| `/opt/raphael-multimodal/stt/` | STT `server.py` |
 | `/opt/raphael-multimodal/tts/` | TTS server + voices |
-| `/opt/raphael-multimodal/venv/` | Isolated Python venv |
 | `/opt/models/qwen2.5-vl-7b/` | Vision GGUF + mmproj |
 
 ### Data Flow
 
-1. **Text requests** hit `llama-server` on port `8080` — the orchestrator routes prompts here for deep reasoning.
-2. **Audio input** is POSTed to the STT sidecar on port `8001`, which transcribes via Whisper and returns text.
-3. **Text output** can be sent to the TTS sidecar on port `8880` for spoken responses.
-4. **Image/multimodal requests** are routed to the vision model on port `8082` for visual understanding.
+1. **Text requests** hit `llama-server` on `:8080` — the orchestrator routes prompts here for deep reasoning.
+2. **Audio input** is POSTed to the STT sidecar on `:8001`, which transcribes and returns text.
+3. **Text output** can be sent to the TTS sidecar on `:8880` for spoken responses.
+4. **Image/multimodal prompts** are routed to the vision model on `:8082` for visual understanding.
 
 ### Cluster Context
 
-The `z170n` node (GTX 1080 Ti, CUDA arch `61`) runs **Qwen2.5-Coder-14B-Instruct** (`Q4_K_M`) on port `8080` with a 24,576-token context window, deployed by `z170n.yml`. Together, `z170n` and `agx-orin` form a complementary inference pair — `z170n` handles coding-heavy tasks while `agx-orin` provides edge AI with multimodal capabilities.
+The `z170n` node runs `llama.cpp` with a **GTX 1080 Ti** serving **Qwen2.5-Coder-14B-Instruct** (`Q4_K_M`) on port `8080` with a 24,576-token context. The orchestrator dispatches coding tasks to `z170n` and strategic/deep-reasoning tasks to `agx-orin`, forming a complementary two-tier GPU inference pair.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:15 PM EST.*
