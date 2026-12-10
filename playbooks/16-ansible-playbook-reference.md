@@ -30,68 +30,71 @@ The inventory file is the single source of truth for which hosts Ansible targets
 
 ### SSH Connectivity
 
-Passwordless SSH is established using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. The public half was pushed to both `sandbox-pi` and `appliance-pi` via `ssh-copy-id`. Passwordless `sudo` is active on both targets, allowing Ansible tasks to escalate privileges without interactive prompts.
+Both target nodes connect over passwordless SSH using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. The public key was installed onto `maynard@192.168.1.99` and `maynard@192.168.1.167` via `ssh-copy-id`. Passwordless `sudo` is active on both nodes, allowing Ansible to execute privileged tasks without interactive prompts.
 
 ### Docker on `sandbox-pi`
 
-Docker is active on `sandbox-pi` and serves as the container runtime for prototyping services. One important constraint discovered during testing: **port `8080` is already occupied** on `sandbox-pi` by an existing `python3` service bound to `0.0.0.0:8080`. Any container that needs a web-facing port must avoid `8080` or the existing service must be stopped first.
+Docker is active on `sandbox-pi` (`192.168.1.99`) and serves as the container runtime for prototyping services. A known constraint: **port `8080` is already occupied** by a `python3` service listening on `0.0.0.0:8080`. Any container bind targeting host port `8080` will fail with `address already in use`. Plan container port mappings accordingly.
 
 ### Playbook Directory
 
-Playbooks live under `/home/maynard/.hermes/playbooks/`. The service bring-up SOP (runbook) prescribes the standard workflow:
-
-1. Select the target node (e.g., `sandbox-pi`, `appliance-pi`).
-2. Create the service directory on the node (e.g., `/opt/<service>`).
-3. Deploy via an Ansible playbook (e.g., `~/homelab-iac/playbooks/<service>.yml`).
-4. Start and verify the service.
+Playbooks live under `/home/maynard/.hermes/playbooks/`. Each playbook targets a specific service or node group. The standard deployment path for new services follows the runbook SOP: create a service directory on the target node (e.g., `/opt/<service>`), then deploy via an Ansible playbook (e.g., `~/homelab-iac/playbooks/<service>.yml`).
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Inventory Structure
-
-The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` follows this hierarchy:
-
-```
-all
- └─ children
-     ├─ sandbox    → sandbox-pi (192.168.1.99)
-     └─ appliance  → appliance-pi (192.168.1.167)
-```
-
-Each group maps to a single node. Connection variables (SSH user, key path) are set at the group or inventory level — **never** via stale `host_vars` overrides.
-
 ### Pre-Flight Verification
 
-Before running any new playbook against a target, always verify connectivity:
+Before running any new staging playbook, always verify connectivity:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms SSH reachability and Python availability on the remote node. If the ping fails, check for leftover `host_vars` overrides or SSH key issues before proceeding.
+This confirms SSH reachability and that the inventory resolves to the correct remote host — not `ai-master` itself.
 
-### Port Reservation on `sandbox-pi`
+### Service Bring-Up SOP
 
-| Port | Status | Occupied By |
-|---|---|---|
-| `8080` | **In use** | `python3` service (`0.0.0.0:8080`) |
+The standard workflow for deploying a new service across the homelab:
 
-When deploying containers on `sandbox-pi`, select an available host port. The `docker_container` Ansible module will fail with `address already in use` if a reserved port is targeted.
+1. **Select target node** — choose the appropriate node (`sandbox-pi` for staging, `appliance-pi` for production).
+2. **Prepare directory** — create the service directory on the selected node (e.g., `/opt/<service>`).
+3. **Deploy service** — use Ansible playbooks to deploy (e.g., `~/homelab-iac/playbooks/<service>.yml`).
+4. **Start service** — ensure the service is running and healthy.
+
+### Inventory Structure (Correct Pattern)
+
+The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` uses this hierarchy:
+
+```
+all
+ └── children
+      ├── sandbox    → sandbox-pi (192.168.1.99)
+      └── appliance  → appliance-pi (192.168.1.167)
+```
+
+Each host connects via SSH using `/home/maynard/.ssh/id_ed25519_homelab`. No `ansible_connection: local` overrides exist — they were identified as a critical misconfiguration source and removed.
 
 ### Known Pitfalls & Lessons
 
-- **`ansible_connection: local` in `host_vars`** — This override takes precedence over `hosts.yml` settings and silently runs tasks on the control node. Always audit `host_vars/` directories when a playbook behaves unexpectedly.
-- **Play-level list syntax** — Using inline host lists in plays (instead of inventory groups) bypasses group variables and connection settings. The inventory file is the canonical source.
-- **Port conflicts** — `sandbox-pi` has a persistent `python3` listener on `8080`. Plan container port mappings accordingly.
+- **Stale `host_vars` overrides** — A leftover `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently overrode the corrected `hosts.yml`, causing playbooks to run on `ai-master` instead of the intended target. Always audit `host_vars/` directories after inventory changes.
+- **Port conflicts on `sandbox-pi`** — Host port `8080` is occupied by a `python3` service. Container port bindings to `8080` will fail. Use an alternative port or stop the conflicting service first.
+- **Play-level list syntax** — Using inline host lists in plays (instead of inventory groups) bypasses group variables and connection settings. Always reference inventory groups.
 
-### Deployment Flow Summary
+### Data Flow Summary
 
-1. **Control node** (`ai-master` / `192.168.1.102`) initiates Ansible playbooks.
-2. **Inventory** resolves target group → node IP → SSH connection via `id_ed25519_homelab`.
-3. **Playbook** executes tasks on the remote node (Docker containers on `sandbox-pi`, system services on `appliance-pi`).
-4. **Verification** via `ansible -m ping` or service health checks confirms successful deployment.
+```
+ai-master (192.168.1.102)
+  │
+  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
+  │                                   └── Docker containers
+  │
+  └── SSH (id_ed25519_homelab) ──► appliance-pi (192.168.1.167)
+                                      └── Production services
+```
+
+All Ansible tasks originate from `ai-master`, authenticate via the dedicated SSH key, and execute remotely on the target nodes. No local execution fallback exists — every playbook run is a true remote deployment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:21 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:07 PM EST.*
