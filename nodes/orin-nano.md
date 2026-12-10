@@ -43,46 +43,52 @@ Eight services are defined, enabled, and confirmed running:
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data.
 - **qdrant** — Vector similarity database; stores embeddings for retrieval-augmented generation. Data lives under `/opt/raphael-rag/qdrant_storage`.
-- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantized). Accepts audio uploads via `POST /v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of infrastructure terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
-- **raphael-rag** — RAG API layer that queries Qdrant for relevant context and assembles prompts for downstream LLM inference.
-- **raphael-mapper** — Context-mapping service that enriches queries with structured metadata before RAG retrieval.
-- **otterwiki** — Lightweight wiki engine for homelab documentation.
-- **raphael-router** — Fast intent-classification LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (detected loaded model on port 8085). Provides tier-0 triage routing for incoming requests.
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift 1.08, pre-emphasis 0.085, 3-tap reverb). Serves synthesized audio on port 8880.
+- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en`, int8 quantization) via FastAPI. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of infrastructure terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+- **raphael-rag** — RAG API server that queries Qdrant and assembles context windows for LLM inference.
+- **raphael-mapper** — Entity/concept mapper service for knowledge graph construction.
+- **otterwiki** — Lightweight Markdown wiki for homelab documentation.
+- **raphael-router** — Fast intent-classification LLM router. Currently loaded model: `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085.
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
 
 ## Deployment & Wiring
 
-### Ansible Playbook: `migrate-tier0-to-orin-nano.yml`
+### Directory Layout (NVMe)
 
-All sensory and RAG services are deployed via a single Ansible playbook targeting `hosts: orin-nano` with `become: true`. Key deployment steps:
+All services are rooted under `/opt` on the 465 GB NVMe drive:
 
-1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
-2. **Directory structure** — Creates `/opt/raphael-multimodal` (STT, TTS, venv) and `/opt/raphael-rag` (qdrant_storage, cache) owned by user `maynard`.
-3. **Python venv** — Isolated virtualenv at `/opt/raphael-multimodal/venv` with packages: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master to `/opt/raphael-multimodal/tts/kokoro/`.
-5. **DSP config** — Writes `raphael_dsp.json` with mathematically fitted reverb/EQ parameters for the Great Sage voice profile.
-6. **Service code** — Deploys FastAPI server scripts for STT and TTS, each wrapped in a systemd unit.
+- `/opt/raphael-multimodal/` — STT and TTS sidecars
+  - `stt/server.py` — faster-whisper FastAPI app
+  - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
+  - `venv/` — Isolated Python virtualenv (faster-whisper, kokoro-onnx, FastAPI, uvicorn)
+- `/opt/raphael-rag/` — RAG stack
+  - `qdrant_storage/` — Qdrant vector data
+  - `cache/` — Embedding and retrieval cache
+
+### Ansible Playbook
+
+The `migrate-tier0-to-orin-nano.yml` playbook handles full provisioning:
+
+1. Installs system dependencies (ffmpeg, libsndfile1, python3-venv)
+2. Creates the directory structure above
+3. Builds an isolated Python venv with faster-whisper, kokoro-onnx, onnxruntime, FastAPI, and uvicorn
+4. Copies pre-staged Kokoro-82M ONNX model and voices from ai-master
+5. Writes the custom DSP parameter file (`raphael_dsp.json`) with mathematically fitted reverb and pitch settings
+6. Deploys the STT server script with homelab vocabulary prompt
+7. Enables all systemd units
 
 ### Data Flow
 
 ```
 Audio Input → raphael-stt (:8001) → Transcript
                                       ↓
-raphael-mapper (:8003) → Context-enriched query
+                              raphael-rag (:8002) ←→ qdrant (:6333)
                                       ↓
-raphael-rag (:8002) → Queries qdrant (:6333) → Relevant chunks
+                              Context Window → LLM Tier (router/agx-orin/maynard)
                                       ↓
-raphael-router (:8085) → Intent classification (Qwen2.5-3B)
-                                      ↓
-Response → raphael-tts (:8880) → Audio Output
+                              Response Text → raphael-tts (:8880) → Audio Output
 ```
 
-### Network & Access
-
-- **Primary interface**: `enP8p1s0` at 192.168.1.116, 1000 Mb/s Ethernet.
-- **SSH**: Standard port (defined in inventory as `${INVENTORY.orin-nano.ssh_port}`).
-- **NFS export**: Port 2049 allows other homelab nodes to mount NVMe storage for shared data access.
-- **No drift**: All eight defined services are detected running — zero configuration drift between intent and reality.
+The router (`raphael-router`, :8085) sits upstream as a fast triage layer, classifying intent before dispatching to heavier tiers. NFS export (:2049) allows other homelab nodes to access Raphael's knowledge base and media files directly.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:37 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:43 PM EST.*
