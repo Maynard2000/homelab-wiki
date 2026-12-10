@@ -35,56 +35,59 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Disk usage | `df -h` | Flags full or nearly-full filesystems |
 | Memory usage | `free -h` | Detects memory pressure or swap thrashing |
 
-Each task registers its output and uses `debug` to display it. The playbook sets `changed_when: false` on all tasks (they are read-only) and `gather_facts: yes` to collect OS-level facts before running.
+Each task registers its output and displays it via `debug`, producing a consolidated report in the Ansible console. The playbook uses `gather_facts: yes` so that OS-level variables are available if needed for conditional logic.
 
-### Python Tools — `lab-runner/tools/`
+### Python Tools (lab-runner)
 
-These tools are registered in the lab-runner tool registry and invoked programmatically (e.g., by the orchestrator or on operator request). They all read node targets from `inventory.json`.
+These tools live in `lab-runner/tools/` and are registered in the lab-runner tool registry. They read node topology from `inventory.json` and execute checks concurrently over SSH.
 
-- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed systemd services, and Docker container status in a single pass.
-- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes. Lightweight and useful for a quick "is everything alive?" check.
-- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered nodes. Essential for catching thermal issues on compact hardware like the Orin Nano and AGX Orin.
-- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes. Recent runs confirmed Docker active on `pihole` (running `caddy:2-alpine`), `orin-nano` (running `otterwiki:2` and `qdrant:latest`), `sandbox`, `ai-master`, and `agx-orin`. Errors were encountered on `maynard-Z170N-Gaming-5` and `appliance` (non-zero exit status).
-- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from inventory. Useful for deep-diving one machine without touching the rest of the cluster.
+- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed systemd services, and Docker status in a single pass.
+- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes in `inventory.json`.
+- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes.
+- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes.
+- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`.
 
-### Supporting Infrastructure
+### Supporting Tools
 
-- **`topology.py`** — Aggregates node topology data (roles, connections, hardware) from inventory into a structured view used by other tools and the orchestrator.
-- **`inventory.json`** — The single source of truth for node addresses, roles, and metadata. All Python health tools read from this file to determine which nodes to check.
-- **`discover_nodes`** — A companion tool that scans the local LAN to discover SSH-accessible cluster nodes, detect their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`.
+- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, and updates `inventory.json` and `inventory.md`. This is how the inventory stays current when hardware changes.
+- **`topology.py`** — Aggregates node topology data for the lab-runner's internal graph.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Model
+### Inventory as the Single Source of Truth
 
-Everything is **on-demand**—no systemd timers, no cron jobs, no continuous monitoring daemon. The operator triggers health checks through two paths:
+All Python health tools read from `~/lab-runner/inventory.json`, which is maintained by the `discover_nodes` tool. The Ansible playbook uses the standard `homelab-iac` `inventory.ini` file. Both inventories describe the same physical cluster but serve different execution engines.
 
-1. **Ansible path:** Run `ansible-playbook cluster-health.yml` from the control node. This SSHes into every host in the Ansible inventory, executes the three diagnostic commands, and prints results to stdout.
+### Execution Flow
 
-2. **Lab-runner path:** The Python tools are registered in the lab-runner tool registry. The orchestrator can invoke them programmatically (e.g., during a conversation or automated workflow), or the operator can call them directly. Each tool opens concurrent SSH sessions to the nodes listed in `inventory.json`, runs the relevant commands, and returns structured output.
+1. **On-demand invocation** — The operator (or the AI assistant) calls a tool by name through the lab-runner tool registry. The tool reads `inventory.json`, fans out SSH connections concurrently, collects results, and returns a structured summary.
+2. **Ansible sweep** — Running `ansible-playbook cluster-health.yml` targets all hosts defined in `inventory.ini`, executes the three diagnostic commands, and prints a consolidated report.
 
-### Data Flow
+### Recent Changes
+
+- **`pi4-worker-01` renamed to `worker-01`** — Telemetry metadata, triage logic, and inventory files have been updated to reflect the new hostname. Any references to the old name are stale.
+- **`reset_sandbox` tool added** — A verified tool for immutable overlayroot resets now exists in the mutating tools set, gated behind a confirmation fence. This is relevant to sandbox node recovery but does not alter the read-only health monitoring stack.
+- **Background hang-watchdog (180s)** — A watchdog is now wired into task heartbeats and the ticket engine. If a health check or any lab-runner task hangs beyond 180 seconds, the watchdog fires, preventing silent stalls.
+
+### Data Flow Summary
 
 ```
-inventory.json ──► Python tools ──► SSH to nodes ──► command output
-       │                                              │
-       ▼                                              ▼
-  topology.py ◄── node metadata              operator / orchestrator
+inventory.json ──► Python tools ──► SSH fan-out ──► Node results
+                                                        │
+                                                        ▼
+                                              Structured summary
+                                              (returned to caller)
+
+inventory.ini ──► Ansible playbook ──► SSH tasks ──► Node results
+                                                        │
+                                                        ▼
+                                              Debug output
+                                              (console report)
 ```
 
-- `inventory.json` is the starting point. It contains node hostnames, IP addresses, roles, and hardware details.
-- Python tools read inventory, fan out SSH connections concurrently, and collect command results.
-- Results are returned as structured text to the caller (orchestrator or operator).
-- `discover_nodes` can refresh `inventory.json` by scanning the LAN, keeping the node list current without manual edits.
-
-### Key Design Points
-
-- **Read-only by design.** Every health check uses non-mutating commands (`uptime`, `df`, `free`, `systemctl status`, `docker ps`). No tool modifies node state.
-- **No persistent monitoring.** This is a point-in-time diagnostic system, not a continuous metrics pipeline. For historical trending, you would need to add a separate solution (e.g., Prometheus + Grafana), which is not currently deployed.
-- **Docker status varies by node.** Not all nodes run Docker or have containers. The `check_docker` tool handles nodes where Docker is inactive or returns errors gracefully, reporting the failure rather than crashing.
-- **Recent codebase changes** (commits `1a069cb`, `385dee7`) added dynamic LLM node management and mode-aware routing to the orchestrator, but these changes do not alter the health-check tooling itself—the tools remain focused on infrastructure diagnostics.
+Both paths are **read-only** and **non-mutating**—they never change node state. The health layer is purely observational, making it safe to run at any time without risk of side effects.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:43 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:57 AM EST.*
