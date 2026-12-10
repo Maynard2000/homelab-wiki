@@ -33,52 +33,62 @@ The playbook `deploy_tier0_router.yml` is a two-phase deployment:
 - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`).
 - Unarchives the precompiled binaries into `/opt/llama.cpp/build/`.
 - Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face into `/opt/models/`.
-- Installs and enables `raphael-router.service` (systemd unit, port **8085**, 8192-token context, all 99 GPU layers offloaded).
+- Installs and enables `raphael-router.service` — a systemd unit that runs `llama-server` on port **8085** with `--ctx-size 8192` and `--n-gpu-layers 99` (full GPU offload).
 
 ---
 
-## 2. What Each Service Does (Plain English)
+## 2. What Each Service Does in Plain English
 
-| Node | Role |
-|------|------|
-| `pihole` (`192.168.1.2`) | DNS + Tailscale subnet router |
-| `orin-nano` | Tier-0 fast triage LLM |
-| `agx-orin` | Build host for ARM64 binaries |
+| Service / Component | Node | Purpose |
+|---|---|---|
+| Tailscale subnet router | `pihole` (`192.168.1.2`) | Routes LAN traffic over mesh VPN |
+| raphael-router.service | `orin-nano` | Fast local LLM for triage decisions |
+| Pi-hole DNS | `pihole` (`192.168.1.2`) | Ad-blocker + local DNS (upstreams: 1.1.1.1, 1.0.0.1) |
 
-**Pi-hole Tailscale Router** — Without this hardening, every reboot or `tailscaled` restart would silently drop the subnet advertisement, cutting off remote access to the entire `192.168.1.0/24` LAN. The sysctl file ensures the kernel forwards packets; the systemd drop-in ensures the route is re-advertised automatically on every start.
+**Tailscale Subnet Router** — Without this, remote devices on the Tailscale mesh can only reach the Pi-hole itself. By advertising `192.168.1.0/24`, any mesh peer can reach every device on the LAN through the Pi-hole acting as a gateway. IP forwarding is the kernel-level enabler; the systemd drop-in ensures the advertisement survives reboots.
 
-**Raphael Tier-0 Router** — A lightweight 3B-parameter model served via `llama-server` on port 8085. It handles fast triage and routing decisions (e.g., classifying incoming service tickets, deciding which heavier model or tool should handle a request) without the latency of calling a large cloud model.
+**Raphael Router (Tier-0 LLM)** — A lightweight Qwen2.5-3B model served via `llama-server` provides sub-second inference for automated triage and routing decisions. Running on the Orin Nano with full GPU offload (`--n-gpu-layers 99`), it handles classification tasks without touching cloud APIs. It listens on `0.0.0.0:8085`, making it reachable over the LAN or Tailscale mesh.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Ports & Endpoints
+### Deployment Flow
 
-| Service | Port | Protocol |
-|---------|------|----------|
-| `raphael-router` | 8085 | HTTP (OpenAI-compat) |
-| Tailscale (Pi-hole) | 41641 | UDP |
+```
+Control Plane (maynard@ai-master)
+  │
+  ├─► harden-tailscale-router.yml ──► pihole (192.168.1.2)
+  │       • sysctl persistence
+  │       • systemd drop-in
+  │       • handler: daemon_reload
+  │
+  └─► deploy_tier0_router.yml
+        ├─ Phase 1: agx-orin ──► archive + fetch binaries
+        └─ Phase 2: orin-nano ──► unarchive, download model,
+                                   install systemd unit, start
+```
+
+### Key Ports & Endpoints
+
+| Endpoint | Port | Protocol |
+|---|---|---|
+| raphael-router (orin-nano) | 8085 | HTTP (OpenAI-compat) |
+| Tailscale mesh | 41641 | UDP |
 
 ### Systemd Units
 
-- **`tailscaled.service`** (Pi-hole) — drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` adds `ExecStartPost` to advertise `192.168.1.0/24`.
-- **`raphael-router.service`** (Orin Nano) — runs `llama-server` with `--host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99`. Restarts automatically on failure (`Restart=always`, 5s delay).
+- **`tailscaled.service.d/advertise-routes.conf`** — drop-in on `pihole`; `ExecStartPost` re-advertises routes on every start.
+- **`raphael-router.service`** — full unit on `orin-nano`; `Type=simple`, `Restart=always`, `RestartSec=5`, runs as user `maynard` with `LD_LIBRARY_PATH` pointing to the llama.cpp build and CUDA libs.
 
 ### Data Flow
 
-1. **Remote device** connects via Tailscale → hits Pi-hole's Tailscale IP → kernel forwards to LAN destination (e.g., `192.168.1.2` for Pi-hole services, `192.168.1.102` for AI master).
-2. **Triage requests** hit `orin-nano:8085` → Qwen2.5-3B classifies/routes → result returned to caller (e.g., the ticket RCA engine or homepage Mailbox tab).
-3. **Binary pipeline**: `agx-orin` builds once → archive fetched to control plane → unarchived on `orin-nano` during playbook run. No compilation on the edge node.
+1. A remote Tailscale peer sends traffic destined for `192.168.1.x` → arrives at `pihole` via Tailscale interface → kernel forwards to LAN.
+2. Triage requests hit `orin-nano:8085` → Qwen2.5-3B returns classification JSON → consumed by the Raphael agent for routing decisions.
 
-### Playbook Execution Order
+### Network Context
 
-```
-ansible-playbook deploy_tier0_router.yml   # Phase 1 + 2
-ansible-playbook harden-tailscale-router.yml  # Independent
-```
-
-These playbooks are independent and can run in any order. The Tailscale hardening is idempotent (sysctl + file copy with handler reload). The router deployment is also idempotent (directory/file checks, systemd enable/start).
+All nodes sit on a flat Layer 2 network (`192.168.1.0/24`). No VLAN segmentation is in use — the Goalake core switch VLAN toggle remains OFF. Tailscale provides encrypted overlay connectivity; the subnet router extends that overlay to the full LAN.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:24 AM EST.*
