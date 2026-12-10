@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 07:06 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-09 07:09 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Foundations
 *System overview, RAG/triage design, tool registry, operations roadmap, and lessons learned. Start here to understand the full Raphael stack.*
@@ -95,7 +95,7 @@
 | Raphael Mapper Parser Architecture | [`services/raphael-mapper-parsers`](/services/raphael-mapper-parsers) | 2026-12-09 06:29 PM EST |
 | Raphael Mapper Details | [`services/raphael-mapper-details`](/services/raphael-mapper-details) | 2026-12-09 04:21 PM EST |
 | Wiki Automation & Curation Tools | [`services/wiki-automation-tools`](/services/wiki-automation-tools) | 2026-12-09 07:03 PM EST |
-| Lab Runner Tool Suite | [`tools/lab-runner-tools`](/tools/lab-runner-tools) | 2026-12-09 04:00 PM EST |
+| Lab Runner Tool Suite | [`tools/lab-runner-tools`](/tools/lab-runner-tools) | 2026-12-09 07:09 PM EST |
 
 ## Homelab Knowledge Index
 
