@@ -1,21 +1,21 @@
-# Node Deep-Dive: `pi4-worker-01` (`192.168.1.196`)
+# Node Deep-Dive: `worker-01` (`192.168.1.196`)
 
 ## Overview
 
-`pi4-worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) operating as a **diskless worker node** in the homelab cluster. It is identified by hostname `pi4-worker-01`, reachable at **192.168.1.196**, and was last probed on **2026-12-06 at 08:51 UTC**. Its hardware profile is declared in `homelab-iac/hardware/pi4-worker-01.yaml` and feeds into the lab's topology visualization and telemetry pipeline.
+`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) operating as a **diskless worker node** in the homelab cluster. It was recently renamed from `pi4-worker-01` to `worker-01` across telemetry metadata, triage, and inventory (commit `da25942`). The node is reachable at **192.168.1.196** and runs a transient, RAM-only Alpine Linux environment with no persistent OS on local storage.
 
 ---
 
 ## What Is Installed / Configured
 
-`pi4-worker-01` runs a **diskless Alpine Linux RAM netboot** environment. There is no persistent OS on local storage. The node boots entirely from the network, loads its root filesystem into RAM, and operates as a transient compute resource.
+`worker-01` runs a **diskless Alpine Linux RAM netboot** environment. There is no persistent OS on local storage. The node boots entirely from the network, loads its root filesystem into RAM, and operates as a transient compute resource.
 
 | Layer | Status |
 |---|---|
 | **Hardware** | Raspberry Pi 4 Model B Rev 1.1 |
 | **Network** | `eth0` up at 1000 Mb/s |
 | **Storage** | No block devices — RAM only |
-| **OS** | Alpine Linux (arm64), diskless |
+| **OS** | Alpine Linux (aarch64), diskless |
 | **Init** | OpenRC (Alpine default) |
 
 ---
@@ -24,8 +24,8 @@
 
 | Component | Detail |
 |---|---|
+| **Node** | `worker-01` (`192.168.1.196`) |
 | **Model** | Raspberry Pi 4 Model B Rev 1.1 |
-| **Node** | `pi4-worker-01` (`192.168.1.196`) |
 | **CPU Cores** | 4 (ARM Cortex-A72, aarch64) |
 | **CPU Clock** | Max 1500 MHz, running at **1100 MHz** |
 
@@ -38,60 +38,65 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **Memory is unreported.** The probe returned empty fields for `max_capacity`, `total_slots`, and `slots`. This is a known gap in the diskless Alpine probe path — the node's RAM size is not captured in `pi4-worker-01.yaml`.
+- **No persistent storage.** All writes are ephemeral. Any state must be pushed back to the control plane or re-fetched on reboot.
 
 ---
 
-## Roles & Services
+## How It Is Deployed & Wired Together
 
-Per the node YAML in `profile_infra.yaml`, `pi4-worker-01` carries the following role assignments:
+### Inventory & IaC Declaration
 
-| Category | Roles |
-|---|---|
-| **Defined** | `diskless-alpine-worker` |
-| **Detected** | `diskless-alpine-worker` |
-| **Future** | `seaweedfs-volume` |
+The node's hardware profile is declared in `homelab-iac/hardware/pi4-worker-01.yaml` and feeds into the lab's topology visualization and telemetry pipeline. The node is registered in `homelab-iac/inventory.json` and referenced by `profile_infra.yaml` for role and service definitions.
 
-- **Currently defined services:** **None.** Both `services.defined` and `services.detected` are empty arrays. No ports, systemd/OpenRC units, or model endpoints are registered.
-- **Future plans:** A `seaweedfs-volume` role is earmarked, indicating the node may eventually serve as a distributed storage volume node using SeaweedFS.
-- **Loaded models:** None (`loaded_models: []`). This node does not run any LLM inference workloads.
+### Recent Tooling & Automation
 
----
+Recent commits have hardened the node's operational tooling:
 
-## Deployment & Wiring
+- **`reset_sandbox` tool** (commits `e6c5a74`, `3aa41d3`, `e79e263`): A verified tool for immutable overlayroot reset. It passes `homelab-iac` `inventory.ini` and verifies boot timestamp changes to confirm a clean reset. This tool is now gated behind a mutating-tools confirmation gate.
+- **Hang-watchdog** (commit `5bd72a6`): A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine, ensuring stuck tasks on worker nodes are detected and escalated.
+- **Tool hardening** (commit `4cea7fc`): Fence/think stripping and syntax retry logic was hardened for tool creation, improving reliability of automated tooling across nodes.
 
-### How the Node Is Managed
+### Service Bring-Up SOP
 
-1. **Hardware declaration:** The file `homelab-iac/hardware/pi4-worker-01.yaml` captures probe data (CPU, NIC, block devices) and is the source of truth for hardware specs.
-2. **Profile registration:** The node YAML block in `profile_infra.yaml` registers the node with `registered: true`, assigns its role, and tracks defined vs. detected state.
-3. **Endpoint resolution:** The node's address, SSH port, and FQDN are resolved via `${INVENTORY.pi4-worker-01.*}` template variables from `~/homelab-iac/inventory.json`.
-4. **Service bringup (when needed):** Per the Service Bringup SOP (`wiki.home/runbooks/service-bringup-sop.md`), deploying a service to this node would follow the standard flow:
-   - Select node based on resource requirements
-   - Create service directory (e.g., `/opt/<service>`)
-   - Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
-   - Start and enable using **OpenRC** (not systemd — Alpine default)
-   - Verify with health checks and log review
+Per the service bring-up runbook (`homelab-iac/docs/runbooks/service-bringup-sop.md`), deploying services to `worker-01` follows this flow:
+
+1. **Select node** — `worker-01` is listed as a valid target alongside `orin`, `appliance`, and others.
+2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** — Use playbooks from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start & enable** — Use OpenRC (Alpine's init system) to start and enable the service.
+5. **Verify** — Health check, log review, and rollback if needed.
 
 ### Data Flow
 
-Since no services are currently running, there are no active data flows. The node's contribution to the cluster is primarily as a **registered, probe-monitored resource** — its hardware YAML feeds the topology map and drift detection pipeline. The `status.drift` field is `none`, meaning defined and detected states are in sync.
+```
+PiHole (DNS/PXE) ──netboot──▶ worker-01 (RAM boot)
+                                    │
+                                    ▼
+                            Ansible playbook deploy
+                                    │
+                                    ▼
+                            OpenRC service start
+                                    │
+                                    ▼
+                            Heartbeat → ticket engine
+                            (180s hang-watchdog)
+```
 
-### Historical Note
-
-A prior session recorded that `pi4-worker-01` encountered errors while checking Docker status. This aligns with the diskless Alpine environment — Docker may not be installed or may fail to initialize without persistent storage for its overlay filesystem.
+The PiHole node acts as the PXE boot server, enabling `worker-01` to netboot. Once running, Ansible manages service deployment, and the hang-watchdog ensures task-level reliability.
 
 ---
 
 ## Cluster Context
 
-`pi4-worker-01` sits alongside these active inference nodes:
+`worker-01` is one of several nodes in the homelab. Key peers include:
 
-| Node | IP | Role |
-|---|---|---|
-| `agx-orin` | *(see inventory)* | Tier-2 deep strategist |
-| `maynard-Z170N-Gaming-5` | *(see inventory)* | Tier-1 fast tactician |
+| Node | Role |
+|---|---|
+| `agx-orin` | Tier-2 deep strategist, edge AI |
+| `maynard-Z170N-Gaming-5` | Tier-1 fast tactician, inference |
+| `worker-01` | Diskless worker node |
 
-Both run `llama-server` on port **8080** with loaded models. `pi4-worker-01` does not participate in LLM inference today.
+The node carries no defined services in `profile_infra.yaml` currently — it operates as an on-demand compute resource provisioned via Ansible when workloads require it.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:50 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:13 AM EST.*
