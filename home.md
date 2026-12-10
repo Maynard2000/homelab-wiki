@@ -1,9 +1,9 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:44 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:47 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Infrastructure
-*Pages related to the overall architecture and infrastructure of the system.*
+*Pages related to the architecture and infrastructure of the system.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 | Tier-0 Capability Gate, Context Budget & RAG Pipeline | [`architecture/02-rag-and-triage`](/architecture/02-rag-and-triage) | 2026-12-10 01:30 AM EST |
 
 ## Playbooks and Automation
-*Pages related to playbooks and automation scripts for various tasks.*
+*Pages related to playbooks and automation scripts.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -31,6 +31,7 @@
 | TTS Deployment Playbooks | [`playbooks/18-tts-deployment-playbooks`](/playbooks/18-tts-deployment-playbooks) | 2026-12-10 03:45 AM EST |
 | Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | 2026-12-10 04:09 AM EST |
 | Voice Optimization Playbooks | [`playbooks/20-voice-optimization-playbooks`](/playbooks/20-voice-optimization-playbooks) | 2026-12-10 04:44 AM EST |
+| Voice Optimization Playbooks | [`playbooks/21-voice-optimization-playbooks`](/playbooks/21-voice-optimization-playbooks) | Queued |
 
 ## Services and Applications
 *Pages related to various services and applications running on the system.*
@@ -61,7 +62,7 @@
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-10 04:01 AM EST |
 | Wiki Automation & Curation Tools | [`services/wiki-automation-tools`](/services/wiki-automation-tools) | 2026-12-09 11:10 PM EST |
 | Edge Inference & Vision Tools | [`services/edge-inference-tools`](/services/edge-inference-tools) | 2026-12-09 11:17 PM EST |
-| Voice Optimization Service | [`services/voice-optimization`](/services/voice-optimization) | Queued |
+| Voice Optimization Service | [`services/voice-optimization`](/services/voice-optimization) | 2026-12-10 04:47 AM EST |
 
 ## Nodes and Hardware
 *Pages related to individual nodes and hardware components.*
@@ -77,7 +78,6 @@
 | Node Deep-Dive: appliance | [`nodes/appliance`](/nodes/appliance) | 2026-12-10 02:08 AM EST |
 | Node Deep-Dive: worker-01 | [`nodes/worker-01`](/nodes/worker-01) | 2026-12-10 02:11 AM EST |
 | Node Deep-Dive: pi4-worker-01 | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-10 02:13 AM EST |
-| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-10 03:13 AM EST |
 
 ## Documentation and Lessons
 *Pages related to documentation and lessons learned.*
@@ -96,6 +96,7 @@
 | Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | 2026-12-10 01:32 AM EST |
 | Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | 2026-12-10 01:35 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-09 09:40 PM EST |
+| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-10 03:13 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-10 03:37 AM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-10 03:40 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-10 03:42 AM EST |
