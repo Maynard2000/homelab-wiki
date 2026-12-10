@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 02:47 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 02:57 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -31,7 +31,7 @@
 | Node Deep-Dive: sandbox | [`nodes/sandbox`](/nodes/sandbox) | 2026-12-10 02:06 AM EST |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-10 01:38 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-09 09:40 PM EST |
-| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-09 09:43 PM EST |
+| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-10 02:57 AM EST |
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-09 10:56 PM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-09 10:25 PM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-09 10:23 PM EST |
