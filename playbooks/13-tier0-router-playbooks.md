@@ -41,8 +41,8 @@ The Tier-0 layer is the fast-triage and edge-compute stratum of the homelab. It 
 |---------|------|----------|
 | `raphael-stt` | `8001` | Speech-to-text (faster-whisper `small.en`, int8) |
 | `raphael-tts` | `8880` | Text-to-speech (Kokoro-82M ONNX) |
-| Qdrant | `6333` | Vector store for RAG |
-| RAG API | `8002` | Retrieval-augmented generation endpoint |
+| `qdrant` | `6333` | Vector store for RAG retrieval |
+| `rag-api` | `8002` | RAG orchestration API |
 
 ---
 
@@ -50,74 +50,63 @@ The Tier-0 layer is the fast-triage and edge-compute stratum of the homelab. It 
 
 ### Appliance Node
 
-The Pi 4 acts as a **network utility box**. `dnsmasq` provides lightweight DNS/DHCP. `iptables` handles firewall rules. The node is intentionally minimal—no heavy workloads—serving as an always-on, low-power edge device for network tasks.
+The Pi 4 acts as a **network utility box**. It runs `dnsmasq` for lightweight DNS/DHCP, `iptables` for firewall rules, and `openssh` for remote access. It is intentionally minimal — no GPU, no LLM workloads — just reliable edge networking and system housekeeping.
 
-### Tier-0 Router LLM (`raphael-router.service`)
+### Tier-0 Router LLM (`raphael-router`)
 
-This is the **first brain** in the request pipeline. When a user query arrives, the 3B-parameter Qwen2.5 model classifies intent in under a second. Simple queries get answered directly; complex ones are escalated to larger models on the AGX Orin. It runs on port `8085` with full GPU offload for maximum throughput.
+This is the **front-door classifier**. Every incoming user request hits the Orin Nano's `llama-server` on port `8085` first. The 3B-parameter Qwen2.5 model runs fully GPU-offloaded and classifies intent in sub-second time. Based on the classification, requests are either answered directly or escalated to heavier models on the AGX Orin or cloud. The 8192-token context window is sized for short classification prompts, not long conversations.
 
-### STT Sidecar (`raphael-stt`, port `8001`)
+### STT Sidecar (`raphael-stt`, port 8001)
 
-A FastAPI server running **faster-whisper** (`small.en` model, int8 quantization). It accepts audio uploads at `/v1/audio/transcriptions` and returns text. A homelab vocabulary prompt primes the model for domain-specific terms (Raphael, SeaweedFS, Proxmox, etc.).
+A FastAPI server wrapping **faster-whisper** (`small.en` model, int8 quantization). It accepts audio uploads at `/v1/audio/transcriptions` and returns text. A built-in homelab vocabulary prompt biases recognition toward terms like "Raphael," "SeaweedFS," "Qdrant," and "Proxmox."
 
-### TTS Sidecar (`raphael-tts`, port `8880`)
+### TTS Sidecar (`raphael-tts`, port 8880)
 
-Runs **Kokoro-82M** via ONNX Runtime for low-latency speech synthesis. Includes custom DSP parameters (`raphael_dsp.json`) with pitch lift, pre-emphasis, and multi-tap reverb for a polished voice output.
+Runs **Kokoro-82M** via ONNX Runtime for low-latency speech synthesis. A custom DSP profile (`raphael_dsp.json`) applies pitch lift, pre-emphasis, and multi-tap gain staging to produce a distinctive voice character. The model and voice bundle are pre-staged from `ai-master`.
 
-### Qdrant + RAG API (ports `6333` / `8002`)
+### RAG Stack (`qdrant` + `rag-api`, ports 6333/8002)
 
-Qdrant stores document embeddings for retrieval. The RAG API on port `8002` queries Qdrant, assembles relevant context, and feeds it to the LLM for grounded answers.
+**Qdrant** stores document embeddings for retrieval-augmented generation. The **RAG API** on port 8002 orchestrates retrieval queries and context assembly, feeding relevant chunks to downstream LLM calls. Storage lives on the Orin Nano's NVMe at `/opt/raphael-rag/qdrant_storage`.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Playbook Architecture
+### Playbook Structure
 
-| Playbook | Target | Purpose |
-|----------|--------|---------|
+| Playbook | Target Host | Purpose |
+|----------|-------------|---------|
 | `appliance.yml` | `appliance` | Baseline Alpine config |
-| `deploy_tier0_router.yml` | `orin-nano` | Router LLM deploy |
+| `deploy_tier0_router.yml` | `agx-orin` → `orin-nano` | Router LLM deploy |
 | `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Sidecar migration |
 
-### Deployment Flow
+### Deployment Flow — Router LLM
 
-**Appliance (`appliance.yml`):**
-1. Installs packages via `community.general.apk`
-2. Configures passwordless sudo for `maynard` and `wheel` group
-3. Enables OpenRC services: `sshd`, `acpid`, `syslog`
+1. **Package binaries:** `deploy_tier0_router.yml` first archives `/opt/llama.cpp/build/bin` from the AGX Orin (which has the ARM64 SM87-compiled build) and fetches the tarball to the control plane.
+2. **Deploy to Orin Nano:** The playbook unarchives the binaries into `/opt/llama.cpp/build/`, downloads the Qwen2.5-3B GGUF model from Hugging Face into `/opt/models/`, and writes the `raphael-router.service` systemd unit.
+3. **Systemd unit details:**
+   - `User=maynard`, `WorkingDirectory=/opt/llama.cpp/build/bin`
+   - `LD_LIBRARY_PATH` includes CUDA libs at `/usr/local/cuda/lib64`
+   - `ExecStart` launches `llama-server` with `--host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99`
+   - `Restart=always` with 5-second backoff
+4. **Enable & start:** The playbook reloads the systemd daemon and enables the service.
 
-**Tier-0 Router (`deploy_tier0_router.yml`):**
-1. Archives precompiled ARM64 SM87 `llama-server` binaries from `agx-orin`
-2. Fetches tarball to control plane, then deploys to `orin-nano`
-3. Downloads Qwen2.5-3B-Instruct Q4_K_M GGUF from HuggingFace
-4. Installs `raphael-router.service` systemd unit with `LD_LIBRARY_PATH` pointing to CUDA libs
-5. Enables and starts the service
+### Deployment Flow — Sidecars
 
-**Sidecar Migration (`migrate-tier0-to-orin-nano.yml`):**
-1. Installs system audio deps (`ffmpeg`, `libsndfile1`)
-2. Creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`
-3. Builds isolated Python venv with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, FastAPI
-4. Copies pre-staged Kokoro-82M ONNX model and voices bundle
-5. Writes DSP parameters and STT server code with homelab vocabulary prompt
+1. **System deps:** Installs `python3-venv`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory structure:** Creates `/opt/raphael-multimodal/` (STT, TTS) and `/opt/raphael-rag/` (Qdrant storage, cache) on NVMe.
+3. **Python venv:** A single shared venv at `/opt/raphael-multimodal/venv` hosts `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, `uvicorn`, and audio libraries.
+4. **Model staging:** Kokoro-82M ONNX model and voice bundle are copied from `/tmp/kokoro-stage/` (pre-staged from `ai-master`).
+5. **Server scripts:** STT server (`server.py`) is written inline by the playbook with the homelab vocabulary prompt baked in.
 
-### Data Flow
+### Data Flow Summary
 
 ```
-User Query → raphael-router (8085) → Intent Classification
-                                          ↓
-                    [Simple] → Direct Response
-                    [Complex] → Escalate to AGX Orin
-                    [Voice]   → raphael-stt (8001) → Router
-                    [RAG]     → rag-api (8002) → Qdrant (6333)
-```
-
-### Key Paths on Orin Nano
-
-- `/opt/llama.cpp/build/bin/` — llama-server binaries
-- `/opt/models/` — GGUF model files
-- `/opt/raphael-multimodal/` — STT/TTS sidecars + venv
-- `/opt/raphael-rag/` — Qdrant storage + cache
+User Request → raphael-router (:8085) → intent classification
+  ├─ Simple → direct response
+  ├─ Voice input → raphael-stt (:8001) → text → router
+  ├─ Voice output → raphael-tts (:8880) ← text
+  └─ Knowledge query → rag-api (:8002) →
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:48 PM EST.*
