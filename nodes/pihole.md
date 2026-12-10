@@ -41,18 +41,21 @@ Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled v
 
 The node is provisioned entirely by the Ansible playbook `~/homelab-iac/playbooks/pihole.yml`, which targets `hosts: pihole` with `become: true`. Key deployment steps:
 
-1. **Package install** — `autossh`, `docker.io`, `docker-compose`, and `tailscale` are installed via apt.
+1. **Package install** — `apt` installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 2. **Pi-hole v6 config** — Upstream DNS and local DNS host entries are set via `pihole-FTL --config` CLI commands (not legacy `dnsmasq.conf` edits).
 3. **Drop-in configs** — Custom `.conf` files are copied to `/etc/dnsmasq.d/`, triggering a `pihole-FTL` restart via handler.
 4. **Directory structure** — `/opt/infra/`, `/opt/infra/caddy/` (with `data/` and `config/` subdirs), and `/opt/infra/pxe/` are created, owned by user `maynard`.
-5. **SSH tunnels** — An `autossh` tunnel named `raphael-tunnel` forwards port 8090 to the Raphael Web Runner on `ai-master`.
+5. **SSH tunnels** — An `autossh` tunnel named `raphael-tunnel` forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
 
-## Data Flow Summary
+### Data Flow
 
-- **DNS queries** from any device on `192.168.1.0/24` hit `pihole-FTL` on port 53 → resolved locally or forwarded upstream to Cloudflare.
-- **HTTP requests** to `*.home` hit Caddy on port 80 → reverse-proxied to the appropriate backend service.
-- **PXE boot** requests from bare-metal x86_64 machines are matched by dnsmasq → TFTP serves netboot.xyz images from `/opt/infra/pxe`.
-- **SSH tunnel** on port 8090 provides remote access to the Raphael Web Runner via `ai-master`.
+- **DNS queries** from any device on the LAN hit `192.168.1.2:53`. Pi-hole FTL filters against blocklists, resolves local `.home` entries from its host table, and forwards unknown queries upstream to Cloudflare.
+- **HTTP requests** to `*.home` arrive at Caddy on port 80, which reverse-proxies to the appropriate backend service.
+- **PXE boot** requests from bare-metal x86_64 machines are matched by dnsmasq rules in `02-pxe.conf` and directed to `netboot.xyz` images served via TFTP from `/opt/infra/pxe`.
+
+## Drift Status
+
+Defined roles and services match detected state exactly — no drift. Both `pihole-FTL` and `caddy` are enabled and running as declared in `profile_infra.yaml`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:42 AM EST.*
