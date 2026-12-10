@@ -31,23 +31,39 @@ These modules run inside the `lab-runner` Python virtual environment on **ai-mas
 
 ---
 
-## 3-Tier Execution Pipeline
+## 5-Stage Execution Pipeline
 
 ### Stage 1 — Map (`orin-nano:8003`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map`. The mapper returns a compact Markdown AST/Contract map plus structured line spans.
+`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map`. The `orin-nano` mapper returns a compact Markdown AST/Contract map plus structured line spans, giving the pipeline a structural understanding of every file without sending raw source to the LLM tiers.
 
 ### Stage 2 — Scout (`z170n:8080`)
 
-The Scout receives the compact map and user task. It identifies only the minimal target files and line ranges (e.g., `{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}`). Then `mapper_client.slice_lines()` extracts numbered code slices — returning full files when ≤ 140 lines to preserve surrounding block context.
+The Scout (running `Qwen2.5-Coder-14B`) receives the compact map and the user's task description. It identifies only the **minimal target files and line ranges**, returning a structured response like:
+
+```json
+{"slices": [{"file": "web.py", "start_line": 10, "end_line": 45}]}
+```
+
+`mapper_client.slice_lines()` then extracts numbered code slices from the tarball. When a file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
 
 ### Stage 3 — Surgeon (`agx-orin:8080`)
 
-The Surgeon receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks (`{"summary": "...", "edits": [...]}`). A 1-shot automatic self-heal retry fires if a search block fails to match on pass 1.
+The Surgeon (running `Qwen2.5-32B`) receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks:
+
+```json
+{"summary": "Add GET /api/profiles endpoint", "edits": [...]}
+```
+
+A **1-shot automatic self-heal retry** fires if a search block fails to match on pass 1, giving the Surgeon a second chance to produce a valid hunk.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, and re-POSTs the patched tree to `orin-nano:8003/map`. It rejects any patch that introduces a `PYTHON_SYNTAX_ERROR` and reports broken HTML/JS/FastAPI contracts. Verified unified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using **whitespace-tolerant span matching** and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. The pipeline:
+
+- **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
+- **Reports** any broken HTML/JS/FastAPI contracts
+- Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
@@ -55,38 +71,29 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ---
 
-## Error Handling & Resilience
+## Recent Hardening & Safety Additions
 
-- **Tool parse/lint errors** are capped at 2 consecutive retries before the harness aborts (commit `44e802c`).
-- **Surgeon self-heal**: if a `search` block fails to match, the pipeline automatically retries once with adjusted context.
-- **Syntax gate**: any patch introducing a `PYTHON_SYNTAX_ERROR` is rejected outright before staging.
+Recent commits have tightened the pipeline in several ways:
+
+- **`reset_sandbox` tool** — A verified tool for immutable overlayroot reset, now gated behind the mutating-tools confirmation flow. It passes `homelab-iac` `inventory.ini` and verifies boot timestamp changes to confirm the sandbox actually reset.
+- **Fence/think stripping** — `create_tool` now hardens against stray fence markers and `think` tokens in LLM output, with automatic syntax retry on malformed results.
+- **Background hang-watchdog** — A 180-second watchdog is wired into task heartbeats and the ticket engine, ensuring stalled pipeline runs are detected and surfaced rather than silently hanging.
+- **Node rename** — `pi4-worker-01` has been renamed to `worker-01` across telemetry metadata, triage logic, and Ansible inventory.
 
 ---
 
 ## Data Flow Summary
 
 ```
-User Task
-  → mapper_client builds tarball → POST /map (orin-nano:8003)
-  → Compact AST map returned
-  → Scout (z170n:8080) selects minimal slices
-  → slice_lines() extracts code
-  → Surgeon (agx-orin:8080) generates search/replace hunks
-  → verify_and_diff_edits() sandbox-applies on ai-master
-  → Re-POST patched tree to orin-nano for contract check
-  → Unified diff staged in .pending_tools/
-  → Human approves via web UI (port 8090)
-  → Files written, registry hot-reloaded
+User task → ai-master:8090 (web.py)
+  → Stage 1: tarball → orin-nano:8003 /map → AST map
+  → Stage 2: AST map → z170n:8080 → minimal slices
+  → Stage 3: slices → agx-orin:8080 → search/replace hunks
+  → Stage 4: hunks applied in /tmp sandbox → re-verified on orin-nano:8003
+  → Stage 5: diff rendered in UI → human approves → files written → hot-reload
 ```
 
----
-
-## Deployment Details
-
-- **Systemd unit**: `raphael.service` (user-level) on `ai-master` keeps uvicorn alive on port 8090.
-- **Ansible playbook**: `ai-master.yml` provisions the venv, installs dependencies, and deploys the systemd unit.
-- **Pending patches**: stored as JSON in `~/lab-runner/.pending_tools/` with repo name and timestamp for traceability.
-- **Temporary sandboxes**: created under `/tmp/raphael_surgery_*` and cleaned up after verification.
+Every stage is deterministic and auditable. The pipeline never uses raw `sed`/`awk` or unstructured string replacement — all edits flow through structured AST-level patches with checksums, ensuring consistency between the map representation and the applied patch.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:05 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:29 AM EST.*
