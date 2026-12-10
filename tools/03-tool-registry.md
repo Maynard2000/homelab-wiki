@@ -27,94 +27,84 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force a tier.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force their tier.
 3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with a 2.5 s timeout. The model returns a single word.
-4. **Default** — Falls back to STRATEGY if strategy keywords exist, otherwise CODE.
+4. **Default** — Falls back to STRATEGY if strategy keywords appear; otherwise CODE.
 
 ---
 
-## Tool Catalogue
+## Complete Tool Table
 
 ### Infrastructure & Cluster Monitoring
 
-| Tool | Purpose |
-|------|---------|
-| `audit_node` | Read-only baseline/disk audit on a target node |
-| `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health` | Fast role-aware health check across all nodes |
-| `cluster_temps` | CPU/GPU temperatures across cluster |
-| `cluster_uptime` | Uptime and 1-min load average across nodes |
-| `discover_nodes` | LAN scan to discover SSH-accessible nodes, refresh inventory |
-| `du_disk_usage` | Sorted directory disk usage per node |
-| `hardware_inventory` | Read or re-probe hardware specs (RAM, GPU, NICs, SSD) |
-| `inspect_docker` | Read-only Docker inspection on a specific node |
-| `read_inventory` | List all known cluster machines from inventory.json |
+| Tool | Function | Description |
+|------|----------|-------------|
+| `audit_node` | `run(hostname)` | Read-only baseline/disk audit on a target node |
+| `check_docker` | `run()` | Docker service status + running containers on all nodes |
+| `cluster_health` | `run()` | Fast role-aware health check across all nodes |
+| `cluster_temps` | `run()` | CPU/GPU temperatures across all nodes |
+| `cluster_uptime` | `run()` | Uptime and 1-min load average across all nodes |
+| `discover_nodes` | `run()` | LAN scan to discover SSH-accessible nodes, refresh inventory |
+| `du_disk_usage` | `run()` | Sorted disk usage per directory on each node |
+| `hardware_inventory` | `run(node, refresh)` | Read or re-probe hardware specs (CPU, RAM, GPU, NICs) |
+| `inspect_docker` | `run()` | Read-only Docker inspection on a target node |
+| `read_inventory` | `run()` | List all cluster machines, IPs, OS, hardware from inventory.json |
 
 ### Code & Repository Operations
 
-| Tool | Purpose |
-|------|---------|
-| `code_audit_indexer` | AST-index a source file with symbol/import graph for patching |
-| `create_tool` | Draft a new tool and stage it for approval |
-| `git_sync` | Stage, commit, tag, and push in raphael or homelab-iac |
-| `grep_repo` | Regex search across repos returning matching lines |
-| `read_file` | Read a local text/YAML/Python file |
-| `repo_map` | Inspect file list, AST functions, routes, config keys |
-| `scout_and_surgery` | Multi-file patch workflow (map → scout → draft → diff) |
-| `restart_service` | Restart allowlisted service after patches |
+| Tool | Function | Description |
+|------|----------|-------------|
+| `code_audit_indexer` | `run(**kwargs)` | Graph-augmented RAG index of a source file for patching |
+| `create_tool` | `run(tool_name, spec)` | Draft a new homelab tool and stage for approval |
+| `git_sync` | `run(repo, message)` | Stage, commit, tag, and push in raphael or homelab-iac |
+| `grep_repo` | `run(repo, pattern, glob, context)` | Regex search across repos with context lines |
+| `read_file` | `run(path)` | Read a local text/Markdown/YAML/Python file |
+| `repo_map` | `run(repo)` | Inspect file list, AST functions, routes, config keys |
+| `scout_and_surgery` | `run(repo, task)` | Map → scout → draft verified multi-file patches |
+| `scan_source_directories` | `run(**kwargs)` | Scan source directories on cluster nodes |
 
 ### Knowledge & Memory
 
-| Tool | Purpose |
-|------|---------|
-| `rag_search` | Semantic vector search across playbooks/docs/wiki in Qdrant |
-| `remember_fact` | Stage a learned inference into profile_user.yaml |
-| `save_skill` | Append a validated runbook to SKILLS.md |
-| `search_history` | Search past chat threads for prior decisions |
-| `sync_rag` | Rebuild or incrementally update the Qdrant RAG index |
+| Tool | Function | Description |
+|------|----------|-------------|
+| `rag_search` | `run(query)` | Semantic vector search across playbooks/docs/wiki in Qdrant |
+| `remember_fact` | `run(fact, confidence, evidence)` | Stage a learned inference for operator approval |
+| `search_history` | `run(query, limit)` | Search past chat threads for prior decisions/topics |
+| `sync_rag` | `run(reset)` | Rebuild or incrementally update the Qdrant RAG index |
 
-### Wiki Management
+### Wiki (OtterWiki / wiki.home)
 
-| Tool | Purpose |
-|------|---------|
-| `wiki_read` | List or read Markdown pages in wiki.home |
-| `wiki_search` | Keyword search across all .md pages |
-| `wiki_write` | Create/update a page and commit to Git |
-| `wiki_manage` | Move/rename/delete pages or trigger re-index |
-| `curate_wiki` | Wiki curation operations |
+| Tool | Function | Description |
+|------|----------|-------------|
+| `curate_wiki` | `run(**kwargs)` | Curate wiki content |
+| `wiki_manage` | `run(action, src, dst)` | Move/rename/delete wiki pages or trigger re-index |
+| `wiki_read` | `run(page)` | List or read Markdown pages on wiki.home |
+| `wiki_search` | `run(keyword)` | Keyword search across all .md pages |
+| `wiki_write` | `run(page, content)` | Create/update a wiki page and commit to Git |
 
-### Web & Vision
+### Web, Vision & Utilities
 
-| Tool | Purpose |
-|------|---------|
-| `fetch_url` | Fetch readable plain text from an HTTP/HTTPS URL |
-| `web_search` | Public web search for docs/releases/troubleshooting |
-| `vision_analyze` | Analyze images via Qwen2.5-VL-7B on agx-orin |
-
-### Specialised / Mutating
-
-| Tool | Purpose |
-|------|---------|
-| `reset_sandbox` | Immutable overlayroot reset (mutating — confirmation-gated) |
-| `stage_netboot` | Stage netboot configuration |
-| `scan_source_directories` | Scan source directories across cluster |
-| `update_topology_cfg` | Edit node services, mounts, alert thresholds on topology |
+| Tool | Function | Description |
+|------|----------|-------------|
+| `fetch_url` | `run(url)` | Fetch readable plain text from an HTTP/HTTPS URL |
+| `vision_analyze` | `run(image_path, question)` | Analyze images via Qwen2.5-VL-7B on agx-orin |
+| `web_search` | `run(query)` | Public web search for docs/releases/troubleshooting |
+| `restart_service` | `run(service, confirmed)` | Restart allowlisted service after patches |
+| `save_skill` | `run(title, steps)` | Append a validated runbook to SKILLS.md |
+| `update_topology_cfg` | `run(node, ...)` | Track services, mounts, alert thresholds on topology |
+| `reset_sandbox` | `run(**kwargs)` | Immutable overlayroot reset via homelab-iac inventory |
+| `stage_netboot` | `run(**kwargs)` | Stage netboot configuration |
 
 ---
 
 ## Deployment & Wiring
 
-The entire stack is provisioned by the `ai-master.yml` Ansible playbook:
-
-- **Service unit**: `raphael.service` (user-scoped systemd) runs uvicorn on `127.0.0.1:{{ raphael_port }}`.
-- **Working directory**: `{{ runner_dir }}` (typically `~/lab-runner`).
-- **Virtual environment**: `{{ runner_dir }}/.venv` — all tool dependencies live here.
-- **TTS subsystem**: A separate `deploy_raphael_tts_ubuntu.yml` playbook installs Piper TTS with `onnxruntime-gpu`, creates directories for models/refs/output, and deploys voice configs via `migrate-raphael-voice.yml`.
-- **Retired services**: Hermes and SkillClaw are explicitly disabled/stopped to prevent port conflicts.
-- **Watchdog**: A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`).
-- **Mutating tool gate**: `reset_sandbox` requires explicit confirmation before execution (commit `e79e263`), passing `homelab-iac` inventory.ini and verifying boot timestamp change post-reset.
-
-All tools are invoked synchronously by the FastAPI app's tool-dispatch layer. The `router_triage.py` module gates which LLM backend handles the request, and the selected model decides which tools to call based on the conversation context.
+- **Playbook**: `ai-master.yml` provisions the control plane, creates the venv, installs dependencies, and manages the `raphael.service` user systemd unit.
+- **TTS Playbook**: `deploy_raphael_tts_ubuntu.yml` installs `espeak-ng`, `yt-dlp`, and Piper TTS with `onnxruntime-gpu` in a dedicated venv under `{{ piper_dir }}`.
+- **Voice Migration**: `migrate-raphael-voice.yml` exports voice config to `raphael.onnx.json`.
+- **Watchdog**: A 180 s background hang-watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`).
+- **Mutating tools** (`reset_sandbox`, `restart_service`, `create_tool`) require operator confirmation before execution. `create_tool` includes fence/think stripping and syntax retry hardening.
+- **Node naming**: `pi4-worker-01` was renamed to `worker-01` across telemetry, triage, and inventory (commit `da25942`).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:10 PM EST.*
