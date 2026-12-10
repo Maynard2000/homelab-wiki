@@ -50,66 +50,51 @@ The `/etc/sudoers` file is patched to include `#includedir /etc/sudoers.d` so dr
 
 Three baseline services are enabled and started by the playbook:
 
-- **sshd** — SSH daemon for remote access
-- **acpid** — ACPI event handler (power button, etc.)
-- **syslog** — System logging
+| Service | Purpose |
+|---|---|
+| `sshd` | Remote SSH access for Ansible and operator sessions |
+| `acpid` | ACPI event daemon (power-button handling) |
+| `syslog` | System logging (Alpine's built-in syslogd) |
 
 ---
 
-## What Each Component Does
+## What Each Component Does (Plain English)
 
-| Component | Purpose |
-|---|---|
-| `dnsmasq` | Lightweight DNS forwarder / DHCP server (installed, not enabled by playbook) |
-| `iptables` | Firewall rules for network filtering |
-| `openssh` / `openssh-client` | SSH server and client for remote administration |
-| `dosfstools` / `e2fsprogs` | Utilities for FAT and ext filesystem management |
-| `python3` + pip/virtualenv | Python runtime for scripting and tooling |
-| `openssl` | TLS/crypto operations |
+- **`dnsmasq`** — Installed but not explicitly enabled by the playbook. Available for lightweight DNS/DHCP if needed in future roles.
+- **`iptables`** — Packet-filtering rules; provides a baseline firewall capability.
+- **`dosfstools` / `e2fsprogs`** — Filesystem utilities for creating/checking FAT and ext filesystems on removable media or future block devices.
+- **`python3` + pip/virtualenv** — Enables Python-based tooling and automation on the node.
+- **`openssl`** — TLS/crypto utilities for certificate operations.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Deployment Path
+### Ansible Playbook
 
-The node is provisioned via the Ansible playbook `appliance.yml` in the `homelab-iac` repository:
+The node is provisioned via `~/homelab-iac/playbooks/appliance.yml`, targeting the `appliance` host group with `become: true` (root escalation). The playbook:
 
-```
-~/homelab-iac/playbooks/appliance.yml
-```
+1. Installs all packages via `community.general.apk`
+2. Patches `/etc/sudoers` to include the drop-in directory
+3. Writes `/etc/sudoers.d/wheel` with passwordless sudo rules
+4. Enables and starts `sshd`, `acpid`, and `syslog` via OpenRC
 
-**Playbook flow:**
+### Inventory & Registration
 
-1. **Package install** — Uses `community.general.apk` to install all baseline packages with cache update.
-2. **Sudoers patch** — Ensures `/etc/sudoers` includes the drop-in directory, then writes `/etc/sudoers.d/wheel` with passwordless rules for `maynard` and the `wheel` group. Both tasks validate with `visudo -cf`.
-3. **Service enable** — Loops over `sshd`, `acpid`, `syslog` and sets each to `enabled: true` and `state: started` via the `ansible.builtin.service` module (OpenRC on Alpine).
+The node is registered in `homelab-iac/inventory` with:
 
-### Node Registration
-
-In `profile_infra.yaml`, the node is registered with:
-
+- **Hostname:** `appliance`
+- **IP:** `192.168.1.167`
 - **Role (defined & detected):** `diskless-alpine-node`
 - **Role (future):** `seaweedfs-volume`
-- **Services defined:** `[]` (none)
-- **Services detected:** `[]` (none)
-- **Status:** `active`, **drift:** `none`
 
-### Network & Access
+### Service State
 
-- **IP:** `192.168.1.167`
-- **SSH:** Standard port 22 via `sshd`
-- **No application ports** are currently open beyond SSH
+Per `profile_infra.yaml`, the node has **zero defined or detected services** currently running beyond the baseline OpenRC daemons. No ports are exposed. The node status is `active` with **no drift** between defined and detected state.
 
 ### Data Flow
 
-With no active services, the node currently has no inbound data flows beyond SSH management traffic. When the future `seaweedfs-volume` role is activated, it will serve as a distributed storage volume node, likely exposing SeaweedFS data ports (typically 8080 for volume server, 9333 for master).
+As a diskless node with no active services, `appliance` currently functions as a **standby utility node** — reachable over SSH on the default port 22, ready to accept service deployments via the standard bringup SOP (create `/opt/<service>`, deploy via Ansible playbook, enable with OpenRC, verify).
 
 ---
-
-## Current State Summary
-
-The `appliance` node is a **clean slate** — fully provisioned with baseline tooling and remote access, but intentionally idle. It is ready to accept a future service deployment following the standard bringup SOP (select node → prepare directory → deploy via Ansible → start service → verify).
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:48 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:08 AM EST.*
