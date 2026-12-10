@@ -43,57 +43,77 @@ The `sandbox-immutable.yml` playbook configures the node's root filesystem as a 
 - **Package:** `overlayroot` (installed via apt)
 - **Config:** `/etc/overlayroot.conf` sets `overlayroot="tmpfs:size=1536m"`
 - **Initramfs:** Rebuilt with `update-initramfs -u` so the overlay hook activates at boot
-- **Reset:** A simple reboot restores the clean base image—no manual cleanup needed
-
-**To update the base OS:** Run the playbook with `-e overlay_mode=disabled`, reboot, apply patches, then re-enable the overlay.
-
-A verified `reset_sandbox` tool exists in the mutating-tools confirmation gate, which passes the `homelab-iac` inventory and verifies the boot timestamp changes after a reset—ensuring the overlay truly cycles.
+- **Reset:** To update the base OS, run the playbook with `-e overlay_mode=disabled`, reboot, patch the base image, then re-enable the overlay
 
 ---
 
-## Installed Services
+## Deployed Services
 
-### Nginx Container (Ansible-Deployed)
+### Nginx Container (`sandbox_nginx.yml`)
 
-The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker:
+A lightweight Nginx instance runs in Docker for testing reverse-proxy configs, static-site serving, or HTTP endpoint validation.
 
-- **Container Name:** `nginx_sandbox`
-- **Image:** `nginx:alpine`
-- **Port Mapping:** Host `8088` → Container `80`
-- **Restart Policy:** `unless-stopped`
-- **User:** `maynard` (added to `docker` group)
-
-**Playbook Flow:**
-
-1. Ensures `docker.io` is installed and the Docker service is started/enabled
-2. Adds user `maynard` to the `docker` group
-3. Pulls and starts the `nginx:alpine` container with port mapping
-4. Runs a health check polling `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
-5. Reports verification status
-
-> **Note:** Because the root is immutable, this container and its configuration will vanish on reboot unless the base image is updated or the overlay is disabled during deployment.
-
----
-
-## Deployment & Wiring
-
-All sandbox provisioning flows through the `homelab-iac` repository:
-
-| Component | Source |
+| Component | Detail |
 |-----------|--------|
-| Immutable root config | `playbooks/sandbox-immutable.yml` |
-| Nginx container | `playbooks/sandbox_nginx.yml` |
-| Node identity | `profile_infra.yaml` + inventory |
+| Container | `nginx_sandbox` |
+| Image | `nginx:alpine` |
+| Host Port | `8088` → container `80` |
+| Restart Policy | `unless-stopped` |
+| Docker User | `maynard` (added to `docker` group) |
 
-**Data flow:**
+**Deployment flow:**
 
-1. Ansible targets `hosts: sandbox` using the inventory IP `192.168.1.99`
-2. Playbooks run with `become: true` (root privileges)
-3. The immutable playbook writes `/etc/overlayroot.conf` and rebuilds initramfs
-4. The Nginx playbook manages Docker via `community.docker` collections
-5. Health checks delegate to `localhost` to avoid self-referencing issues on the Pi
-
-**Operational pattern:** Deploy → test → reboot to reset. If a configuration proves stable, promote it to a production node's playbook rather than persisting it on sandbox.
+1. Ansible installs `docker.io` via apt
+2. User `maynard` is added to the `docker` group
+3. Docker service is started and enabled
+4. Container is pulled and started with port mapping `8088:80`
+5. Health check polls `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:06 AM EST.*
+
+## Reset & Recovery
+
+Recent commits added a **verified `reset_sandbox` tool** that leverages the immutable overlayroot design:
+
+- **Mechanism:** Triggers a reboot, which discards all tmpfs writes and restores the clean base image
+- **Verification:** Passes `homelab-iac` inventory and checks boot timestamp to confirm the reset completed
+- **Safety gate:** `reset_sandbox` is registered in the mutating-tools confirmation gate, requiring explicit operator approval before execution
+
+This makes sandbox resets a one-command, auditable operation—no manual SSH and reboot required.
+
+---
+
+## Data Flow & Wiring
+
+```
+Operator / CI Pipeline
+        │
+        ▼
+  Ansible Playbooks (homelab-iac)
+        │
+        ├── sandbox-immutable.yml ──► overlayroot config + initramfs rebuild
+        │
+        └── sandbox_nginx.yml ─────► Docker install → nginx container :8088
+                                          │
+                                          ▼
+                                   HTTP health check (localhost delegate)
+```
+
+**Key paths:**
+
+- Playbooks live in `~/homelab-iac/playbooks/`
+- Inventory source: `~/homelab-iac/inventory.json`
+- No systemd units are formally defined—services run inside Docker or are ephemeral
+- The node has no persistent state; all configuration is re-applied via Ansible after each reboot
+
+---
+
+## Operational Notes
+
+- **No drift:** `profile_infra.yaml` confirms defined and detected states match with zero drift
+- **No loaded models:** Unlike `agx-orin` or `maynard`, sandbox runs no LLM inference
+- **WLAN disabled:** `wlan0` is down; all traffic routes over wired `eth0`
+- **Memory:** RAM details not reported in probe data (`max_capacity` empty); the 1536 MB tmpfs overlay cap is the primary memory constraint for writable state
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:45 AM EST.*
