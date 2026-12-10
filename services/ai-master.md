@@ -32,73 +32,67 @@ The core service is **Raphael**, a Python web application serving as the homelab
 - **Dynamic LLM node routing** with mode-aware Auto routing and dedicated Profile/Machines tabs
 - **Autonomous root-cause service ticket engine** and homepage Mailbox tab
 - **Agent mutation confirmation gate** with Brainstorm profile context
-- **Code audit indexer** and hardware-agnostic `scan_source_directories` tools
-- **Intelligent task routing**: heavy tasks routed to `agx-orin` with 65K context; audit/scan tasks routed to 65K context with capped tool output; policy questions skip tools entirely
+- **180-second background hang-watchdog** wired into task heartbeats and the ticket engine
+- **Verified `reset_sandbox` tool** for immutable overlayroot resets, gated behind the mutation confirmation fence
 
-### Key Python Dependencies
+### Key Python Dependencies (Pinned)
 
-| Package | Purpose |
-|---------|---------|
-| `fastapi` 0.165 + `uvicorn` 0.55 | Async web framework & ASGI server |
-| `openai` 3.61 | OpenAI-compatible client for LLM routing |
-| `httpx2` 2.17 / `aiohttp` 3.14 | Async HTTP for downstream API calls |
-| `pywebpush` 2.5 + `py-vapid` 1.9 | Web Push notification delivery |
-| `pydantic` 2.14 | Request/response schema validation |
-| `ddgs` 9.16 / `lxml` 6.2 | DuckDuckGo search & HTML parsing for tools |
-| `requests` 2.34 | Synchronous HTTP for tool execution |
-| `python-dotenv` 1.2 | Environment variable loading |
-| `PyYAML` 6.0 | YAML config parsing |
-| `cryptography` 51.0 | VAPID key handling for push |
+| Package | Version | Purpose |
+|---------|---------|---------|
+| fastapi | 0.165.0 | Web framework |
+| uvicorn | 0.55.0 | ASGI server |
+| openai | 3.61.0 | LLM API client |
+| pywebpush | 2.5.0 | Web Push delivery |
+| py-vapid | 1.9.6 | VAPID key management |
+| httpx2 | 2.17.0 | Async HTTP client |
+| pydantic | 2.14.4 | Data validation |
+| ddgs | 9.16.1 | DuckDuckGo search |
+| lxml | 6.2.1 | HTML/XML parsing |
+| cryptography | 51.0.1 | Crypto primitives |
 
-## Deployment & Wiring
+Full pinned list lives in `ai-master-requirements.txt`.
 
-### Ansible Playbook: `deploy_ai_master.yml`
+## How It's Deployed & Wired Together
 
-The entire control plane is provisioned via a single Ansible playbook targeting the `control` host group:
+### Deployment via Ansible
 
-1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
-2. **Python venv** — creates `~/lab-runner/.venv` and installs pinned dependencies from `ai-master-requirements.txt`
-3. **Systemd user unit** — deploys `raphael-web.service` to `~/.config/systemd/user/`
-4. **State drop-in** — adds `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` via `state.conf`
-5. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without login
-6. **Enable & start** — `systemctl --user enable raphael-web.service`
+The playbook `deploy_ai_master.yml` bootstraps the node from scratch:
+
+1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client` via apt.
+2. **Python venv** — creates a virtual environment at `~/lab-runner/.venv`.
+3. **Dependencies** — copies `ai-master-requirements.txt` into the app directory and installs all pinned packages into the venv.
+4. **Systemd unit** — deploys a **user-level** systemd service (`raphael-web.service`) that runs:
+   ```
+   uvicorn web:app --host <node-ip> --port 8090
+   ```
+5. **State drop-in** — a `state.conf` override injects `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and sets `TimeoutStopSec=3`.
+6. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without an active login session.
+7. **Enable & start** — reloads user systemd, enables `raphael-web.service`, and starts it immediately.
 
 ### Service Details
 
-- **Unit**: `raphael-web.service` (user-scoped systemd)
-- **ExecStart**: `~/lab-runner/.venv/bin/uvicorn web:app --host <loopback-ip> --port 8090`
-- **Port**: `8090`
-- **Restart policy**: `always` with 3-second delay
-- **Environment**: `PYTHONUNBUFFERED=1`, `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json`
+| Setting | Value |
+|---------|-------|
+| Unit name | `raphael-web.service` (user scope) |
+| Listen address | `192.168.1.102:8090` |
+| Working directory | `~/lab-runner` |
+| Restart policy | `always` (3s delay) |
+| State file | `/mnt/raphael-state/chat_threads.json` |
 
 ### Data Flow
 
-```
-Browser → :8090 (Uvicorn) → Raphael FastAPI
-                                ├── Chat threads → /mnt/raphael-state/chat_threads.json
-                                ├── LLM inference → z170n :8080 (llama.cpp, Qwen2.5-Coder-14B, 24K ctx)
-                                ├── Heavy tasks → agx-orin (65K ctx)
-                                ├── Tool execution → local subprocess / HTTP
-                                └── Web Push → pywebpush → browser VAPID subscription
-```
+- **Inbound**: Browser clients hit port **8090** for the chat UI and API endpoints.
+- **Outbound (LLM)**: Raphael routes inference requests via the OpenAI-compatible client to GPU workers—e.g., `z170n` on port **8080** running llama.cpp with Qwen2.5-Coder-14B (24K context).
+- **Outbound (TTS)**: Text-to-speech requests go to a Piper TTS server deployed on `thinkpad-p53` via `deploy_raphael_tts_ubuntu.yml` (voice model: `en_US-amy-medium`).
+- **Notifications**: Web Push payloads are sent to subscribed browsers using VAPID-signed messages.
+- **Tool execution**: The harness can invoke shell commands, create files, and reset sandboxes—all gated behind the mutation confirmation fence with syntax-retry hardening.
 
-### Downstream Inference: `z170n`
+### Recent Changes (from Git)
 
-The primary GPU worker runs **llama.cpp** on a GTX 1080 Ti:
-
-- **Model**: `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (alias `qwen2.5-coder-14b`)
-- **Port**: `8080`
-- **Context size**: 24,576 tokens
-- **CUDA arch**: 61 (Pascal)
-- **Stack directory**: `/home/maynard/ai-stack/`
-
-### Profile Registration
-
-In `profile_infra.yaml`, `ai-master` is registered with:
-
-- **Roles**: `control-plane`, `ansible-orchestrator`
-- **Service**: `raphael-web` on port `8090`, state `enabled` and `running`
-- **Accelerator**: `none` (confirms no local GPU inference)
+- `reset_sandbox` added to the mutating-tools confirmation gate and now verifies boot timestamp changes against the `homelab-iac` inventory.
+- `create_tool` fence/think stripping and syntax retry logic hardened.
+- `pi4-worker-01` renamed to `worker-01` across telemetry, triage, and inventory.
+- 180-second hang-watchdog wired into task heartbeats and the ticket engine.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:27 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:30 AM EST.*
