@@ -12,7 +12,9 @@ The Raphael Voice Pipeline is a multi-node, Ansible-driven system that trains, f
 |------|------|
 | `thinkpad-p53` | Training, export, TTS HTTP server |
 | `agx-orin` | Kokoro TTS, fine-tuned voice, STT sidecar |
-| `pi4-worker-01` | Lightweight CLI synthesis (Alpine) |
+| `worker-01` | Lightweight CLI synthesis (Alpine) |
+
+> **Note:** `worker-01` was previously named `pi4-worker-01`; it has been renamed in telemetry, triage, and inventory (commit `da25942`).
 
 ### Installed Components by Node
 
@@ -30,7 +32,7 @@ The Raphael Voice Pipeline is a multi-node, Ansible-driven system that trains, f
 - Systemd unit `raphael-tts` – keeps TTS service running
 - Systemd unit `raphael-stt` – faster-whisper STT sidecar (user: `maynard`)
 
-**`pi4-worker-01`** (Alpine – `deploy_raphael_tts_alpine.yml`)
+**`worker-01`** (Alpine – `deploy_raphael_tts_alpine.yml`)
 - Native Alpine packages: `py3-onnxruntime`, `py3-numpy`, `espeak-ng`, `ffmpeg`, `yt-dlp`
 - Piper base voice model in `/opt/raphael-tts/models/`
 - Synthesis wrapper (`/opt/raphael-tts/scripts/raphael_speak.py`)
@@ -40,55 +42,60 @@ The Raphael Voice Pipeline is a multi-node, Ansible-driven system that trains, f
 
 ## 2. What Each Service Does (Plain English)
 
-| Service | Purpose |
-|---------|---------|
-| `raphael-tts` (agx-orin) | Primary TTS endpoint; Kokoro engine + DSP |
-| `raphael-stt` (agx-orin) | Speech-to-text via faster-whisper |
-| `server.py` (thinkpad-p53) | GPU-accelerated Piper TTS HTTP API |
-| `raphael_speak.py` (pi4) | CLI-only synthesis, no HTTP server |
+- **Piper TTS Server (`thinkpad-p53`):** A Python HTTP server that loads the `en_US-amy-medium` ONNX model via `onnxruntime` (GPU-accelerated with CUDA fallback). It converts text to phoneme IDs using `espeak-ng`, runs inference, and returns WAV audio. This is the primary training and experimentation node.
 
-**`raphael-tts` on `agx-orin`** is the production voice endpoint. It exposes `POST /v1/audio/speech`, accepts text input, runs it through the Kokoro engine (voice `af_aoede` mapped from aliases like `great_sage`, `raphael`, `amy`), applies Raphael-specific DSP (stereo widening, EQ), and returns a WAV file. A `/health` endpoint confirms the voice model is loaded.
+- **Kokoro TTS (`agx-orin`):** A higher-fidelity TTS engine running on the Jetson Orin. It accepts requests at `/v1/audio/speech`, maps voice aliases (`great_sage`, `raphael`, `amy` → `af_aoede`), synthesizes at 0.96× speed, applies custom DSP post-processing (`apply_raphael_dsp`), and returns stereo 16-bit WAV. The `raphael-tts` systemd unit keeps it alive.
 
-**`raphael-stt` on `agx-orin`** runs faster-whisper as a sidecar, providing speech-to-text transcription. It runs under user `maynard` and starts after `network.target`.
+- **STT Sidecar (`agx-orin`):** A faster-whisper speech-to-text service running as the `raphael-stt` systemd unit under user `maynard`. It provides transcription capability alongside TTS for full voice interaction.
 
-**`server.py` on `thinkpad-p53`** is the training/validation TTS server. It loads the base `en_US-amy-medium` model via ONNX Runtime with CUDA, converts text to phoneme IDs using `espeak-ng`, runs inference, and serves audio over HTTP on port 8880.
-
-**`raphael_speak.py` on `pi4-worker-01`** is a lightweight CLI wrapper—no HTTP server, no systemd unit. It uses native Alpine ONNX Runtime packages for on-device synthesis when network access to the main servers isn't available.
+- **CLI Synthesis (`worker-01`):** A lightweight Alpine node for on-device speech generation without a persistent HTTP server. The `raphael_speak.py` script runs ONNX inference directly. The `extract_ref.sh` script pulls reference audio from YouTube, normalizes it with ffmpeg (highpass/lowpass/loudnorm), and saves a clean 22050 Hz mono WAV for voice cloning reference.
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Ansible Playbooks
+### Deployment Flow
 
-| Playbook | Target | Function |
-|----------|--------|----------|
-| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | Full TTS server + training env |
-| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` | Lightweight CLI synthesis |
-| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro TTS + DSP |
-| `deploy-orin-multimodal.yml` | `agx-orin` | Multimodal (TTS + STT) |
-| `migrate-raphael-voice.yml` | All nodes | Export fine-tuned voice |
+```
+homelab-iac/
+├── playbooks/
+│   ├── deploy_raphael_tts_ubuntu.yml   → thinkpad-p53
+│   ├── deploy_raphael_tts_alpine.yml   → worker-01
+│   ├── deploy-orin-kokoro.yml          → agx-orin
+│   ├── deploy-orin-multimodal.yml      → agx-orin
+│   └── migrate-raphael-voice.yml       → all nodes
+```
 
-### Voice Migration Flow (`migrate-raphael-voice.yml`)
+### Voice Migration Pipeline (`migrate-raphael-voice.yml`)
 
-This is the critical end-to-end pipeline that moves a fine-tuned voice from training to production:
+This three-play playbook handles the full lifecycle:
 
-1. **Export on `thinkpad-p53`**: Finds the latest PyTorch Lightning checkpoint (`.ckpt`), exports it to ONNX format as `raphael.onnx` using `piper.train.export_onnx`, and copies the config alongside it.
-2. **Stage to controller**: Fetches `raphael.onnx` + `raphael.onnx.json` to `/tmp/raphael-voice/` on the Ansible control node.
-3. **Deploy to `agx-orin`**: Copies both files into `/opt/raphael-multimodal/tts/voices/`, restarts `raphael-tts`, then polls `http://localhost:8880/health` (up to 5 retries) to confirm the voice loaded.
-4. **Retire legacy services**: Stops and disables `raphael-tts` on both `thinkpad-p53` and `pi4-worker-01`—the fine-tuned voice replaces the base model everywhere.
+1. **Export on `thinkpad-p53`:** Finds the newest PyTorch Lightning checkpoint (`.ckpt`), exports it to `raphael.onnx` via `piper.train.export_onnx`, copies the config JSON alongside it, and fetches both files to `/tmp/raphael-voice/` on the control node.
 
-### Ports & Data Flow
+2. **Deploy to `agx-orin`:** Copies `raphael.onnx` + `raphael.onnx.json` into `/opt/raphael-multimodal/tts/voices/`, restarts the `raphael-tts` systemd service, then polls `http://localhost:8880/health` (up to 5 retries) to confirm the voice loaded.
 
-- **Port 8880** – TTS HTTP API on both `thinkpad-p53` and `agx-orin`. Clients POST text, receive WAV audio.
-- **Kokoro voice aliasing** – On `agx-orin`, requests for `great_sage`, `raphael`, `amy`, or `af_aoede` all resolve to the `af_aoede` Kokoro voice, ensuring consistent output regardless of which name the caller uses.
-- **DSP chain** – After Kokoro generates mono samples, `apply_raphael_dsp()` converts to stereo PCM (2-channel, 16-bit) before writing the WAV response.
-- **Model download** – Both Ubuntu and Alpine playbooks use base64-encoded HuggingFace URLs to fetch the `en_US-amy-medium` ONNX model, avoiding clipboard/terminal path stripping issues.
+3. **Retire legacy on `worker-01`:** Stops and disables any leftover `raphael-tts` service (idempotent, `ignore_unreachable`).
 
-### Systemd Units on `agx-orin`
+### Key Ports & Endpoints
 
-- **`raphael-tts.service`** – Type `simple`, runs the Kokoro-backed FastAPI server. Restarted automatically after voice migration.
-- **`raphael-stt.service`** – Type `simple`, user `maynard`, `After=network.target`. Runs faster-whisper for transcription sidecar duties.
+| Service | Endpoint | Port |
+|---------|----------|------|
+| Piper TTS (`thinkpad-p53`) | `/opt/piper/server.py` | 8880 |
+| Kokoro TTS (`agx-orin`) | `/v1/audio/speech` | 8880 |
+| Kokoro Health (`agx-orin`) | `/health` | 8880 |
+
+### Systemd Units
+
+- **`raphael-tts.service`** – Runs the TTS HTTP server (Kokoro on `agx-orin`). Restarted after voice migration.
+- **`raphael-stt.service`** – Runs faster-whisper STT sidecar on `agx-orin` as user `maynard`, starts after `network.target`.
+
+### Data Flow Summary
+
+1. Training data and reference audio are prepared on `thinkpad-p53` (via `extract_ref.sh` or manual upload).
+2. PyTorch Lightning fine-tuning produces `.ckpt` checkpoints in `/opt/piper/piper-repo/lightning_logs/`.
+3. `migrate-raphael-voice.yml` exports the best checkpoint → ONNX → deploys to `agx-orin`.
+4. `agx-orin` serves the fine-tuned voice via Kokoro with DSP post-processing on port 8880.
+5. `worker-01` runs the base Piper model locally for lightweight/offline synthesis.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:19 AM EST.*
