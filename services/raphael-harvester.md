@@ -26,28 +26,29 @@ All files and directories are owned by `raphael_user` (defaults to `maynard`, th
 
 ### `sources.txt` — The Source Manifest
 
-This is a simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook populates it from four base64-encoded URL variables defined in the playbook's `vars` block:
-
-- **`ep1_url_b64`** — Episode 1 of the English Dub series
-- **`raphael_s2_clip_b64`** — Season 2 clip
-- **`ep2_url_b64`** — Episode 2 of the English Dub series
-- **`s1_full_url_b64`** — Full Season 1 episode
-
-Each URL is decoded at deploy time via `base64 -d` and written into `sources.txt` with its associated time-range segments.
+This is a simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook populates it with four base64-encoded URLs (decoded at deploy time) pointing to English Dub segments from the Great Sage / Raphael source material.
 
 ### `harvest_dataset.py` — The Batch Harvester & Slicer
 
-This Python script is the workhorse. It performs three jobs in sequence:
+A self-contained Python 3 script that:
 
-1. **Parse sources** — Reads `sources.txt`, skipping comments and blank lines, and builds a list of `(url, [time_ranges])` tuples.
-2. **Download raw audio** — For each URL, downloads the audio segment using `yt-dlp` (invoked via `subprocess`), saving intermediate files into `/opt/raphael-tts/dataset/raw/`.
-3. **Slice into WAV clips** — Uses `ffmpeg` silence detection to cut each raw segment into individual speech clips, writing numbered files (`raphael_001.wav`, `raphael_002.wav`, …) into `/opt/raphael-tts/dataset/wavs/`.
+- **Parses** `sources.txt` into a list of `(url, [ranges])` tuples.
+- **Downloads** each segment via `yt-dlp` into the `raw/` directory.
+- **Slices** each raw file into individual WAV clips using `ffmpeg` silence detection, writing them to `wavs/` with sequential names like `raphael_001.wav`.
+- **Tracks progress** via `.sliced_raw.log` so re-runs skip already-processed segments (incremental operation).
 
-The script is **incremental**: it maintains a done log (`.sliced_raw.log`) so that re-running it skips segments that have already been processed. It also auto-detects the next clip index by scanning existing `raphael_*.wav` files, ensuring no filename collisions.
+### Directory Layout
 
-### `.sliced_raw.log` — The Idempotency Guard
-
-A simple text log that records which raw segments have already been sliced. This makes the pipeline safe to re-run after adding new entries to `sources.txt` without re-downloading or re-processing existing data.
+```
+/opt/raphael-tts/
+├── scripts/
+│   └── harvest_dataset.py
+└── dataset/
+    ├── sources.txt
+    ├── .sliced_raw.log
+    ├── raw/          ← intermediate downloads
+    └── wavs/         ← final TTS training clips
+```
 
 ---
 
@@ -55,45 +56,41 @@ A simple text log that records which raw segments have already been sliced. This
 
 ### Deployment Target
 
-The playbook targets the Alpine worker node:
-
 | Node | Role |
 |---|---|
 | `pi4-worker-01` | Alpine worker (default target) |
 
-The target is configurable via the `target_worker` variable, defaulting to `pi4-worker-01`.
+The playbook targets `{{ target_worker | default('pi4-worker-01') }}`, allowing override via inventory or `--extra-vars`.
 
 ### Ansible Playbook Flow
 
-The playbook `deploy_raphael_harvester.yml` executes four tasks in order:
+The playbook `deploy_raphael_harvester.yml` executes these tasks in order:
 
-1. **Create directories** — Uses `ansible.builtin.file` with a loop to create `dataset/`, `dataset/raw/`, and `dataset/wavs/` with correct ownership and `0755` permissions.
-2. **Populate `sources.txt`** — Decodes the four base64 URL variables, writes them into `sources.txt` via a heredoc, and sets ownership.
-3. **Deploy `harvest_dataset.py`** — Uses `ansible.builtin.copy` to write the full Python script inline into `/opt/raphael-tts/scripts/`, making it executable (`0755`).
+1. **Create directories** — Ensures `dataset/`, `dataset/raw/`, and `dataset/wavs/` exist with correct ownership (`raphael_user:raphael_user`, mode `0755`).
+2. **Populate `sources.txt`** — Decodes four base64-encoded YouTube URLs (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`) and writes them with their time-range mappings into the manifest file.
+3. **Deploy `harvest_dataset.py`** — Copies the inline Python script to `/opt/raphael-tts/scripts/` with executable permissions.
 
 ### Data Flow
 
 ```
-sources.txt  ──►  harvest_dataset.py  ──►  raw/  ──►  wavs/
-(URLs + ranges)    (yt-dlp download)       (intermediate)  (final clips)
-                        │
-                        ▼
-                   .sliced_raw.log
-                   (idempotency tracking)
+YouTube URLs + time ranges
+        │
+        ▼
+  yt-dlp download → raw/
+        │
+        ▼
+  ffmpeg silence detect → wavs/raphael_NNN.wav
+        │
+        ▼
+  Piper TTS training pipeline (downstream)
 ```
 
-### Key Variables
+### Key Design Decisions
 
-| Variable | Default |
-|---|---|
-| `target_worker` | `pi4-worker-01` |
-| `raphael_user` | `maynard` (from `ansible_user`) |
-| `raphael_dir` | `/opt/raphael-tts` |
-| `dataset_dir` | `/opt/raphael-tts/dataset` |
-
-### No Systemd Unit or Cron
-
-The harvester is **not** scheduled as a systemd service or cron job. It is designed to be run manually (or invoked by an operator) after the playbook deploys it. This keeps it under human control—useful since the source URLs and time ranges may need manual curation before each batch run.
+- **Base64 encoding** of URLs in the playbook avoids shell-escaping issues with `&` and `=` characters in YouTube query strings.
+- **Incremental processing** via `.sliced_raw.log` means the script is safe to re-run; it skips segments already sliced.
+- **Sequential clip naming** (`raphael_001.wav`, `raphael_002.wav`, …) is computed by scanning existing files in `wavs/` for the highest index, ensuring no collisions on re-runs.
+- **No systemd unit or cron job** is provisioned by this playbook—the harvester is run manually or triggered on-demand after dataset sources are updated.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:56 PM EST.*
