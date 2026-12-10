@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 01:21 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 01:24 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -38,7 +38,7 @@
 | AI Master Node | [`services/ai-master`](/services/ai-master) | 2026-12-10 12:27 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-09 10:28 PM EST |
 | Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-10 12:37 AM EST |
-| Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-10 12:40 AM EST |
+| Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-10 01:24 AM EST |
 
 ## AI, RAG & Inference
 *RAG pipeline, vector store, LLM inference servers, tier-0 routing, edge deployment, and wiki automation.*
