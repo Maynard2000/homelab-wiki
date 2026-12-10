@@ -39,14 +39,14 @@ The playbook `deploy_tier0_router.yml` is a two-phase deployment:
 
 ## 2. What Each Service Does in Plain English
 
-| Service | Node | Purpose |
-|---------|------|---------|
-| `tailscaled` (hardened) | `pihole` (`192.168.1.2`) | Advertises LAN subnet over mesh VPN |
-| `raphael-router.service` | `orin-nano` | Fast local LLM for triage/routing |
+| Node | Service | Purpose |
+|------|---------|---------|
+| `pihole` (`192.168.1.2`) | `tailscaled` + sysctl | Routes LAN subnet over Tailscale mesh |
+| `orin-nano` | `raphael-router.service` | Fast local LLM for triage/routing |
 
-**Tailscale subnet routing** turns the Pi-hole into a subnet router. Any device on the Tailscale tailnet can reach `192.168.1.0/24` hosts without a traditional VPN gateway. The `--accept-dns=false` flag ensures Pi-hole remains the sole DNS authority (upstreaming to `1.1.1.1` / `1.0.0.1`).
+**Pi-hole Tailscale Router:** Without this, remote Tailscale clients can only reach the Pi-hole itself. By enabling IP forwarding and advertising `192.168.1.0/24`, every device on the LAN becomes reachable through the mesh VPN via the Pi-hole as a subnet router.
 
-**Raphael Router** runs `llama-server` with Qwen2.5-3B-Instruct (Q4_K_M quantization) on port `8085`. It uses all 99 GPU layers (`--n-gpu-layers 99`) with an 8192-token context window, providing sub-second inference for automated triage decisions.
+**Raphael Tier-0 Router:** A Qwen2.5-3B-Instruct model served via `llama-server` on port `8085`. It provides sub-second inference for lightweight triage decisions (intent classification, routing hints) without round-tripping to a cloud API. All 99 layers are offloaded to GPU (`--n-gpu-layers 99`) with an 8192-token context window.
 
 ---
 
@@ -54,34 +54,34 @@ The playbook `deploy_tier0_router.yml` is a two-phase deployment:
 
 ### Ports & Endpoints
 
-- **Pi-hole Tailscale:** No new ports — uses the existing Tailscale UDP tunnel. IP forwarding enables L3 routing from tailnet → LAN.
-- **Raphael Router:** Listens on `0.0.0.0:8085` (HTTP). Accessible over the LAN or Tailscale mesh.
+- **Pi-hole Tailscale:** No new listening port — uses the kernel routing table. Tailscale's `tailscaled` handles WireGuard on UDP/41641 internally.
+- **Raphael Router:** `orin-nano:8085` — HTTP API compatible with OpenAI's `/v1/chat/completions` schema.
 
 ### Systemd Units
 
-| Unit | File Path | Trigger |
-|------|-----------|---------|
-| `tailscaled` drop-in | `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` | Every `tailscaled` start |
-| `raphael-router.service` | `/etc/systemd/system/raphael-router.service` | Boot (`multi-user.target`) |
+| Unit | Host | Trigger |
+|------|------|---------|
+| `tailscaled.service.d/advertise-routes.conf` | `pihole` | `ExecStartPost` on every start |
+| `raphael-router.service` | `orin-nano` | `multi-user.target`, restart on failure |
 
 ### Data Flow
 
-1. **Tailscale path:** Remote device → Tailscale coordination → Pi-hole subnet route → LAN host.
-2. **Router LLM path:** Caller (e.g., Raphael agent) → HTTP POST to `orin-nano:8085` → Qwen2.5-3B inference → JSON response.
+1. **Remote client** connects via Tailscale → reaches `pihole` on the mesh.
+2. Pi-hole's kernel forwards traffic to any `192.168.1.x` host on the LAN.
+3. Triage requests hit `orin-nano:8085` for fast LLM classification.
+4. Results feed back into the ticket/routing engine.
 
-### Playbook Execution Order
+### Key Paths on Disk
 
-```
-harden-tailscale-router.yml   → targets: pihole
-deploy_tier0_router.yml       → phase 1: agx-orin (archive + fetch)
-                                 phase 2: orin-nano (deploy + enable)
-```
+- `/etc/sysctl.d/99-tailscale.conf` — forwarding flags
+- `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` — route advertisement
+- `/opt/llama.cpp/build/bin/llama-server` — inference binary
+- `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` — model weights
+- `/etc/systemd/system/raphael-router.service` — service definition
 
-Both playbooks use `become: true` where root access is needed (sysctl writes, systemd unit installation). The `raphael-router.service` runs as user `maynard` with `LD_LIBRARY_PATH` pointing to the local CUDA libraries at `/usr/local/cuda/lib64`.
+### Network Topology Note
 
-### Network Context
-
-All nodes reside on a flat Layer 2 network (`192.168.1.0/24`). No VLAN segmentation is in use — the Goalake core switch VLAN toggle remains OFF. Tailscale provides encrypted overlay connectivity; the subnet router simply extends that overlay to reach LAN-only devices.
+Per homelab directive DIR-004, the VLAN toggle on the Goake core switch stays **OFF**. All nodes operate on a flat Layer 2 network — no VLAN segmentation or assumed network isolation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:53 PM EST.*
