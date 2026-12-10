@@ -2,14 +2,14 @@
 
 ## Overview
 
-`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) serving as a diskless Alpine Linux compute node in the homelab. It was recently renamed from `pi4-worker-01` to `worker-01` across telemetry metadata, triage, and inventory (commit `da25942`). The node carries the role **diskless-alpine-worker** and is designed to run stateless workloads via an immutable overlayroot filesystem, with a verified `reset_sandbox` tool for clean-slate recovery.
+`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) serving as a diskless Alpine Linux compute node in the homelab. It was renamed from `pi4-worker-01` to `worker-01` across telemetry metadata, triage, and inventory (commit `da25942`). The node carries the role **diskless-alpine-worker** and is designed to run stateless workloads via an immutable overlayroot filesystem, with a verified `reset_sandbox` tool for clean-slate recovery.
 
 ## Hardware Profile
 
 | Spec | Detail |
 |---|---|
 | Model | Raspberry Pi 4 Model B Rev 1.1 |
-| CPU | 4 cores, max 1.5 GHz |
+| CPU | 4 cores, max 1.5 GHz (cur 1.1 GHz) |
 | Network | eth0 @ 1000 Mb/s |
 | MAC | `dc:a6:32:4e:56:be` |
 | NIC Driver | bcmgenet |
@@ -20,9 +20,9 @@ No GPU, PCI devices, or block devices are detected—consistent with a diskless 
 
 ## Endpoint & Addressing
 
-| Node | IP | SSH Port |
-|---|---|---|
-| `worker-01` (`192.168.1.196`) | `${INVENTORY.worker-01.ssh_port}` | via inventory |
+| Node | SSH Port |
+|---|---|
+| `worker-01` (`192.168.1.196`) | via inventory |
 
 All addressing resolves through the `homelab-iac` inventory (`~/homelab-iac/inventory.ini`). No hardcoded IPs or port literals are used in service configs—everything resolves through inventory variables.
 
@@ -40,60 +40,54 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node operates as a bare compute target. When services are eventually deployed here, the standard bring-up SOP applies:
+Currently, **no services are defined or detected** on `worker-01`. The node's service lists are all empty:
 
-1. **Select node** — confirm `worker-01` in the `homelab-iac` inventory.
-2. **Prepare directory** — create `/opt/<service>` on the node.
-3. **Deploy via Ansible** — run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start & enable** — use OpenRC (Alpine's init system) to start and enable the service.
-5. **Verify** — health check, review logs, rollback if needed.
-
-## Key Tooling: reset_sandbox
-
-Recent commits added a verified `reset_sandbox` tool specifically for this node's immutable architecture:
-
-- **Commit `e6c5a74`:** Added `reset_sandbox` for immutable overlayroot reset — wipes all ephemeral writes and restores the node to a known-good baseline.
-- **Commit `3aa41d3`:** Wired `reset_sandbox` to pass `homelab-iac` inventory.ini and verify boot timestamp changes, confirming a true reboot occurred.
-- **Commit `e79e263`:** Added `reset_sandbox` to the mutating_tools confirmation gate, requiring explicit operator approval before execution.
-
-This tool is critical for the node's operational model: any corrupted state, failed task, or security concern can be resolved with a single verified reset rather than manual intervention.
-
-## Data Flow & Wiring
-
-```
-Operator / Automation
-        │
-        ▼
-  homelab-iac inventory.ini
-  (resolves worker-01 IP, SSH port, FQDN)
-        │
-        ▼
-  SSH → worker-01 (192.168.1.196)
-        │
-        ▼
-  OpenRC init (Alpine Linux)
-  overlayroot = RAM-backed rootfs
-        │
-        ▼
-  Stateless workload execution
-  (no persistent services currently)
+```yaml
+services:
+  defined: []
+  detected: []
+  future: []
 ```
 
-The node has no systemd units, no running daemons, and no loaded models. Its `status.drift` is `none`, meaning defined intent matches detected reality perfectly.
+This is by design. As a diskless worker, `worker-01` does not host persistent daemons. It receives tasks, executes them in its ephemeral environment, and returns results. Any service deployment would follow the standard bring-up SOP:
 
-## Recent Commit History
+1. Select the node (`worker-01`)
+2. Create a service directory (`/opt/<service>`)
+3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
+4. Start and enable using OpenRC
+5. Verify health and logs
 
-| Commit | Summary |
+## Key Tooling & Recent Changes
+
+Recent commits have hardened the node's operational tooling:
+
+- **`reset_sandbox`** (commits `e6c5a74`, `3aa41d3`, `e79e263`): A verified tool for immutable overlayroot reset. It passes the `homelab-iac` inventory, verifies boot timestamp changes to confirm a clean reboot, and is gated behind a mutating-tools confirmation fence. This is the primary mechanism for returning `worker-01` to a known-good state.
+- **Hang-watchdog** (commit `5bd72a6`): A 180-second background watchdog wired into task heartbeats and the ticket engine. If a task on `worker-01` stops reporting, the watchdog triggers recovery.
+- **Tool hardening** (commit `4cea7fc`): Fence/think stripping and syntax retry logic for `create_tool`, improving reliability of tool generation on the node.
+
+## Drift & Status
+
+| Status Field | Value |
 |---|---|
-| `e79e263` | reset_sandbox added to confirmation gate |
-| `3aa41d3` | reset_sandbox wired to inventory + boot verify |
-| `e6c5a74` | reset_sandbox tool created |
-| `da25942` | Renamed pi4-worker-01 → worker-01 |
-| `5bd72a6` | 180s hang-watchdog wired into task heartbeats |
+| Defined | active |
+| Detected | active |
+| Drift | none |
 
-## Summary
+No configuration drift exists. The node's defined state matches its detected state perfectly.
 
-`worker-01` is a minimal, stateless Raspberry Pi 4 compute node. It runs no services today but is fully registered in the homelab inventory, carries a verified sandbox-reset tool for clean recovery, and follows the standard Ansible-driven deployment SOP when future workloads (such as the planned `seaweedfs-volume` role) are assigned to it.
+## Data Flow Summary
+
+```
+Task dispatch → worker-01 (RAM overlay)
+       ↓
+  Execute in ephemeral env
+       ↓
+  Heartbeat → watchdog (180s timeout)
+       ↓
+  Result returned / reset_sandbox on completion
+```
+
+The node never persists state locally. All durable data flows through external systems (the control node, inventory, or future seaweedfs volume). The `reset_sandbox` tool guarantees that even if a task leaves artifacts, a single reboot restores the pristine Alpine base image.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:50 AM EST.*
