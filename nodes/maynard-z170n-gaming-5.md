@@ -43,63 +43,83 @@ Both defined and detected roles match — **zero drift**.
 
 | Attribute | Value |
 |---|---|
-| **Port** | 8080 |
-| **Model** | qwen2.5-coder-7b |
+| **Port** | `8080` |
+| **Model** | `qwen2.5-coder-7b` |
 | **State** | Running (detected) / Enabled (defined) |
-| **Unit** | Referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
+| **Unit** | Managed via systemd (unit name from inventory) |
 
-**What it does:** `llama-server` is an HTTP server built on `llama.cpp` that exposes an OpenAI-compatible API for text generation. It loads the **qwen2.5-coder-7b** model — a 7-billion-parameter code-focused LLM — into the GTX 1080 Ti's VRAM and serves completions, chat, and fill-in-the-middle requests. This is the node's sole workload.
+**What it does:** `llama-server` is the HTTP inference endpoint. It loads the `qwen2.5-coder-7b` GGUF model into the GTX 1080 Ti's VRAM and exposes an OpenAI-compatible API on port 8080. Other nodes and the orchestrator send prompts here and receive completions back.
 
-**How it's wired:**
+**Data flow:**
 
-- The systemd unit (name resolved from the homelab-iac inventory variable) starts `llama-server` at boot with `state: enabled`.
-- It binds to port **8080** on the node's primary interface (`enp9s0` at 192.168.1.103).
-- The model file (`qwen2.5-coder-7b`) is loaded from local storage — likely the Samsung 970 EVO Plus NVMe for fast mmap access.
-- No Docker involvement — this is a **bare-metal** deployment, consistent with the `bare-metal-inference` role.
+- Inbound: HTTP requests on `:8080` from the homelab orchestrator or peer nodes
+- GPU: Model weights reside in VRAM (11 GB card fits the 7B coder model comfortably)
+- Storage: Model file served from the Samsung 970 EVO Plus NVMe for fast load times
 
 ---
 
-## Deployment & Configuration
+## Network & Connectivity
 
-### Infrastructure-as-Code
+| Interface | State | Speed | Driver |
+|---|---|---|---|
+| `enp9s0` (Killer E2400) | Up | 1000 Mb/s | `alx` |
+| `wlp10s0` (Intel 8260) | Up | n/a | `iwlwifi` |
 
-The node is fully described in two canonical files:
+The wired interface is the primary path. SSH access is available on the node's standard SSH port (defined in inventory). The node is reachable at `192.168.1.103`.
 
-- **`profile_infra.yaml`** — Declares the node's roles, services, and status within the homelab-iac repo. The service definition uses inventory variables for port and unit name, keeping the profile DRY.
-- **`maynard-z170n-gaming-5.yaml`** — A hardware probe snapshot (probed 2026-12-08) capturing the full system inventory: CPU topology, memory slots, block devices, NICs, and PCI devices. This is the ground truth for hardware drift detection.
+---
+
+## Storage Layout
+
+| Device | Model | Size | Type |
+|---|---|---|---|
+| `nvme0n1` | Samsung 970 EVO Plus | 1.8 TB | NVMe |
+| `sda` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
+
+The NVMe drive is the performance-critical disk — it holds the OS and model files. The three 1.8 TB HDDs provide bulk rotational storage. The OCZ SSD is a smaller SATA drive likely used for boot or swap.
+
+---
+
+## Deployment & Wiring
+
+### How It's Configured
+
+The node's intent is declared in **`profile_infra.yaml`** within the `homelab-iac` repository. This file specifies:
+
+- **Roles** (defined, detected, future)
+- **Services** (name, port, systemd unit, state)
+- **Hardware specs** (CPU, accelerator, memory)
+- **Status** (active/inactive, drift calculation)
+
+The node's hardware profile is captured in **`maynard-z170n-gaming-5.yaml`**, which records probed hardware facts (DMI, lscpu, lspci, lsblk, ip) as of the last discovery run (`2026-12-08T00:36:27Z`).
 
 ### Drift Detection
 
-The status block in `profile_infra.yaml` tracks three states:
+The homelab's discovery pipeline compares:
 
-- **Defined:** `active` — what the operator intends.
-- **Detected:** `active` — what discovery found on the machine.
-- **Drift:** `none` — perfect alignment.
+1. **Defined** (from `profile_infra.yaml`) — what the operator wants
+2. **Detected** (from live probing) — what's actually running
 
-The `loaded_models` field confirms `:8080 -> qwen2.5-coder-7b`, meaning the model is actively resident in memory and serving.
+For maynard, both sides agree: `llama-server` on `:8080` serving `qwen2.5-coder-7b`. Drift is **none**.
 
-### Network Identity
+### Recent Infrastructure Changes
 
-| Attribute | Value |
-|---|---|
-| **IP** | 192.168.1.103 |
-| **SSH** | Standard port (from inventory) |
-| **Primary NIC** | `enp9s0` (Killer E2400, 1 Gb/s) |
-| **Fallback NIC** | `wlp10s0` (Intel 8260, WiFi) |
+Recent commits to the homelab-iac repo show ongoing hardening:
 
-The node is reachable over the local LAN at `192.168.1.103:8080` for inference requests. The wired connection at 1 Gb/s is the primary path; WiFi is up as a fallback.
+- `reset_sandbox` tool added for immutable overlayroot resets
+- Task heartbeat hang-watchdog (180s) wired into the ticket engine
+- Telemetry metadata cleanup (node renames)
 
----
-
-## Recent Context
-
-Recent commits in the homelab-iac repo show active work on **sandbox tooling** (`reset_sandbox` for immutable overlayroot resets), **tool hardening** (fence/think stripping, syntax retry), and **telemetry cleanup** (renaming `pi4-worker-01` to `worker-01`). These changes affect the orchestration layer that dispatches tasks to nodes like maynard, but the node's own configuration and service state remain stable.
+These changes affect the orchestration layer that dispatches work to this node but don't alter the node's own service configuration.
 
 ---
 
 ## Summary
 
-maynard-Z170N-Gaming-5 is a focused, single-purpose inference node. Its GTX 1080 Ti runs qwen2.5-coder-7b via llama-server on port 8080, fully managed through homelab-iac with zero drift. The hardware is well-suited for its role — fast NVMe storage for model loading, 16 GB RAM for context, and gigabit Ethernet for low-latency API access. The planned `code-scout` role suggests future expansion into more autonomous code-analysis workflows.
+`maynard-Z170N-Gaming-5` is a focused, single-purpose inference node. Its GTX 1080 Ti runs a 7B coder model at low latency, making it the go-to for fast tactical code completions. The node is healthy, drift-free, and managed declaratively through the homelab-iac inventory system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:35 AM EST.*
