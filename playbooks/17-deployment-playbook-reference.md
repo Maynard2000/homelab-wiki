@@ -39,38 +39,37 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 - `-ctk q8_0` / `-ctv q8_0` — quantized key/value cache tensors
 - `-fa on` — flash attention enabled
 - `--spec-type draft-mtp` — speculative decoding with multi-token prediction
-- `-ot per_layer_token_embd=CPU` — token embedding layer offloaded to CPU
+- `-ot per_layer_token_embd=CPU` — token embedding offloaded to CPU
 
-### Ports & Systemd
+### Service Configuration
 
-Both playbooks write `/etc/systemd/system/llama-server.service` and bind to `0.0.0.0:8080`. The unit runs as `maynard`, depends on `network-online.target` and `jetson-clocks.service`, and restarts automatically on failure (`Restart=always`, `RestartSec=5`).
+Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service`:
 
-| Service | Port | Context Size |
-|---|---|---|
-| llama-server (32B) | 8080 | 24576 |
-| llama-server (Qwen4) | 8080 | 32768 |
+- **User:** `maynard`
+- **Port:** `8080` (bind `0.0.0.0`)
+- **Context:** 24576 tokens (32B) or 32768 tokens (Qwen4)
+- **Restart policy:** `always`, 5-second delay
+- **Dependencies:** `network-online.target`, `jetson-clocks.service`
 
-> **Note:** Only one llama-server unit can bind port 8080 at a time. Switching models requires stopping one and starting the other.
+The Qwen4 variant adds `--load-mode mmap`, `--lazy-mode on`, `--parallel 1`, `--slots`, and `--metrics` for production observability.
 
 ---
 
-## RAG Knowledge Base — Qdrant + FastEmbed API
+## RAG Knowledge Base — Qdrant + FastEmbed
 
 ### What Gets Installed
 
-**`deploy-orin-rag.yml`** sets up a two-component retrieval pipeline:
+**`deploy-orin-rag.yml`** sets up a two-component retrieval system:
 
-1. **Qdrant** — runs as a Docker container (`raphael-qdrant`) with NVMe-backed storage at `/opt/raphael-rag/qdrant_storage`. Exposed on port **6333**.
-2. **RAG API** — a FastAPI/Uvicorn server in a Python venv at `/opt/raphael-rag/venv`. Uses `BAAI/bge-small-en-v1.5` (384-dim, cosine distance) via FastEmbed for embeddings. Listens on port **8002**.
-
-The API auto-creates a `homelab_knowledge` collection on first boot. It supports document indexing (`/index`), semantic search (`/search`), and thread lifecycle management.
+1. **Qdrant** — runs as a Docker container (`raphael-qdrant`) with persistent storage at `/opt/raphael-rag/qdrant_storage`, exposed on port `6333`.
+2. **RAG API** — a FastAPI server using `fastembed` (BAAI/bge-small-en-v1.5, 384-dim vectors) for embedding and `qdrant-client` for vector search, listening on port `8002`.
 
 ### Data Flow
 
-```
-Document → FastEmbed (384-dim) → Qdrant upsert
-Query → FastEmbed → Qdrant cosine search → ranked results
-```
+- Documents are indexed via `POST /index` with source, path, text, and metadata fields.
+- Semantic search via `POST /search` accepts a query string, optional filters (source, status, project, target_hw), and returns ranked results.
+- The collection `homelab_knowledge` is auto-created on first run with cosine distance.
+- Embedding cache stored at `/opt/raphael-rag/cache`.
 
 ---
 
@@ -78,16 +77,14 @@ Query → FastEmbed → Qdrant cosine search → ranked results
 
 ### What Gets Installed
 
-**`deploy-orin-kokoro.yml`** deploys a FastAPI TTS sidecar at `/opt/raphael-multimodal/tts/server.py` using:
+**`deploy-orin-kokoro.yml`** deploys a FastAPI TTS sidecar at `/opt/raphael-multimodal/tts/`:
 
-- **Kokoro-82M ONNX** model (`kokoro-v1.0.onnx`) + voices bundle (`voices-v1.0.bin`)
-- **Fitted Great Sage DSP** parameters (`raphael_dsp.json`) — pitch lift 1.08, pre-emphasis 0.085, 3-tap reverb, stereo widening at 6.8 ms
+- **Model:** Kokoro-82M ONNX (`kokoro-v1.0.onnx`) with voices bundle (`voices-v1.0.bin`)
+- **DSP:** Fitted "Great Sage Crystalline" parameters in `raphael_dsp.json` (pitch lift 1.08, pre-emphasis 0.085, 3-tap reverb)
+- **Port:** `8880`
+- **Dependencies:** `kokoro-onnx`, `soundfile`, FastAPI, NumPy in a shared venv at `/opt/raphael-multimodal/venv`
 
-Runs in the multimodal venv at `/opt/raphael-multimodal/venv` with `kokoro-onnx` and `soundfile` installed.
-
-| Service | Port | Framework |
-|---|---|---|
-| Kokoro TTS | 8880 | FastAPI |
+The server lazily loads the model on first request and applies DSP post-processing before returning WAV audio.
 
 ---
 
@@ -100,7 +97,7 @@ Runs in the multimodal venv at `/opt/raphael-multimodal/venv` with `kokoro-onnx`
 | RAG API | 8002 | HTTP |
 | Kokoro TTS | 8880 | HTTP |
 
-All services bind on `agx-orin` (`192.168.1.128`) and are accessible on the local network.
+All services bind `0.0.0.0` on the AGX Orin, accessible at `192.168.1.128`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:35 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:20 PM EST.*
