@@ -39,33 +39,53 @@ Both defined and detected roles match — **zero drift**.
 
 ## Services
 
-### llama-server (Primary)
+### What's Running
 
-| Attribute | Value |
-|---|---|
-| **Port** | `8080` |
-| **Model** | `qwen2.5-coder-7b` |
-| **State** | Running (detected) / Enabled (defined) |
-| **Unit** | Managed via systemd (unit name from inventory) |
+| Service | Port | State | Model |
+|---|---|---|---|
+| `llama-server` | 8080 | Running | qwen2.5-coder-7b |
 
-**What it does:** `llama-server` is the HTTP inference endpoint. It loads the `qwen2.5-coder-7b` GGUF model into the GTX 1080 Ti's VRAM and exposes an OpenAI-compatible API on port 8080. Other nodes and the orchestrator send prompts here and receive completions back.
+This is the node's sole service. It is defined in `profile_infra.yaml` with a systemd unit (referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`) and set to **enabled** at boot. The detected state confirms it is actively running and serving the **qwen2.5-coder-7b** model on port **8080**.
 
-**Data flow:**
+### What `llama-server` Does
 
-- Inbound: HTTP requests on `:8080` from the homelab orchestrator or peer nodes
-- GPU: Model weights reside in VRAM (11 GB card fits the 7B coder model comfortably)
-- Storage: Model file served from the Samsung 970 EVO Plus NVMe for fast load times
+`llama-server` is the HTTP inference endpoint built on llama.cpp. It loads a GGUF-format model into GPU VRAM and exposes an OpenAI-compatible API (chat completions, embeddings, etc.) on port 8080. Other nodes and the orchestrator send inference requests here; the node responds with generated tokens. Because this node runs **bare-metal** (no Docker), the service talks directly to the CUDA driver and GTX 1080 Ti with no containerization overhead.
+
+### Loaded Models
+
+- `:8080` → **qwen2.5-coder-7b**
+
+This is the only model currently loaded. The 7B-parameter coder model fits comfortably within the 11 GB VRAM budget, leaving headroom for KV-cache during inference.
 
 ---
 
-## Network & Connectivity
+## Deployment & Wiring
 
-| Interface | State | Speed | Driver |
-|---|---|---|---|
-| `enp9s0` (Killer E2400) | Up | 1000 Mb/s | `alx` |
-| `wlp10s0` (Intel 8260) | Up | n/a | `iwlwifi` |
+### How It's Configured
 
-The wired interface is the primary path. SSH access is available on the node's standard SSH port (defined in inventory). The node is reachable at `192.168.1.103`.
+The node's entire identity is declared in two places:
+
+1. **`profile_infra.yaml`** — the homelab's infrastructure-as-code profile. It defines the node's roles, services, expected state, and drift semantics. The service definition uses inventory variable interpolation (`${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}`) to keep port and unit references DRY across the IaC repo.
+
+2. **`maynard-z170n-gaming-5.yaml`** — the hardware probe snapshot. This file captures the node's physical inventory: CPU topology, memory slots, block devices, NICs, and PCI devices. It was last probed on **2026-12-08T00:36:27Z**.
+
+### Network Endpoints
+
+The node is reachable via:
+
+- **IP**: `192.168.1.103`
+- **SSH**: standard port (defined in inventory)
+- **Inference API**: port `8080` (HTTP)
+- **Primary NIC**: `enp9s0` at 1000 Mb/s (Qualcomm Atheros Killer E2400, driver `alx`)
+- **Fallback NIC**: `wlp10s0` (Intel Wireless 8260, driver `iwlwifi`)
+
+### Drift Status
+
+| Defined | Detected | Drift |
+|---|---|---|
+| active | active | **none** |
+
+The node's defined state (active, llama-server enabled on 8080) matches the detected reality exactly. No configuration drift exists.
 
 ---
 
@@ -79,47 +99,13 @@ The wired interface is the primary path. SSH access is available on the node's s
 | `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
 
-The NVMe drive is the performance-critical disk — it holds the OS and model files. The three 1.8 TB HDDs provide bulk rotational storage. The OCZ SSD is a smaller SATA drive likely used for boot or swap.
-
----
-
-## Deployment & Wiring
-
-### How It's Configured
-
-The node's intent is declared in **`profile_infra.yaml`** within the `homelab-iac` repository. This file specifies:
-
-- **Roles** (defined, detected, future)
-- **Services** (name, port, systemd unit, state)
-- **Hardware specs** (CPU, accelerator, memory)
-- **Status** (active/inactive, drift calculation)
-
-The node's hardware profile is captured in **`maynard-z170n-gaming-5.yaml`**, which records probed hardware facts (DMI, lscpu, lspci, lsblk, ip) as of the last discovery run (`2026-12-08T00:36:27Z`).
-
-### Drift Detection
-
-The homelab's discovery pipeline compares:
-
-1. **Defined** (from `profile_infra.yaml`) — what the operator wants
-2. **Detected** (from live probing) — what's actually running
-
-For maynard, both sides agree: `llama-server` on `:8080` serving `qwen2.5-coder-7b`. Drift is **none**.
-
-### Recent Infrastructure Changes
-
-Recent commits to the homelab-iac repo show ongoing hardening:
-
-- `reset_sandbox` tool added for immutable overlayroot resets
-- Task heartbeat hang-watchdog (180s) wired into the ticket engine
-- Telemetry metadata cleanup (node renames)
-
-These changes affect the orchestration layer that dispatches work to this node but don't alter the node's own service configuration.
+The NVMe drive is the primary boot/model storage. The three 1.8 TB HDDs provide bulk spinning-disk capacity. The OCZ SSD is a smaller SATA drive likely used for OS or swap.
 
 ---
 
 ## Summary
 
-`maynard-Z170N-Gaming-5` is a focused, single-purpose inference node. Its GTX 1080 Ti runs a 7B coder model at low latency, making it the go-to for fast tactical code completions. The node is healthy, drift-free, and managed declaratively through the homelab-iac inventory system.
+`maynard-Z170N-Gaming-5` is a focused, single-purpose inference node. Its GTX 1080 Ti runs qwen2.5-coder-7b via `llama-server` on port 8080, serving as the homelab's fast-response code inference endpoint. The node is drift-free, bare-metal, and managed entirely through the `homelab-iac` inventory system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:40 PM EST.*
