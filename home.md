@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 02:25 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 02:27 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Infrastructure
 *Pages related to the architecture and infrastructure of the system.*
@@ -96,7 +96,7 @@
 | Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | 2026-12-10 05:11 AM EST |
 | Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | 2026-12-10 05:13 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-10 02:09 PM EST |
-| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-10 03:13 AM EST |
+| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-10 02:27 PM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-10 03:37 AM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-10 03:40 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-10 03:42 AM EST |
