@@ -41,18 +41,18 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
+| `fetch_url` | Fetch and extract readable plain text from a URL |
 | `web_search` | Search the public web for docs, releases, troubleshooting |
 | `wiki_read` | List or read Markdown pages on `wiki.home` |
 | `wiki_search` | Read-only keyword search across wiki pages |
 
-### Persistence & Version Control
+### Persistence & Workflow
 
 | Tool | What It Does |
 |------|--------------|
 | `remember_fact` | Append a bullet point to `MEMORY.md` |
 | `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
-| `git_sync` | Stage, commit, and push changes in `raphael` or `homelab-iac` repos |
+| `git_sync` | Stage, commit, and push in `raphael` or `homelab-iac` repos |
 
 ### Provisioning & Mutation
 
@@ -68,39 +68,37 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 
 ### Tool Dispatch Flow
 
-1. **Request arrives** → orchestrator classifies intent against `TOOL_NAME` / `TOOL_DESC` registry.
-2. **`create_tool` gate** → only activates on explicit "create/build/make a tool" phrasing; otherwise bypassed.
+1. **Request arrives** → orchestrator classifies intent against `TOOL_NAME` / `TOOL_DESC` strings.
+2. **`create_tool` gate** → only fires on explicit "create/build/make a tool" phrasing; otherwise bypassed.
 3. **`run(**kwargs)`** → matched tool executes in a managed thread; results stream back to the orchestrator.
 4. **Error fence** → `create_tool` strips fence/think tokens and retries syntax up to 2 times before aborting.
 
 ### Inventory as Single Source of Truth
 
-All cluster-facing tools (`audit_node`, `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`) read from `~/lab-runner/inventory.json`. The `discover_nodes` tool is the only tool that *writes* to this file—it scans the LAN, detects SSH-accessible hosts, and refreshes both `inventory.json` and `inventory.md`.
+All cluster-aware tools (`audit_node`, `cluster_health`, `check_docker`, `cluster_temps`, `cluster_uptime`, `discover_nodes`) read from `~/lab-runner/inventory.json`. The `discover_nodes` tool refreshes this file by scanning the LAN for SSH-accessible hosts, detecting OS, init system, hardware, RAM, GPU, and Docker status, then writing both `inventory.json` and `inventory.md`.
 
 ### `reset_sandbox` — Mutation Safety
 
 Recent commits hardened `reset_sandbox`:
 
-- It now passes the `homelab-iac` `inventory.ini` to identify target nodes.
-- It verifies the boot timestamp actually changes after the overlayroot reset, confirming the operation succeeded.
-- It is gated behind the mutating-tools confirmation flow, requiring explicit user approval before execution.
+- It passes the `homelab-iac` `inventory.ini` to identify target nodes.
+- It verifies the boot timestamp changed after the overlayroot reset, confirming the operation succeeded.
+- It is gated behind the **mutating_tools confirmation gate**, requiring explicit user approval before execution.
 
 ### Background Watchdog
 
-A **180-second hang-watchdog** runs in the background, wired into task heartbeats and the ticket engine. If a tool invocation exceeds 180 seconds without a heartbeat, the watchdog flags it and the ticket engine records the stall.
+A **180-second hang-watchdog** runs in the background, wired into task heartbeats and the ticket engine. If a tool invocation exceeds 180 seconds without a heartbeat, the watchdog flags it and escalates through the ticket system.
 
 ### Git Integration
 
-The `git_sync` tool operates on two allowed repositories:
+The `git_sync` tool manages two allowed repositories:
 
-- **`raphael`** — the wiki and knowledge base
-- **`homelab-iac`** — infrastructure-as-code (Ansible inventories, playbooks)
-
-It stages, commits, and pushes changes, keeping the control plane's local state synchronized with remote origins.
+- **`raphael`** — the AI assistant's own workspace (wiki, memory, skills).
+- **`homelab-iac`** — infrastructure-as-code repo containing Ansible playbooks, inventory files, and provisioning configs.
 
 ### Node Naming Convention
 
-Per recent commit `da25942`, the worker node formerly named `pi4-worker-01` is now referenced as **`worker-01`** across telemetry metadata, triage logic, and inventory files.
+Per recent commit `da25942`, the former `pi4-worker-01` has been renamed to **`worker-01`** across telemetry metadata, triage logic, and inventory files. All references now use the simplified hostname.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:06 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:22 PM EST.*
