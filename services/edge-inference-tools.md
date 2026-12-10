@@ -21,65 +21,90 @@ The `z170n` node (Intel i7-6700K, NVIDIA GTX 1080 Ti) runs llama.cpp-style infer
 
 ---
 
-## 2. What Each Service Does
+## 2. What Each Service Does (Plain English)
 
-### Vision Analysis (`vision_analyze.py`)
+### Tiered Inference Strategy
 
-A Python tool plugin registered in the lab-runner tool registry. When the LLM agent needs to interpret an image—whether a screenshot, a network diagram, or a terminal capture—it invokes `vision_analyze.py`, which sends the image to the Qwen2.5-VL-7B model running on the AGX Orin. The model returns structured text describing the image contents, which the agent then uses to reason about the task at hand.
+The homelab splits LLM work into two tiers to balance speed and depth:
 
-### Tiered Inference Routing
+- **Fast tier (`z170n`):** Everyday queries, tool-call loops, and lightweight chat run on the GTX 1080 Ti at high token rates. This node is the workhorse for routine interactions—no need to wake the AGX Orin for a simple question.
+- **Heavy tier (`agx-orin`):** Complex planning, multi-file code surgery, and vision-language tasks escalate to the AGX Orin's 32B-class model. The Orin's unified memory architecture handles larger context windows and multimodal inputs that wouldn't fit comfortably on the 1080 Ti's 11 GB VRAM.
 
-The orchestrator implements a **mode-aware Auto routing** system (added in commit `1a069cb`) that selects the appropriate inference node based on query complexity:
+### Vision Analysis Tool
 
-- **Simple queries** → routed to `z170n` (GTX 1080 Ti, high token throughput, low latency)
-- **Complex reasoning** → escalated to `agx-orin` (32B-class model, deeper context understanding)
-- **Routing decisions** → handled by `qwen2.5-3b-router` on `orin-nano`, a lightweight model dedicated solely to classification
+The `vision_analyze.py` tool on `ai-master` sends images (screenshots, diagrams, terminal captures) to the AGX Orin's Qwen2.5-VL-7B model for local image understanding. This keeps all visual data on the LAN—no cloud OCR or external vision APIs.
 
-The orchestrator also features a **4-zone KV cache architecture** (commit `350d283`) with thread lifecycle management and a context-aware `create_tool` gate, ensuring that tool invocations are only created when the conversation context genuinely requires them.
+### Tool Registry & Agent Plugins
 
-### Tool Execution Harness
+The `ai-master` control plane hosts a registry of Python-based tool plugins that the LLM agent can invoke during task execution. Key tools include:
 
-The harness (commit `44e802c`) caps consecutive tool parse/lint errors at **2 retries** before aborting, preventing runaway loops when the model generates malformed tool calls. This is a critical safety mechanism for the multi-pass reasoning pipeline.
+- **`vision_analyze.py`** — delegates image understanding to the AGX Orin
+- **`stage_netboot.py`** — stages hands-free netboot profiles on the PXE server
+- **`read_inventory`** — lists all known cluster machines, their IPs, OS, hardware, RAM, and GPUs from `inventory.json`
+- **`fetch_url`** — fetches and extracts readable plain text from HTTP/HTTPS URLs
+- **`git_sync`** — stages, commits, and pushes changes in allowed local repos (`raphael` or `homelab-iac`)
+- **`remember_fact`** / **`save_skill`** — appends facts to `MEMORY.md` or validated runbooks to `SKILLS.md`
+- **`wiki_read`** / **`wiki_search`** — read-only access to wiki.home Markdown pages
+- **`web_search`** — searches the public web for documentation, releases, or troubleshooting info
 
-### Lab-Runner Tool Registry
+### Local-First Privacy Services
 
-Hosted on `ai-master`, this registry contains Python-based tool plugins that the LLM agent can invoke during reasoning passes. Key tools include:
+Beyond inference, the homelab runs several privacy-sensitive services entirely on the LAN and Tailscale HTTPS:
 
-- `vision_analyze.py` — image understanding via AGX Orin
-- `stage_netboot.py` — PXE netboot profile staging
-- `read_inventory` — cluster machine listing with IPs, hardware, and GPU details
-- `git_sync` — stage, commit, and push changes in the `raphael` or `homelab-iac` repos
-- `wiki_read` / `wiki_search` — access to the homelab wiki at `http://wiki.home`
-- `remember_fact` / `save_skill` — persistent memory and runbook storage
+- **Voice transcription** — local speech-to-text
+- **Great Sage DSP speech synthesis** — local text-to-speech
+- **Semantic RAG search** — local vector/embedding search over homelab knowledge
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Node Configuration
+### Infrastructure as Code
 
-The `z170n` node is provisioned via the Ansible playbook `homelab-iac/playbooks/z170n.yml`, which configures it as a **GPU Inference Compute Node** running llama.cpp with the GTX 1080 Ti. The playbook handles driver installation, model deployment, and service configuration.
+All worker services are provisioned declaratively via **Ansible playbooks** stored in `~/homelab-iac`. The workflow is:
 
-### Inference Flow
+1. **Inspect & commit** — playbook changes are reviewed and committed to Git before execution
+2. **Execute** — Ansible applies the declarative state to target nodes
+3. **Verify** — post-deployment checks confirm services are running correctly
 
-1. **User query** arrives at the orchestrator
-2. **Router model** (`qwen2.5-3b-router` on `orin-nano`) classifies complexity
-3. **Auto-routing** selects the target node (`z170n` for fast, `agx-orin` for heavy)
-4. **Reasoning pass** executes on the selected node (e.g., `qwen2.5-coder-14b` on `z170n`)
-5. **Tool calls** are gated by the context-aware `create_tool` mechanism
-6. **Vision requests** are dispatched to `vision_analyze.py` → AGX Orin
-7. **Results** are returned through the harness with error-capped retry logic
+### Data Flow
 
-### Data Flow Summary
+```
+User Query
+    │
+    ▼
+ai-master (Control Plane)
+    │
+    ├──► z170n:8080 (Fast Inference — everyday queries)
+    │
+    ├──► agx-orin (Heavy Reasoning — 32B model)
+    │         │
+    │         └──► Qwen2.5-VL-7B (Vision Analysis)
+    │
+    └──► Tool Plugins (vision_analyze.py, stage_netboot.py, etc.)
+```
 
-- **Inference traffic** stays entirely on the LAN/Tailscale—no external API calls
-- **Tool invocations** flow through the lab-runner registry on `ai-master`
-- **Inventory and memory** persist in `inventory.json` and `MEMORY.md` respectively
-- **Wiki content** is served from `http://wiki.home` with mobile-friendly linting enforced by `_wiki_guard` (commit `c1c32d0`)
+- **`ai-master`** acts as the control plane—it never holds heavy model weights or vector databases. It routes requests, manages tool invocations, and maintains state.
+- **`z170n`** serves as the fast inference node, running GGUF models on port 8080 via llama.cpp-style serving.
+- **`agx-orin`** handles the heavy lifting—both text reasoning (32B-class) and vision-language tasks (Qwen2.5-VL-7B).
 
-### Recent Architecture Changes
+### Recent Changes
 
-The latest commits have added **dynamic LLM nodes**, **dedicated Profile/Machines tabs**, and **Agent/Brainstorm/Raw themes** to the orchestrator UI, giving operators finer control over which models handle which workloads and how conversations are themed.
+Recent commits have focused on hardening the tool ecosystem:
+
+- **`reset_sandbox`** tool added with a mutating-tools confirmation gate and inventory verification
+- **`create_tool`** hardened with fence/think stripping and syntax retry logic
+- **180s background hang-watchdog** wired into task heartbeats and the ticket engine
+- **`pi4-worker-01` renamed to `worker-01`** across telemetry metadata, triage, and inventory
+
+### Key Ports & Endpoints
+
+| Service | Node | Port |
+|:---|:---|:---|
+| Fast Inference (llama.cpp) | `z170n` | 8080 |
+| Wiki | `wiki.home` | 80 (HTTP) |
+
+> **Note:** Additional ports for the AGX Orin inference server and other services are not specified in the current Canonical Git Files. Use `read_inventory` or check Ansible playbooks in `homelab-iac` for authoritative port mappings.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:19 PM EST.*
