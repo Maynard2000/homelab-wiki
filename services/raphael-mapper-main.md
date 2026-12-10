@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that serves as the **mapping layer** in Raphael's code-editing pipeline. It accepts a tarball of a source repository, parses all relevant files into an Abstract Syntax Tree (AST) map, Web Contract Map, and Config Key Map, then returns a structured JSON response plus LLM-ready Markdown. This lets Raphael's AI pipeline inspect multi-file projects using ~1.5k–3k tokens instead of reading entire files.
+`raphael-mapper` is a **stateless FastAPI microservice** that acts as the mapping layer in Raphael's code-editing pipeline. It accepts a tarball of a source repository, parses all relevant files into an Abstract Syntax Tree (AST) map, Web Contract Map, and Config Key Map, then returns structured JSON plus LLM-ready Markdown. This lets Raphael's AI pipeline inspect multi-file projects using ~1.5k–3k tokens instead of reading entire files.
 
 ---
 
@@ -47,21 +47,20 @@ Handles three web technologies:
 
 | Language | What It Extracts |
 |---|---|
-| **HTML** | Element tags, IDs, classes, `src`/`href` references |
-| **CSS** | Selectors, property declarations, media queries |
-| **JavaScript** | Function declarations, `fetch`/`axios` calls, DOM queries |
+| **HTML** | Element IDs, classes, form actions, link targets |
+| **CSS** | Selector names, media queries, custom properties |
+| **JS** | Function declarations, `fetch`/`axios` calls, event listeners |
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat inventory of all configuration keys and their values across the repository.
+Parses `.json`, `.yml`, and `.yaml` files to extract key-value configuration pairs, enabling the contract report to surface environment-specific settings.
 
 ### 5. Contract Builder (`contract.py`)
 
-Three key functions:
+Aggregates all parsed data into a **contract report** — a structured summary of routes, dependencies, and cross-file references. Also renders:
 
-- **`build_contract_report(parsed)`** — Cross-references all parsed data to produce a structured contract: which routes exist, which templates they reference, which CSS classes are used, and any mismatches (e.g., a route references a template that doesn't exist).
-- **`render_markdown(parsed, contract)`** — Converts the full parse output into compact, LLM-ready Markdown.
-- **`render_config_section(parsed)`** — Appends a config key summary section to the Markdown.
+- `render_markdown()` — LLM-ready Markdown of the full AST map
+- `render_config_section()` — Appended config key summary
 
 ---
 
@@ -69,35 +68,30 @@ Three key functions:
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) creates `/opt/raphael-mapper`, sets up an isolated Python `venv`, installs FastAPI + uvicorn, and copies the application code.
-2. A **systemd unit** (`raphael-mapper.service`) runs uvicorn bound to `0.0.0.0:8003` under the `raphael` user.
-3. The service is enabled at boot and auto-restarts on failure.
+1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`:
+   - Creates `/opt/raphael-mapper` with an isolated Python `venv`
+   - Copies source files (`main.py`, `parsers/`, `contract.py`)
+   - Installs dependencies (FastAPI, uvicorn)
+   - Writes and enables `raphael-mapper.service`
 
-### Request Data Flow
+2. **Systemd unit** (`raphael-mapper.service`) runs uvicorn bound to port `8003`, restarting on failure.
 
-```
-Tarball Upload → POST /map
-  → SHA-256 digest computed
-  → Cache check (LRD eviction, max 16 entries)
-  → Tar extracted in-memory (BytesIO)
-  → Files filtered by extension (.py, .html, .css, .js, .json, .yml, .yaml)
-  → Ignored dirs: .git, __pycache__, venv, node_modules, .pytest_cache, .mypy_cache
-  → Each file dispatched to its parser
-  → Contract report built from all parsed results
-  → Markdown rendered for LLM consumption
-  → JSON response returned + cached
-```
+### Data Flow (Request Lifecycle)
 
-### Caching Strategy
-
-The service uses an `OrderedDict`-based LRU cache keyed on the SHA-256 hash of the uploaded tarball. Maximum 16 entries; oldest evicted on overflow. Cache hits return instantly with `"cache_hit": true` appended to the response.
+1. Client sends `POST /map` with a `.tar.gz` archive of a repository.
+2. `main.py` computes a **SHA-256 digest** of the raw bytes for cache lookup.
+3. **Cache hit** → returns the stored response immediately (with `cache_hit: true`).
+4. **Cache miss** → iterates tarball members, skipping `.git`, `__pycache__`, `venv`, `node_modules`, dotfiles, and non-code extensions.
+5. Each file is dispatched to the appropriate parser (`.py` → `py_parser`, `.html` → `web_parser`, etc.).
+6. `build_contract_report()` aggregates results; `render_markdown()` produces LLM-ready output.
+7. Response is stored in an **LRU cache** (max 16 entries, `OrderedDict`-based eviction).
 
 ### Key Design Decisions
 
-- **Stateless by design** — no database, no persistent storage. All state lives in the in-memory cache.
-- **In-memory tar extraction** — archives are read into `BytesIO`, never written to disk.
-- **Extension whitelist** — only recognized file types are parsed; everything else is silently skipped.
-- **Dotfile exclusion** — any path component starting with `.` is skipped via `_should_skip()`.
+- **Stateless & cache-only**: No database. The in-memory LRU cache (16 entries) avoids re-parsing identical repos but is lost on restart.
+- **Extension whitelist**: Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` are processed — all other files are ignored.
+- **Error-tolerant decoding**: Files are decoded with `errors="replace"` to prevent a single bad encoding from crashing the entire parse.
+- **Tar safety**: Uses `tarfile.open(mode="r:*")` for auto-detection of compression; raises HTTP 400 on malformed archives.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:08 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:17 PM EST.*
