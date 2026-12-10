@@ -42,10 +42,10 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 - Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
 - Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
 - Copies application files from `files/raphael-mapper/` into the install directory.
-- Writes a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
+- Installs a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always` and a 3-second restart delay.
 - Enables and starts the service immediately.
 
-**Data flow:** HTTP requests hit port `8003` → Uvicorn → FastAPI app (`main:app`) → tree-sitter parsers for AST analysis.
+**Data flow:** HTTP requests hit port `8003` → Uvicorn → FastAPI app (`main:app`) → tree-sitter parsers analyze source code ASTs and BeautifulSoup parses web contracts.
 
 ---
 
@@ -54,20 +54,20 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | Property | Detail |
 |---|---|
 | **Target host** | `pi4-worker-01` |
+| **Service name** | Piper TTS server |
 | **Install directory** | `/opt/piper` |
 | **Model** | `en_US-amy-medium.onnx` |
-| **Runtime** | Python HTTP server (stdlib `ThreadingHTTPServer`) |
-| **Privilege escalation** | `doas` or `sudo` (auto-detected) |
+| **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime |
 
-**What it does:** Deploys a custom text-to-speech synthesis server tuned for the "Raphael" voice character. The playbook:
+**What it does:** Deploys a custom text-to-speech synthesis server on the Pi 4 worker. The playbook uses a `raw` module (no Python dependency on target) to:
 
-- Writes a self-contained Python server (`/opt/piper/server.py`) that uses `onnxruntime` with the Piper ONNX model.
-- Converts text → IPA phonemes via `espeak-ng`, maps them to model IDs, and runs inference.
-- Applies custom DSP post-processing: +4% pitch lift for a crystalline tone, plus an 11 ms harmonic shimmer (18% wet mix) for character.
-- Inference scales are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
-- Outputs 16-bit mono WAV audio via a simple HTTP GET endpoint with a `/health` check.
+- Set the system clock to a fixed date for reproducible builds.
+- Write a self-contained `server.py` that loads the Piper ONNX model via `onnxruntime` (CPU provider).
+- Convert input text to phoneme IDs using `espeak-ng` with IPA output.
+- Apply custom DSP post-processing: +4% pitch lift for a youthful/crystalline tone, plus an 11ms harmonic shimmer effect (18% wet mix) for character.
+- Serve synthesized WAV audio over HTTP with a `/health` endpoint.
 
-**Data flow:** HTTP GET with text → `espeak-ng` IPA conversion → phoneme ID mapping → ONNX inference → DSP post-processing → WAV bytes returned.
+**Synthesis pipeline:** Text → `espeak-ng` (IPA phonemes) → phoneme ID mapping → ONNX inference (noise_scale=0.25, length_scale=0.88, noise_w=0.30) → DSP post-processing → WAV output.
 
 ---
 
@@ -79,34 +79,17 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Source directory** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that pulls dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used for auditing and iterating on TTS training data pipelines without SSH-ing into the node manually.
+**What it does:** A lightweight inspection playbook that pulls dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used to audit and iterate on TTS training data quality without SSH-ing into the target interactively.
 
 ---
 
-### 4. `deploy-orin-llm.yml` — LLM Server on Orin
+## Deployment Patterns & Wiring
 
-Referenced in the repository for compiling and deploying `llama-server` on Orin-class hardware. The playbook handles CMake compilation of the llama.cpp inference engine.
-
----
-
-## Service Bring-Up SOP
-
-Per the runbook (`wiki.home/runbooks/service-bringup-sop.md`), deploying any new service follows this sequence:
-
-1. **Select target node** — choose from the fleet (`orin`, `appliance`, `pi4-worker-01`).
-2. **Prepare directory** — create `/opt/<service>` on the node.
-3. **Deploy via Ansible** — run the corresponding playbook from `~/homelab-iac/playbooks/`.
-4. **Start & enable** — ensure systemd (or OpenRC) has the unit active.
-5. **Verify** — health check, review logs, rollback if needed.
-6. **Post-deploy hygiene** — commit to `homelab-iac`, update wiki.
+- **Privilege escalation:** `deploy_mapper.yml` uses `become: true` at the play level. `deploy_tts.yml` uses inline privilege escalation via `doas` or `sudo` within a `raw` command.
+- **Systemd integration:** Services are registered as systemd units under `/etc/systemd/system/`, enabled at boot, and managed with `daemon_reload` + restart handlers.
+- **Inventory precedence:** Where `ARCHITECTURE.md` and `inventory.json` conflict, `inventory.json` wins (per `INF-001`).
+- **Node alias:** `jetson-orin` and `agx-orin` refer to the same node (per `INF-002`).
+- **Verification:** Worker node deployments are verified with `--check --diff` before any apply (per `DIR-007`).
 
 ---
-
-## Known Pitfalls & Lessons
-
-- **Sandbox inventory syntax:** Play-level list syntax + `ansible_connection: local` causes local execution on `ai-master` instead of SSH to `sandbox-pi` (`192.168.1.99`). Fix: use standard YAML `all → children` structure.
-- **Reserved port `8080` on `sandbox-pi`:** An existing `python3` service binds `0.0.0.0:8080`, causing `address already in use` errors for container port mappings. Always check `ss -tlnp` before assigning ports.
-- **Pre-flight ping:** Always run `ansible -i <inventory> <group> -m ping` before executing new staging playbooks.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:01 AM EST.*
