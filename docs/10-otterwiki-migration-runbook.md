@@ -28,20 +28,19 @@ OtterWiki is a Markdown-based wiki engine. It stores all pages as files in a Git
 
 ### Docker Compose Stack
 
-The `docker-compose.yml` defines a single service called `otterwiki`. It pulls the `redimp/otterwiki:2` image, maps host port 8080 to the container's internal port 80, and bind-mounts `/opt/otterwiki/app-data` from the host into `/app-data` inside the container. The container is set to `restart: unless-stopped`, so Docker will bring it back after a reboot or crash.
+The `docker-compose.yml` defines a single service called `otterwiki`. It pulls the `redimp/otterwiki:2` image, maps host port 8080 to the container's internal port 80, and bind-mounts `/opt/otterwiki/app-data` from the host into `/app-data` inside the container. The container is set to `restart: unless-stopped`, so Docker will bring it back after a reboot or crash without manual intervention.
 
 ### Ansible Playbook (`otterwiki.yml`)
 
-The playbook targets `hosts: orin-nano` and runs with `become: true` (root). It performs these tasks in order:
+The playbook targets `hosts: orin-nano` and runs with `become: true` (root). It performs five key tasks:
 
-- **Install `docker-compose-v2`** via apt (cached for 1 hour).
-- **Create directories** `/opt/otterwiki` and `/opt/otterwiki/app-data` owned by `maynard` with mode `2775` (setgid ensures new files inherit the group).
-- **Deploy the compose file** to `/opt/otterwiki/docker-compose.yml` with mode `0664`.
-- **Ensure Docker is enabled and running** via systemd.
-- **Bring the stack up** with `docker compose up -d --remove-orphans`.
-- **Enforce recursive ownership** on `app-data` to `maynard:maynard`.
+- **Installs `docker-compose-v2`** via apt (with a 1-hour cache window).
+- **Creates directories** `/opt/otterwiki` and `/opt/otterwiki/app-data` owned by `maynard:maynard` with mode `2775` (setgid ensures new files inherit the group).
+- **Deploys the compose file** inline (content is templated directly in the playbook, not pulled from a separate file).
+- **Ensures Docker is enabled and running** via systemd.
+- **Brings the stack up** with `docker compose up -d --remove-orphans`, then recursively enforces ownership on `app-data`.
 
-A handler named `Recreate OtterWiki container` fires `docker compose up -d --force-recreate` whenever the compose file changes, ensuring config edits take effect immediately.
+A handler named `Recreate OtterWiki container` fires whenever the compose file changes, running `docker compose up -d --force-recreate` to apply config updates with zero manual steps.
 
 ---
 
@@ -57,24 +56,24 @@ Browser → wiki.home:8080 → Docker port map → container:80 (OtterWiki)
                                     /opt/otterwiki/app-data (host disk)
 ```
 
-All wiki content lives on the host filesystem under `/opt/otterwiki/app-data`. The container writes to `/app-data`, which is the same directory via bind mount. This means you can back up, rsync, or inspect the wiki data without touching Docker internals.
+All wiki content lives on the host filesystem. The container never writes to its own overlay layer—everything persists through the bind mount.
 
 ### Migration Procedure
 
-If you need to move OtterWiki to a new node, follow the runbook in `migrate-otterwiki.md`:
+If you ever need to move OtterWiki to a new node, the runbook prescribes four steps:
 
 1. **Stop** the container on the source node:
    ```bash
    docker-compose -f /opt/otterwiki/docker-compose.yml down
    ```
 
-2. **Sync data** with rsync, preserving UIDs:
+2. **Sync data** with rsync, preserving UIDs and permissions:
    ```bash
    rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ \
      user@target-node:/opt/otterwiki/app-data/
    ```
 
-3. **Update playbooks** — change `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml` to the new node. Verify with:
+3. **Update Ansible inventory** — change `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml` to point at the new node. Validate with:
    ```bash
    ansible-playbook -i ~/homelab-iac/inventory.ini \
      ~/homelab-iac/playbooks/otterwiki.yml --check --diff
@@ -82,19 +81,14 @@ If you need to move OtterWiki to a new node, follow the runbook in `migrate-otte
 
 4. **Verify** that `http://wiki.home` loads pages and logins correctly, then clean up the old host.
 
-### Key Ports and Services on orin-nano
+### Key Ports and Endpoints
 
-OtterWiki coexists with other Tier-0 sidecars on orin-nano. The port map below shows how traffic is segregated:
+- **8080/tcp** on `orin-nano` — the only exposed port; serves the wiki UI and API.
+- No other services depend on OtterWiki's port; Pi-hole DNS resolves `wiki.home` to the node's IP, and a reverse proxy (if present) forwards traffic to `localhost:8080`.
 
-| Service | Port | Purpose |
-|---|---|---|
-| OtterWiki | 8080 | Wiki web UI |
-| STT sidecar | 8001 | Speech-to-text (Whisper) |
-| TTS sidecar | 8880 | Text-to-speech (Kokoro) |
-| Qdrant | 6333 | Vector DB for RAG |
-| RAG API | 8002 | Retrieval-augmented generation |
+### Systemd Interaction
 
-Each service runs independently. OtterWiki has no dependency on the AI sidecars, but the RAG pipeline indexes wiki content, so keeping the wiki available ensures the knowledge base stays current for retrieval queries.
+OtterWiki itself does not run as a native systemd unit. Instead, the playbook ensures the **Docker daemon** (`docker.service`) is enabled and started. Docker's own restart policy (`unless-stopped`) handles container lifecycle after boot.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:07 PM EST.*
