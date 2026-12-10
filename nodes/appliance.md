@@ -52,23 +52,24 @@ Three baseline services are enabled and started by the playbook:
 
 | Service | Purpose |
 |---|---|
-| `sshd` | Remote SSH access for Ansible and operator sessions |
-| `acpid` | ACPI event daemon (power-button handling) |
-| `syslog` | System logging (Alpine's built-in syslogd) |
+| `sshd` | Remote SSH access for management |
+| `acpid` | ACPI event daemon (power events) |
+| `syslog` | System logging |
 
-No application-level services are currently defined or detected on this node.
+No application-level services are defined or detected. The `services` list in the node YAML is empty (`defined: []`, `detected: []`).
 
 ---
 
-## Roles & Future Plans
+## Role & Future Plans
 
-| State | Role |
+| Field | Value |
 |---|---|
-| **Defined** | `diskless-alpine-node` |
-| **Detected** | `diskless-alpine-node` |
-| **Future** | `seaweedfs-volume` |
+| **Defined role** | `diskless-alpine-node` |
+| **Detected role** | `diskless-alpine-node` |
+| **Future role** | `seaweedfs-volume` |
+| **Drift** | None |
 
-The node's defined and detected roles are in sync — **no drift**. The future role `seaweedfs-volume` indicates a planned expansion to serve as a distributed storage volume node using SeaweedFS, but no services, ports, or units are configured for this yet.
+The node is currently in a **standby state**—provisioned and reachable, but not yet carrying workloads. Its future role as a SeaweedFS volume node would add distributed object storage capacity to the homelab.
 
 ---
 
@@ -76,42 +77,38 @@ The node's defined and detected roles are in sync — **no drift**. The future r
 
 ### Ansible Playbook
 
-The node is provisioned via the playbook `~/homelab-iac/playbooks/appliance.yml`, targeting the `appliance` host group with `become: true` (root escalation). The playbook:
+The node is provisioned via `~/homelab-iac/playbooks/appliance.yml`:
 
-1. Installs all baseline packages via `community.general.apk`
-2. Patches `/etc/sudoers` to include the drop-in directory
-3. Writes the passwordless-sudo drop-in file
-4. Enables and starts the three OpenRC services
+1. **Package install** — Uses `community.general.apk` to install the full package list with cache refresh.
+2. **Sudo hardening** — Ensures `/etc/sudoers` includes the `sudoers.d` drop-in directory, then writes the `wheel` drop-in file with `0440` permissions.
+3. **Service enablement** — Loops over `sshd`, `acpid`, `syslog` and sets each to `enabled: true, state: started` via the `ansible.builtin.service` module (which maps to OpenRC on Alpine).
 
-### Inventory & Registration
-
-The node is registered in the homelab inventory (`appliance.yaml`) with:
+### Inventory & Identity
 
 - **Hostname:** `appliance`
 - **IP:** `192.168.1.167`
-- **SSH:** Standard port (defined in inventory variables)
-
-It appears in the `profile_infra.yaml` node registry with `status: active` and `drift: none`, meaning the operator-defined intent matches the machine-observed reality.
+- **Inventory source:** `~/homelab-iac/inventory.json`
+- **Profile reference:** `profile_infra.yaml` (registered, status active, no drift)
 
 ### Service Bringup Path
 
-Per the homelab's **Service Bringup SOP**, when a new service is eventually deployed to this node (e.g., SeaweedFS), the workflow is:
+Per the homelab SOP, any future service deployment to this node would follow:
 
-1. Select `appliance` as the target node
-2. Create the service directory (e.g., `/opt/<service>`)
-3. Deploy via a new Ansible playbook (e.g., `playbooks/seaweedfs.yml`)
-4. Start and enable the service using OpenRC
-5. Verify health, review logs, and commit to `homelab-iac`
+1. Select `appliance` as the target node.
+2. Create a service directory (e.g., `/opt/<service>`).
+3. Deploy via an Ansible playbook (e.g., `~/homelab-iac/playbooks/<service>.yml`).
+4. Start and enable the service using OpenRC.
+5. Verify health, review logs, and commit changes to `homelab-iac`.
 
 ### Data Flow
 
-Currently, the node has **no inbound or outbound service traffic**. It is reachable only via SSH on the management network (`192.168.1.167`). It does not participate in any inter-node data flows, load balancing, or service mesh.
+Currently, no application data flows through this node. It is reachable over SSH on the `192.168.1.0/24` LAN segment and can be managed remotely. Once the SeaweedFS volume role is activated, it would join the distributed storage mesh, accepting replication traffic from other nodes on the cluster.
 
 ---
 
 ## Summary
 
-The `appliance` node is a deliberately minimal Raspberry Pi 4 running Alpine Linux in diskless mode. It exists as a provisioned, registered edge device with baseline tooling installed but no active workloads. Its future role as a SeaweedFS volume node is planned but not yet implemented. The node is healthy, drift-free, and ready for service deployment when needed.
+The `appliance` node is a **provisioned but idle** Raspberry Pi 4 running Alpine Linux. It has baseline tooling installed (Python, git, networking utilities) and three core OpenRC daemons, but carries no workloads today. It is tracked in `profile_infra.yaml` with zero drift and is earmarked for a future SeaweedFS volume role.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:53 PM EST.*
