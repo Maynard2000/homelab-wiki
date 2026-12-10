@@ -35,7 +35,7 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
 | `read_inventory` | List all known machines, IPs, OS, hardware, RAM, GPUs |
-| `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
+| `discover_nodes` | LAN scan to discover SSH-accessible nodes; updates inventory |
 
 ### Knowledge & Memory
 
@@ -50,56 +50,50 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract readable text from an HTTP/HTTPS URL |
+| `fetch_url` | Fetch and extract readable plain text from a URL |
 | `web_search` | Search the public web for docs, releases, troubleshooting |
 
-### Deployment & Infrastructure
+### Automation & Deployment
 
 | Tool | What It Does |
 |------|--------------|
-| `create_tool` | Create a new tool module (explicit user request only) |
+| `create_tool` | Create a new tool module (only on explicit request) |
 | `git_sync` | Stage, commit, and push changes in allowed repos |
 | `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
+| `code_audit_indexer` | Audit a source file across cluster nodes; build symbol index |
 
 ---
 
 ## (3) How It Is Deployed and Wired Together
 
-### Orchestrator & Thread Lifecycle
+### Orchestrator & Dispatch Flow
 
-The orchestrator sits between the user (or AI assistant) and the tool modules. It uses a **4-zone KV cache** to maintain context across multi-step interactions:
+1. **Request arrives** → the orchestrator classifies intent using the 4-zone KV cache (short-term context, tool schemas, session state, and long-term memory zones).
+2. **Thread lifecycle** manages multi-step conversations: each tool invocation runs within a thread that tracks state, allowing chained calls (e.g., `discover_nodes` → `cluster_health` → `remember_fact`).
+3. **`create_tool` gate** — a context-aware check that only activates when the user explicitly says "create," "build," or "make" a new tool. This prevents accidental tool generation during normal operations.
 
-- **Zone 1** – System prompt and persona context
-- **Zone 2** – Conversation history and recent turns
-- **Zone 3** – Active tool results and intermediate state
-- **Zone 4** – Persistent memory (facts, skills, inventory snapshots)
+### Error Handling & Safety
 
-Thread lifecycle management ensures that each conversation thread maintains its own cache zones, preventing cross-contamination between independent tasks.
+- The **harness** wraps every tool execution. If a tool produces a parse or lint error, the harness retries up to **2 consecutive times** before aborting the call. This prevents runaway retry loops while still allowing transient failures to self-heal.
+- `_wiki_guard.py` centralizes all path validation and Markdown linting, enforcing rules like the max 4-column mobile table constraint. It provides error recovery so malformed output can be caught and corrected before reaching the user.
 
-### Context-Aware `create_tool` Gate
+### Inventory as Single Source of Truth
 
-The `create_tool` tool is gated behind explicit user intent. The orchestrator inspects the incoming request and only routes to `create_tool` when the user explicitly says "create," "build," or "make" a new tool. This prevents accidental tool generation during normal operations.
+Most cluster-facing tools (`audit_node`, `check_docker`, `cluster_health`, `cluster_temps`, `cluster_uptime`, `read_inventory`) read from `~/lab-runner/inventory.json` to determine target nodes, IPs, and capabilities. The `discover_nodes` tool is the only tool that *writes* to inventory — it performs a LAN scan, detects OS/init/hardware/RAM/GPU/Docker status via SSH, and updates both `inventory.json` and `inventory.md`.
 
-### Error Handling & Retry Cap
+### Git Integration
 
-The harness wraps every tool invocation with a parse/lint validation layer. If a tool's output fails parsing or linting checks, the harness retries up to **2 consecutive times** before aborting. This cap prevents runaway retry loops that could waste tokens or hang the orchestrator. The `_wiki_guard.py` module centralizes all path validation, Markdown linting, and error recovery logic, ensuring consistent defensive parsing across tools.
+The `git_sync` tool is scoped to two allowed repositories: **raphael** (wiki and tool source) and **homelab-iac** (infrastructure-as-code). It handles staging, committing, and pushing in a single call, keeping the lab's configuration and documentation version-controlled.
 
-### Inventory-Driven Architecture
+### Recent Enhancements
 
-Most cluster tools (`audit_node`, `check_docker`, `cluster_health`, `cluster_temps`, `cluster_uptime`) read from `inventory.json` to determine target nodes. The `discover_nodes` tool performs LAN scanning via SSH, detects OS, init system, hardware, RAM, GPU, and Docker status, then updates both `inventory.json` and `inventory.md`. This keeps the inventory current without manual editing.
+Recent commits have added:
 
-### Git Sync & Wiki Integration
-
-The `git_sync` tool is restricted to two allowed repositories: **raphael** and **homelab-iac**. It handles staging, committing, and pushing in a single operation. Wiki tools (`wiki_read`, `wiki_search`) interface with the `wiki.home` service for read-only documentation access.
-
-### Data Flow Summary
-
-1. User request arrives at the orchestrator
-2. Orchestrator classifies intent and selects the appropriate tool
-3. Tool executes against target nodes or local resources
-4. Output passes through `_wiki_guard` linting/validation
-5. On failure: retry up to 2 times, then abort
-6. On success: result is cached in Zone 3 and returned to the user
+- **Dynamic LLM nodes** and **mode-aware Auto routing** for flexible model selection
+- **Dedicated Profile/Machines tabs** and **Agent/Brainstorm/Raw themes** for UI organization
+- **Node override** capability allowing per-node parameter customization
+- **Chat/Machines/Metrics tabs** for structured output presentation
+- **4-zone KV cache architecture** replacing the previous simpler cache, enabling context-aware tool gating and efficient multi-turn conversations
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:19 PM EST.*
