@@ -33,27 +33,28 @@ The Raphael RAG stack gives the LLM semantic memory over the homelab. It pairs a
 
 ### Qdrant Vector Database
 
-Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` to `/qdrant/storage` for persistence across restarts.
+Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` to `/qdrant/storage` so vectors survive container restarts.
 
-### Raphael-RAG FastAPI Sidecar
+### Raphael-RAG Sidecar (`server.py`)
 
-A Python FastAPI app (`server.py`) served via Uvicorn on port `8002`. It exposes two main endpoints:
+A FastAPI application deployed to `/opt/raphael-rag/server.py` and served via Uvicorn on port `8002`. It exposes two primary endpoints:
 
-- **`POST /index`** — Accepts a batch of documents (source, path, text), embeds each chunk using the `BAAI/bge-small-en-v1.5` model via FastEmbed, and upserts the resulting 384-dim vectors into Qdrant. Supports a `reset` flag to wipe and rebuild the collection.
-- **`POST /search`** — Takes a query string, embeds it with the same model, runs a cosine-similarity search against `homelab_knowledge`, and returns the top hits with score, source, path, and text payload.
+- **`POST /index`** — Accepts a batch of documents (`docs` array with `source`, `path`, `text` fields). Chunks each document, generates embeddings via `FastEmbed` using the `BAAI/bge-small-en-v1.5` model (384-dim), and upserts vectors into Qdrant. Supports a `reset` flag to wipe and rebuild the collection.
+- **`POST /search`** — Accepts a query string and optional filters (`source`, `status`, `project`, `target_hw`). Embeds the query, runs a cosine-similarity search against Qdrant, and returns the top-k results with `score`, `source`, `path`, and `text` payload.
 
-The sidecar connects to Qdrant at `http://localhost:6333` (same host). FastEmbed model weights are cached at `/opt/raphael-rag/cache` to avoid re-downloading on restart.
+The sidecar connects to Qdrant at `http://localhost:6333` (same host). The `FASTEMBED_CACHE_PATH` environment variable points to `/opt/raphael-rag/cache` so the embedding model is downloaded once and reused.
 
 ### Sync Client (`sync_rag.py`)
 
-A tool registered in the orchestrator that runs on **ai-master**. It:
+Runs on **ai-master** as a Raphael tool (`TOOL_NAME = "sync_rag"`). It performs incremental indexing:
 
 1. Walks `~/homelab-iac` and `~/lab-runner` for `.md`, `.yaml`, `.yml`, `.py` files (skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`).
-2. Computes a SHA-256 digest per file and compares against `~/.cache/raphael_rag_hashes.json`.
-3. Sends only changed/new files in batches of 15 to `POST {RAG_URL}/index`.
-4. Updates the local hash cache on success.
+2. Computes a SHA-256 hash (first 16 chars) of each file's text content.
+3. Compares against `~/.cache/raphael_rag_hashes.json` — only changed or new files are sent.
+4. POSTs batches of 15 documents to `http://192.168.1.128:8002/index`.
+5. Updates the local hash cache on success.
 
-This makes sync **incremental** — only modified documents are re-embedded.
+A `reset=True` flag forces a full re-index (sends `reset: true` on the first batch).
 
 ---
 
@@ -61,47 +62,52 @@ This makes sync **incremental** — only modified documents are re-embedded.
 
 ### Deployment via Ansible
 
-The playbook `deploy-orin-rag.yml` (targeting `hosts: agx-orin`) performs:
+The playbook `deploy-orin-rag.yml` targets `hosts: agx-orin` and performs these steps:
 
-1. **Directory creation** — `/opt/raphael-rag`, `qdrant_storage/`, `cache/`
-2. **Docker container** — Idempotent `docker run` for `qdrant/qdrant:latest` with port `6333:6333` and volume mount
-3. **Python venv** — Creates `/opt/raphael-rag/venv`
-4. **Pip install** — `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`
-5. **Write `server.py`** — Inline content copied to `/opt/raphael-rag/server.py`
-6. **Systemd unit** — Configures `raphael-rag.service` to run Uvicorn on port `8002`
+1. **Create directories** — `/opt/raphael-rag`, `qdrant_storage/`, `cache/` (owned by `maynard`).
+2. **Launch Qdrant container** — Idempotent check via `docker ps`; runs `qdrant/qdrant:latest` with port mapping `6333:6333` and volume mount.
+3. **Create Python venv** — `/opt/raphael-rag/venv`.
+4. **Install pip packages** — `fastapi`, `uvicorn[standard]`, `qdrant-client`, `fastembed`.
+5. **Write `server.py`** — Inline content block with the full FastAPI application.
+6. **Configure systemd** — A `raphael-rag.service` unit is created to run the Uvicorn server on port `8002`.
 
-### Data Flow
+### Data Flow Diagram
 
 ```
-ai-master (sync_rag.py)
-  │  POST /index (batches of 15 docs)
-  ▼
-agx-orin:8002 (FastAPI sidecar)
-  │  embed → 384-dim vector
-  │  upsert via qdrant-client
-  ▼
-agx-orin:6333 (Qdrant Docker)
-  │  stores vectors in homelab_knowledge
-  ▼
-agx-orin:8002 (FastAPI sidecar)
-  │  POST /search → cosine query
-  ▼
-ai-master (orchestrator tool result)
+ai-master                          agx-orin (192.168.1.128)
+┌─────────────────┐               ┌──────────────────────────┐
+│  sync_rag.py    │──POST /index──▶  Raphael-RAG (:8002)     │
+│  (hash cache)   │               │  FastEmbed bge-small     │
+│                 │──POST /search─▶│       │                  │
+└─────────────────┘               │       ▼ localhost:6333   │
+                                  │  Qdrant (Docker)         │
+                                  │  homelab_knowledge coll  │
+                                  │  384-dim, cosine dist    │
+                                  └──────────────────────────┘
 ```
 
 ### Key Ports
 
 - **`6333`** — Qdrant REST API (internal + host-mapped)
-- **`8002`** — Raphael-RAG FastAPI sidecar (index & search)
+- **`8002`** — Raphael-RAG FastAPI sidecar (Uvicorn)
 
-### Configuration Defaults
-
-From `config.py`:
+### Configuration Defaults (`config.py`)
 
 - `ORIN_HOST` = `192.168.1.128`
 - `RAG_URL` = `http://192.168.1.128:8002`
 
-The sync client resolves the RAG node label by cross-referencing `~/lab-runner/inventory.json` for a human-readable hostname.
+The sync client resolves the RAG node label by cross-referencing `RAG_URL` against `~/lab-runner/inventory.json` for a human-readable hostname.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:06 PM EST.*
+
+## Superseded Deployments
+
+The following legacy playbooks are **no longer active**:
+
+- `deploy_rag.yml` — targeted `orin-nano`, copied `server.py` from a local file path
+- `migrate-tier0-to-orin-nano.yml` — bundled RAG with STT/TTS on `orin-nano`
+
+All RAG traffic now routes exclusively to `agx-orin` (`192.168.1.128`).
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:41 AM EST.*
