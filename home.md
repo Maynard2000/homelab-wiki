@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:49 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:52 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Infrastructure
 *Pages related to the architecture and infrastructure of the system.*
@@ -112,5 +112,5 @@
 | AI Master Node | [`services/ai-master`](/services/ai-master) | 2026-12-10 04:30 AM EST |
 | Lab-Runner Core Engine | [`services/lab-runner-core`](/services/lab-runner-core) | 2026-12-10 04:32 AM EST |
 | Lab-Runner Tool Catalog | [`services/lab-runner-tools-catalog`](/services/lab-runner-tools-catalog) | 2026-12-10 04:35 AM EST |
-| Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-10 12:37 AM EST |
+| Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-10 04:52 AM EST |
 | Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-10 01:24 AM EST |
