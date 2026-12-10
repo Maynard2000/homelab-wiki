@@ -2,7 +2,7 @@
 
 ## Overview
 
-`sandbox` is a dedicated staging and CI experimentation node in the homelab. It serves as a safe playground for prototyping containers, testing Ansible playbooks, and validating configurations before promoting them to production nodes like `agx-orin` or `maynard-Z170N-Gaming-5`.
+`sandbox` is a dedicated staging and CI experimentation node in the homelab. It serves as a safe playground for prototyping containers, testing Ansible playbooks, and validating configurations before promoting them to production nodes like `agx-orin` or `maynard-Z170N-Gaming-5`. Its defining feature is an **immutable root filesystem** backed by `overlayroot`—every reboot wipes all changes, making it ideal for disposable, reproducible experiments.
 
 ---
 
@@ -15,8 +15,8 @@
 | Architecture | aarch64 (ARM64) |
 | CPU | Cortex-A72, 4 cores @ 1800 MHz |
 | Network | eth0 @ 1000 Mb/s (`bcmgenet`) |
-| Storage | 7.4G eMMC (`mmcblk0`) + 2G zram |
-| Probed | 2026-12-06T08:53:32Z |
+| Storage | 7.4G eMMC (`mmcblk0`) + zram0 |
+| Probed | 2026-12-10T06:30:42Z |
 
 **Key Constraint:** Always verify container images support `linux/arm64` before deploying here.
 
@@ -28,8 +28,26 @@
 |------|---------|
 | `staging-worker` | Pre-production testing ground |
 | `ci-sandbox` | CI/CD pipeline validation |
+| `immutable-debian-sandbox` | Disposable overlayroot node |
 
 **Status:** Active, no drift detected. No services formally defined in `profile_infra.yaml`—this node operates as an ad-hoc experimentation target.
+
+---
+
+## Immutable Root
+
+The `sandbox-immutable.yml` playbook configures the node's root filesystem as a **tmpfs overlay**, meaning all writes go to RAM and are discarded on reboot. This makes the node self-healing and ideal for testing.
+
+**How it works:**
+
+- **Package:** `overlayroot` (installed via apt)
+- **Config:** `/etc/overlayroot.conf` sets `overlayroot="tmpfs:size=1536m"`
+- **Initramfs:** Rebuilt with `update-initramfs -u` so the overlay hook activates at boot
+- **Reset:** A simple reboot restores the clean base image—no manual cleanup needed
+
+**To update the base OS:** Run the playbook with `-e overlay_mode=disabled`, reboot, apply patches, then re-enable the overlay.
+
+A verified `reset_sandbox` tool exists in the mutating-tools confirmation gate, which passes the `homelab-iac` inventory and verifies the boot timestamp changes after a reset—ensuring the overlay truly cycles.
 
 ---
 
@@ -53,77 +71,29 @@ The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker
 4. Runs a health check polling `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
 5. Reports verification status
 
----
-
-## Immutable Root Filesystem (overlayroot)
-
-The `sandbox-immutable.yml` playbook configures a **tmpfs-based overlayroot** so that every reboot resets the root filesystem back to a clean base image. This makes `sandbox` ideal for disposable experiments—any accidental breakage is wiped on restart.
-
-**Configuration:**
-
-- **Overlay mode:** `tmpfs:size=1536m` (1.5 GB RAM-backed overlay)
-- **Config file:** `/etc/overlayroot.conf`
-- **Initramfs hook:** Rebuilt via `update-initramfs -u` when config changes
-
-**How to update the base OS:**
-
-1. Run the playbook with `-e overlay_mode=disabled`
-2. Reboot (now writable)
-3. Apply patches/updates
-4. Re-enable overlayroot and reboot again
-
----
-
-## Network Interfaces
-
-| Interface | State | Speed | Driver |
-|-----------|-------|-------|--------|
-| `eth0` | up | 1000 Mb/s | `bcmgenet` |
-| `wlan0` | down | n/a | `brcmfmac` |
-
-Only wired Ethernet is active. Wi-Fi is available but unused.
+> **Note:** Because the root is immutable, this container and its configuration will vanish on reboot unless the base image is updated or the overlay is disabled during deployment.
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Playbooks
+All sandbox provisioning flows through the `homelab-iac` repository:
 
-| Playbook | Purpose |
-|----------|---------|
-| `sandbox_nginx.yml` | Deploy Nginx container |
-| `sandbox-immutable.yml` | Configure tmpfs overlayroot |
+| Component | Source |
+|-----------|--------|
+| Immutable root config | `playbooks/sandbox-immutable.yml` |
+| Nginx container | `playbooks/sandbox_nginx.yml` |
+| Node identity | `profile_infra.yaml` + inventory |
 
-Both playbooks target `hosts: sandbox` with `become: true` (root privileges).
+**Data flow:**
 
-### Data Flow
+1. Ansible targets `hosts: sandbox` using the inventory IP `192.168.1.99`
+2. Playbooks run with `become: true` (root privileges)
+3. The immutable playbook writes `/etc/overlayroot.conf` and rebuilds initramfs
+4. The Nginx playbook manages Docker via `community.docker` collections
+5. Health checks delegate to `localhost` to avoid self-referencing issues on the Pi
 
-```
-Operator → Ansible → sandbox (192.168.1.99)
-                         ↓
-                    Docker daemon
-                         ↓
-                    nginx_sandbox:8088
-```
-
-No systemd services are formally registered in `profile_infra.yaml` for this node. The Nginx container runs under Docker's restart policy (`unless-stopped`), not a systemd unit.
-
-### Recent Git Activity
-
-Recent commits show `sandbox` is referenced in:
-- Telemetry metadata (renamed from `pi4-worker-01` to `worker-01`)
-- Task heartbeats and ticket engine wiring
-- Tool routing (`create_tool` routes to `agx-orin`, not sandbox)
+**Operational pattern:** Deploy → test → reboot to reset. If a configuration proves stable, promote it to a production node's playbook rather than persisting it on sandbox.
 
 ---
-
-## Key Takeaways
-
-1. **Disposable by design** — overlayroot ensures no persistent state survives reboot
-2. **ARM64 constraint** — all containers must support `linux/arm64`
-3. **No formal services** — operates as ad-hoc experimentation target
-4. **Docker-first** — containerized workloads, not systemd services
-5. **Safe staging ground** — test playbooks here before promoting to production nodes
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:06 AM EST.*
