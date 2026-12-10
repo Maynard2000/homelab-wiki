@@ -42,51 +42,47 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data.
-- **qdrant** — Vector similarity database; stores embeddings for retrieval-augmented generation. Data lives at `/opt/raphael-rag/qdrant_storage`.
-- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` with the `small.en` model (int8 quantised). Accepts audio via `POST /v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
-- **raphael-rag** — RAG API server that queries Qdrant and assembles context windows for LLM inference.
-- **raphael-mapper** — Entity/concept mapper service for knowledge-graph linking.
-- **otterwiki** — Lightweight wiki engine serving the homelab's documentation at port 8080.
-- **raphael-router** — Fast intent-classification LLM router currently running **Qwen2.5-3B-Instruct-Q4_K_M.gguf** on port 8085. This is the only LLM loaded on this node.
-- **raphael-tts** — Text-to-speech sidecar using **Kokoro-82M** (ONNX format). Serves synthesised audio on port 8880 with custom DSP parameters (`raphael_dsp.json`) tuned for pitch lift, pre-emphasis, and stereo width.
+- **qdrant** — Vector similarity database; stores embeddings for retrieval-augmented generation. Data lives under `/opt/raphael-rag/qdrant_storage`.
+- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantized). Accepts audio uploads via `POST /v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of infrastructure terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+- **raphael-rag** — RAG API layer that queries Qdrant for relevant context and assembles prompts for downstream LLM inference.
+- **raphael-mapper** — Context-mapping service that enriches queries with structured metadata before RAG retrieval.
+- **otterwiki** — Lightweight wiki engine for homelab documentation.
+- **raphael-router** — Fast intent-classification LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (detected loaded model on port 8085). Provides tier-0 triage routing for incoming requests.
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift 1.08, pre-emphasis 0.085, 3-tap reverb). Serves synthesized audio on port 8880.
 
 ## Deployment & Wiring
 
-### Directory Layout
+### Ansible Playbook: `migrate-tier0-to-orin-nano.yml`
 
-All services are deployed under two root directories on the NVMe drive:
+All sensory and RAG services are deployed via a single Ansible playbook targeting `hosts: orin-nano` with `become: true`. Key deployment steps:
 
-- `/opt/raphael-multimodal/` — STT, TTS, and shared Python venv
-- `/opt/raphael-rag/` — Qdrant storage, RAG API, and cache
-
-### Ansible Playbook
-
-The `migrate-tier0-to-orin-nano.yml` playbook handles full provisioning:
-
-1. **System deps** — installs `python3-venv`, `ffmpeg`, `libsndfile1`, `curl`
-2. **Directory creation** — creates the multimodal and RAG directory trees owned by `maynard`
-3. **Python venv** — isolated venv at `/opt/raphael-multimodal/venv` with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, `uvicorn`
-4. **Model staging** — copies pre-staged Kokoro-82M ONNX model and voice bundle from `ai-master`
-5. **DSP config** — writes mathematically fitted DSP parameters (pitch lift 1.08, MSE loss 0.201)
-6. **Service scripts** — deploys FastAPI server scripts for STT and TTS
+1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory structure** — Creates `/opt/raphael-multimodal` (STT, TTS, venv) and `/opt/raphael-rag` (qdrant_storage, cache) owned by user `maynard`.
+3. **Python venv** — Isolated virtualenv at `/opt/raphael-multimodal/venv` with packages: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master to `/opt/raphael-multimodal/tts/kokoro/`.
+5. **DSP config** — Writes `raphael_dsp.json` with mathematically fitted reverb/EQ parameters for the Great Sage voice profile.
+6. **Service code** — Deploys FastAPI server scripts for STT and TTS, each wrapped in a systemd unit.
 
 ### Data Flow
 
 ```
-Audio Input → raphael-stt (:8001) → transcript
+Audio Input → raphael-stt (:8001) → Transcript
                                       ↓
-                              raphael-rag (:8002) ←→ qdrant (:6333)
+raphael-mapper (:8003) → Context-enriched query
                                       ↓
-                              context window → LLM tier (remote)
+raphael-rag (:8002) → Queries qdrant (:6333) → Relevant chunks
                                       ↓
-                              raphael-tts (:8880) → audio output
+raphael-router (:8085) → Intent classification (Qwen2.5-3B)
+                                      ↓
+Response → raphael-tts (:8880) → Audio Output
 ```
 
-The router (`:8085`) sits upstream, classifying intent before routing to the appropriate LLM tier. NFS (`:2049`) exposes NVMe storage to other homelab nodes for shared access to embeddings and model artifacts.
+### Network & Access
 
-### Drift Status
-
-**No drift detected.** All eight defined services are confirmed running with matching ports. The router's loaded model (`Qwen2.5-3B-Instruct-Q4_K_M.gguf`) matches the detected state.
+- **Primary interface**: `enP8p1s0` at 192.168.1.116, 1000 Mb/s Ethernet.
+- **SSH**: Standard port (defined in inventory as `${INVENTORY.orin-nano.ssh_port}`).
+- **NFS export**: Port 2049 allows other homelab nodes to mount NVMe storage for shared data access.
+- **No drift**: All eight defined services are detected running — zero configuration drift between intent and reality.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:58 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:37 AM EST.*
