@@ -39,13 +39,13 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 **What it does:** Deploys a FastAPI web application that performs AST (Abstract Syntax Tree) analysis and web contract mapping. The playbook:
 
 - Creates a dedicated system user `raphael` with `/usr/sbin/nologin` shell.
-- Sets up a Python venv at `/opt/raphael-mapper/venv`.
+- Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
 - Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
 - Copies application files from `files/raphael-mapper/` into the install directory.
-- Writes a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
+- Writes a systemd unit (`/etc/systemd/system/raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
 - Enables and starts the service immediately.
 
-**Data flow:** HTTP requests hit port `8003` → Uvicorn → FastAPI app (`main:app`) → tree-sitter parsers produce ASTs → results returned as JSON.
+**Data flow:** HTTP requests hit port `8003` → Uvicorn → FastAPI app (`main:app`) → AST parsing via tree-sitter / web scraping via BeautifulSoup.
 
 ---
 
@@ -54,72 +54,58 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | Property | Detail |
 |---|---|
 | **Target host** | `worker-01` |
-| **Install directory** | `/opt/piper` |
-| **Model** | `en_US-amy-medium.onnx` (Piper) |
+| **Service path** | `/opt/piper/server.py` |
+| **Model** | `en_US-amy-medium.onnx` (Piper TTS) |
 | **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime |
 | **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech server on `worker-01` using the Piper ONNX voice model. The playbook:
+**What it does:** Deploys a custom text-to-speech synthesis server on `worker-01`. The playbook:
 
-- Syncs the system clock (`date -u -s`) to ensure TLS/token validity.
-- Writes a self-contained `server.py` that loads the ONNX model via `onnxruntime` with `CPUExecutionProvider`.
-- Implements a custom DSP pipeline: +4% pitch lift, 11 ms harmonic shimmer at 18% wet mix.
-- Exposes a `GET /health` endpoint and a synthesis endpoint that converts text → IPA phonemes (via `espeak-ng`) → phoneme IDs → ONNX inference → WAV bytes.
-- Synthesis scales are tuned for a deadpan, crisp delivery: `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`.
+- Sets the system clock to a fixed timestamp (`2026-12-03 01:57:24 UTC`) for reproducibility.
+- Writes a self-contained Python server (`/opt/piper/server.py`) that:
+  - Loads the `en_US-amy-medium` ONNX model via `onnxruntime` (CPU provider).
+  - Converts input text to phoneme IDs using `espeak-ng` IPA output.
+  - Applies custom DSP: +4% pitch lift, 11 ms harmonic shimmer (18% wet mix).
+  - Uses tuned synthesis scales: `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30` for a crisp, deadpan cadence.
+  - Outputs raw PCM WAV data over HTTP with a `/health` endpoint.
 
-**Data flow:** HTTP request with text → `espeak-ng` IPA transcription → phoneme ID mapping from model config → ONNX session inference → NumPy DSP post-processing → WAV header + PCM bytes returned.
+**Data flow:** HTTP GET/POST → `ThreadingHTTPServer` → `espeak-ng` phonemization → ONNX inference → DSP post-processing → WAV bytes returned to client.
 
 ---
 
-### 3. `inspect-tts-env.yml` — TTS Dataset Curation Inspector
+### 3. `inspect-tts-env.yml` — TTS Dataset Script Fetcher
 
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
 | **Source directory** | `/opt/raphael-tts-dataset` |
-| **Fetch destination** | `/tmp/orin-tts-inspect` |
+| **Fetch destination** | `/tmp/orin-tts-inspect` (control node) |
+| **Files fetched** | `curate_refs.py`, `filter_pure_sage.py` |
 
-**What it does:** A lightweight read-only inspection playbook that fetches two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used to audit and iterate on TTS training data quality without SSH-ing into the node manually.
-
----
-
-### 4. `rename-pxe-worker.yml` — Node Rename (Pi4 Worker)
-
-**Recent change (commit `da25942`):** Renamed `pi4-worker-01` to `worker-01` across telemetry metadata, triage logic, and inventory files. This playbook (or associated inventory update) ensures all references to the old hostname are purged and replaced with the canonical `worker-01` identifier.
+**What it does:** A lightweight inspection playbook that pulls dataset curation scripts from `orin-nano` back to the control node for review. Uses `ansible.builtin.fetch` with `flat: true` to copy files without preserving directory structure. This is a read-only diagnostic tool — no changes are made on the target.
 
 ---
 
-### 5. `curate-raphael-refs.yml` — Raphael Reference Curation
+## Recent Changes & Tooling
 
-Referenced in recent Git changes. Works in tandem with `inspect-tts-env.yml` to curate and filter reference audio datasets used for Raphael's voice synthesis pipeline.
+Recent commits have focused on hardening the mutating toolset:
 
----
-
-### 6. `deploy_raphael_harvester.yml` — Raphael Harvester Deployment
-
-Referenced in recent Git changes. Deploys the Raphael Harvester component (details not yet in canonical playbook source).
-
----
-
-## Inventory & Node Reference
-
-| Node | Role |
-|---|---|
-| `orin-nano` | AST mapper, TTS dataset curation |
-| `worker-01` | TTS synthesis (formerly `pi4-worker-01`) |
-| `sandbox-pi` (`192.168.1.99`) | Staging/appliance testing |
-| `ai-master` | Control node / Ansible orchestrator |
-
-> **Note:** Per `INF-002`, `jetson-orin` and `agx-orin` refer to the same node. Per `INF-001`, where `ARCHITECTURE.md` and `inventory.json` conflict, `inventory.json` wins.
+- **`reset_sandbox`** — A verified tool for immutable overlayroot resets, now gated behind a confirmation check and wired to pass `homelab-iac/inventory.ini` explicitly. It verifies boot timestamp changes post-reset.
+- **`create_tool`** — Hardened fence/think stripping and syntax retry logic for safer tool generation.
+- **Worker rename** — `pi4-worker-01` renamed to `worker-01` across telemetry metadata, triage, and inventory.
+- **Hang watchdog** — A 180-second background watchdog is now wired into task heartbeats and the ticket engine to catch stuck playbooks.
 
 ---
 
-## Deployment Conventions
+## Deployment SOP (Summary)
 
-- **Privilege escalation:** All playbooks use `become: true` or explicit `doas`/`sudo` detection.
-- **Idempotency:** Tasks use `creates:` guards (e.g., venv creation) and `notify`/`handler` patterns for service restarts.
-- **Verification:** Always run `--check --diff` before applying changes (per `DIR-007`).
-- **No hardcoded IPs:** All addressing resolves through inventory variables (per `DIR-007`).
+Per `service-bringup-sop.md`, new services follow a standard pattern:
+
+1. Identify the target node group (`orin`, `appliance`, `worker-01`).
+2. Prepare the service directory on the target.
+3. Write the playbook with explicit `hosts:` targeting.
+4. Validate with `--check --diff` before any apply.
+5. All addressing resolves through inventory variables — no hardcoded IPs or port literals in playbooks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:40 AM EST.*
