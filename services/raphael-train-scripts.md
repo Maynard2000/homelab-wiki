@@ -20,7 +20,7 @@ Raphael's voice training pipeline fine-tunes TTS models to produce the **Great S
 | Piper venv | `z170n` | PyTorch, librosa, demucs at `/opt/raphael-train/.venv` |
 | Base checkpoint | `z170n` | Transfer-learning base `amy_medium.ckpt` |
 | Training runner | `z170n` | Pauses llama-server during training (`run_training.sh`) |
-| TTS synthesis worker | `pi4-worker-01` (`192.168.1.196`) | ONNX inference on port 8880 |
+| TTS synthesis worker | `worker-01` (`192.168.1.196`) | ONNX inference on port 8880 |
 | Kokoro TTS | `orin-nano` | Kokoro model engine at `/opt/raphael-tts/` |
 
 ---
@@ -31,67 +31,68 @@ Raphael's voice training pipeline fine-tunes TTS models to produce the **Great S
 
 `run_sage_finetune.py` executes a **5-step pipeline** against eight verified Great Sage voice clips (IDs 0008–0161):
 
-1. **Dataset prep** — Isolates vocals via ffmpeg (highpass 80 Hz, resample to 32 kHz mono PCM), writes a `train.list` manifest mapping each WAV to its transcript.
-2. **Phoneme & BERT feature extraction** — Runs GPT-SoVITS's `prepare_all` using Chinese-RoBERTa-wwm-ext-large for BERT and Chinese-HuBERT-base for HuBERT features.
-3. **SoVITS (s2) fine-tune** — Trains the VITS-based acoustic model from pretrained `s2G2333k.pth` / `s2D2333k.pth` checkpoints in FP32 (no half-precision on ARM).
-4. **GPT (s1) fine-tune** — Trains the text-to-semantic-token model from `s1bert25hz-5kh-longer` checkpoint.
-5. **Weight export** — Copies final `.pth` / `.ckpt` into `/opt/gpt-sovits/custom_weights/` for the inference backend.
+1. **Dataset prep** — ffmpeg trims each isolated vocal clip to 32 kHz mono PCM, writes a `train.list` manifest.
+2. **Phoneme & BERT feature extraction** — runs GPT-SoVITS `s2_pretrain` pipeline with Chinese-RoBERTa and HuBERT pretrained models.
+3. **SoVITS (s2) fine-tune** — FP32 training of the VITS acoustic model using the extracted features.
+4. **GPT (s1) fine-tune** — trains the text-to-semantic-token GPT stage.
+5. **Weight export** — copies final `.pth` / `.ckpt` files into `/opt/gpt-sovits/custom_weights/`.
 
-The Ansible playbook `finetune-gpt-sovits.yml` automates this end-to-end: it **stops** `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory, runs the script asynchronously (30-minute timeout, 15-second poll), then **restarts** both services and waits for port **9880** to open.
+The Ansible playbook `finetune-gpt-sovits.yml` automates this end-to-end: it **stops** `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory, runs the script asynchronously (up to 1800 s), then **restarts** both services and waits for port **9880** to reopen.
 
-### Nightly Quality Evaluation (`nightly_tts_trainer.py`)
+### Nightly Quality Evaluation & Re-Training (Orin Nano)
 
-A self-contained evaluation loop that:
+`nightly_tts_trainer.py` runs a continuous quality loop:
 
-- **Synthesizes** three benchmark prompts via the GPT-SoVITS API at `127.0.0.1:9880` using a reference clip.
-- **Scores** output quality by extracting 20-dim MFCC profiles (mean + std, L2-normalized) from both reference and candidate WAVs via `librosa`, then computing cosine similarity.
-- **Tracks state** in `/opt/raphael-tts-dataset/nightly_eval/state.json` and appends to `history.jsonl`.
-- **Triggers re-training** if quality drops below threshold, backing up current weights to `backup_prev/` before launching a new fine-tune cycle.
+- **MFCC benchmarking** — extracts 20-bin MFCC profiles from a reference clip and synthesizes three benchmark prompts via the GPT-SoVITS backend on `127.0.0.1:9880`.
+- **Cosine similarity scoring** — compares candidate MFCC vectors against the reference; results are appended to `history.jsonl` and current state saved in `state.json`.
+- **Automatic re-training** — if quality drops below threshold, the script triggers a fresh fine-tune cycle and backs up previous weights to `backup_prev/`.
 
 ### Piper Training Pipeline (z170n)
 
-Deployed by `deploy_raphael_train_z170n.yml`, this playbook:
+Deployed by `deploy_raphael_train_z170n.yml`:
 
 - Installs system dependencies (ffmpeg, espeak-ng, libsndfile, build-essential).
-- Creates `/opt/raphael-train/` with `work/` and `base_ckpt/` subdirectories.
-- Copies `raw_dataset.zip` from ai-master, clones the Piper repo, and builds a Python venv with the full ML stack (PyTorch, librosa, demucs, speechbrain, faster-whisper, pytorch-lightning, onnxruntime).
-- Installs `piper-train` in editable mode and compiles the `monotonic_align` Cython extension.
-- Downloads the `en_US-amy-medium` checkpoint (epoch 1999, step 164000) as the transfer-learning base.
-- Deploys `run_training.sh`, a wrapper that **pauses llama-server** during training to reclaim GPU memory, then resumes it afterward.
+- Clones the **Piper** repo from `rhasspy/piper` into `/opt/raphael-train/piper`.
+- Creates a Python venv with the full ML/audio stack: PyTorch, librosa, demucs, speechbrain, faster-whisper, pytorch-lightning, onnxruntime.
+- Builds the `monotonic_align` Cython extension required by Piper's VITS trainer.
+- Downloads the **en_US-amy-medium** base checkpoint for transfer learning.
+- Deploys `run_training.sh`, a wrapper that **pauses llama-server** during training to avoid GPU memory contention, then resumes it afterward.
 
-### TTS Synthesis Worker (pi4-worker-01)
+### Raphael TTS Synthesis (Alpine / worker-01)
 
-Deployed via `deploy_raphael_tts_alpine.yml` on Alpine Linux. Runs a native ONNX Runtime + espeak-ng synthesis wrapper (`raphael_speak.py`) serving on **port 8880** as an OpenRC service (`raphael-tts`). Uses `en_US-amy-medium.onnx` for lightweight inference. A reference clip (`raphael_ref_predator.wav`) is preprocessed with ffmpeg noise reduction (highpass, denoise, mono 22050 Hz) for voice cloning prompts.
+`deploy_raphael_tts_alpine.yml` deploys a lightweight ONNX-based synthesis wrapper:
 
-### Kokoro TTS (Orin Nano)
-
-Deployed via `deploy-orin-kokoro.yml`. Provides a Kokoro model engine at `/opt/raphael-tts/` with a lazy-loaded singleton pattern — the engine initializes on first request if model and voice files exist, avoiding startup overhead.
+- Prepares a clean reference clip (`raphael_ref_predator.wav`) via ffmpeg with noise reduction and resampling to 22050 Hz mono.
+- Deploys `raphael_speak.py`, a Python script using **onnxruntime** and **espeak-ng** for phonemization, loading the voice model from `/opt/raphael-tts/models/`.
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Deployment Flow
 
-```
-homelab-iac/
-├── finetune-gpt-sovits.yml    → orin-nano (GPT-SoVITS fine-tune)
-├── deploy_raphael_train_z170n.yml → z170n (Piper training)
-├── deploy_raphael_tts_alpine.yml  → pi4-worker-01 (ONNX inference)
-└── deploy-orin-kokoro.yml     → orin-nano (Kokoro engine)
-```
-
-### Key Ports & Services
-
-| Service | Host | Port |
+| Playbook | Target | Key Action |
 |---|---|---|
-| GPT-SoVITS backend | `orin-nano` | 9880 |
-| TTS synthesis (ONNX) | `pi4-worker-01` (`192.168.1.196`) | 8880 |
-| Raphael HUD | `ai-master` (`127.0.0.1`) | 8090 |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stop services → train → restart |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper env setup |
+| `deploy_raphael_tts_alpine.yml` | Alpine worker | ONNX synth wrapper |
 
 ### Data Flow
 
-1. **Raw voice clips** live in `/opt/raphael-tts-dataset/isolated/` on the Orin Nano, pre-isolated via UVR-MDX-NET
+1. **Source audio** lives in `/opt/raphael-tts-dataset/isolated/` on `orin-nano` (vocal-separated clips from UVR-MDX-NET).
+2. `run_sage_finetune.py` preprocesses clips → trains → exports weights to `/opt/gpt-sovits/custom_weights/`.
+3. `gpt-sovits-backend` (systemd) loads the latest weights and serves inference on **port 9880**.
+4. `nightly_tts_trainer.py` queries port 9880, scores output quality, and triggers re-training if needed.
+5. On `z170n`, `run_training.sh` pauses llama-server, runs Piper training against the amy-medium base, then resumes llama-server.
+6. The Alpine worker (`worker-01`, `192.168.1.196`) runs lightweight ONNX inference on **port 8880** for fast TTS synthesis without heavy GPU dependency.
+
+### Key Ports & Services
+
+- **9880** — GPT-SoVITS v2 inference backend (orin-nano)
+- **8880** — ONNX TTS synthesis (worker-01)
+- **llama-server** — paused/resumed by `run_training.sh` on z170n during Piper training
+
+All deployments are reproducible via `homelab-iac` Ansible playbooks, ensuring zero-drift configuration across nodes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:58 AM EST.*
