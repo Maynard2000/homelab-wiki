@@ -31,7 +31,7 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 |------|--------------|
 | `audit_node` | Safe read-only baseline and disk audit on a target node |
 | `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health` | Fast read-only health check across all discovered nodes |
+| `cluster_health` | Fast read-only health check across all cluster nodes |
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
 | `read_inventory` | List all known machines, IPs, OS, hardware, RAM, GPUs |
@@ -46,15 +46,20 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 | `wiki_read` | List or read Markdown pages on `wiki.home` |
 | `wiki_search` | Read-only keyword search across wiki pages |
 
-### External & Deployment
+### Web & External
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract plain text from an HTTP/HTTPS URL |
+| `fetch_url` | Fetch and extract readable text from an HTTP/HTTPS URL |
 | `web_search` | Search the public web for docs, releases, troubleshooting |
-| `git_sync` | Stage, commit, and push in `raphael` or `homelab-iac` repos |
+
+### Deployment & Infrastructure
+
+| Tool | What It Does |
+|------|--------------|
+| `create_tool` | Create a new tool module (explicit user request only) |
+| `git_sync` | Stage, commit, and push changes in allowed repos |
 | `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
-| `create_tool` | Only fires on explicit user request to build a new tool |
 
 ---
 
@@ -62,31 +67,39 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 
 ### Orchestrator & Thread Lifecycle
 
-The orchestrator sits between the user (or AI assistant) and the tool modules. It uses a **4-zone KV cache** to maintain context across multi-step interactions—storing recent tool outputs, intermediate state, and conversation history in separate cache zones to avoid context overflow. Thread lifecycle management ensures that each conversation thread is properly initialized, maintained, and torn down.
+The orchestrator sits between the user (or AI assistant) and the tool modules. It uses a **4-zone KV cache** to maintain context across multi-step interactions:
+
+- **Zone 1** – System prompt and persona context
+- **Zone 2** – Conversation history and recent turns
+- **Zone 3** – Active tool results and intermediate state
+- **Zone 4** – Persistent memory (facts, skills, inventory snapshots)
+
+Thread lifecycle management ensures that each conversation thread maintains its own cache zones, preventing cross-contamination between independent tasks.
 
 ### Context-Aware `create_tool` Gate
 
-The `create_tool` tool is gated behind a context-aware check. It will **only** activate when the user explicitly uses language like "create," "build," or "make" a new tool. This prevents accidental tool scaffolding during normal operations.
+The `create_tool` tool is gated behind explicit user intent. The orchestrator inspects the incoming request and only routes to `create_tool` when the user explicitly says "create," "build," or "make" a new tool. This prevents accidental tool generation during normal operations.
 
 ### Error Handling & Retry Cap
 
-The harness enforces a **2-retry cap** on consecutive tool parse or lint errors. If a tool invocation fails to parse its output or fails Markdown linting twice in a row, the harness aborts the chain rather than entering a runaway retry loop. This is complemented by `_wiki_guard.py`, which centralizes:
+The harness wraps every tool invocation with a parse/lint validation layer. If a tool's output fails parsing or linting checks, the harness retries up to **2 consecutive times** before aborting. This cap prevents runaway retry loops that could waste tokens or hang the orchestrator. The `_wiki_guard.py` module centralizes all path validation, Markdown linting, and error recovery logic, ensuring consistent defensive parsing across tools.
 
-- Path validation and Markdown linting
-- Defensive JSON/Markdown parsing
-- Error recovery logic
+### Inventory-Driven Architecture
 
-### Inventory Data Flow
-
-1. `discover_nodes` scans the LAN via SSH, detecting OS, init system, hardware, RAM, GPU, and Docker status.
-2. Results are written to `inventory.json` (machine-readable) and `inventory.md` (human-readable).
-3. All other cluster tools (`cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`, `audit_node`) read from `inventory.json` to determine target nodes.
+Most cluster tools (`audit_node`, `check_docker`, `cluster_health`, `cluster_temps`, `cluster_uptime`) read from `inventory.json` to determine target nodes. The `discover_nodes` tool performs LAN scanning via SSH, detects OS, init system, hardware, RAM, GPU, and Docker status, then updates both `inventory.json` and `inventory.md`. This keeps the inventory current without manual editing.
 
 ### Git Sync & Wiki Integration
 
-- `git_sync` pushes changes to the `raphael` or `homelab-iac` repositories.
-- `wiki_read` and `wiki_search` interface with `http://wiki.home` for documentation access.
-- `_wiki_guard` enforces a max 4-column mobile table linter and centralized path/Markdown validation on all wiki output.
+The `git_sync` tool is restricted to two allowed repositories: **raphael** and **homelab-iac**. It handles staging, committing, and pushing in a single operation. Wiki tools (`wiki_read`, `wiki_search`) interface with the `wiki.home` service for read-only documentation access.
+
+### Data Flow Summary
+
+1. User request arrives at the orchestrator
+2. Orchestrator classifies intent and selects the appropriate tool
+3. Tool executes against target nodes or local resources
+4. Output passes through `_wiki_guard` linting/validation
+5. On failure: retry up to 2 times, then abort
+6. On success: result is cached in Zone 3 and returned to the user
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:09 PM EST.*
