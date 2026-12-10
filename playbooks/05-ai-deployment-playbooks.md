@@ -34,43 +34,43 @@ An OpenAI-compatible inference server built from the llama.cpp repository. It se
 - **Alias:** `qwen2.5-coder-14b`
 - **Parallelism:** 1 slot (`--parallel 1`)
 - **Systemd unit:** `llama-server.service` (system-level, `Restart=always`, `RestartSec=5`)
-- **GPU conflict guard:** The playbook explicitly stops and disables `snap.ollama.listener` so it does not compete for GPU VRAM.
+- **VRAM guard:** The playbook explicitly stops and disables `snap.ollama.listener` to prevent it from competing for GPU VRAM
 
 ### llama-server on agx-orin (Qwen4-35B-A3B)
 
-A second llama.cpp CUDA inference server targeting the Jetson AGX Orin. It serves the **Qwen4-35B-A3B-UD-IQ4_XS** model (split across two GGUF shards) with aggressive optimization flags.
+A CUDA-accelerated inference server on the Jetson AGX Orin serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (split across two GGUF shards). This is the heaviest model in the stack.
 
 - **Port:** `8080` (bound `0.0.0.0`)
 - **Context:** 32 768 tokens
 - **KV-cache:** `q8_0` for both K and V (`-ctk q8_0 -ctv q8_0`)
 - **Flash attention:** enabled (`-fa on`)
-- **Load mode:** `mmap` with lazy loading (`--lazy-mode on`)
-- **Offload strategy:** `-ot per_layer_token_embd=CPU` (token embeddings pinned to CPU)
-- **Speculative decoding:** draft-MTP with `--spec-draft-n-max 2`
-- **GPU layers:** full offload (`-ngl 99`)
-- **Metrics & slots:** `--slots --metrics` enabled
+- **Load mode:** `mmap` with `--lazy-mode on` for memory-efficient startup
+- **Offload:** `-ngl 99` (full GPU), with token embeddings pinned to CPU (`-ot per_layer_token_embd=CPU`)
+- **Speculative decoding:** draft-MTP with 2 draft tokens (`--spec-type draft-mtp --spec-draft-n-max 2`)
+- **Metrics & slots:** `--slots --metrics` enabled for observability
 - **Systemd unit:** `llama-server.service` (system-level, ordered after `jetson-clocks.service`)
 
 ### Kokoro-82M TTS (agx-orin)
 
-A lightweight ONNX-based text-to-speech sidecar running on the same AGX Orin. It uses the **Kokoro-82M** model with a custom "Great Sage Crystalline DSP" post-processing pipeline.
+A lightweight ONNX-based text-to-speech sidecar running on the same AGX Orin. Uses the **Kokoro-82M** model with a custom "Great Sage Crystalline DSP" post-processing pipeline.
 
 - **Port:** `8880`
-- **Model files:** `kokoro-v1.0.onnx`, `voices-v1.0.bin` in `/opt/raphael-multimodal/tts/kokoro/`
-- **DSP config:** `raphael_dsp.json` with fitted pitch lift (1.08), pre-emphasis, multi-tap reverb, and stereo widening parameters
-- **Server:** FastAPI app at `/opt/raphael-multimodal/tts/server.py` using `kokoro-onnx` and `soundfile`
-- **Venv:** `/opt/raphael-multimodal/venv`
+- **Model files:** `kokoro-v1.0.onnx` + `voices-v1.0.bin` in `/opt/raphael-multimodal/tts/kokoro/`
+- **DSP config:** `raphael_dsp.json` with fitted pitch lift (1.08), pre-emphasis, multi-tap reverb, and stereo widening
+- **Runtime:** FastAPI server in the `/opt/raphael-multimodal/venv` virtualenv
+- **Dependencies:** `kokoro-onnx`, `soundfile`
 
-### GPT-SoVITS TTS (orin-nano)
+### GPT-SoVITS v2/v3 TTS (orin-nano)
 
-A full v2/v3 voice-cloning TTS engine deployed on the Orin Nano edge node.
+A full voice-cloning TTS engine on the Orin Nano edge device. Clones the GPT-SoVITS repository and builds a Python 3.10 virtualenv with JetPack 6 CUDA 12.6 PyTorch wheels.
 
 - **Root:** `/opt/gpt-sovits`
-- **Venv:** `/opt/gpt-sovits/venv` (Python 3.10)
-- **PyTorch:** JetPack 6 CUDA 12.6 wheels (`torch-2.8.0`, `torchaudio-2.8.0` for `aarch64`)
-- **Dependency lock:** Playbook force-locks `nvidia-cudss-cu12<0.6` and `nvidia-cusparselt-cu12` to prevent pip from pulling incompatible CUDA runtime libs
-- **Adapter dir:** `/opt/raphael-multimodal/tts` (shared multimodal adapter path)
-- **Verification:** Post-install smoke test asserts `torch.cuda.is_available()` and prints version strings
+- **Venv:** `/opt/gpt-sovits/venv`
+- **Adapter dir:** `/opt/raphael-multimodal/tts`
+- **PyTorch:** 2.8.0 (JetPack 6 aarch64 wheels from `nicolofranceschi/jetson-wheels`)
+- **CUDA libs:** cuDNN 9, CUDA 12.6, cupti, cuDSS, cuSPARSELt
+- **Audio deps:** ffmpeg, sox, libsox-fmt-all
+- **Lock file:** `.jp6_cudss0_locked` prevents re-installation of mismatched torch versions
 
 ---
 
@@ -78,28 +78,33 @@ A full v2/v3 voice-cloning TTS engine deployed on the Orin Nano edge node.
 
 ### Deployment Method
 
-All services are deployed via **Ansible playbooks** in the `homelab-iac` repository. Each playbook is idempotent—tasks use `creates:` guards, `state: present`, and conditional downloads to avoid redundant work on re-runs. Systemd units are written inline via `ansible.builtin.copy` with `notify` handlers that trigger `daemon_reload` and restart only on change.
-
-### Port Map
-
-| Service | Host | Port |
-|---------|------|------|
-| Raphael Runner | `ai-master` | `8090` (localhost) |
-| llama-server (Qwen2.5-Coder) | `z170n` | `8080` |
-| llama-server (Qwen4-35B) | `agx-orin` | `8080` |
-| Kokoro TTS | `agx-orin` | `8880` |
+All services are deployed via **Ansible playbooks** in the `homelab-iac` repository. Each playbook is idempotent—verified with `--check --diff` before apply. Playbooks handle dependency installation, directory creation, model downloads, systemd unit generation, and service enablement.
 
 ### Data Flow
 
-1. **User → Raphael Runner** (`ai-master:8090`): Chat requests enter via the FastAPI gateway.
-2. **Raphael → Inference nodes**: The runner forwards LLM completions to `z170n:8080` or `agx-orin:8080` depending on model routing.
-3. **Raphael → TTS**: Speech synthesis requests route to `agx-orin:8880` (Kokoro) or `orin-nano` (GPT-SoVITS) for voice output.
-4. **State persistence**: Thread history is written to `/mnt/raphael-state/chat_threads.json` on ai-master.
+```
+User → ai-master (Raphael Runner :8090)
+         ├→ z170n llama-server :8080 (Qwen2.5-Coder-14B)
+         ├→ agx-orin llama-server :8080 (Qwen4-35B-A3B)
+         └→ agx-orin Kokoro TTS :8880
+              orin-nano GPT-SoVITS (voice cloning)
+```
 
-### Key Systemd Details
+The Raphael Runner on ai-master acts as the orchestrator, routing inference requests to the appropriate backend based on model selection. Recent commits add **mode-aware Auto routing** and **dynamic LLM nodes**, allowing the orchestrator to select between z170n and agx-orin based on workload characteristics.
 
-- **z170n & agx-orin llama-server**: System-level units (`/etc/systemd/system/llama-server.service`), `WantedBy=multi-user.target`, user `maynard`.
-- **agx-orin ordering**:
+### Key Ports Summary
+
+| Service | Host | Port |
+|---------|------|------|
+| Raphael Runner | `ai-master` | 8090 |
+| llama-server (z170n) | `z170n` | 8080 |
+| llama-server (agx-orin) | `agx-orin` | 8080 |
+| Kokoro TTS | `agx-orin` | 8880 |
+
+### Systemd & Persistence
+
+- **z170n & agx-orin:** System-level `llama-server.service` units, `WantedBy=multi-user.target`, `Restart=always`
+- **ai-master:** User-level systemd service under `maynard` with `
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:13 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:53 PM EST.*
