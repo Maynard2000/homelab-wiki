@@ -36,35 +36,44 @@ A FastAPI server wrapping **faster-whisper** with the `small.en` model at `int8`
 
 The server runs inside an isolated Python venv at `/opt/raphael-multimodal/venv` and listens on port `8001`.
 
+**Deployed by:** `deploy-orin-multimodal.yml`
+
 ### TTS Sidecar — Text-to-Speech
 
-A **piper-tts** server providing speech synthesis. It listens on port `8880` and uses voice models stored under `/opt/raphael-multimodal/tts/voices/`. Like the STT sidecar, it runs in the shared venv.
+A **piper-tts** service serving voice synthesis on port `8880`. It shares the same Python venv and directory structure (`/opt/raphael-multimodal/tts/`) as the STT sidecar, with voice model files stored under `tts/voices/`.
 
-### Vision Model — On-Demand Multimodal
+**Deployed by:** `deploy-orin-multimodal.yml`
 
-**Qwen2.5-VL-7B-Instruct** (quantized `Q4_K_M`) with its `mmproj-F16` multimodal projection file. Downloaded from HuggingFace (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) into `/opt/models/qwen2.5-vl-7b/`. Served via `llama-server` on port `8082` for image and multimodal tasks.
+### Vision Model — On-Demand Multimodal Inference
+
+**Qwen2.5-VL-7B-Instruct** (quantized to `Q4_K_M`) with its companion `mmproj-F16.gguf` projection file, downloaded from HuggingFace (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`). Stored at `/opt/models/qwen2.5-vl-7b/`. Served via `llama-server` on port `8082` for image and multimodal tasks.
+
+**Deployed by:** `deploy-orin-multimodal.yml`
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook: `deploy-orin-multimodal.yml`
+### Directory Layout
 
-This playbook targets `hosts: agx-orin` with `become: true` and orchestrates the full multimodal stack:
+All multimodal services live under a single root:
 
-1. **System dependencies** — installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
-2. **Directory structure** — creates `/opt/raphael-multimodal/{stt,tts,tts/voices}` and `/opt/models/qwen2.5-vl-7b/`, all owned by `maynard`.
-3. **Python venv** — isolated virtualenv at `/opt/raphael-multimodal/venv` with packages: `fastapi`, `uvicorn`, `python-multipart`, `faster-whisper`, `piper-tts`, `onnxruntime`, `soundfile`, `numpy`.
-4. **Model download** — Python script fetches `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf` and `mmproj-F16.gguf` from HuggingFace (idempotent — skips if file exists and exceeds 1 MB).
-5. **Service scripts** — writes `server.py` for STT (and TTS) into the multimodal root, then registers systemd units.
+```
+/opt/raphael-multimodal/
+├── venv/          # Shared Python virtualenv
+├── stt/           # STT server.py
+├── tts/           # TTS server + voices/
+/opt/models/
+├── qwen2.5-vl-7b/ # GGUF + mmproj files
+```
 
-### Key Variables
+### Ansible Playbook Flow
 
-| Variable | Value |
-|---|---|
-| `multimodal_root` | `/opt/raphael-multimodal` |
-| `models_dir` | `/opt/models` |
-| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
+Two playbooks target `agx-orin`:
+
+1. **`deploy-orin-llm.yml`** — Installs `llama.cpp`, downloads the Qwen4-35B-A3B GGUF shards, and configures the core inference server on port `8080`.
+
+2. **`deploy-orin-multimodal.yml`** — Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the venv, installs Python packages (`faster-whisper`, `piper-tts`, `fastapi`, `uvicorn`, `onnxruntime`), downloads the Qwen2.5-VL-7B GGUF and mmproj files, and writes the STT/TTS server scripts.
 
 ### Port Map
 
@@ -77,12 +86,12 @@ This playbook targets `hosts: agx-orin` with `become: true` and orchestrates the
 
 ### Data Flow
 
-- **Text requests** hit `:8080` → llama-server loads Qwen4-35B-A3B from `/opt/models/` → returns completions via OpenAI-compatible `/v1/chat/completions`.
-- **Audio uploads** hit `:8001` → faster-whisper transcribes → returns text.
-- **Text-to-speech** requests hit `:8880` → piper-tts synthesizes → returns audio.
-- **Image/multimodal** requests hit `:8082` → Qwen2.5-VL-7B processes vision+text → returns completions.
+- **Text requests** route to `llama-server:8080` for LLM generation.
+- **Audio uploads** hit `STT:8001/v1/audio/transcriptions`, which transcribes via faster-whisper and returns text.
+- **Text-to-speech** requests hit `TTS:8880`, which synthesizes audio via piper-tts.
+- **Image/multimodal** requests route to `Vision:8082` using the Qwen2.5-VL-7B model with its mmproj projection layer.
 
-All services are systemd-managed, owned by `maynard`, and restart on failure. The `z170n` node (GTX 1080 Ti) handles a separate `llama.cpp` workload configured via `playbooks/z170n.yml`, while `ai-master` orchestrates routing across the tiered topology.
+All services are owned by user `maynard` and run under systemd supervision, ensuring automatic restart on failure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:27 PM EST.*
