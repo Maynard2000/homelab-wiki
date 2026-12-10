@@ -25,66 +25,49 @@ The central web interface and AI gateway. A FastAPI app served by uvicorn on `12
 
 ### llama-server on `z170n` (GTX 1080 Ti)
 
-An OpenAI-compatible inference server built from the llama.cpp repository. It serves the **Qwen2.5-Coder-14B-Instruct-Q4_K_M** model with a 24 576-token context window, bound to `0.0.0.0:8080`. This is the high-throughput workhorse for everyday queries and tool loops. The playbook compiles llama.cpp from source with CUDA architecture `61` (Pascal), installs build dependencies, and manages the model file at `/home/maynard/ai-stack/models/`.
+An OpenAI-compatible inference server built from the llama.cpp repository. It serves the **Qwen2.5-Coder-14B-Instruct-Q4_K_M** GGUF model with a 24 576-token context window. The playbook compiles llama.cpp from source targeting CUDA architecture `61` (Pascal), downloads the model from Hugging Face, and exposes it on port `8080` bound to `0.0.0.0`. This is the **fast lane**—high token-rate responses for routine queries and tool-call loops.
 
-### llama-server on `agx-orin` (Qwen4-35B-A3B)
+### llama-server on `agx-orin` (Jetson AGX Orin)
 
-A heavier reasoning model deployed via CUDA on the Jetson AGX Orin. Key configuration:
-
-- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS` (split GGUF, 2 shards)
-- **Context:** 32 768 tokens
-- **Port:** `8080` on `0.0.0.0`
-- **Flags:** `-ngl 99` (full GPU offload), `-fa on` (flash attention), `-ctk q8_0 -ctv q8_0` (quantized KV cache), `--spec-type draft-mtp` with 2 draft tokens for speculative decoding, `--parallel 1`, `--slots`, `--metrics`
-- **Systemd unit:** `/etc/systemd/system/llama-server.service`, runs as `maynard`, restarts on failure after 5 s
+A second llama.cpp server running the **Qwen4-35B-A3B** model (UD-IQ4_XS quantized, split across two GGUF shards) with a 32 768-token context. Key flags include full GPU offload (`-ngl 99`), flash attention (`-fa on`), quantized KV-cache (`-ctk q8_0 -ctv q8_0`), speculative decoding via MTP draft heads (`--spec-type draft-mtp --spec-draft-n-max 2`), and CPU offload for token embeddings (`-ot per_layer_token_embd=CPU`). Listens on port `8080`. This is the **deep lane**—escalated for complex planning and multi-file code surgery.
 
 ### Kokoro TTS on `agx-orin`
 
-A lightweight text-to-speech sidecar using **Kokoro-82M** (ONNX) with a custom "Great Sage DSP" post-processing layer. Deployed at `/opt/raphael-multimodal/tts/` on port `8880`. The DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) are mathematically fitted and stored in `raphael_dsp.json`. The server is a FastAPI app running inside the multimodal venv.
+A lightweight text-to-speech sidecar using **Kokoro-82M** (ONNX format) served via FastAPI on port `8880`. The playbook installs `kokoro-onnx` and `soundfile` into the `/opt/raphael-multimodal/venv` virtualenv, downloads the model and voice bundle from GitHub, and writes a **Great Sage DSP** parameter file (`raphael_dsp.json`) with mathematically fitted pitch lift, pre-emphasis, multi-tap reverb, and stereo widening. The server script lazy-loads the model on first request and applies DSP post-processing before returning WAV audio.
 
 ### GPT-SoVITS on `orin-nano`
 
-A v2/v3 voice-cloning TTS engine cloned from `RVC-Boss/GPT-SoVITS` into `/opt/gpt-sovits/repo`. Runs in a dedicated Python 3.10 venv with JetPack 6 CUDA 12.6 PyTorch 2.8.0 wheels (aarch64). The playbook force-locks `torch`, `torchaudio`, `cuDSS`, and `cuSPARSELt` to prevent pip from pulling incompatible upstream builds, then verifies CUDA availability at deploy time.
+A v2/v3 voice-cloning TTS engine cloned from the RVC-Boss repository into `/opt/gpt-sovits`. The playbook installs JetPack 6 CUDA 12.6 PyTorch and Torchaudio wheels (aarch64), locks cuDSS and cuSPARSELt runtime libraries, and verifies CUDA availability. This node handles higher-fidelity voice synthesis tasks that complement the Kokoro sidecar.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Wired Together
 
-### Deployment Flow
+### Ports & Endpoints
 
-All services are provisioned declaratively via Ansible playbooks in `~/homelab-iac/playbooks/`. The workflow is:
+| Service | Host | Port |
+|---------|------|------|
+| Raphael Runner | `ai-master` | `8090` |
+| llama-server (14B) | `z170n` | `8080` |
+| llama-server (35B) | `agx-orin` | `8080` |
+| Kokoro TTS | `agx-orin` | `8880` |
 
-1. **Inspect & commit** playbook changes to Git before execution.
-2. **Run the playbook** against the target host (e.g., `ansible-playbook playbooks/z170n.yml`).
-3. Playbooks install dependencies, download models, write systemd unit files, and enable/start services.
+### Systemd Units
 
-### Service & Port Summary
-
-| Service | Host | Port | Protocol |
-|---------|------|------|----------|
-| Raphael Runner | `ai-master` | 8090 | HTTP (localhost) |
-| llama-server (14B) | `z170n` | 8080 | HTTP (OpenAI-compat) |
-| llama-server (35B) | `agx-orin` | 8080 | HTTP (OpenAI-compat) |
-| Kokoro TTS | `agx-orin` | 8880 | HTTP |
-| GPT-SoVITS | `orin-nano` | — | HTTP |
+- **`llama-server.service`** on `agx-orin`: system-level unit, runs as `maynard`, depends on `network-online.target` and `jetson-clocks.service`, restarts on failure with a 5-second delay.
+- **`llama-server.service`** on `z170n`: deployed via the `z170n.yml` playbook with the same user and restart semantics.
+- **Raphael Runner**: user-level systemd unit with `loginctl enable-linger maynard` so it survives reboots without an active login.
 
 ### Data Flow
 
-- **Raphael Runner** (`ai-master`) acts as the orchestrator. It routes user queries to the appropriate inference backend based on task complexity.
-- **`z170n`** handles fast, everyday queries and tool loops (high token throughput on discrete VRAM).
-- **`agx-orin`** handles complex planning and multi-file code surgery (deep reasoning with 32K context).
-- **TTS services** (`agx-orin` Kokoro, `orin-nano` GPT-SoVITS) provide voice output for spoken responses.
-- All traffic stays on the LAN and over Tailscale HTTPS—no external API calls.
+1. **User request** hits the Raphael Runner on `ai-master:8090`.
+2. **Router logic** classifies the request: routine queries go to `z170n:8080` (fast, 14B model); complex planning escalates to `agx-orin:8080` (deep, 35B model).
+3. **TTS requests** are dispatched to `agx-orin:8880` (Kokoro) or `orin-nano` (GPT-SoVITS) depending on fidelity requirements.
+4. All inter-node traffic stays on the LAN or Tailscale HTTPS—no external API calls.
 
-### Systemd & Persistence
+### Deployment Mechanics
 
-Every inference service runs as a **system-level** systemd unit (`/etc/systemd/system/`) under user `maynard`, with `Restart=always` and `WantedBy=multi-user.target`. The Raphael Runner on `ai-master` runs as a **user-level** service with linger enabled. This ensures all services survive reboots without manual intervention.
-
-### Recent Changes
-
-- **`reset_sandbox` tool** added to the mutating-tools confirmation gate, wired to `homelab-iac` inventory with boot-timestamp verification for immutable overlayroot resets.
-- **`create_tool` hardening:** fence/think stripping and syntax retry logic improved.
-- **Worker rename:** `pi4-worker-01` renamed to `worker-01` across telemetry metadata, triage, and inventory.
-- **Hang-watchdog:** 180 s background watchdog wired into task heartbeats and the ticket engine.
+All playbooks live in `~/homelab-iac/playbooks/` and target hosts via `inventory.ini`. Each playbook is idempotent: it checks for existing directories, skips downloads with `creates:` guards, and uses `daemon_reload` before enabling services. Recent commits added a `reset_sandbox` tool (immutable overlayroot reset with boot-timestamp verification), hardened tool-fence stripping with syntax retry, and wired a 180-second background hang-watchdog into task heartbeats.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:32 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:01 PM EST.*
