@@ -34,7 +34,7 @@
 
 Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`). Two custom configs are deployed by the playbook:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` for non-Raspberry-Pi devices. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged separately for Pi-specific boot handling.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` for non-Raspberry-Pi machines. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged separately to avoid PXE hijacking.
 - **`05-raphael-dns.conf`** — Pins `raphael.home` to `192.168.1.2`.
 
 ## Deployment & Wiring
@@ -42,20 +42,22 @@ Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled v
 The node is provisioned entirely by the Ansible playbook `~/homelab-iac/playbooks/pihole.yml`, which targets `hosts: pihole` with `become: true`. Key deployment steps:
 
 1. **Package install** — `apt` installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
-2. **Pi-hole v6 config** — Upstream DNS and local DNS host entries are set via `pihole-FTL --config` CLI commands (not legacy `dnsmasq.conf` edits).
-3. **Drop-in configs** — Custom `.conf` files are copied to `/etc/dnsmasq.d/`, triggering a `pihole-FTL` restart via handler.
-4. **Directory structure** — `/opt/infra/`, `/opt/infra/caddy/` (with `data/` and `config/` subdirs), and `/opt/infra/pxe/` are created, owned by user `maynard`.
-5. **SSH tunnels** — An `autossh` tunnel named `raphael-tunnel` forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
+2. **Pi-hole v6 config** — Upstream DNS and local DNS host records are set via `pihole-FTL --config` CLI commands (not legacy `dnsmasq.conf`).
+3. **dnsmasq drop-ins** — Custom `.conf` files are copied to `/etc/dnsmasq.d/` and trigger a `pihole-FTL` restart via handler notification.
+4. **Directory structure** — `/opt/infra/`, `/opt/infra/caddy/{data,config}`, and `/opt/infra/pxe` are created owned by user `maynard`.
+5. **SSH tunnels** — An `autossh` tunnel (`raphael-tunnel`) forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
 
 ### Data Flow
 
-- **DNS queries** from any device on the LAN hit `192.168.1.2:53`. Pi-hole FTL filters against blocklists, resolves local `.home` entries from its host table, and forwards unknown queries upstream to Cloudflare.
-- **HTTP requests** to `*.home` arrive at Caddy on port 80, which reverse-proxies to the appropriate backend service.
-- **PXE boot** requests from bare-metal x86_64 machines are matched by dnsmasq rules in `02-pxe.conf` and directed to `netboot.xyz` images served via TFTP from `/opt/infra/pxe`.
+```
+Client → eth0:53 → pihole-FTL (blocklist check)
+                      ├─ allowed → upstream 1.1.1.1 / 1.0.0.1
+                      └─ blocked → 0.0.0.0 (sinkhole)
 
-## Drift Status
+Client → eth0:80 → caddy → reverse-proxy → internal service
+```
 
-Defined roles and services match detected state exactly — no drift. Both `pihole-FTL` and `caddy` are enabled and running as declared in `profile_infra.yaml`.
+PXE boot flow: a BIOS/EFI client broadcasts DHCP → `pihole-FTL` matches architecture tags → serves `netboot.xyz.kpxe` or `.efi` via TFTP from `/opt/infra/pxe` at `192.168.1.2`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:42 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:48 PM EST.*
