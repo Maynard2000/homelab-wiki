@@ -32,58 +32,60 @@ The app exposes three HTTP endpoints:
 
 ### Embedding Pipeline
 
-The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. Model weights are cached at `/opt/raphael-rag/cache` so they survive restarts without re-downloading. Each document is chunked using a Markdown-aware splitter (`chunk_markdown`) that respects heading boundaries, targets ~900-character chunks with 140-character overlap, and handles oversized blocks via sliding-window splitting.
+The `BAAI/bge-small-en-v1.5` model runs locally via the **FastEmbed** library—no GPU inference server required. Model weights are cached at `/opt/raphael-rag/cache` so they survive restarts without re-downloading. Each document is chunked using a Markdown-aware splitter (900-char target, 140-char overlap) that respects heading boundaries and merges short blocks.
 
-### Chunking & Deduplication
+### Chunking & Dedup Logic
 
-Before embedding, each chunk is hashed (SHA-256 of whitespace-normalized text) and stored as a `hash` field in the Qdrant payload. When re-indexing a document (without `reset`), the server first deletes all existing points for that `source`/`path` pair via a filtered delete, preventing stale duplicates.
+- `chunk_markdown()` splits on double newlines, merges orphaned headings, and applies sliding-window overlap for oversized blocks.
+- Each chunk is hashed (SHA-256 of whitespace-normalized text) and stored as a `hash` field in the Qdrant payload for deduplication.
+- Before upserting, `_delete_doc_points()` removes any existing points for the same `source`/`path` pair, ensuring idempotent re-indexing.
 
-### Vector Store (Qdrant)
+### Qdrant Vector Store
 
-Qdrant runs locally on `localhost:6333`. The collection `homelab_knowledge` is auto-created on startup if it doesn't exist, configured for 384-dimensional vectors with cosine distance. Each point carries a payload with `source`, `path`, `chunk` index, `hash`, and the raw `text`.
+Qdrant runs locally on the Orin Nano at `localhost:6333`. The collection `homelab_knowledge` uses 384-dimensional vectors with cosine distance. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, making re-indexing predictable.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment
+### Deployment via Ansible
 
-The service is provisioned via the Ansible playbook **`deploy-orin-rag.yml`**, which:
+The playbook `deploy-orin-rag.yml` (in `homelab-iac`) handles:
 
-1. Copies `server.py` to the Orin Nano.
-2. Configures a **systemd unit** (`raphael-rag.service`) to run the FastAPI app.
-3. Ensures the model cache directory exists at `/opt/raphael-rag/cache`.
+- Writing `server.py` to the Orin Nano
+- Configuring a **systemd unit** (`raphael-rag.service`) to run the FastAPI app
+- Ensuring the model cache directory exists at `/opt/raphael-rag/cache`
 
 ### Data Flow
 
 ```
-Wiki/Doc Source
-      │
-      ▼
-POST /index  ──►  chunk_markdown()  ──►  FastEmbed (BGE)  ──►  Qdrant upsert
-                                                                    │
-                                                                    ▼
-User Query  ──►  POST /search  ──►  embed query  ──►  Qdrant query_points  ──►  ranked results
+Wiki pages / runbooks
+        │
+        ▼
+  POST /index  ──►  chunk_markdown()  ──►  FastEmbed (BGE)  ──►  Qdrant upsert
+        │                                                              │
+        │         ┌──────────────────────────────────────────────────┘
+        ▼         ▼
+  POST /search  ──►  embed query  ──►  Qdrant query_points  ──►  ranked results
 ```
 
-1. **Indexing:** A caller (e.g., wiki planner or `wiki_write` hook) sends documents to `POST /index`. The server chunks, embeds, and upserts into Qdrant.
-2. **Retrieval:** Raphael's orchestrator or tools call `POST /search` with a natural-language query. The server embeds the query (prefixed with the BGE search instruction), performs a nearest-neighbor search, and returns the top-k passages with metadata.
+1. **Indexing:** External tools (wiki planner, `wiki_write` hooks) POST document batches to `/index`. The server chunks, embeds, and upserts into Qdrant.
+2. **Retrieval:** Raphael's wiki planner or lab-runner tools POST a natural-language query to `/search`. The server embeds the query with the BGE search prefix, performs a nearest-neighbor lookup, and returns ranked passages with source attribution.
 
 ### Key Ports & Endpoints
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
 | `/health` | GET | Uptime & point count |
-| `/index` | POST | Ingest documents |
+| `/index` | POST | Batch upsert documents |
 | `/search` | POST | Semantic retrieval |
 
-All served on the Orin Nano's local interface; Qdrant is accessed at `localhost:6333`.
+All served on the Orin Nano's local interface; Qdrant communicates over `localhost:6333`.
 
-### Relationship to Other Components
+### Relationship to Other Services
 
-- **Orchestrator:** The 4-zone KV cache architecture and thread lifecycle (commit `350d283`) consume RAG search results to ground LLM responses with relevant homelab context.
-- **Wiki Guard:** The `_wiki_guard` linter (commit `c1c32d0`) enforces formatting rules; indexed wiki pages feed into the RAG collection.
-- **Future Upgrade Path:** The semantic-vector-rag plan envisions embedding on `z170n` (`192.168.1.103`) and a sqlite-vec store on `sandbox` (`192.168.1.99`) with a Git post-commit auto-sync hook, but the current production deployment remains on Orin Nano with Qdrant.
+- **TTS Adapter** (`tts_adapter_server.py`) also runs on the Orin Nano but serves voice synthesis via GPT-SoVITS on port `9880`—entirely separate from the RAG pipeline.
+- The RAG server replaces the older keyword/regex `wiki_search` approach, enabling concept-level retrieval without exhausting the 24,576-token context window.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:45 AM EST.*
