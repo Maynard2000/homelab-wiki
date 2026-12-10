@@ -18,7 +18,7 @@ This deployment provides **wildcard HTTPS** for all homelab services under the `
 
 ### Cloudflare Wildcard DNS Record
 
-The first play runs on `localhost` and uses the Cloudflare API to ensure a wildcard A record exists:
+The first play in `deploy-cloudflare-https.yml` runs on `localhost` and uses the Cloudflare API to ensure a wildcard A record exists:
 
 - **Domain:** `*.maynard-homelab.dev`
 - **Points to:** `192.168.1.2` (pihole — the DNS resolver and reverse proxy entry point)
@@ -38,54 +38,57 @@ FROM caddy:2-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 ```
 
-This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a TXT record, so no inbound port 80/443 is needed from the internet.
+This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a TXT record, so no inbound port 80/443 is needed from the internet. The resulting binary is copied into a minimal Alpine runtime image.
 
-### Caddyfile Routes
+### Caddyfile — Wildcard HTTPS Routes
 
-The deployed Caddyfile uses a single wildcard site block with named matchers for each service:
+The second play deploys a Caddyfile to `/opt/infra/caddy/Caddyfile` on pihole. It uses a single wildcard listener with named matchers for each service:
 
-- **`pihole.maynard-homelab.dev`** → `host.docker.internal:8080` (Pi-hole admin)
-- **`jellyfin.maynard-homelab.dev`** → `192.168.1.10:8096` (Jellyfin media)
-- **`immich.maynard-homelab.dev`** → `192.168.1.10:2283` (Immich photos)
-- **`raphael.maynard-homelab.dev`** → Raphael AI assistant (basic auth)
-- **`wiki.home`** → `192.168.1.99:8080` (legacy HTTP route retained)
+- **`*.maynard-homelab.dev`** — top-level site block with `tls { dns cloudflare {env.CLOUDFLARE_API_TOKEN} }`
+- **`@pihole`** → `pihole.maynard-homelab.dev` → `host.docker.internal:8080`
+- **`@jellyfin`** → `jellyfin.maynard-homelab.dev` → `192.168.1.10:8096`
+- **`@immich`** → `immich.maynard-homelab.dev` → `192.168.1.10:2283`
+- **`@raphael`** → `raphael.maynard-homelab.dev` → basic auth + reverse proxy
 
-TLS is configured globally in the wildcard block:
+### Legacy `.home` Routes (pihole.yml)
 
-```
-tls {
-    dns cloudflare {env.CLOUDFLARE_API_TOKEN}
-}
-```
+The main `pihole.yml` playbook also deploys a Caddyfile with plain-HTTP `.home` routes for LAN-only access:
 
-### Docker Compose Wiring
+- **`pihole.home`** → `host.docker.internal:8080`
+- **`jellyfin.home`** → `family_apps_ip:8096`
+- **`immich.home`** → `family_apps_ip:2283`
+- **`raphael.home`** → basic auth + `host.docker.internal:8090`
+- **`wiki.home`** → `192.168.1.99:8080`
+- **`:80`** (catch-all) → `host.docker.internal:8080`
 
-The Caddy container on pihole (`192.168.1.2`) is defined in the infra compose stack with these mounts:
+### Container Volumes & Networking
+
+The Caddy container on pihole mounts:
 
 - `/opt/infra/caddy/Caddyfile` → `/etc/caddy/Caddyfile` (read-only)
-- `/opt/infra/caddy/data` → `/data` (TLS cert persistence)
+- `/opt/infra/caddy/data` → `/data` (TLS cert storage)
 - `/opt/infra/caddy/config` → `/config`
 - `/opt/infra/pxe` → `/srv/pxe` (read-only)
-- `extra_hosts: host.docker.internal:host-gateway` for host-local services
 
-The token is injected via `/opt/infra/.env` (mode `0600`) so Caddy reads `CLOUDFLARE_API_TOKEN` at runtime without baking it into the image.
+It uses `host.docker.internal:host-gateway` in `extra_hosts` to reach services on the host network.
 
 ## Deployment Flow
 
-1. **Play 1** (`hosts: localhost`) — Creates/updates the wildcard DNS A record via Cloudflare API.
-2. **Play 2** (`hosts: pihole`) — Writes the `.env` token file, Dockerfile, and Caddyfile to `/opt/infra/caddy/`.
-3. **Compose stack** — The `pihole.yml` playbook's "Recreate /opt/infra Compose stack" handler rebuilds the Caddy image and restarts the container, triggering automatic certificate issuance via DNS-01.
+1. **Play 1** (`hosts: localhost`) — reads `CLOUDFLARE_API_TOKEN` from `.env.cloudflare`, queries the Cloudflare API for the zone ID, then creates/updates the `*.maynard-homelab.dev` A record pointing to `192.168.1.2`.
+2. **Play 2** (`hosts: pihole`) — writes the token to `/opt/infra/.env` (mode `0600`), writes the custom Dockerfile, writes the wildcard Caddyfile, then triggers a Docker Compose rebuild via the `Recreate /opt/infra Compose stack` handler.
+3. **Caddy starts** — on boot it requests a wildcard certificate via DNS-01 (Cloudflare TXT record), stores it in `/data`, and begins serving HTTPS on port 443 for all subdomains.
 
-## Service Routing Summary
+## Service Access Summary
 
-| Subdomain | Backend | Port |
-|-----------|---------|------|
-| `pihole.maynard-homelab.dev` | `host.docker.internal` | 8080 |
-| `jellyfin.maynard-homelab.dev` | `192.168.1.10` | 8096 |
-| `immich.maynard-homelab.dev` | `192.168.1.10` | 2283 |
-| `raphael.maynard-homelab.dev` | `host.docker.internal` | 8090 |
+| Service | HTTPS Subdomain | LAN `.home` Route |
+|---------|----------------|-------------------|
+| Pi-hole | `pihole.maynard-homelab.dev` | `pihole.home` |
+| Jellyfin | `jellyfin.maynard-homelab.dev` | `jellyfin.home` |
+| Immich | `immich.maynard-homelab.dev` | `immich.home` |
+| Raphael | `raphael.maynard-homelab.dev` | `raphael.home` |
+| Wiki | — | `wiki.home` |
 
-Legacy `.home` routes (`pihole.home`, `jellyfin.home`, `immich.home`, `raphael.home`, `wiki.home`) remain active for LAN-only access without TLS.
+All HTTPS traffic terminates at Caddy on pihole (`192.168.1.2`), which reverse-proxies to the appropriate backend. The wildcard certificate covers every subdomain with a single cert, renewed automatically via DNS-01.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:37 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:52 AM EST.*
