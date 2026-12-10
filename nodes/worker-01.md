@@ -22,7 +22,7 @@ No GPU, PCI devices, or block devices are detected—consistent with a diskless 
 
 | Node | IP | SSH Port |
 |---|---|---|
-| `worker-01` | `192.168.1.196` | `${INVENTORY.worker-01.ssh_port}` |
+| `worker-01` (`192.168.1.196`) | `${INVENTORY.worker-01.ssh_port}` | via inventory |
 
 All addressing resolves through the `homelab-iac` inventory (`~/homelab-iac/inventory.ini`). No hardcoded IPs or port literals are used in service configs—everything resolves through inventory variables.
 
@@ -40,47 +40,60 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node's service list is empty:
+Currently, **no services are defined or detected** on `worker-01`. The node operates as a bare compute target. When services are eventually deployed here, the standard bring-up SOP applies:
 
-- **Defined:** none
-- **Detected:** none
-- **Future:** none
-
-This is by design. As a diskless worker, it doesn't run persistent daemons. Workloads are pushed to it on-demand via Ansible playbooks from `~/homelab-iac/playbooks/`.
+1. **Select node** — confirm `worker-01` in the `homelab-iac` inventory.
+2. **Prepare directory** — create `/opt/<service>` on the node.
+3. **Deploy via Ansible** — run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start & enable** — use OpenRC (Alpine's init system) to start and enable the service.
+5. **Verify** — health check, review logs, rollback if needed.
 
 ## Key Tooling: reset_sandbox
 
-Recent commits introduced a critical capability for this node:
+Recent commits added a verified `reset_sandbox` tool specifically for this node's immutable architecture:
 
-1. **`reset_sandbox` tool** (commit `e6c5a74`) — A verified tool for immutable overlayroot reset. It passes the `homelab-iac` inventory.ini and verifies boot timestamp changes to confirm the reset actually occurred.
-2. **Confirmation gate** (commit `e79e263`) — `reset_sandbox` was added to the mutating_tools confirmation gate, meaning it requires explicit operator approval before execution.
-3. **Hang-watchdog** (commit `5bd72a6`) — A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine, ensuring that if a task on this node hangs, it gets detected and handled.
+- **Commit `e6c5a74`:** Added `reset_sandbox` for immutable overlayroot reset — wipes all ephemeral writes and restores the node to a known-good baseline.
+- **Commit `3aa41d3`:** Wired `reset_sandbox` to pass `homelab-iac` inventory.ini and verify boot timestamp changes, confirming a true reboot occurred.
+- **Commit `e79e263`:** Added `reset_sandbox` to the mutating_tools confirmation gate, requiring explicit operator approval before execution.
 
-## Deployment & Wiring
+This tool is critical for the node's operational model: any corrupted state, failed task, or security concern can be resolved with a single verified reset rather than manual intervention.
 
-Per the service bringup SOP:
-
-- **Inventory source:** `~/homelab-iac/inventory.ini`
-- **IaC repo:** `~/homelab-iac`
-- **Deployment method:** Ansible playbooks (e.g., `~/homelab-iac/playbooks/<service>.yml`)
-- **Init system:** OpenRC (Alpine Linux)
-- **Verification:** Health checks, log review, and rollback procedures apply
-
-The node is registered in `profile_infra.yaml` with status **active** and **zero drift** between defined and detected state.
-
-## Data Flow Summary
+## Data Flow & Wiring
 
 ```
-Operator → homelab-iac (Ansible) → worker-01 (192.168.1.196)
-                                         ↓
-                                  overlayroot (RAM)
-                                         ↓
-                                  Task execution (ephemeral)
-                                         ↓
-                                  reset_sandbox → clean slate
+Operator / Automation
+        │
+        ▼
+  homelab-iac inventory.ini
+  (resolves worker-01 IP, SSH port, FQDN)
+        │
+        ▼
+  SSH → worker-01 (192.168.1.196)
+        │
+        ▼
+  OpenRC init (Alpine Linux)
+  overlayroot = RAM-backed rootfs
+        │
+        ▼
+  Stateless workload execution
+  (no persistent services currently)
 ```
 
-The node receives work via Ansible, executes in ephemeral RAM, and can be reset to a known-good state via `reset_sandbox` with verified boot timestamp confirmation.
+The node has no systemd units, no running daemons, and no loaded models. Its `status.drift` is `none`, meaning defined intent matches detected reality perfectly.
+
+## Recent Commit History
+
+| Commit | Summary |
+|---|---|
+| `e79e263` | reset_sandbox added to confirmation gate |
+| `3aa41d3` | reset_sandbox wired to inventory + boot verify |
+| `e6c5a74` | reset_sandbox tool created |
+| `da25942` | Renamed pi4-worker-01 → worker-01 |
+| `5bd72a6` | 180s hang-watchdog wired into task heartbeats |
+
+## Summary
+
+`worker-01` is a minimal, stateless Raspberry Pi 4 compute node. It runs no services today but is fully registered in the homelab inventory, carries a verified sandbox-reset tool for clean recovery, and follows the standard Ansible-driven deployment SOP when future workloads (such as the planned `seaweedfs-volume` role) are assigned to it.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:11 AM EST.*
