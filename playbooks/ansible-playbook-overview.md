@@ -32,17 +32,7 @@ Every playbook must pass a **three-stage gate** before execution:
 2. **ansible-lint** — Runs community best-practice checks on the playbook structure.
 3. **syntax-check** — Runs `ansible-playbook --syntax-check` against the live inventory to confirm variable resolution and task validity.
 
-An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying anything. If any stage fails, the playbook is blocked.
-
-### Inventory Files (`/home/maynard/.hermes/inventories/`)
-
-Inventory files define which hosts Ansible targets and how to reach them. The canonical structure uses standard YAML grouping:
-
-```
-all → children → sandbox / appliance
-```
-
-SSH connections use the dedicated key at `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned: **never use `ansible_connection: local`** in inventory files, as this risks executing playbooks locally on `ai-master` instead of SSH-ing to the target node.
+An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying it.
 
 ---
 
@@ -50,66 +40,38 @@ SSH connections use the dedicated key at `/home/maynard/.ssh/id_ed25519_homelab`
 
 ### Service Bring-Up SOP
 
-Deploying a new service follows a strict five-step process:
+Every new service follows a standardised five-step deployment flow:
 
-1. **Select Target Node** — Choose the appropriate node (e.g., `orin`, `appliance`, `pi4-worker-01`).
+1. **Select Node** — Choose the target node (e.g., `orin`, `appliance`, `pi4-worker-01`).
 2. **Prepare Directory** — Create the service directory on the node (e.g., `/opt/<service>`).
 3. **Deploy Service** — Run the relevant Ansible playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start Service** — Ensure the service is started and enabled via **systemd** or **OpenRC**.
-5. **Verify Service** — Check status and logs to confirm it is running correctly.
+4. **Start Service** — Ensure the service is started and enabled via the appropriate init system (systemd or OpenRC).
+5. **Verify Service** — Check service status and logs to confirm it is running correctly.
 
-### Pre-Flight Connectivity Check
+### Safety and Idempotency Rules
 
-Before running any new staging playbook, always verify connectivity:
-
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
-```
-
-This confirms SSH reachability and prevents accidental local execution.
-
-### Verification and Rollback
-
-After deployment:
-
-- **Health Check** — Run a health check command to verify the service is functioning.
-- **Logs** — Review service logs for errors or warnings.
-- **Rollback** — If issues are found, rollback the deployment and troubleshoot.
+- **Read-only checks first.** Always run `--check --diff` dry-runs before any live deployment.
+- **Control plane hygiene.** The `ai-master` node is kept **stateless** (orchestration only). Inference is offloaded to compute nodes; DNS, proxy, and PXE services run on infra nodes.
+- **Worker changes** are deployed exclusively via idempotent Ansible playbooks in `~/homelab-iac`.
 
 ### Post-Deployment Hygiene
 
-- **Git Commit** — Commit all changes to the `homelab-iac` repository.
-- **Update Wiki** — Link the runbook in `home.md` and update the service documentation.
+After every successful deployment:
+
+- **Git commit** all changes to the `homelab-iac` repository.
+- **Update the wiki** — link the runbook in `home.md` and update the service inventory.
+
+### Verification and Rollback
+
+- **Health check** — Run a health check command to verify the service is functioning.
+- **Logs** — Review service logs for errors or warnings.
+- **Rollback** — If issues are found, roll back the deployment and troubleshoot.
 
 ---
 
-## Known Pitfalls and Lessons
+## Lessons Learned
 
-### Inventory Syntax Trap
-
-A past issue with `sandbox/hosts.yml` used play-level list syntax and `ansible_connection: local`, which caused playbooks to execute locally on `ai-master` (`192.168.1.99` target was ignored). The fix was converting to the standard `all → children → sandbox / appliance` YAML structure with explicit SSH configuration.
-
-### Reserved Port Conflicts
-
-On `sandbox-pi` (`192.168.1.99`), port `8080` is already occupied by an existing `python3` service listening on `0.0.0.0:8080`. Any container or service binding to that port will fail with `address already in use`. Always check port availability before deploying.
-
-### Data Flow Summary
-
-```
-profile_infra.yaml (what to run)
-        ↓
-hardware/<node>.yaml (hardware specs)
-        ↓
-playbooks/<service>.yml (how to deploy)
-        ↓
-iac_gate.py (validate: yamllint → ansible-lint → syntax-check)
-        ↓
-inventory/hosts.yml (where to run)
-        ↓
-target node (systemd/OpenRC service)
-```
-
-All playbooks live in `~/homelab-iac/playbooks/`, are version-controlled in the `homelab-iac` repository, and must pass the full IaC gate before any changes reach production nodes.
+A known pitfall documented in `homelab-iac/docs/LESSONS.md` involves inventory path mismatches — specifically, `/home/maynard/.hermes/inventories/sandbox/hosts.yml` referencing stale or incorrect host entries (e.g., `192.168.1.99`). Always verify that inventory files reflect the current network topology before running playbooks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:53 PM EST.*
