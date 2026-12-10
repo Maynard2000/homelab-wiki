@@ -18,69 +18,74 @@ Recent development has focused on three areas: a **4-zone KV cache architecture*
 | `wiki_manage.py` | `lab-runner/tools/wiki_manage.py` | Low-level wiki CRUD (create, read, delete pages) |
 | `wiki_read.py` | `lab-runner/tools/wiki_read.py` | Reads existing wiki page content |
 | `wiki_write.py` | `lab-runner/tools/wiki_write.py` | Publishes new or updated wiki page content |
-| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Searches for relevant documentation (keyword or semantic) |
-| `_wiki_guard.py` | `lab-runner/tools/_wiki_guard.py` | Centralized path/Markdown linting, error recovery, mobile table enforcement |
+| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Searches for relevant documentation and runbook context |
+| `_wiki_guard.py` | `lab-runner/tools/_wiki_guard.py` | Centralized path/markdown linting and error recovery |
 
 ---
 
-## What Each Service Does in Plain English
+## What Each Service Does
 
-### Core Curation Pipeline
+### `curate_wiki.py` — Orchestrator
 
-- **`curate_wiki.py`** — The orchestrator. It decides *what* needs updating by scanning recent Git commits, then dispatches work to the planner and writer tools. It manages the background loop that processes one subject at a time.
-- **`_wiki_planner.py`** — The brain. It constructs LLM prompts from Git diffs and RAG context, then synthesizes draft wiki content. It determines whether a page needs creation, update, or no action.
-- **`_wiki_architect.py`** — The librarian. It loads a subject manifest and ensures the wiki taxonomy stays organized — deciding where new pages belong and flagging stale or orphaned pages.
+The top-level driver. It accepts a subject (or iterates through a manifest), detects recent Git changes in the relevant infrastructure repos, assembles context via RAG, and hands everything to the planner for LLM synthesis. Recent commits added a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate, meaning the orchestrator now decides intelligently when to invoke downstream tools rather than firing them unconditionally.
 
-### Wiki CRUD Tools
+### `_wiki_planner.py` — Prompt Builder & Synthesizer
 
-- **`wiki_read.py`** — Fetches the current Markdown content of an existing OtterWiki page so the planner can see what's already documented.
-- **`wiki_write.py`** — Publishes new or updated Markdown content to OtterWiki. After a successful write, a Git post-commit hook triggers the re-indexer to keep the vector store in sync.
-- **`wiki_manage.py`** — Handles page creation, deletion, and structural operations that go beyond simple read/write.
+Constructs the LLM prompt by combining:
+- Recent commit diffs from infrastructure repos
+- RAG-retrieved context chunks from the vector store
+- The existing wiki page (if updating)
 
-### Search & Retrieval
+The LLM (served on `z170n` at `192.168.1.103`) generates the page content. Recent commits added **mode-aware Auto routing** and dedicated **Profile/Machines tabs**, allowing the planner to select different synthesis strategies depending on the page type.
 
-- **`wiki_search.py`** — Originally a keyword/regex search over SSH. The upgrade plan moves it to **semantic vector retrieval**: the query is embedded via `z170n` (`192.168.1.103`) and the top 3–5 matching Markdown chunks are returned from the sqlite-vec database on `sandbox` (`192.168.1.99`). This avoids filling the 24,576-token context window with raw page dumps.
+### `_wiki_architect.py` — Taxonomy Manager
 
-### Guard & Linting
+Loads the subject manifest and optimizes the wiki's page structure — deciding which pages should exist, how they relate, and what topics they cover.
 
-- **`_wiki_guard.py`** — Centralized validation layer. It enforces:
-  - Path and Markdown linting rules
-  - Defensive tool JSON/Markdown parsing with error recovery
-  - **Max 4-column mobile table linter** — any table exceeding 4 columns is rejected
-  - Consecutive tool parse/lint errors are capped at **2 retries** before the harness gives up on a tool call
+### `wiki_write.py` — Publisher
+
+Writes the synthesized Markdown to OtterWiki's Git-backed repository at `/opt/otterwiki/app-data/repository`. After a successful write, a **Git post-commit hook** triggers a Python re-indexer that chunks the new page and updates the vector store.
+
+### `wiki_search.py` — Context Retriever
+
+Upgraded from exact keyword/regex matching to **semantic vector retrieval**. It embeds the query via `z170n` (`192.168.1.103`) and returns the top 3–5 matching Markdown chunks from the vector store on `sandbox` (`192.168.1.99`). This allows Raphael to find relevant runbooks by concept without filling the 24,576-token context window.
+
+### `_wiki_guard.py` — Linting & Error Recovery
+
+Centralizes all path validation and Markdown linting. Enforces a **max 4-column mobile table linter** to keep wiki pages readable on phones. Handles error recovery with a cap of 2 consecutive retries before escalating.
 
 ---
 
-## How It Is Deployed and Wired Together
+## How It Is Wired Together
 
-### Infrastructure Nodes
+### Key Nodes
 
-| Node | Role |
-|---|---|
-| `agx-orin` | Runs the curation tools and LLM harness |
-| `z170n` (`192.168.1.103`) | Embedding model server (nomic-embed-text or bge-small-en-v1.5) via `llama-server` |
-| `sandbox` (`192.168.1.99`) | Hosts OtterWiki, sqlite-vec vector store, and the re-indexer |
+| Node | IP | Role |
+|---|---|---|
+| `agx-orin` | — | Runs lab-runner tools (curate_wiki, planner, guard) |
+| `z170n` | `192.168.1.103` | LLM inference (Qwen2.5-Coder-14B) + embedding model |
+| `sandbox` | `192.168.1.99` | Vector store (sqlite-vec) + OtterWiki repository |
 
 ### Data Flow
 
-1. **Git change detection** — `curate_wiki.py` scans recent commits across infrastructure repos.
-2. **Context retrieval** — `_wiki_planner.py` queries the RAG knowledge base (semantic vector search via `z170n` embeddings → sqlite-vec on `sandbox`) to pull relevant chunks.
-3. **LLM synthesis** — The planner builds a prompt and sends it to the LLM (Qwen2.5-Coder-14B on `z170n`) using the 4-zone KV cache architecture for efficient context management.
-4. **Tool gate** — The orchestrator's context-aware `create_tool` gate decides whether a new tool call is warranted or if existing data suffices.
-5. **Lint & validate** — `_wiki_guard.py` validates the generated Markdown (table columns, paths, JSON structure). Up to 2 retries are allowed on parse/lint failures.
-6. **Publish** — `wiki_write.py` commits the page to OtterWiki's Git repository at `/opt/otterwiki/app-data/repository`.
-7. **Re-index** — A Git post-commit hook triggers the Python re-indexer, which chunks the new/updated page, embeds it via `z170n`, and upserts vectors into the sqlite-vec database.
+1. **Trigger** — `curate_wiki.py` runs manually or on a schedule, targeting a subject.
+2. **Change Detection** — `_wiki_planner.py` inspects recent Git commits in infrastructure repos.
+3. **Context Retrieval** — `wiki_search.py` embeds the query via `z170n` and retrieves top chunks from the sqlite-vec database on `sandbox` (`192.168.1.99`).
+4. **Synthesis** — The planner sends the assembled prompt to the LLM on `z170n` (`192.168.1.103`), which generates Markdown.
+5. **Linting** — `_wiki_guard.py` validates the output (table columns, paths, formatting). Up to 2 retries on lint failures.
+6. **Publish** — `wiki_write.py` commits the page to `/opt/otterwiki/app-data/repository`.
+7. **Re-index** — A Git post-commit hook fires a Python re-indexer that chunks the new page and updates the sqlite-vec embeddings on `sandbox`.
 
-### Deployment & Codification
+### Vector Store Architecture
 
-The embedding service, indexer script, and Git post-commit hook are codified in **Maynard2000/homelab-iac** via Ansible playbooks before being applied to `sandbox`. This ensures the vector RAG pipeline is reproducible and version-controlled alongside the rest of the infrastructure.
+- **Engine:** sqlite-vec (single-file, zero external daemons)
+- **Location:** `/opt/otterwiki/app-data/` on `sandbox` (`192.168.1.99`)
+- **Embedding Model:** Served on `z170n` (`192.168.1.103`) via `llama-server` or a dedicated systemd service (e.g., nomic-embed-text or bge-small-en-v1.5)
+- **Statelessness:** `ai-master` remains completely stateless; all state lives in the single sqlite-vec file
 
-### Recent Enhancements (from Git commits)
+### Deployment
 
-- **4-zone KV cache** — The orchestrator now partitions its KV cache into 4 zones with thread lifecycle management, improving context retention across multi-step curation sessions.
-- **Error cap** — Harness caps consecutive tool parse/lint errors at 2 retries, preventing infinite loops on malformed LLM output.
-- **Mobile table linter** — `_wiki_guard` enforces a hard 4-column maximum on all Markdown tables, ensuring wiki pages render cleanly on mobile devices.
-- **Centralized linting** — Path and Markdown validation logic is consolidated into `_wiki_guard` rather than scattered across tools.
+All infrastructure — the embedding service, indexer script, and Git post-commit hook — is codified in **Maynard2000/homelab-iac** via Ansible playbooks before being applied to the target nodes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:10 PM EST.*
