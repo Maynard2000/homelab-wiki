@@ -43,29 +43,37 @@ The `wiki_write` tool creates or updates Markdown pages by SSHing into the wiki 
 
 1. **Arg normalization** — `normalize_args()` accepts aliases (`page`/`path`/`slug`/`file`, `content`/`body`/`markdown`/`text`).
 2. **Path linting** — `lint_wiki_path()` validates the slug (no spaces; alphanumeric, hyphens, underscores, dots).
-3. **Markdown linting** — `lint_markdown()` enforces a minimum of 10 characters and validates structure.
-4. **Remote write** — Content is base64-encoded, piped over SSH, decoded on the wiki host, then `git add` + `git commit` as user `Raphael <raphael@homelab.local>`.
+3. **Markdown linting** — `lint_markdown()` enforces a minimum of 10 characters and runs the `_wiki_guard` linter (including the max 4-column mobile table rule).
+4. **Remote write** — Content is base64-encoded, piped over SSH, written to `WIKI_REPO/<page>`, then `git add` + `git commit` with author `Raphael <raphael@homelab.local>`.
 
-All shared utilities (`WIKI_REPO`, `lint_markdown`, `lint_wiki_path`, `normalize_args`, `run_wiki_ssh`, `tool_err`) are centralized in `_wiki_guard.py`.
+### `curate_wiki.py` — Automated Curation Engine
 
-### `curate_wiki.py` — Automated Wiki Curation
+A background daemon that continuously inspects new Git commits across `homelab-iac` and `lab-runner`, then auto-generates or updates wiki pages. Key mechanics:
 
-A background daemon that continuously inspects new Git commits in `homelab-iac` and `lab-runner`, then curates wiki pages for changed subjects. Key behaviors:
+- **State tracking** — Persists to `~/.cache/raphael_wiki_state.json` (pending files, cursor position, paused flag, last curated subjects).
+- **Commit diffing** — `_refresh_pending_commits()` calls `git_changed_files()` on both repos since the last known SHA, merging up to 50 pending files.
+- **User-aware scheduling** — `is_user_busy()` checks active web tasks and a 20-second idle window; curation pauses when Raphael is actively working.
+- **Actions** — `status`, `step`, `reorganize`, `pause`, `resume`, `prune`.
+- **Home page** — Auto-updates the wiki index with a timestamped header showing mode (Paused / Continuous Low-Priority Learner) and organized tracks.
 
-- **State tracking** — Persists to `~/.cache/raphael_wiki_state.json` (pending files, cursor position, paused flag, tracks).
-- **Commit diffing** — `_refresh_pending_commits()` compares `git_head()` against stored SHAs to find changed files across both repos.
-- **User-awareness** — `is_user_busy()` checks active web tasks and recent user activity (20-second window) to avoid competing for resources.
-- **Actions** — Supports `status`, `step`, `reorganize`, `pause`, `resume`, `prune`.
-- **Home page generation** — `_update_home()` auto-generates the wiki index page with timestamps and track organization.
+### `_wiki_planner.py` — LLM-Assisted Planning
 
-### `_wiki_planner.py` — Subject Synthesis & LLM Planning
+The planning module that drives `curate_wiki`:
 
-The planning layer that determines what wiki pages need curation:
+- **LLM selection** — `_pick_llm_url()` health-checks `agx-orin` (`192.168.1.116`) then `z170n` (`192.168.1.103`), falling back to agx-orin.
+- **RAG queries** — `query_rag()` POSTs to `RAG_URL/search` for top-k context retrieval.
+- **Tool table generation** — `_tool_table()` AST-parses all `*.py` files in `lab-runner/tools/` to extract `TOOL_NAME`, `TOOL_DESC`, and function signatures.
+- **Service discovery** — `_service_subjects()` scans `~/homelab-iac/playbooks/` for Ansible playbooks to identify deployable services.
 
-- **LLM selection** — `_pick_llm_url()` health-checks `agx-orin` (`192.168.1.116`) and `z170n` (`192.168.1.103`), preferring whichever responds first.
-- **RAG integration** — `query_rag()` POSTs to `RAG_URL/search` with a query and `top_k`, returning matching chunks from the vector store on `sandbox` (`192.168.1.99`).
-- **Tool inventory** — `_tool_table()` AST-parses all `lab-runner/tools/*.py` files to extract `TOOL_NAME`, `TOOL_DESC`, and function signatures.
-- **Service discovery** — `_service_subjects()` scans `homelab-iac/playbooks/` for YAML playbooks to identify deployable services.
+### `_wiki_guard.py` — Shared Linting & SSH
+
+Centralized module imported by `wiki_write`, `wiki_read`, and others:
+
+- `WIKI_REPO` — canonical path constant for the Git repository.
+- `lint_wiki_path()` — slug validation.
+- `lint_markdown()` — content validation including the 4-column mobile table linter (commit `c1c32d0`).
+- `run_wiki_ssh()` — SSH execution wrapper with timeout.
+- `normalize_args()` — flexible argument alias resolution.
 
 ---
 
@@ -73,24 +81,31 @@ The planning layer that determines what wiki pages need curation:
 
 ### Architecture
 
-The RAG system enables semantic search over wiki content so Raphael can find relevant runbooks by concept:
+Search is being upgraded from keyword/regex matching to semantic vector retrieval:
 
-- **Embeddings** — Served on `z170n` (`192.168.1.103`) via `llama-server` using a lightweight model (e.g., `nomic-embed-text` or `bge-small-en-v1.5`).
-- **Vector Store** — Single-file `sqlite-vec` database on `sandbox` (`192.168.1.99`) inside `/opt/otterwiki/app-data/`. No external database daemons.
-- **Auto-Sync** — A Git `post-commit` hook in `/opt/otterwiki/app-data/repository` triggers a Python re-indexer whenever pages are edited via the OtterWiki UI or `wiki_write`.
-- **Search API** — `wiki_search.py` embeds the query via `z170n` and returns the top 3–5 matching Markdown chunks from `sandbox`.
+| Component | Node | Detail |
+| :--- | :--- | :--- |
+| **Embeddings** | `z170n` (`192.168.1.103`) | nomic-embed-text or bge-small-en-v1.5 via `llama-server` |
+| **Vector store** | `sandbox` (`192.168.1.99`) | sqlite-vec in `/opt/otterwiki/app-data/` |
+| **Search tool** | `agx-orin` (`192.168.1.116`) | `wiki_search.py` embeds query, returns top 3–5 chunks |
 
 ### Data Flow
 
-1. Page written via `wiki_write` → SSH to wiki host → Git commit
-2. Post-commit hook fires → re-indexer chunks Markdown → embeds via `z170n` → stores in `sqlite-vec` on `sandbox`
-3. `wiki_search` query → embed via `z170n` → vector similarity search on `sandbox` → return top chunks
+1. A Git **post-commit hook** in `/opt/otterwiki/app-data/repository` triggers a Python re-indexer whenever pages change (via UI or `wiki_write`).
+2. The indexer chunks Markdown, embeds via z170n, and upserts into the sqlite-vec database on sandbox.
+3. `wiki_search.py` embeds the user query via z170n, queries sandbox, and returns ranked chunks — keeping results within the 24,576-token context window.
+
+### Deployment
+
+All RAG components (embedding service, indexer script, Git hook) are codified in `Maynard2000/homelab-iac` via Ansible playbooks.
 
 ---
 
-## Deployment & Wiring
+## Recent Changes
 
-All services are codified in `~/homelab-iac` via Ansible playbooks. The wiki toolchain runs on `agx-orin` (`192.168.1.116`) as part of the Raphael orchestrator. SSH key authentication connects the toolchain to the wiki host. The `_wiki_guard` module provides defensive error recovery with a cap of 2 consecutive tool parse/lint errors before aborting.
+- **Mobile table linter** (`c1c32d0`) — `_wiki_guard` now enforces a max 4-column table rule to keep pages mobile-friendly.
+- **Centralized linting** (`5c1e1ca`) — Path/markdown linting and error recovery consolidated into `_wiki_guard`.
+- **Tool parse error cap** (`44e802c`) — Harness caps consecutive tool parse/lint errors at 2 retries before escalating.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:14 PM EST.*
