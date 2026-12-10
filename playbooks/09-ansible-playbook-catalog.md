@@ -41,11 +41,11 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 - Creates a dedicated system user `raphael` with `/usr/sbin/nologin` shell.
 - Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
 - Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
-- Copies application files from `files/raphael-mapper/` to the install directory.
+- Copies application files from `files/raphael-mapper/` into the install directory.
 - Writes a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
 - Enables and starts the service immediately.
 
-**Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file or unit changes.
+**Data flow:** HTTP requests hit port `8003` → Uvicorn → FastAPI app (`main:app`) → tree-sitter parsers for AST analysis.
 
 ---
 
@@ -55,19 +55,19 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 |---|---|
 | **Target host** | `pi4-worker-01` |
 | **Install directory** | `/opt/piper` |
-| **Model** | `en_US-amy-medium.onnx` (Piper TTS) |
-| **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime |
+| **Model** | `en_US-amy-medium.onnx` |
+| **Runtime** | Python HTTP server (stdlib `ThreadingHTTPServer`) |
 | **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech server tuned for the "Raphael" voice persona. The playbook:
+**What it does:** Deploys a custom text-to-speech synthesis server tuned for the "Raphael" voice character. The playbook:
 
-- Writes a self-contained Python server (`/opt/piper/server.py`) that uses `espeak-ng` for IPA phonemization and ONNX Runtime for neural synthesis.
-- Applies custom DSP post-processing: +4% pitch lift, 11 ms harmonic shimmer at 18% wet mix.
-- Synthesis scales are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
-- Exposes a `/health` endpoint for liveness checks.
-- Sets the system clock to a fixed date before deployment (deterministic build pinning).
+- Writes a self-contained Python server (`/opt/piper/server.py`) that uses `onnxruntime` with the Piper ONNX model.
+- Converts text → IPA phonemes via `espeak-ng`, maps them to model IDs, and runs inference.
+- Applies custom DSP post-processing: +4% pitch lift for a crystalline tone, plus an 11 ms harmonic shimmer (18% wet mix) for character.
+- Inference scales are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
+- Outputs 16-bit mono WAV audio via a simple HTTP GET endpoint with a `/health` check.
 
-**Data flow:** Text → `espeak-ng` (IPA) → phoneme ID mapping → ONNX inference → DSP → WAV bytes → HTTP response.
+**Data flow:** HTTP GET with text → `espeak-ng` IPA conversion → phoneme ID mapping → ONNX inference → DSP post-processing → WAV bytes returned.
 
 ---
 
@@ -79,34 +79,34 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Source directory** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that pulls two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used for auditing and iterating on TTS training data pipelines without SSH-ing into the node manually.
+**What it does:** A lightweight inspection playbook that pulls dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used for auditing and iterating on TTS training data pipelines without SSH-ing into the node manually.
 
 ---
 
 ### 4. `deploy-orin-llm.yml` — LLM Server on Orin
 
-Referenced in the repository for compiling and deploying `llama-server` on Orin-class hardware via CMake. The playbook handles source compilation and service bring-up following the standard service bring-up SOP.
+Referenced in the repository for compiling and deploying `llama-server` on Orin-class hardware. The playbook handles CMake compilation of the llama.cpp inference engine.
 
 ---
 
 ## Service Bring-Up SOP
 
-All new services follow a standardized deployment workflow documented in `wiki.home/runbooks/service-bringup-sop.md`:
+Per the runbook (`wiki.home/runbooks/service-bringup-sop.md`), deploying any new service follows this sequence:
 
-1. **Select target node** (`orin`, `appliance`, `pi4-worker-01`).
+1. **Select target node** — choose from the fleet (`orin`, `appliance`, `pi4-worker-01`).
 2. **Prepare directory** — create `/opt/<service>` on the node.
-3. **Deploy** — run the Ansible playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start & enable** — ensure systemd (or OpenRC) unit is active.
+3. **Deploy via Ansible** — run the corresponding playbook from `~/homelab-iac/playbooks/`.
+4. **Start & enable** — ensure systemd (or OpenRC) has the unit active.
 5. **Verify** — health check, review logs, rollback if needed.
-6. **Post-deployment hygiene** — git commit changes, update wiki.
+6. **Post-deploy hygiene** — commit to `homelab-iac`, update wiki.
 
 ---
 
 ## Known Pitfalls & Lessons
 
-- **Port `8080` conflict on `sandbox-pi` (`192.168.1.99`):** An existing `python3` service already binds `0.0.0.0:8080`. Container port mappings must avoid this port.
-- **Inventory syntax:** Always use the standard YAML `all → children` structure with explicit SSH connections. Play-level list syntax with `ansible_connection: local` silently executes on the control node.
-- **Pre-flight check:** Always ping the target before running staging playbooks to confirm SSH connectivity.
+- **Sandbox inventory syntax:** Play-level list syntax + `ansible_connection: local` causes local execution on `ai-master` instead of SSH to `sandbox-pi` (`192.168.1.99`). Fix: use standard YAML `all → children` structure.
+- **Reserved port `8080` on `sandbox-pi`:** An existing `python3` service binds `0.0.0.0:8080`, causing `address already in use` errors for container port mappings. Always check `ss -tlnp` before assigning ports.
+- **Pre-flight ping:** Always run `ansible -i <inventory> <group> -m ping` before executing new staging playbooks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:22 PM EST.*
