@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 01:50 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 01:53 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -20,7 +20,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-09 08:22 PM EST |
+| Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-10 01:53 AM EST |
 | Node Deep-Dive: ai-master | [`nodes/ai-master`](/nodes/ai-master) | 2026-12-09 08:40 PM EST |
 | Node Deep-Dive: appliance | [`nodes/appliance`](/nodes/appliance) | 2026-12-09 08:48 PM EST |
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-09 08:30 PM EST |
