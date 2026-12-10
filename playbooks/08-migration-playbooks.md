@@ -1,10 +1,10 @@
 # Node Migration & Offload Playbooks
 
-This page documents the Ansible playbooks used to migrate services, state, and workloads between nodes in the homelab. These playbooks enforce a core architectural principle: **the control plane (ai-master) stays stateless**, while persistent state and GPU-heavy sidecars live on dedicated edge nodes.
+This page documents the Ansible playbooks used to migrate services, state, and workloads between nodes in the homelab. These playbooks enforce a core architectural principle: **the control plane (ai-master) stays stateless**, while persistent state and GPU-heavy sidecars live on dedicated edge nodes. All deployments are driven exclusively through Ansible playbooks in `homelab-iac`, verified with `--check --diff` before any apply.
 
 ---
 
-## Overview of Migration Playbooks
+## Playbook Overview
 
 | Playbook | Purpose | Source → Target |
 |---|---|---|
@@ -28,9 +28,9 @@ Deploys three Tier-0 services on **orin-nano**:
 1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
 2. **Directory structure** — Creates `/opt/raphael-multimodal/` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag/` (with `qdrant_storage/`, `cache/`).
 3. **Python venv** — Creates an isolated venv at `/opt/raphael-multimodal/venv` and installs `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master's `/tmp/kokoro-stage/`.
-5. **DSP config** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch parameters.
-6. **STT server** — Writes a FastAPI server (`server.py`) exposing `/health` and `/v1/audio/transcriptions` endpoints.
+4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master staging (`/tmp/kokoro-stage/`) to `/opt/raphael-multimodal/tts/kokoro/`.
+5. **DSP config** — Writes `raphael_dsp.json` with mathematically fitted parameters (pitch lift 1.08, pre-emphasis 0.085, three-tap reverb, stereo delay 6.8 ms, MSE loss 0.201).
+6. **STT server** — Writes `server.py` with a FastAPI app exposing `/health` and `/v1/audio/transcriptions` endpoints.
 
 ---
 
@@ -40,78 +40,63 @@ Deploys the fast triage router LLM on **orin-nano** using precompiled ARM64 bina
 
 ### Two-Phase Flow
 
-**Phase 1 — Package on agx-orin:**
+**Phase 1 — Package from agx-orin:**
 - Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`
 - Fetches the archive to the control plane
 
 **Phase 2 — Deploy on orin-nano:**
-- Unarchives ARM64 SM87-optimized `llama-server` binaries
-- Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face
+- Unarchives binaries to `/opt/llama.cpp/build/`
+- Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` to `/opt/models/`
 - Installs `raphael-router.service` systemd unit:
-  - **Port:** `8085`
-  - **Context size:** 8192
-  - **GPU layers:** 99 (full offload)
-  - **Restart policy:** always, 5s delay
+  - Runs `llama-server` on port `8085` with `--ctx-size 8192 --n-gpu-layers 99`
+  - Sets `LD_LIBRARY_PATH` for CUDA libs
+  - Auto-restarts on failure (5s delay)
 - Enables and starts the service
 
 ---
 
-## 3. Voice Model Migration (`migrate-raphael-voice.yml`)
+## 3. Raphael Voice Migration (`migrate-raphael-voice.yml`)
 
-A three-node orchestration that exports a fine-tuned voice and deploys it cluster-wide.
+Three-node playbook that exports a fine-tuned voice and deploys it across the fleet.
 
-### Phase 1 — Export on thinkpad-p53
+### Phase 1 — Export on `thinkpad-p53`
 
-- Finds the newest Lightning `.ckpt` checkpoint (excluding `amy-medium-base.ckpt`)
+- Finds the newest Lightning checkpoint (`.ckpt`) excluding the base model
 - Exports to ONNX via `piper.train.export_onnx`
 - Copies `config.json` alongside as `raphael.onnx.json`
-- Fetches both files to `/tmp/raphael-voice/` on the control plane
-- Stops and disables legacy `raphael-tts` on thinkpad-p53
+- Fetches both artifacts to ai-master staging (`/tmp/raphael-voice/`)
+- Stops and disables legacy `raphael-tts` service on thinkpad-p53
 
-### Phase 2 — Deploy on agx-orin
+### Phase 2 — Deploy on `agx-orin`
 
 - Copies `raphael.onnx` and `raphael.onnx.json` to `/opt/raphael-multimodal/tts/voices/`
 - Restarts `raphael-tts` service
-- Verifies health at `http://localhost:8880/health` (5 retries, 1s delay)
+- Verifies health via `http://localhost:8880/health` (retries 5×, 1s delay)
 
-### Phase 3 — Retire on pi4-worker-01
+### Phase 3 — Retire on `worker-01`
 
-- Stops and disables legacy `raphael-tts` (ignores unreachable)
+- Stops and disables legacy `raphael-tts` (ignore-unreachable for resilience)
 
 ---
 
 ## 4. OtterWiki Migration (`migrate-otterwiki.md`)
 
-A manual runbook for moving the wiki container between nodes.
+A runbook-style procedure (not a single playbook) for moving the wiki container:
 
-### Steps
-
-1. **Stop container** on source:
-   ```bash
-   docker-compose -f /opt/otterwiki/docker-compose.yml down
-   ```
-
-2. **Sync data** with rsync (preserves UIDs/GIDs):
-   ```bash
-   rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/
-   ```
-
-3. **Update Ansible inventory** — Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with:
-   ```bash
-   ansible-playbook -i ~/homelab-iac/inventory.ini \
-     ~/homelab-iac/playbooks/otterwiki.yml --check --diff
-   ```
-
-4. **Verify** — Confirm `http://wiki.home` loads pages and logins correctly, then clean up the old host.
+1. **Stop** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on source
+2. **Sync** — `rsync -aHAX --numeric-ids` of `/opt/otterwiki/app-data/` to target
+3. **Update IaC** — Edit `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`
+4. **Verify** — Confirm `http://wiki.home` loads and logins work, then clean up old host
 
 ---
 
 ## Key Design Principles
 
-- **Stateless control plane** — ai-master never holds persistent state; all data lives on edge nodes (orin-nano, agx-orin).
-- **Binary reuse** — The router playbook compiles once on agx-orin (ARM64 SM87) and ships binaries to orin-nano, avoiding redundant builds.
-- **Graceful retirement** — Voice migration explicitly stops and disables legacy services on old nodes (thinkpad-p53, pi4-worker-01) with `failed_when: false` to tolerate already-decommissioned hosts.
-- **Health verification** — Deployments include post-deploy health checks (TTS health endpoint, wiki login) to confirm success before cleanup.
+- **No hardcoded IPs** — All addressing resolves through `inventory.ini` variables (DIR-006)
+- **Flat Layer 2 network** — VLAN toggle on the Goalake core switch stays OFF; no network isolation assumed (DIR-004)
+- **Check before apply** — Every playbook run is validated with `--check --diff` before execution (DIR-007)
+- **Inventory is truth** — Where `ARCHITECTURE.md` and `inventory.ini` conflict, inventory wins (INF-001)
+- **Node alias** — `jetson-orin` and `agx-orin` refer to the same node (INF-002)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:19 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:37 AM EST.*
