@@ -25,7 +25,7 @@ The homelab cluster health and monitoring stack consists of two complementary la
 
 ### `cluster-health.yml` (Ansible Playbook)
 
-A straightforward diagnostic playbook that runs against **all hosts** in the Ansible inventory. It performs three checks and prints the results:
+A straightforward diagnostic playbook that runs against **all hosts** in the Ansible inventory (`homelab-iac/inventory.ini`). It performs three checks and prints the results:
 
 | Task | Command | Purpose |
 |------|---------|---------|
@@ -37,62 +37,52 @@ All tasks are marked `changed_when: false` — they are purely informational and
 
 ### `cluster_health.py`
 
-Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and gathers key vitals in a single pass.
+Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node via SSH and gathers key metrics concurrently.
 
 ### `cluster_temps.py`
 
-Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes in `inventory.json`. Useful for spotting thermal throttling or failing fans before they cause outages.
+Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes in `inventory.json`. Useful for spotting thermal throttling or failing fans.
 
 ### `check_docker.py`
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. For example, it can confirm that `pihole` is running a `caddy:2-alpine` container, or that `orin-nano` is hosting `otterwiki` and `qdrant`.
+Checks the status of the Docker service and lists running containers on all cluster nodes. For example, it reports that `pihole` runs a `caddy:2-alpine` container, while `orin-nano` runs `otterwiki` and `qdrant`.
 
 ### `cluster_uptime.py`
 
-Reports uptime and 1-minute load average across all nodes in `inventory.json`. This gives a quick snapshot of which nodes are freshly rebooted versus long-running, and whether any node is under heavy load.
+Reports uptime and 1-minute load average across all nodes in `inventory.json`.
 
 ### `audit_node.py`
 
-Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. It provides a deeper per-node inspection compared to the cluster-wide tools.
+Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`.
 
 ### `discover_nodes.py`
 
-Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`. This is the tool that keeps the node inventory current when new hardware is added.
+Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Data Flow
+### Inventory Flow
 
 ```
-inventory.json  ←  discover_nodes.py (LAN scan)
-       │
-       ├──→ cluster_health.py   (SSH → all nodes)
-       ├──→ cluster_temps.py    (SSH → all nodes)
-       ├──→ check_docker.py     (SSH → all nodes)
-       ├──→ cluster_uptime.py   (SSH → all nodes)
-       └──→ audit_node.py       (SSH → single node)
-
-Ansible Inventory  ←→  cluster-health.yml  (SSH → all hosts)
+discover_nodes.py  ──writes──▶  inventory.json  ──read by──▶  all Python tools
+homelab-iac/inventory.ini  ──used by──▶  cluster-health.yml (Ansible)
 ```
 
-### Key Details
+The Ansible playbook uses `homelab-iac/inventory.ini` as its host source. The Python tools all read from `~/lab-runner/inventory.json`, which is populated and maintained by `discover_nodes.py`.
 
-- **`inventory.json`** is the single source of truth for the Python tool suite. Every tool reads it to determine which nodes to contact. Running `discover_nodes.py` refreshes it automatically.
-- **The Ansible playbook** uses the standard Ansible inventory (hosts file), which is maintained separately from `inventory.json`. Both ultimately target the same physical nodes.
-- **All tools are read-only.** None of them modify system state — they gather telemetry and display results.
-- **SSH is the transport layer.** Each Python tool opens SSH connections to nodes and executes commands remotely, collecting stdout for parsing.
-- **Recent orchestrator improvements** (commit `350d283`) added a 4-zone KV cache architecture and thread lifecycle management, which can improve concurrent tool execution when multiple health checks run in parallel.
-- **Error resilience** (commit `44e802c`) caps consecutive tool parse/lint errors at 2 retries, preventing runaway loops when a node is unreachable or returns unexpected output.
+### Recent Changes (from Git history)
 
-### Typical Workflow
+- **`reset_sandbox` tool added** — a verified tool for immutable overlayroot resets, now gated behind the mutating-tools confirmation gate. It passes `homelab-iac/inventory.ini` and verifies boot timestamp changes after reset.
+- **`create_tool` hardened** — fence/think stripping and syntax retry logic improved for reliability.
+- **Node rename** — `pi4-worker-01` renamed to `worker-01` in telemetry metadata, triage, and inventory.
+- **Background hang-watchdog** — a 180-second watchdog wired into task heartbeats and the ticket engine to detect and flag hung operations.
 
-1. **New hardware arrives** → run `discover_nodes.py` to scan the LAN and populate `inventory.json`.
-2. **Routine health check** → run `cluster_health.py` for a quick all-nodes snapshot, or `cluster-health.yml` via Ansible for the same data in playbook form.
-3. **Thermal investigation** → run `cluster_temps.py` to check CPU/GPU temperatures across the fleet.
-4. **Docker audit** → run `check_docker.py` to verify container status on every node.
-5. **Deep-dive on one node** → run `audit_node.py` for a targeted baseline and disk audit.
+### Execution Model
+
+- **Ansible**: invoked manually via `ansible-playbook cluster-health.yml`. Runs over SSH using credentials configured in `inventory.ini`.
+- **Python tools**: invoked via the `lab-runner` task engine. Each tool SSHes into nodes listed in `inventory.json`, runs commands concurrently, and returns structured results. The hang-watchdog (180s timeout) ensures no single node blocks the entire sweep.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:51 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:05 AM EST.*
