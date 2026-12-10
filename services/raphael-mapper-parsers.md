@@ -2,7 +2,7 @@
 
 ## Overview
 
-`raphael-mapper` is a stateless FastAPI microservice that serves as the **inspection engine** for Raphael's Scout & Surgeon code-editing pipeline. It accepts tarball uploads of entire source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code editing workflows.
+`raphael-mapper` is a stateless FastAPI microservice that serves as the **inspection engine** for Raphael's code-editing pipeline. It accepts tarball uploads of entire source trees, dispatches each file to the appropriate language parser, cross-references the results into a contract report, and returns structured JSON plus a high-density Markdown summary — all in roughly 1.5k–3k tokens instead of reading entire files. The service is designed for multi-file project analysis with minimal context overhead, making it ideal for LLM-driven code-editing workflows.
 
 ## Deployment & Service Specs
 
@@ -25,46 +25,56 @@ curl -s "http://192.168.1.116:8003/health"
 
 ### Application Entry Point (`main.py`)
 
-The FastAPI application is initialized with the title *"Raphael AST Repo & Web Contract Mapper"* (version 1.0.0). It accepts tarball uploads via `UploadFile`, extracts the archive in memory using `tarfile`, and iterates over each file. Files in ignored directories (`.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`) are skipped. Each file is routed to the correct parser based on its extension, and results are aggregated into a structured dictionary.
+The FastAPI application is initialized with the title *"Raphael AST Repo & Web Contract Mapper"* (version 1.0.0). It accepts tarball uploads via `UploadFile`, extracts the archive in memory using `tarfile`, and iterates over each file. Files in ignored directories (`.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`) are skipped. Each file is dispatched to the correct parser based on its extension, and results are aggregated into a structured dictionary.
 
 ### Python Parser (`py_parser.py`)
 
 Uses Python's built-in `ast` module to parse `.py` files. It extracts:
 
-- **Classes** — name, base classes, line range, and all methods (with argument lists, async flag, return annotations).
-- **Top-level functions** — name, arguments, async flag, return type, line range.
-- **HTTP routes** — detects decorators like `@app.get(...)`, `@router.post(...)`, etc. by inspecting `ast.Call` nodes whose attribute name matches an HTTP method. Records method, path, router owner, handler name, and line number.
-- **Syntax errors** — if `ast.parse` fails, the error message and line number are captured rather than crashing.
+- **Classes** — name, base classes, line range, and all methods (with argument lists, return types, and async flags)
+- **Functions** — top-level functions with the same detail
+- **Routes** — detects FastAPI-style decorators (`@app.get`, `@router.post`, etc.) by inspecting decorator AST nodes for HTTP method calls, extracting the route path and handler name
+
+If a file has a syntax error, the parser captures the error message and line number rather than crashing.
 
 ### Web Parser (`web_parser.py`)
 
-Handles three web file types using specialized libraries:
+Handles three web technologies using specialized libraries:
 
-- **HTML** (via `BeautifulSoup`) — extracts element IDs, CSS classes, `data-*` attributes, `<script src>` references, and `<link>` stylesheets.
-- **CSS** (via `tinycss2`) — extracts custom properties (`--var`), class selectors, and ID selectors from qualified and at-rules.
-- **JavaScript** (via `tree-sitter` + `tree_sitter_javascript`) — walks the AST to find function declarations, `getElementById` / `querySelector` DOM references, and `fetch` / `EventSource` API calls with their URLs and HTTP methods.
+- **HTML** — parsed via `BeautifulSoup`; extracts element IDs, CSS classes, `data-*` attributes, `<script>` sources, and `<link>` stylesheets
+- **CSS** — parsed via `tinycss2`; extracts custom properties (`--vars`), class selectors, and ID selectors from qualified and at-rules
+- **JavaScript** — parsed via `tree-sitter` with the `tree_sitter_javascript` grammar; walks the AST to find function declarations, `getElementById`/`querySelector` DOM references, and `fetch`/`EventSource` API calls with their URLs and line numbers
 
 ### Config Parser (`config_parser.py`)
 
-A lightweight parser for `.json` and YAML-style config files. For JSON, it loads the file and lists top-level keys. For YAML/flat configs, it scans for top-level `key:` lines (non-indented, non-comment) and records them with line numbers. Output is capped at 40 keys to stay compact.
+A lightweight parser for `.json` and YAML-style config files. For JSON, it loads the file and extracts top-level keys. For YAML, it scans for top-level `key: value` lines (non-indented, non-comment). Returns the file path, line count, and up to 40 top-level keys.
 
 ### Contract Builder (`contract.py`)
 
-This is the cross-referencing engine. `build_contract_report()` takes all parsed results and performs three checks:
+The contract module cross-references all parsed results to detect inconsistencies:
 
-1. **HTML ID ↔ JS DOM references** — every `getElementById` or `#id` selector in JS is validated against IDs found in HTML templates. Missing IDs produce `MISSING_HTML_ID` warnings.
-2. **JS fetch/EventSource ↔ Python routes** — every API call URL in JS is matched against discovered FastAPI route paths (with parameterized route support like `/items/{item_id}`). Unmatched calls produce `MISSING_API_ROUTE` warnings.
-3. **Python syntax errors** — any file that failed to parse is surfaced as a `PYTHON_SYNTAX_ERROR` warning.
+- **MISSING_HTML_ID** — JavaScript queries a `#id` that doesn't exist in any HTML template
+- **MISSING_API_ROUTE** — JavaScript calls `fetch()` or `EventSource` to a URL that has no matching FastAPI route (with support for parameterized routes like `/items/{item_id}`)
+- **PYTHON_SYNTAX_ERROR** — any Python file that failed to parse
 
-`render_markdown()` then produces a compact Markdown document listing contract warnings, Python modules (routes, classes, methods, functions), HTML elements, CSS variables, and JS functions — all with line numbers for precise navigation.
+The `render_markdown()` function produces a compact Markdown report listing all contract warnings, Python modules (routes, classes, methods, functions), HTML structure, CSS variables/selectors, and JavaScript functions/DOM references/fetch calls.
 
 ## Data Flow
 
-1. Client uploads a `.tar.gz` of a project to `POST /map`.
-2. `main.py` extracts the tarball, skips ignored directories, and dispatches each file by extension to `parse_python`, `parse_html`, `parse_css`, `parse_js`, or `parse_config`.
-3. All parsed results are collected into a single dictionary keyed by language.
-4. `build_contract_report()` cross-references the results and generates warnings.
-5. The response includes both the raw JSON and a rendered Markdown summary.
+1. **Upload** → Tarball received at the FastAPI endpoint
+2. **Extract** → `tarfile` unpacks in memory; ignored directories are filtered
+3. **Dispatch** → Each file routed to `parse_python`, `parse_html`, `parse_css`, `parse_js`, or `parse_config` by extension
+4. **Aggregate** → Results collected into a `parsed` dict keyed by language
+5. **Contract** → `build_contract_report()` cross-references HTML IDs, API routes, and syntax errors
+6. **Render** → JSON response returned with both structured data and Markdown summary
+
+## Key Dependencies
+
+- `fastapi` / `uvicorn` — HTTP framework and ASGI server
+- `beautifulsoup4` — HTML parsing
+- `tinycss2` — CSS parsing
+- `tree-sitter` + `tree-sitter-javascript` — JavaScript AST parsing
+- `tarfile` (stdlib) — archive extraction
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:15 PM EST.*
