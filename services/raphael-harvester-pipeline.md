@@ -10,99 +10,85 @@ The Raphael Harvester Pipeline is an automated, multi-stage system for collectin
 
 | Component | Host | Purpose |
 |---------|------|---------|
-| Harvester & Slicer | `pi4-worker-01` | Downloads source audio, slices into clips |
-| Dataset directory | `pi4-worker-01` | Stores harvested raw audio clips |
+| Harvester & Slicer | `worker-01` | Downloads source audio, slices into clips |
+| Dataset directory | `worker-01` | Stores harvested raw audio clips |
 | Curation scripts | `orin-nano` | Isolation, denoising, normalization, STT |
 | Inspection playbook | Control node | Fetches scripts from orin-nano for review |
 
-**Key paths on `pi4-worker-01`:**
+> **Note:** The worker node was renamed from `pi4-worker-01` to `worker-01` (commit `da25942`). All inventory references, telemetry metadata, and triage configs now use the new name.
+
+**Key paths on `worker-01`:**
 
 - `/opt/raphael-tts/` — root working directory (`raphael_dir`)
 - `/opt/raphael-tts/dataset/` — staging area for raw audio clips (`dataset_dir`)
+- `/opt/raphael-tts/dataset/sources.txt` — manifest of source URLs and MM:SS time ranges
 - `/opt/raphael-tts/scripts/harvest_dataset.py` — incremental batch harvester and ffmpeg silence-slicer script
 
 **Key paths on `orin-nano`:**
 
-- `/opt/raphael-tts-dataset/` — curation workspace
-- `/opt/raphael-tts-dataset/curate_refs.py` — full curation pipeline
+- `/opt/raphael-tts-dataset/` — curation workspace (`dataset_root`)
+- `/opt/raphael-tts-dataset/curate_refs.py` — full curation pipeline (deployed from `files/curate_refs.py`)
 - `/opt/raphael-tts-dataset/filter_pure_sage.py` — regex filter for Great Sage dialogue
 
 ---
 
 ## 2. What Each Service Does (Plain English)
 
-### Harvester & Slicer (`pi4-worker-01`)
+### Harvester & Slicer (`worker-01`)
 
-The `deploy_raphael_harvester.yml` playbook deploys a Python script (`harvest_dataset.py`) and supporting infrastructure to the Alpine-based Raspberry Pi worker. Its job:
+The `deploy_raphael_harvester.yml` playbook deploys a Python script (`harvest_dataset.py`) and supporting infrastructure to the Alpine-based worker node. Its job:
 
 - **Download** source audio from YouTube using base64-encoded URLs stored in playbook variables (decoded at runtime to avoid plaintext exposure in the repo).
-- **Slice** the downloaded audio into individual clips using ffmpeg silence detection, guided by a `sources.txt` manifest that maps each source to specific timestamp ranges.
-- **Stage** all resulting clips into the dataset directory for downstream curation.
+- **Slice** long recordings into individual clips using ffmpeg silence detection, guided by the time-range manifest in `sources.txt`.
+- **Stage** each clip into `/opt/raphael-tts/dataset/` for downstream curation.
 
-The script (`harvest_dataset.py`) is a self-contained Python 3 program using `argparse`, `subprocess`, and `pathlib`. It reads the `sources.txt` manifest, invokes ffmpeg for each time-range slice, and writes output clips into the dataset directory.
+The `sources.txt` manifest maps each source identifier (e.g., `EP1_URL`, `S2_CLIP`, `EP2_URL`, `S1_FULL`) to one or more `MM:SS` time ranges. The harvester reads this file, downloads each source, and cuts only the specified segments.
 
-### Source Manifest (`sources.txt`)
+### Curation Pipeline (`orin-nano`)
 
-A heredoc-deployed manifest file maps four source identifiers to precise timestamp ranges:
+The `curate-raphael-refs.yml` playbook deploys and executes the curation pipeline on `orin-nano`:
 
-- **EP1_URL** — multiple short segments (e.g., `00:03:25–00:04:45`, `00:09:40–00:11:45`)
-- **S2_CLIP** — single continuous segment (`00:00:00–00:02:15`)
-- **EP2_URL** — one long segment (`00:01:30–00:08:30`)
-- **S1_FULL** — multiple segments spread across a long recording
+- **Deploy** `curate_refs.py` from the repo's `files/` directory to the dataset root.
+- **Run** vocal stem isolation, denoising, 32 kHz normalization, and speech-to-text transcription via a dedicated Python virtual environment (`curator_venv`).
+- **Display** the top 5 curated Great Sage reference clips in the playbook output for immediate review.
 
-Each line is pipe-delimited: `SOURCE_ID | range1,range2,...`. The file is owned by `raphael_user` and placed in the dataset directory.
-
-### Curation Scripts (`orin-nano`)
-
-Once raw clips are harvested, the curation pipeline on `orin-nano` handles:
-
-- **Voice isolation** — separating the Great Sage voice from background audio
-- **Denoising** — removing ambient noise
-- **Normalization** — consistent loudness levels
-- **Speech-to-text** — transcription for quality filtering
-- **Regex filtering** (`filter_pure_sage.py`) — selecting only dialogue lines that match Great Sage speech patterns
+The curation script (`curate_refs.py`) is the heavy lifter — it takes raw harvested clips and produces clean, normalized, transcribed audio samples ready for Piper TTS training.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook: `deploy_raphael_harvester.yml`
+### Deployment Flow
 
-| Setting | Value |
-|---------|-------|
-| Target host | `pi4-worker-01` (default) |
-| Privilege escalation | `become: true` |
-| User | `maynard` (default `ansible_user`) |
-| Base directory | `/opt/raphael-tts` |
-| Dataset directory | `/opt/raphael-tts/dataset` |
+```
+Control Node
+  │
+  ├─▶ deploy_raphael_harvester.yml ──▶ worker-01
+  │     • Creates /opt/raphael-tts/ dirs
+  │     • Writes sources.txt manifest
+  │     • Copies harvest_dataset.py (mode 0755)
+  │     • All files owned by raphael_user (maynard)
+  │
+  └─▶ curate-raphael-refs.yml ──▶ orin-nano
+        • Copies curate_refs.py from files/
+        • Runs via curator_venv/bin/python3
+        • Outputs top-5 curated clips
+```
 
-**Deployment tasks (in order):**
+### Playbook Variables and Secrets
 
-1. **Create staging directories** — `ansible.builtin.file` loop creates the dataset directory tree with `0755` permissions, owned by `raphael_user`.
-2. **Deploy `sources.txt`** — heredoc writes the timestamp manifest into the dataset directory.
-3. **Deploy `harvest_dataset.py`** — `ansible.builtin.copy` writes the Python script to `/opt/raphael-tts/scripts/` with mode `0755`.
+Source URLs are stored as base64-encoded strings in playbook vars (e.g., `ep1_url_b64`, `raphael_s2_clip_b64`). These are decoded at runtime inside the `sources.txt` heredoc, keeping plaintext YouTube URLs out of the Git history.
 
-### Source URL Variables
+### Data Flow Summary
 
-All YouTube source URLs are stored as base64-encoded strings in playbook vars:
+1. **Harvest** — `harvest_dataset.py` on `worker-01` downloads and slices raw audio into `/opt/raphael-tts/dataset/`.
+2. **Transfer** — Raw clips are made available to `orin-nano` (via shared storage or manual sync).
+3. **Curate** — `curate_refs.py` on `orin-nano` isolates vocals, denoises, normalizes to 32 kHz, and transcribes each clip.
+4. **Review** — Playbook output surfaces the top 5 reference clips for manual inspection before feeding into Piper TTS training.
 
-- `ep1_url_b64`
-- `raphael_s2_clip_b64`
-- `ep2_url_b64`
-- `s1_full_url_b64`
+### Ownership and Permissions
 
-These are decoded at runtime by the harvester script, keeping actual URLs out of plaintext in the repository.
-
-### Data Flow
-
-1. **Ansible** pushes the harvester script and manifest to `pi4-worker-01`.
-2. **`harvest_dataset.py`** downloads each YouTube source, slices it by the timestamp ranges in `sources.txt`, and writes clips to `/opt/raphael-tts/dataset/`.
-3. **Raw clips** are transferred to `orin-nano` for curation (isolation → denoise → normalize → STT → regex filter).
-4. **Curated clips** are ready for Piper TTS model training.
-
-### Recent Repo Changes
-
-Recent commits have focused on orchestrator improvements (4-zone KV cache architecture, thread lifecycle, context-aware tool gating), harness error-recovery caps (2 retries for consecutive tool parse/lint errors), and wiki guard enhancements (mobile table linter, centralized path/markdown linting). These changes support the broader Raphael infrastructure but do not alter the harvester pipeline's core deployment or data flow.
+All deployed files on both hosts are owned by user `maynard` (the default `ansible_user`). Scripts are deployed with `0755` permissions. The harvester playbook runs with `become: true` for directory creation; the curation playbook runs as the unprivileged user (`become: false`).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:24 AM EST.*
