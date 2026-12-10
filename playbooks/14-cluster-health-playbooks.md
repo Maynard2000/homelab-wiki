@@ -33,56 +33,62 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Check disk usage | `df -h` | Filesystem capacity and free space |
 | Check memory usage | `free -h` | RAM and swap consumption |
 
-All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Results are displayed via `debug` messages after each command registers its output.
+All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Each command's output is registered and displayed via `debug` messages for clear, readable reporting.
 
 ### `cluster_health.py`
 
-Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node via SSH and gathers key metrics concurrently.
+Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node via SSH and gathers key metrics concurrently, providing a consolidated health snapshot.
 
 ### `cluster_temps.py`
 
-Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes in `inventory.json`. Useful for spotting thermal throttling or failing fans.
+Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes in `inventory.json`. Useful for spotting thermal issues before they cause throttling or hardware damage.
 
 ### `check_docker.py`
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. For example, it reports that `pihole` runs a `caddy:2-alpine` container, while `orin-nano` runs `otterwiki` and `qdrant`.
+Checks the status of the Docker service and lists running containers on all cluster nodes. For example, it can confirm that `pihole` is running a `caddy:2-alpine` container, or that `orin-nano` is running `otterwiki` and `qdrant`.
 
 ### `cluster_uptime.py`
 
-Reports uptime and 1-minute load average across all nodes in `inventory.json`.
+Reports uptime and 1-minute load average across all nodes in `inventory.json`. This gives a quick view of which nodes recently rebooted and which are under load.
 
 ### `audit_node.py`
 
-Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`.
+Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. It provides a deeper per-node inspection compared to the cluster-wide tools.
 
 ### `discover_nodes.py`
 
-Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`.
+Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`. This is the tool that keeps the node inventory current.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Inventory Flow
+### Inventory-Driven Architecture
 
-```
-discover_nodes.py  ──writes──▶  inventory.json  ──read by──▶  all Python tools
-homelab-iac/inventory.ini  ──used by──▶  cluster-health.yml (Ansible)
-```
+All Python tools share a single source of truth: **`inventory.json`** in `~/lab-runner/`. This file is populated and maintained by `discover_nodes.py`, which performs LAN scanning to find nodes. The Ansible playbook uses a separate but equivalent inventory at `homelab-iac/inventory.ini`.
 
-The Ansible playbook uses `homelab-iac/inventory.ini` as its host source. The Python tools all read from `~/lab-runner/inventory.json`, which is populated and maintained by `discover_nodes.py`.
+### Data Flow
 
-### Recent Changes (from Git history)
+- **`discover_nodes.py`** → scans LAN → writes `inventory.json`
+- **`cluster_health.py`**, **`cluster_temps.py`**, **`check_docker.py`**, **`cluster_uptime.py`** → read `inventory.json` → SSH to each node → collect metrics → print results
+- **`audit_node.py`** → reads `inventory.json` → SSH to a single target node → deep audit
+- **`cluster-health.yml`** → reads `inventory.ini` → SSH to all hosts → runs `uptime`, `df -h`, `free -h`
 
-- **`reset_sandbox` tool added** — a verified tool for immutable overlayroot resets, now gated behind the mutating-tools confirmation gate. It passes `homelab-iac/inventory.ini` and verifies boot timestamp changes after reset.
-- **`create_tool` hardened** — fence/think stripping and syntax retry logic improved for reliability.
-- **Node rename** — `pi4-worker-01` renamed to `worker-01` in telemetry metadata, triage, and inventory.
-- **Background hang-watchdog** — a 180-second watchdog wired into task heartbeats and the ticket engine to detect and flag hung operations.
+### Recent Changes
 
-### Execution Model
+Recent commits have focused on hardening and expanding the tool suite:
 
-- **Ansible**: invoked manually via `ansible-playbook cluster-health.yml`. Runs over SSH using credentials configured in `inventory.ini`.
-- **Python tools**: invoked via the `lab-runner` task engine. Each tool SSHes into nodes listed in `inventory.json`, runs commands concurrently, and returns structured results. The hang-watchdog (180s timeout) ensures no single node blocks the entire sweep.
+- **`reset_sandbox`** was added as a verified tool for immutable overlayroot resets, wired into the mutating-tools confirmation gate and passing `homelab-iac` inventory with boot timestamp verification.
+- **`create_tool`** received hardened fence/think stripping and syntax retry logic.
+- **`pi4-worker-01`** was renamed to **`worker-01`** in telemetry metadata, triage, and inventory.
+- A **180-second background hang-watchdog** was wired into task heartbeats and the ticket engine.
+
+### Key Design Principles
+
+- All cluster tools are **read-only** — they never modify node state.
+- Tools operate **concurrently** across nodes for speed.
+- The Ansible playbook is a lightweight complement for quick ad-hoc checks without needing the Python tool suite.
+- Node discovery is automated via LAN scanning, keeping the inventory self-maintaining.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:05 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:19 PM EST.*
