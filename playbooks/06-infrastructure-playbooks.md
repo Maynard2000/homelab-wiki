@@ -23,50 +23,50 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing. Custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/` via Ansible templating, and local DNS host entries are configured through `pihole-FTL --config dns.hosts`.
 
 ### Alpine Appliance
-A minimal edge node running OpenRC (not systemd). Core services include `sshd`, `acpid`, and `syslog`. The `maynard` user and `wheel` group have passwordless sudo. Package management uses `apk` via `community.general.apk`.
+A minimal edge node running OpenRC (not systemd). Provides DNS via `dnsmasq`, firewall rules via `iptables`, and remote access via `openssh`. The `maynard` user and `wheel` group are granted passwordless sudo for operational convenience. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started on boot.
 
-### z170n Training Pipeline
-Deploys the **Raphael Piper Voice Training Pipeline** at `/opt/raphael-train`. Installs a Python virtualenv with the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs). Clones the Piper repo, downloads a base `en_US-amy-medium` checkpoint, and provides a `run_training.sh` wrapper that pauses `llama-server` during training to free GPU memory.
+### z170n — LLM Inference & Piper Training
+The z170n workstation (GTX 1080 Ti) hosts two workloads:
+
+- **llama-server** — local LLM inference endpoint.
+- **Piper voice training pipeline** — deployed to `/opt/raphael-train/` with an isolated Python venv. Installs the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, demucs, librosa, onnxruntime), clones the Piper repo, downloads a base `en_US-amy-medium` checkpoint, and builds the `monotonic_align` Cython extension. A wrapper script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
 
 ### Cluster Health
-A lightweight playbook (`cluster-health.yml`) that runs against **all hosts**, collecting uptime, disk usage (`df -h`), and memory usage (`free -h`) for quick observability.
+A lightweight playbook (`cluster-health.yml`) runs against **all** hosts. It collects uptime, disk usage (`df -h`), and memory usage (`free -h`) and prints them via `debug` — no alerting, just a quick snapshot for observability.
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Service Bring-Up SOP
+### Deployment Flow
 
-1. **Select target node** from inventory (`appliance`, `pi4-worker-01`, etc.).
-2. **Prepare directory** on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start & enable** the service using systemd or OpenRC.
-5. **Verify** — health check, review logs, rollback if needed.
-6. **Post-deploy hygiene** — commit to `homelab-iac`, update wiki.
+1. **Edit or create** a playbook in `~/homelab-iac/playbooks/`.
+2. **Dry-run** with `--check --diff` against the target inventory.
+3. **Apply** with `ansible-playbook -i ~/homelab-iac/inventory.ini <playbook>.yml`.
+4. **Verify** service status and logs on the target node.
+5. **Commit** changes to Git.
 
 ### Key Playbook → Node Mapping
 
-| Playbook | Target Host(s) | Init System |
+| Playbook | Target Host Group | Init System |
 |---|---|---|
-| `pihole.yml` | Pi-hole node | systemd |
+| `pihole.yml` | `pihole` | systemd |
 | `appliance.yml` | `appliance` | OpenRC |
 | `deploy_raphael_train_z170n.yml` | `z170n` | systemd |
-| `cluster-health.yml` | `all` | N/A (read-only) |
-| `otterwiki.yml` | OtterWiki host | Docker Compose |
+| `cluster-health.yml` | `all` | n/a (read-only) |
 
-### Data Flow Highlights
+### Data & Directory Layout
 
-- **Pi-hole** manages DNS for the network; dnsmasq drop-ins and `dns.hosts` entries are templated via Ansible variables (`pihole_hosts`, `dnsmasq_configs`).
-- **OtterWiki** runs as a Docker container at `/opt/otterwiki/`. Migration uses `rsync -aHAX --numeric-ids` to sync `app-data/` between nodes, followed by playbook updates to `hosts:` and upstream IP in `pihole.yml`.
-- **z170n training** copies `raw_dataset.zip` from the control node, builds a Cython extension (`monotonic_align`), and runs training in an isolated venv at `/opt/raphael-train/.venv`.
-- **Appliance** uses `community.general.apk` for package management and deploys sudoers rules via validated `lineinfile`/`copy` tasks.
+- **Pi-hole node:** `/opt/infra/` (owned by `tunnel_user`) holds Docker Compose stacks and Caddy config. dnsmasq drop-ins live in `/etc/dnsmasq.d/`.
+- **z170n:** `/opt/raphael-train/` contains the training venv (`.venv/`), cloned Piper source (`piper/`), base checkpoints (`base_ckpt/`), and the runner script. Raw datasets are copied from `/tmp/raw_dataset.zip`.
+- **Appliance:** No persistent app directories; configuration is managed through package defaults and `/etc/sudoers.d/wheel`.
 
-### Recent Changes (Git Log)
+### Recent Changes (Git Log Highlights)
 
-- `reset_sandbox` tool added with immutable overlayroot reset, wired into the mutating-tools confirmation gate.
-- `pi4-worker-01` renamed to `worker-01` across telemetry, triage, and inventory.
-- 180s background hang-watchdog integrated into task heartbeats and the ticket engine.
-- `create_tool` hardened with fence/think stripping and syntax retry logic.
+- **`reset_sandbox` tool** added with a mutating-tools confirmation gate and boot-timestamp verification via `inventory.ini`.
+- **`create_tool` hardened** with fence/think stripping and syntax retry logic.
+- **`pi4-worker-01` renamed to `worker-01`** across telemetry metadata, triage, and inventory.
+- **180s background hang-watchdog** wired into task heartbeats and the ticket engine.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:04 PM EST.*
