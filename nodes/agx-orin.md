@@ -46,75 +46,70 @@ Three systemd services are defined, enabled, and confirmed running:
 
 **What each service does:**
 
-- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA GPU acceleration. Currently loaded model: `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (a 35B-parameter Mixture-of-Experts model quantized to IQ4_XS, split across two GGUF shards). Listens on port 8080 and exposes an OpenAI-compatible API for chat completions.
-- **qdrant** — Vector database for storing and querying embeddings. Listens on port 6333. Used by the RAG pipeline to perform semantic similarity searches over document chunks.
-- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service. Listens on port 8002. Orchestrates the flow: ingest documents → embed → store in Qdrant → retrieve relevant context → augment prompts → send to llama-server for generation.
+- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA GPU acceleration. Currently loaded model: `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (a 35B-parameter Mixture-of-Experts model quantized to IQ4_XS). Exposes an OpenAI-compatible API on port 8080.
+- **qdrant** — Vector database for storing and querying embeddings. Provides the semantic search backbone that the RAG pipeline uses to retrieve relevant context. Listens on port 6333.
+- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service. Orchestrates document ingestion, embedding, and context-augmented prompting against qdrant and llama-server. Listens on port 8002.
 
 **Future service (planned, not yet deployed):**
 
-- **vision-model** — An on-demand vision inference service (state: `on-demand`). Will handle image/multimodal tasks when invoked.
+- **vision-model** — On-demand vision inference service (state: `on-demand`). Will support the `vision-inference` and `ml-offload` roles.
 
 ---
 
-## Deployment & Wiring
+## Deployment & Configuration
 
-### Ansible Provisioning
+### Ansible Playbook: `setup-agx-orin.yml`
 
-The node is provisioned via the `setup-agx-orin.yml` playbook, which performs:
+The node is provisioned via a dedicated Ansible playbook targeting `hosts: agx-orin` with `become: true`. Key tasks:
 
-1. **Network configuration** — Sets static IP `192.168.1.128/24` on `eno1` via NetworkManager (`nmcli`), with gateway `192.168.1.1` and DNS servers `192.168.1.2` + `1.1.1.1`.
-2. **Passwordless sudo** — Grants `maynard` full NOPASSWD sudo via `/etc/sudoers.d/maynard`.
-3. **Package installation** — Installs baseline tooling: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`.
-4. **CUDA environment** — Writes `/etc/profile.d/cuda.sh` to export `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`.
-5. **Performance tuning** — Sets Jetson power mode to MAXN (`nvpmodel -m 0`) and creates a `jetson-clocks.service` systemd unit that locks CPU/GPU clocks to maximum on every boot.
-6. **Docker** — Ensures Docker daemon is started and enabled.
+- **Network configuration** — Static IP `192.168.1.128/24` on `eno1` via NetworkManager (`nmcli`), gateway `192.168.1.1`, DNS `192.168.1.2` and `1.1.1.1`.
+- **Passwordless sudo** — Configured for user `maynard` via `/etc/sudoers.d/maynard`.
+- **Baseline packages** — Installs `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`.
+- **CUDA environment** — Writes `/etc/profile.d/cuda.sh` to set `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`.
+- **Power management** — Sets `nvpmodel -m 0` (MAXN mode) and creates a `jetson-clocks.service` systemd unit to lock CPU/GPU clocks to maximum on every boot.
+- **Docker** — Ensures Docker daemon is started and enabled.
 
 ### Systemd Units
 
 | Unit | Purpose |
 |------|---------|
-| `llama-server.service` | LLM inference on :8080 |
-| `qdrant.service` | Vector DB on :6333 |
-| `raphael-rag.service` | RAG pipeline on :8002 |
-| `jetson-clocks.service` | Clock lock at boot (oneshot) |
-| `docker.service` | Container runtime |
+| `llama-server.service` | LLM inference (CUDA) |
+| `qdrant.service` | Vector DB |
+| `raphael-rag.service` | RAG pipeline |
+| `jetson-clocks.service` | Clock lock on boot |
 
-### Data Flow
-
-```
-User/Agent Request
-       │
-       ▼
-raphael-rag (:8002)
-       │
-       ├──► qdrant (:6333) ──► semantic search
-       │         │
-       │         ▼
-       │    relevant chunks returned
-       │
-       ▼
-llama-server (:8080) ──► Qwen4-35B-A3B inference
-       │
-       ▼
-Response with augmented context
-```
-
-### Infrastructure-as-Code State
-
-The node's full state is tracked in `profile_infra.yaml` within the `homelab-iac` repository. The inventory snapshot date is **2026-12-03T13:50:21Z**. All three services show zero drift between defined intent and detected reality. The node's status is `active` across defined, detected, and future states.
+All service units are enabled at boot and confirmed running with no drift between defined and detected state.
 
 ---
 
-## Recent Changes (Git Log)
+## Data Flow
 
-Recent commits affecting the homelab tooling around this node include:
+```
+User/Control Plane
+       │
+       ▼
+raphael-rag (:8002) ──query──▶ qdrant (:6333)
+       │                            │
+       │◀── context ───────────────┘
+       │
+       ▼
+llama-server (:8080) ──▶ Qwen4-35B-A3B (GPU)
+       │
+       ▼
+   Response
+```
 
-- Addition of `reset_sandbox` tool for immutable overlayroot resets (with confirmation gate)
-- Hardening of `create_tool` fence/think stripping and syntax retry
-- Renaming `pi4-worker-01` → `worker-01` in telemetry and inventory
-- Wiring a 180s background hang-watchdog into task heartbeats and ticket engine
-
-These changes improve operational safety and observability but do not alter the core service configuration on `agx-orin` itself.
+1. A request arrives at **raphael-rag** on port 8002.
+2. raphael-rag queries **qdrant** (port 6333) for semantically relevant document chunks.
+3. Retrieved context is assembled into a prompt and sent to **llama-server** (port 8080).
+4. llama-server runs inference on the Orin GPU using the loaded GGUF model and returns the completion.
+5. The final response is returned to the caller.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:32 AM EST.*
+
+## Infrastructure Profile
+
+The node is registered in `profile_infra.yaml` with `status.drift: none`, confirming that the machine's observed state matches the operator-authored intent exactly. The inventory source is `~/homelab-iac/inventory.json`, and the node's endpoint is reachable at `192.168.1.128` on SSH port 22.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:37 PM EST.*
