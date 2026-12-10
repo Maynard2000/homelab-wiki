@@ -23,13 +23,19 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing. Custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/` via Ansible templating, and local DNS host entries are configured through `pihole-FTL --config dns.hosts`.
 
 ### Alpine Appliance
-A minimal edge node running OpenRC (not systemd). Provides lightweight DNS via `dnsmasq`, firewall rules via `iptables`, and remote access via `openssh`. The `maynard` user and `wheel` group are granted passwordless sudo. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started automatically.
+A minimal edge node running OpenRC (not systemd). Provides `dnsmasq` for local DNS, `iptables` for firewall rules, and `openssh` for remote access. The `maynard` user and `wheel` group are granted passwordless sudo. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started automatically.
 
 ### z170n — Piper Voice Training Pipeline
-Deployed via `deploy_raphael_train_z170n.yml`. Creates an isolated Python virtualenv at `/opt/raphael-train/.venv` with the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs, onnxruntime). Clones the Piper repository, installs `piper-train`, builds the `monotonic_align` Cython extension, and downloads a base `en_US-amy-medium` checkpoint for transfer learning. A background runner script (`run_training.sh`) pauses `llama-server` during training to free GPU memory.
+Deployed via `deploy_raphael_train_z170n.yml`, this playbook sets up a full ML training environment at `/opt/raphael-train`:
+
+- **System deps:** `ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`
+- **Python venv** at `/opt/raphael-train/.venv` with PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs, and the full audio/ML stack
+- **Piper repo** cloned from `github.com/rhasspy/piper` with `monotonic_align` Cython extension built
+- **Base checkpoint** (`en_US-amy-medium`) downloaded for transfer learning
+- **Background runner** (`run_training.sh`) that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward
 
 ### Cluster Health
-The `cluster-health.yml` playbook runs against **all** hosts. It collects system uptime, disk usage (`df -h`), and memory usage (`free -h`) as a lightweight observability baseline—no agents or exporters required.
+A lightweight playbook (`cluster-health.yml`) runs against **all hosts**, collecting uptime, disk usage (`df -h`), and memory usage (`free -h`) for quick observability without a full monitoring stack.
 
 ---
 
@@ -37,41 +43,39 @@ The `cluster-health.yml` playbook runs against **all** hosts. It collects system
 
 ### Service Bring-Up SOP
 
-Every new service follows a standard lifecycle:
+Every new service follows a standard runbook:
 
-1. **Select target node** from inventory (`orin`, `appliance`, `pi4-worker-01`, etc.)
+1. **Select target node** (e.g., `orin`, `appliance`, `pi4-worker-01`)
 2. **Prepare directory** on the node (e.g., `/opt/<service>`)
 3. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`)
-4. **Start & enable** the service via systemd or OpenRC
-5. **Verify** with health checks and log review
-6. **Commit** changes to `homelab-iac` and update the wiki
+4. **Start & enable** the service using systemd or OpenRC
+5. **Verify** — health check, review logs, rollback if needed
+6. **Post-deploy hygiene** — commit to Git, update wiki
 
-### Key Playbook Details
+### Key Playbook → Node Mapping
 
-**`pihole.yml`** handles:
-- Installing required packages via `apt`
-- Configuring local DNS hosts with `pihole-FTL --config dns.hosts`
-- Deploying custom dnsmasq drop-in files to `/etc/dnsmasq.d/` (notifies handler to restart `pihole-FTL`)
-- Ensuring `/opt/infra` directory structure (including `/opt/infra/caddy`) with correct ownership
+| Playbook | Target Host(s) | Init System |
+|---|---|---|
+| `pihole.yml` | Pi-hole node | systemd |
+| `appliance.yml` | Appliance | OpenRC |
+| `deploy_raphael_train_z170n.yml` | z170n | manual / script |
+| `cluster-health.yml` | all | n/a (read-only) |
 
-**`appliance.yml`** handles:
-- Installing baseline Alpine packages via `community.general.apk`
-- Configuring sudoers with `#includedir /etc/sudoers.d` and passwordless sudo for `maynard` and `wheel`
-- Enabling OpenRC services: `sshd`, `acpid`, `syslog`
+### Data Flows & Directory Layout
 
-**`deploy_raphael_train_z170n.yml`** handles:
-- Installing system build/audio dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`)
-- Creating `/opt/raphael-train` directory tree (`work/`, `base_ckpt/`)
-- Copying raw dataset, cloning Piper repo, building virtualenv
-- Deploying `run_training.sh` wrapper that pauses `llama-server` during GPU training
+- **Pi-hole node:** `/opt/infra/` (owned by `tunnel_user`) holds Docker Compose stacks and Caddy config. dnsmasq drop-ins live at `/etc/dnsmasq.d/`.
+- **z170n:** `/opt/raphael-train/` contains `work/`, `base_ckpt/`, the cloned `piper/` repo, and the `.venv` virtual environment. Raw datasets are copied from `/tmp/raw_dataset.zip` on the control node.
+- **Appliance:** No persistent app directories — stateless edge node managed entirely through package installs and OpenRC service units.
 
-### OtterWiki Migration
+### Migration Pattern (OtterWiki Example)
 
-When migrating OtterWiki between nodes:
+When migrating a containerized service between nodes:
+
 1. Stop the container on the source (`docker-compose down`)
-2. Sync data with `rsync -aHAX --numeric-ids` to the target
-3. Update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
-4. Verify with `--check --diff` dry run, then apply and confirm `http://wiki.home` loads correctly
+2. `rsync -aHAX --numeric-ids` the app data to the target
+3. Update `hosts:` in the relevant playbook and upstream IP in `pihole.yml`
+4. Run `ansible-playbook --check --diff` to verify, then apply
+5. Confirm the service loads correctly (e.g., `http://wiki.home`)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:16 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:56 PM EST.*
