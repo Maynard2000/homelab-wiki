@@ -22,73 +22,62 @@ The mapper ships three parser modules, each targeting a different file family:
 
 - **`parsers/py_parser.py`** — Uses Python's stdlib `ast` module to extract classes, functions, imports, and decorators from `.py` files. Produces structured per-file AST metadata.
 - **`parsers/web_parser.py`** — Handles `.html`, `.css`, and `.js` files. Extracts HTML IDs, defined API routes, CSS selectors, and contract warnings from web assets.
-- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of all configuration keys and their locations across the repo.
+- **`parsers/config_parser.py`** — Parses configuration files (YAML, TOML, INI, etc.) into a **Config Key Map**, giving Raphael a quick lookup of all configuration keys across a project.
 
 ### Cross-File Contract Verification
 
-After all files are parsed, the mapper runs a **contract verification pass** that cross-references the AST, web contract, and config key map. This catches inconsistencies—e.g., a route defined in Python but referenced in a template, or a config key used in code but never declared.
+After individual file parsing, the mapper runs a **contract verification pass** that cross-references extracted symbols, routes, and config keys across files. This catches broken imports, missing route definitions, and dangling config references—surfacing them as structured warnings rather than requiring Raphael to read every file.
 
 ## How It Is Deployed & Wired Together
 
-### Deployment via Ansible
+### Deployment Pipeline
 
-The service is deployed using the Ansible playbook `~/homelab-iac/deploy_mapper.yml`. The playbook performs these steps in order:
+The service is deployed via an **Ansible playbook** at `~/homelab-iac/deploy_mapper.yml`. The playbook performs these steps in order:
 
-1. **Create system user** — Ensures the `raphael` user exists with `nologin` shell and no password.
-2. **Create install directory** — Sets up `/opt/raphael-mapper` with correct ownership.
-3. **Provision Python venv** — Creates an isolated virtual environment and installs dependencies.
-4. **Deploy systemd unit** — Installs and enables `raphael-mapper.service`.
-5. **Start & verify** — Starts the service and confirms it is active.
+1. Ensures the `raphael` system user exists (unprivileged, `nologin` shell).
+2. Creates the `/opt/raphael-mapper` directory.
+3. Sets up an isolated Python `venv` and installs dependencies.
+4. Configures and enables the `raphael-mapper.service` systemd unit.
+5. Starts the service and verifies it is running.
 
 ### Systemd Unit
 
-The service is managed by **`raphael-mapper.service`**, which is configured and enabled to start on boot. It runs the FastAPI app under the `raphael` user on port **8003**.
+| Property | Value |
+|---|---|
+| Unit name | `raphael-mapper.service` |
+| State | `enabled` (starts on boot) |
+| Runtime state | `running` |
+
+The unit runs the FastAPI app under the `raphael` user, bound to port **8003** on `orin-nano`.
+
+### Network & Port Layout
+
+`raphael-mapper` listens on port `8003` on `orin-nano`. It sits alongside several other services on the same node:
+
+| Service | Port |
+|---|---|
+| `raphael-stt` | `8001` |
+| `raphael-rag` | `8002` |
+| `raphael-mapper` | `8003` |
+| `otterwiki` | `8080` |
+| `raphael-router` | `8085` |
+
+Additionally, `orin-nano` runs infrastructure services detected on standard ports:
+
+- **NFS server** on port `2049`
+- **Qdrant** (vector DB) on port `6333`
+- **raphael-tts** on port `8880`
 
 ### Data Flow
 
-```
-Client (Raphael pipeline)
-  │
-  │  POST /upload (tarball of repo)
-  ▼
-raphael-mapper (orin-nano:8003)
-  │
-  ├─ Extract tarball in memory
-  ├─ Route files → py_parser / web_parser / config_parser
-  ├─ Build AST + Web Contract + Config Key Map
-  ├─ Run cross-file contract verification
-  └─ Return structured JSON response
-```
+1. **Input:** Raphael's code-editing pipeline packages a target repository as a tarball and POSTs it to `raphael-mapper` on port `8003`.
+2. **Processing:** The service extracts the tarball in memory, routes each file to the correct parser based on extension, and builds the AST, Web Contract Map, and Config Key Map.
+3. **Cache:** Results are cached in-process (up to 16 entries, keyed by content hash). Identical repos return instantly without re-parsing.
+4. **Output:** The structured maps are returned as JSON—compact enough (~1.5k–3k tokens) for Raphael to consume directly in context without reading raw source files.
 
-### Health Check
+### Infrastructure Registration
 
-Verify the service is running:
-
-```bash
-curl -s "http://192.168.1.116:8003/health"
-```
-
-### Recent Capability Additions
-
-Per recent commits, the mapper ecosystem now includes:
-
-- **`code_audit_indexer`** — A tool for indexing and auditing codebases.
-- **`hardware-agnostic scan_source_directories`** — Scans source directories without hardware-specific assumptions.
-- **Agent mutation confirmation gate** — A safety gate requiring confirmation before destructive mutations.
-- **Context routing** — Heavy audit/scan tasks are routed to `agx-orin` with 65K context; policy questions skip tool invocation.
-
-## Quick Reference
-
-| Item | Value |
-|---|---|
-| Host | `orin-nano` (`192.168.1.116`) |
-| Port | `8003` |
-| Systemd unit | `raphael-mapper.service` |
-| Install path | `/opt/raphael-mapper` |
-| System user | `raphael` (nologin) |
-| Deploy playbook | `~/homelab-iac/deploy_mapper.yml` |
-| Health endpoint | `GET /health` |
-| Upload endpoint | `POST /upload` (tarball) |
+The service is registered in `homelab-iac/profile_infra.yaml` under `orin-nano`'s service profile, ensuring it is tracked in inventory and monitored. The `service-bringup-sop.md` governs any future redeployment or migration: select node, prepare directory, deploy via Ansible, verify health, commit to `homelab-iac`, and reindex the Qdrant RAG store.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:27 AM EST.*
