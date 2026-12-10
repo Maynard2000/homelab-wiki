@@ -27,81 +27,63 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force their respective tiers.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with a 2.5-second timeout and `max_tokens: 6`. The model replies with a single tier word.
-4. **Default** — Falls back to STRATEGY if strategy keywords exist, otherwise CODE.
-
-Recent commits added routing of heavy audit/scan tasks to the 65K-context agx-orin backend and an agent mutation confirmation gate that inherits prior user intent on confirmation turns.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force a tier without LLM inference.
+3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5 s timeout and `max_tokens: 6`. The model returns a single word: CHAT, CODE, or STRATEGY.
+4. **Default** — On timeout or parse failure, falls back to STRATEGY if strategy keywords exist, otherwise CODE.
 
 ---
 
 ## Complete Tool Table
 
-### Infrastructure & Cluster Monitoring
-
-| Tool | Function | Purpose |
-|------|----------|---------|
-| `audit_node.py` | `run(hostname)` | Read-only baseline/disk audit on target node |
-| `check_docker.py` | `run()` | Docker service + container status on all nodes |
-| `cluster_health.py` | `run()` | Role-aware health check across inventory |
-| `cluster_temps.py` | `run()` | CPU/GPU temperatures across all nodes |
-| `cluster_uptime.py` | `run()` | Uptime + 1-min load average across nodes |
-| `discover_nodes.py` | `run()` | LAN scan to discover SSH-accessible nodes |
-| `du_disk_usage.py` | `run()` | Sorted disk usage per directory on nodes |
-| `hardware_inventory.py` | `run(node, refresh)` | Read or re-probe hardware specs via SSH |
-| `read_inventory.py` | `run()` | List all cluster machines from inventory.json |
-| `update_topology_cfg.py` | `run(node, ...)` | Track services, mounts, alert thresholds |
-
-### Code & Repository Operations
-
-| Tool | Function | Purpose |
-|------|----------|---------|
-| `code_audit_indexer.py` | `run(**kwargs)` | Graph-augmented RAG audit of source files |
-| `grep_repo.py` | `run(repo, pattern, ...)` | Regex search across repos with context |
-| `read_file.py` | `run(path)` | Read local text/YAML/Python files |
-| `repo_map.py` | `run(repo)` | Full file list, AST functions, config keys |
-| `scout_and_surgery.py` | `run(repo, task)` | Multi-file patch via AST mapper + 32B |
-| `scan_source_directories.py` | `run(**kwargs)` | Hardware-agnostic source directory scan |
-| `git_sync.py` | `run(repo, message)` | Stage, commit, tag, push (non-destructive) |
-| `restart_service.py` | `run(service, confirmed)` | Restart allowlisted service after patches |
-| `create_tool.py` | `run(tool_name, spec)` | Draft a new homelab tool for approval |
-
-### Knowledge, Memory & Wiki
-
-| Tool | Function | Purpose |
-|------|----------|---------|
-| `rag_search.py` | `run(query)` | Semantic vector search via Qdrant on orin-nano |
-| `sync_rag.py` | `run(reset)` | Rebuild/update Qdrant RAG index from Git |
-| `search_history.py` | `run(query, limit)` | Search past chat threads for decisions |
-| `remember_fact.py` | `run(fact, confidence, ...)` | Stage behavioral inference for approval |
-| `save_skill.py` | `run(title, steps)` | Append validated runbook to SKILLS.md |
-| `wiki_read.py` | `run(page)` | List or read wiki.home Markdown pages |
-| `wiki_write.py` | `run(page, content)` | Create/update wiki page + Git commit |
-| `wiki_search.py` | `run(keyword)` | Keyword search across OtterWiki .md pages |
-| `wiki_manage.py` | `run(action, src, dst)` | Move/delete/reindex wiki pages |
-| `curate_wiki.py` | `run(**kwargs)` | Wiki curation operations |
-
-### Web, Vision & Networking
-
-| Tool | Function | Purpose |
-|------|----------|---------|
-| `web_search.py` | `run(query)` | Public web search for docs/releases |
-| `fetch_url.py` | `run(url)` | Extract readable text from a URL |
-| `vision_analyze.py` | `run(image_path, question)` | Image analysis via Qwen2.5-VL-7B on agx-orin |
-| `stage_netboot.py` | `run(**kwargs)` | Stage netboot configuration |
+| Tool File | `TOOL_NAME` | Signature | Description |
+|-----------|-------------|-----------|-------------|
+| `audit_node.py` | `audit_node` | `run(hostname)` | Read-only baseline and disk audit on a target node |
+| `check_docker.py` | `check_docker` | `run()` | Docker service status and running containers on all nodes |
+| `cluster_health.py` | `cluster_health` | `run()` | Fast role-aware health check across all cluster nodes |
+| `cluster_temps.py` | `cluster_temps` | `run()` | CPU and GPU temperatures across all nodes |
+| `cluster_uptime.py` | `cluster_uptime` | `run()` | Uptime and 1-min load average across all nodes |
+| `code_audit_indexer.py` | `code_audit_indexer` | `run(**kwargs)` | Graph-augmented RAG index of a source file for patching |
+| `create_tool.py` | `create_tool` | `run(tool_name, spec)` | Draft a new homelab tool and stage for approval |
+| `curate_wiki.py` | `curate_wiki` | `run(**kwargs)` | Wiki curation operations |
+| `discover_nodes.py` | `discover_nodes` | `run()` | LAN scan to discover SSH-accessible nodes, refresh inventory |
+| `du_disk_usage.py` | `du_disk_usage` | `run()` | Sorted disk usage per directory on each node |
+| `fetch_url.py` | `fetch_url` | `run(url)` | Fetch readable plain text from an HTTP/HTTPS URL |
+| `git_sync.py` | `git_sync` | `run(repo, message)` | Stage, commit, tag, and push in raphael or homelab-iac |
+| `grep_repo.py` | `grep_repo` | `run(repo, pattern, glob, context)` | Regex search across repos, returns matching lines |
+| `hardware_inventory.py` | `hardware_inventory` | `run(node, refresh)` | Read or re-probe hardware specs over SSH |
+| `inspect_docker.py` | `inspect_docker` | `run()` | Read-only Docker inspection on a target node |
+| `rag_search.py` | `rag_search` | `run(query)` | Semantic vector search across playbooks/docs/wiki in Qdrant |
+| `read_file.py` | `read_file` | `run(path)` | Read a local text/Markdown/YAML/Python file |
+| `read_inventory.py` | `read_inventory` | `run()` | List all cluster machines, IPs, OS, hardware from inventory |
+| `remember_fact.py` | `remember_fact` | `run(fact, confidence, evidence)` | Stage a learned inference into profile_user.yaml |
+| `repo_map.py` | `repo_map` | `run(repo)` | Inspect file list, AST functions, routes, config keys |
+| `reset_sandbox.py` | `reset_sandbox` | `run(**kwargs)` | Immutable overlayroot reset for sandbox node |
+| `restart_service.py` | `restart_service` | `run(service, confirmed)` | Restart allowlisted service after patches |
+| `save_skill.py` | `save_skill` | `run(title, steps)` | Append a validated runbook to SKILLS.md |
+| `scan_source_directories.py` | `scan_source_directories` | `run(**kwargs)` | Scan source directories on cluster |
+| `scout_and_surgery.py` | `scout_and_surgery` | `run(repo, task)` | Map repo, scout targets, draft multi-file patches |
+| `search_history.py` | `search_history` | `run(query, limit)` | Search past chat threads for prior decisions |
+| `stage_netboot.py` | `stage_netboot` | `run(**kwargs)` | Stage netboot configuration |
+| `sync_rag.py` | `sync_rag` | `run(reset)` | Rebuild or incrementally update Qdrant RAG index |
+| `update_topology_cfg.py` | `update_topology_cfg` | `run(node, ...)` | Track node services, mounts, alert thresholds |
+| `vision_analyze.py` | `vision_analyze` | `run(image_path, question)` | Analyze images via Qwen2.5-VL-7B on agx-orin |
+| `web_search.py` | `web_search` | `run(query)` | Public web search for docs and troubleshooting |
+| `wiki_manage.py` | `wiki_manage` | `run(action, src, dst)` | Move/delete wiki pages or trigger RAG re-index |
+| `wiki_read.py` | `wiki_read` | `run(page)` | List or read Markdown pages in wiki.home |
+| `wiki_search.py` | `wiki_search` | `run(keyword)` | Keyword search across all wiki .md pages |
+| `wiki_write.py` | `wiki_write` | `run(page, content)` | Create/update a wiki page and commit to Git |
 
 ---
 
 ## Deployment & Wiring
 
-The entire stack is deployed via the `ai-master.yml` Ansible playbook:
+### Control Plane (`ai-master.yml`)
 
-- **Service unit**: User-level systemd (`raphael.service`) under `ctrl_user`, with `XDG_RUNTIME_DIR=/run/user/1000`.
-- **Process**: Uvicorn serving the FastAPI `web:app` on `127.0.0.1:{{ raphael_port }}` (localhost-only, no external exposure).
-- **Restart policy**: `Restart=always`, `RestartSec=3` — ensures the control plane self-heals on crash.
-- **Retired services**: Hermes and SkillClaw are explicitly `enabled: false` / `state: stopped` to prevent conflicts.
-- **TTS companion**: A separate `deploy_raphael_tts_ubuntu.yml` playbook provisions Piper TTS with `onnxruntime-gpu`, voice models, and a dedicated virtualenv in `{{ piper_dir }}`.
-- **Tool invocation flow**: User prompt → `router_triage.py` tier classification → tier-appropriate model backend → tool dispatch via `run()` → result returned to user. Mutation tools (`git_sync`, `restart_service`, `remember_fact`, `create_tool`) require explicit operator confirmation before execution.
+The `ai-master.yml` Ansible playbook deploys the Raphael control plane to `ai-master`:
+
+- **Systemd unit**: User-level `raphael.service` under `ctrl_user`, `WantedBy=default.target`
+- **Runtime**: `XDG_RUNTIME_DIR=/run/user/1000`, uvicorn bound to `127.0.0.1` on `{{ raphael_port }}`
+-
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:20 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:08 AM EST.*
