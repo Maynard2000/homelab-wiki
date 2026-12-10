@@ -38,9 +38,9 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 ### 2. `deploy-orin-multimodal.yml`
 
-**What it does:** Deploys a suite of multimodal sidecar services — Speech-to-Text (STT), Text-to-Speech (TTS), and an on-demand Vision model — on the AGX Orin node.
+**What it does:** Deploys a suite of multimodal AI sidecar services on the AGX Orin node — covering speech-to-text (STT), text-to-speech (TTS), and on-demand vision inference via Qwen2.5-VL-7B.
 
-**Target:** `agx-orin` (runs with `become: true` for root-level tasks)
+**Target:** `agx-orin` (becomes root via `become: true`)
 
 **Key variables:**
 
@@ -53,18 +53,18 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 **Key actions:**
 
-- **System dependencies:** Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, and `curl` via apt.
-- **Directory structure:** Creates `/opt/raphael-multimodal`, `/opt/raphael-multimodal/stt`, and related subdirectories owned by user `maynard` (group `maynard`, mode `0755`).
-- **Vision sidecar (`raphael-vision.service`):** Deploys a systemd unit that runs Qwen2.5-VL-7B via `llama-server`:
-  - **Model:** `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`
+- **System dependencies:** Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, and `curl` via `apt`.
+- **Directory structure:** Creates `/opt/raphael-multimodal` and subdirectories (`stt`, etc.) owned by user `maynard` with mode `0755`.
+- **Vision sidecar (`raphael-vision.service`):** Deploys a systemd unit that runs `llama-server` with the Qwen2.5-VL-7B model:
+  - **Model:** `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf` (from `/opt/models/qwen2.5-vl-7b/`)
   - **Multimodal projector:** `mmproj-F16.gguf`
-  - **Flags:** `-ngl 99` (full GPU offload), `-c 8192` context, `-ctk q8_0 -ctv q8_0` (quantized KV cache), `-fa on` (flash attention)
+  - **Flags:** `-ngl 99` (full GPU offload), `-c 8192` context, `-ctk q8_0` / `-ctv q8_0` KV-cache quantization, `-fa on` (flash attention)
   - **Socket activation:** Requires `raphael-vision.socket` (starts on demand)
   - **Runtime cap:** `RuntimeMaxSec=3600` (auto-stops after 1 hour)
   - **Stop timeout:** `TimeoutStopSec=15`
   - **User:** `maynard`
-  - **Install:** `WantedBy=multi-user.target`
-- Reloads systemd after unit file deployment.
+  - **Install target:** `WantedBy=multi-user.target`
+- **Systemd reload:** Runs `systemctl daemon-reload` after unit file deployment.
 
 ---
 
@@ -77,30 +77,29 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 **Key actions:**
 
 - Compiles `llama.cpp` with CUDA support on-device.
-- Deploys the resulting `llama-server` binary to `/opt/llama.cpp/build/bin/`.
-- Configures and starts the server for 32B model inference.
+- Deploys the resulting `llama-server` binary and configures it as a systemd service for the 32B model.
 
 ---
 
 ### 4. `deploy-gpt-sovits.yml`
 
-**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node. This provides higher-quality voice synthesis compared to the Piper-based TTS, using deep learning models trained on custom voice data.
+**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node. This provides higher-fidelity voice cloning and synthesis compared to the Piper-based TTS.
 
 ---
 
 ### 5. `finetune-gpt-sovits.yml`
 
-**What it does:** Orchestrates fine-tuning of GPT-SoVITS v2 on custom voice clips on the `orin-nano` node. This allows cloning or adapting the TTS voice to new speakers or styles by training on provided audio samples.
+**What it does:** Runs a fine-tuning pipeline for GPT-SoVITS v2 on the `orin-nano`, training the model on custom voice clips to produce a personalized TTS voice.
 
 ---
 
 ### 6. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker nodes. These directories serve as collection points for training data, audio samples, or other artifacts gathered during homelab operations.
+**What it does:** Creates dataset staging directories on worker nodes, preparing the filesystem layout for data collection and harvesting pipelines.
 
 ---
 
-## Service Port Map
+## Service Port Summary
 
 | Service | Port | Node |
 |---|---|---|
@@ -111,15 +110,17 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 ---
 
-## Deployment Patterns
+## Deployment Philosophy
 
-All playbooks follow consistent conventions:
+All playbooks follow a consistent pattern:
 
-- **Idempotency:** Each playbook uses `ansible.builtin.copy`, `ansible.builtin.file`, and `ansible.builtin.systemd` modules to ensure repeated runs converge to the desired state without side effects.
-- **Privilege escalation:** Playbooks targeting system-level paths use `become: true`.
-- **Systemd integration:** Services are installed as systemd units with `WantedBy=multi-user.target`, ensuring automatic startup on boot.
-- **Health verification:** Post-deployment tasks poll health endpoints (e.g., `http://localhost:8880/health`) with retry logic to confirm service availability before declaring success.
-- **Ownership:** Files and directories are assigned to the appropriate service user (`raphael_user` on Ubuntu nodes, `maynard` on Orin nodes) with restrictive permissions.
+1. **Install dependencies** via `apt` or `pip`.
+2. **Create directory structures** with correct ownership and permissions.
+3. **Copy application artifacts** (scripts, models, unit files) to target paths.
+4. **Deploy systemd units** and enable them for boot persistence.
+5. **Health-check** services to confirm successful startup before completing the run.
+
+This idempotent approach means any node can be rebuilt from zero by running the relevant playbook — no manual steps required.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:11 PM EST.*
