@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `pihole` host (`192.168.1.2`) is the homelab's network gateway node. It runs four tightly-coupled services: **Pi-hole** for DNS and DHCP, **Caddy** as a reverse proxy, **autossh** for persistent tunnels to remote AI nodes, and **Tailscale** for mesh VPN access. All are provisioned by a single Ansible playbook (`homelab-iac/playbooks/pihole.yml`) running under the `maynard` user account with `become: true`.
+The `pihole` node (`192.168.1.2`) is the homelab's network gateway. It runs four tightly-coupled services: **Pi-hole** for DNS/DHCP, **Caddy** as a reverse proxy, **autossh** for persistent tunnels to remote AI nodes, and **Tailscale** for mesh VPN access. All are provisioned by a single Ansible playbook (`homelab-iac/playbooks/pihole.yml`) running under the `maynard` user account with `become: true`.
 
 Per `profile_infra.yaml`, the node carries three defined roles: **dns-sinkhole**, **reverse-proxy**, and **pxe-boot-server** — all confirmed as detected with zero drift.
 
@@ -39,56 +39,81 @@ Pi-hole acts as the network's DNS resolver and DHCP server. It forwards upstream
 | `raphael.home` | `192.168.1.2` |
 | `wiki.home` | `192.168.1.2` |
 
-All resolve to the Pi-hole box itself because Caddy sits in front and reverse-proxies to the actual backend.
+All resolve to the Pi-hole box itself, where Caddy listens on port 80 and routes traffic to the correct backend.
+
+### PXE Boot Server
+
+A `dnsmasq.d` drop-in (`02-pxe.conf`) enables TFTP serving from `/opt/infra/pxe` and configures DHCP boot options for BIOS and EFI x86_64 clients via `netboot.xyz`. Raspberry Pi MAC address ranges are matched separately for Pi-specific boot handling.
 
 ### Caddy (Reverse Proxy)
 
-Caddy runs in Docker and listens on `:80`. It routes traffic by hostname to the correct backend:
+Caddy runs in Docker and routes HTTP traffic based on hostname. Its `Caddyfile` is deployed to `/opt/infra/caddy/Caddyfile` owned by `maynard`.
 
-| Virtual Host | Backend Target |
+**Routing rules:**
+
+| Hostname | Backend |
 |---|---|
 | `pihole.home` | `host.docker.internal:8080` |
 | `jellyfin.home` | `192.168.1.10:8096` |
 | `immich.home` | `192.168.1.10:2283` |
-| `raphael.home` | `host.docker.internal:8090` |
+| `raphael.home` | `host.docker.internal:8090` (basic auth) |
 | `wiki.home` | `192.168.1.99:8080` |
 
-The `raphael.home` route is protected by HTTP Basic Auth (`basic_auth` block in the Caddyfile). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+`raphael.home` is protected with HTTP basic auth (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`).
 
 ### autossh (SSH Tunnels)
 
-The playbook defines an autossh tunnel named `raphael-tunnel` that forwards port `8090` to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This is what makes `host.docker.internal:8090` reachable from inside the Caddy container — the tunnel terminates on the Pi-hole host and Caddy hits it via the Docker host gateway.
+An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection forwarding port **8090** to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This is what Caddy proxies `raphael.home` to via `host.docker.internal:8090`.
 
-### PXE Boot Server
+### Tailscale (Mesh VPN)
 
-A `dnsmasq.d` drop-in (`02-pxe.conf`) enables TFTP boot from `/opt/infra/pxe`. It serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI x86-64) to non-Raspberry-Pi clients, identified by MAC address exclusion (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`).
+Tailscale provides WireGuard-based mesh networking, allowing remote access to all homelab services without port forwarding.
 
 ---
 
 ## 3. How It's Wired Together
 
-### Directory Layout
+### Deployment Flow
 
-The playbook creates this structure under `/opt/infra/`, all owned by `maynard`:
+1. **Ansible playbook** (`pihole.yml`) targets the `pihole` host with `become: true`.
+2. **Packages** are installed via `apt` (autossh, docker.io, docker-compose, tailscale).
+3. **Pi-hole v6** is configured via CLI: `pihole-FTL --config` sets upstreams, local hosts, and enables `/etc/dnsmasq.d` loading.
+4. **dnsmasq drop-ins** are copied to `/etc/dnsmasq.d/` — a handler restarts `pihole-FTL` on change.
+5. **Directory structure** under `/opt/infra/` is created (caddy, caddy/data, caddy/config, pxe) owned by `maynard`.
+6. **Caddyfile** is deployed to `/opt/infra/caddy/Caddyfile`.
+7. **Caddy container** is started via Docker Compose with config/data volumes mounted.
 
-- `/opt/infra/caddy/` — Caddyfile, `data/`, `config/`
-- `/opt/infra/pxe/` — TFTP boot images
+### Data Flow Diagram
 
-### Data Flow
+```
+Client Device
+  → DNS query to 192.168.1.2 (Pi-hole)
+  → Resolves *.home → 192.168.1.2
+  → HTTP request hits Caddy :80
+  → Caddy routes to backend:
+      • raphael.home → localhost:8090 (autossh tunnel → ai-master)
+      • jellyfin.home → 192.168.1.10:8096
+      • immich.home → 192.168.1.10:2283
+      • wiki.home → 192.168.1.99:8080
+      • pihole.home → localhost:8080
+```
 
-1. **Client** queries `jellyfin.home` → Pi-hole resolves to `192.168.1.2`
-2. **Caddy** (Docker, port 80) matches the `Host` header and proxies to `192.168.1.10:8096`
-3. For `raphael.home`, Caddy proxies to `host.docker.internal:8090` → **autossh tunnel** → `ai-master` (`192.168.1.102`)
+### Key Ports
 
-### Key Variables (from playbook)
+- **53** — Pi-hole DNS (TCP/UDP)
+- **67/68** — DHCP
+- **69** — TFTP (PXE boot)
+- **80** — Caddy HTTP reverse proxy
+- **8090** — autossh tunnel endpoint (Raphael Web UI)
 
-- `family_apps_ip`: `192.168.1.10`
-- `ai_master_ip`: `192.168.1.102`
-- `tunnel_user`: `maynard`
+### Node Profile Confirmation
 
-### Profile Registration
+From `profile_infra.yaml`, the `pihole` node shows:
 
-In `profile_infra.yaml`, the `pihole` node is registered with its endpoint (IP, SSH port, FQDN), hardware specs (model, RAM, OS, init system, Docker availability), and service definitions including `pihole-FTL`. The node's roles and services show zero drift between defined intent and detected reality.
+- **Roles defined & detected:** dns-sinkhole, reverse-proxy, pxe-boot-server
+- **Services defined:** `pihole-FTL` (port listed in profile)
+- **Drift:** none — all defined services match detected state
+- **Docker:** enabled (required for Caddy container)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:14 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:56 PM EST.*
