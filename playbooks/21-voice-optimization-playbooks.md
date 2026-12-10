@@ -21,9 +21,14 @@ The audio pipeline includes a **DSP normalization stage** that:
 - Clips samples to the `[-1.0, 1.0]` range.
 - Converts to 16-bit PCM stereo (`int16`) for WAV output.
 
-### Deployment Playbook
+### Deployment Playbooks
 
-The playbook `deploy-orin-kokoro.yml` handles full provisioning on the Orin node — model loading, DSP setup, and API server configuration. A secondary playbook `deploy_raphael_train_z170n.yml` exists for training-related workflows and invokes `ffmpeg` via subprocess for audio processing tasks.
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `deploy-orin-kokoro.yml` | Jetson AGX Orin | Full TTS provisioning |
+| `deploy_raphael_train_z170n.yml` | z170n node | Training workflows |
+
+The Orin playbook handles model loading, DSP setup, and API server configuration. The z170n training playbook invokes `ffmpeg` via subprocess for audio processing tasks.
 
 ---
 
@@ -34,44 +39,34 @@ Recent commits have focused on **operational safety** rather than new voice feat
 | Change | Purpose |
 |--------|---------|
 | `reset_sandbox` tool added | Immutable overlayroot reset with confirmation gate |
-| Inventory path verified | Passes `homelab-iac/inventory.ini`, checks boot timestamp |
-| `create_tool` hardened | Fence/think stripping + syntax retry logic |
-| Worker renamed | `pi4-worker-01` → `worker-01` across telemetry & inventory |
-| Hang-watchdog wired | 180s background watchdog on task heartbeats |
-
-The **`reset_sandbox`** tool is particularly relevant to voice operations — it provides a verified way to reset the Orin's overlayroot filesystem to a known-good state, which is critical if a TTS deployment leaves the node in a broken configuration. It now requires explicit confirmation before executing (mutating_tools gate).
+| `reset_sandbox` wired to inventory | Passes `homelab-iac` `inventory.ini`, verifies boot timestamp change |
+| `create_tool` hardening | Fence/think stripping and syntax retry logic |
+| Hang-watchdog (180s) | Wired into task heartbeats and ticket engine |
+| Worker rename | `pi4-worker-01` → `worker-01` in telemetry, triage, inventory |
 
 ---
 
-## How It's Wired Together
+## How It Is Wired Together
 
 ### Data Flow
 
-1. **Client request** → `POST /v1/audio/speech` on the Orin's API endpoint.
-2. **Kokoro engine** synthesizes raw audio from text input.
-3. **DSP stage** normalizes and converts to 16-bit stereo PCM.
-4. **Response** returned as WAV bytes.
+1. **Client** sends a `POST /v1/audio/speech` request with text payload.
+2. **FastAPI server** on the Orin receives the request, loads the Kokoro-82M model via `get_engine()`.
+3. **Model inference** produces raw float32 audio arrays (left/right channels).
+4. **DSP stage** normalizes peaks, clips, and converts to `int16` PCM bytes.
+5. **Response** returns WAV-formatted stereo audio to the caller.
 
-### Key Components
+### Key Implementation Details
 
-- **Inference host**: Jetson AGX Orin (GPU-accelerated TTS synthesis)
-- **Model**: Kokoro-82M with voice `af_aoede` (default)
-- **API framework**: FastAPI (Python)
-- **Audio processing**: NumPy for DSP, ffmpeg for auxiliary tasks
-- **Deployment**: Ansible playbooks from `homelab-iac` repo
-- **Safety**: `reset_sandbox` for rollback, 180s hang-watchdog for stuck tasks
+- The `SpeechRequest` Pydantic model enforces the schema: `input` (str), `voice` (str, default `af_aoede`), `response_format` (str, default `wav`).
+- The `/health` endpoint reports engine name (`kokoro-82m`), active voice, and current DSP configuration — useful for monitoring and readiness probes.
+- Audio conversion uses `np.clip` to hard-limit samples, then scales by `32767.0` and casts to `np.int16` for standard 16-bit PCM encoding.
 
-### Client-Side Voice Pipeline
+### Safety Gates
 
-The lab-runner frontend (`~/lab-runner/static/app.js`) manages speech playback with state tracking via `speechEpoch`, `isSpeaking`, and `stopAllSpeech()`. A known edge case: rapidly toggling voice off/on can wedge the playback queue if `stopAllSpeech()` doesn't properly reset `isSpeaking = false`.
+The `reset_sandbox` tool (recently added) requires explicit confirmation before executing and validates success by checking that the node's boot timestamp has changed after the overlayroot reset. This prevents accidental sandbox destruction and confirms the reset actually took effect.
 
----
-
-## Operational Notes
-
-- The Orin handles **all synthesis** — the 1080Ti is not involved in TTS inference.
-- The hang-watchdog (180s timeout) will flag stuck synthesis tasks and integrate with the ticket engine for automated triage.
-- Always verify the Orin's boot timestamp after a `reset_sandbox` to confirm the overlayroot actually reset.
+The 180-second hang-watchdog monitors task heartbeats — if a task stops reporting within 180 seconds, the watchdog triggers and the ticket engine logs the incident. This catches stuck TTS inference jobs or deadlocked audio pipelines before they cascade.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:49 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:02 AM EST.*
