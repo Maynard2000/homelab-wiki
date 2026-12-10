@@ -31,38 +31,38 @@ A self-contained Python HTTP server providing text-to-speech using the **Piper O
 
 - Converts input text to IPA phonemes via **espeak-ng**, maps them to model IDs using the voice config's `phoneme_id_map`.
 - Runs inference through **onnxruntime** with `CPUExecutionProvider`.
-- Applies a custom **Raphael DSP** post-processing chain:
-  - **+4% pitch lift** for a youthful, crystalline tone.
-  - **11ms harmonic shimmer** (18% wet mix) for a subtle "Voice of the World" echo effect.
-- Uses tuned synthesis scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
-- Exposes a `/health` endpoint and returns WAV audio on synthesis requests.
+- Applies custom **Raphael DSP**: a +4% pitch lift for a youthful/crystalline tone and an 11 ms harmonic shimmer (18% wet mix) for the "Voice of the World" effect.
+- Uses tuned inference scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
+- Exposes `/health` for liveness checks and returns WAV audio on synthesis requests.
 
-### GPT-SoVITS v2 Backend (`orin-nano`, port 9880)
+Deployed via the **`deploy_tts.yml`** Ansible playbook, which writes the server script directly to `/opt/piper/server.py` and restarts the service.
 
-The heavy-lift neural TTS engine running on the Orin Nano's GPU. It accepts JSON payloads with text, reference audio, and generation parameters (`top_k`, `top_p`, `temperature`). The nightly trainer (`nightly_tts_trainer.py`) drives this backend for evaluation and training.
+### GPT-SoVITS v2 Pipeline (`orin-nano`)
 
-### TTS Adapter Sidecar (`tts_adapter_server.py` on orin-nano)
+The heavy-weight engine running on the Jetson Orin Nano. Components:
 
-A **FastAPI** reverse-proxy that sits in front of the GPT-SoVITS backend. It:
+- **GPT-SoVITS backend** on port **9880** — handles model inference with reference-audio-driven voice cloning.
+- **TTS Adapter** (`tts_adapter_server.py`) — a FastAPI sidecar that:
+  - Normalizes "Great Sage" cadence (e.g., rewrites `"Notice."` → `"Notice,"`).
+  - Loads voice profile from `/opt/gpt-sovits/custom_weights/best_voice_profile.json`.
+  - Syncs GPT and SoVITS weights to the backend via `set_gpt_weights` / `set_sovits_weights` endpoints.
+  - Streams audio chunks back from the backend for low-latency delivery.
+  - Exposes `/health` and `/v1/audio/speech` endpoints.
+  - Default reference audio: `sage_0026_trim.wav` ("Confirmed, analysis complete. It is a Hippokite herb…").
 
-- Normalizes "Great Sage" speech cadence (e.g., `"Notice."` → `"Notice,"`).
-- Loads a voice profile from `/opt/gpt-sovits/custom_weights/best_voice_profile.json` with defaults pointing to reference clip `sage_0026_trim.wav`.
-- Syncs GPT and SoVITS weights to the backend via `set_gpt_weights` / `set_sovits_weights` endpoints.
-- Streams audio chunks back to callers via `/v1/audio/speech`.
-- Exposes `/health` reporting engine, voice, and active weight filenames.
+### Nightly Training Loop (`nightly_tts_trainer.py`)
 
-### Nightly TTS Trainer (`nightly_tts_trainer.py` on orin-nano)
+A Python script on **orin-nano** that runs a nightly evaluation-and-training cycle:
 
-A Python script that runs a nightly training/evaluation loop:
+- **Prepares WAVs** via ffmpeg (highpass filter, silence removal, resample to 32 kHz mono).
+- **Extracts MFCC profiles** (20 coefficients, mean + std) using librosa for voice similarity scoring.
+- **Evaluates** the current model against 8 verified reference clips and 3 benchmark prompts by synthesizing audio and comparing MFCC vectors.
+- **Tracks state** in `/opt/raphael-tts-dataset/nightly_eval/state.json` and appends to `history.jsonl`.
+- **Promotes weights** to `/opt/gpt-sovits/custom_weights/` with backups in `backup_prev/` when quality improves.
 
-- **Prepares WAVs** via `ffmpeg` (highpass filter, silence removal, resample to 32kHz mono).
-- **Extracts MFCC profiles** using `librosa` for voice similarity scoring.
-- **Evaluates** the current model against 8 verified reference clips and 3 benchmark prompts by calling the GPT-SoVITS backend at `127.0.0.1:9880`.
-- Manages weight backups in `/opt/gpt-sovits/custom_weights/backup_prev/` and tracks state in `nightly_eval/state.json` and `history.jsonl`.
+### Dataset Curation Scripts
 
-### Dataset Curation Scripts (`orin-nano`)
-
-- **`curate_refs.py`** and **`filter_pure_sage.py`** — scripts for filtering and curating training reference audio. Retrieved via the `inspect-tts-env.yml` Ansible playbook for inspection.
+- **`curate_refs.py`** and **`filter_pure_sage.py`** — scripts on orin-nano for filtering and curating training reference audio. Fetched for inspection via the **`inspect-tts-env.yml`** playbook.
 
 ---
 
@@ -72,21 +72,24 @@ A Python script that runs a nightly training/evaluation loop:
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy_tts.yml` | `pi4-worker-01` | Writes `server.py`, restarts service |
+| `deploy_tts.yml` | `pi4-worker-01` | Writes Piper server, restarts service |
 | `deploy-orin-kokoro.yml` | `orin-nano` | Deploys Kokoro TTS, restarts `raphael-tts` |
 | `inspect-tts-env.yml` | `orin-nano` | Fetches curation scripts for audit |
 | `migrate-raphael-voice.yml` | `pi4-worker-01` | Retires legacy `raphael-tts` systemd unit |
 
-### Service Details
+### Key Ports and Endpoints
 
-- **pi4-worker-01**: The legacy `raphael-tts` systemd unit is stopped and disabled via `migrate-raphael-voice.yml`. The Piper server runs standalone via `server.py`.
-- **orin-nano**: The `raphael-tts` systemd service is managed by `deploy-orin-kokoro.yml`, which restarts it and verifies health at `http://localhost:<tts_port>/health` with up to 5 retries.
+- **Piper server** (`pi4-worker-01`): HTTP server with `/health` endpoint (port set by service config).
+- **GPT-SoVITS backend** (`orin-nano`): port **9880** — inference engine.
+- **TTS Adapter** (`orin-nano`): FastAPI sidecar proxying to the backend, exposing `/v1/audio/speech` and `/health`.
+- **Kokoro TTS** (`orin-nano`): deployed via `deploy-orin-kokoro.yml`, health-checked at `http://localhost:{{ tts_port }}/health`.
 
 ### Data Flow
 
-1. **Training pipeline**: `nightly_tts_trainer.py` → GPT-SoVITS backend (`:9880`) → evaluates against verified clips → updates weights in `custom_weights/`.
-2. **Inference pipeline**: Caller → TTS Adapter (`/v1/audio/speech`) → syncs weights → GPT-SoVITS backend (`:9880`) → streams WAV back.
-3. **Lightweight fallback**: Caller → Piper server on `pi4-worker-01` → ONNX inference + Raphael DSP → WAV response.
+1. **Inference requests** hit the TTS Adapter on orin-nano, which normalizes text, syncs weights, and forwards to the GPT-SoVITS backend on port 9880.
+2. **Nightly trainer** synthesizes benchmark prompts, scores them via MFCC comparison, and promotes improved weights.
+3. **Piper on pi4-worker-01** runs independently as a lightweight fallback/secondary engine with its own DSP chain.
+4. The **`migrate-raphael-voice.yml`** playbook has retired the legacy `raphael-tts` systemd service on pi4-worker-01, consolidating heavy workloads on orin-nano.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:16 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:34 PM EST.*
