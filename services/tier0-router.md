@@ -36,7 +36,7 @@ The HTTP inference server from llama.cpp. It loads the GGUF model into GPU VRAM 
 
 ### raphael-router.service
 
-A systemd unit that keeps `llama-server` alive. It runs as user `maynard`, sets `LD_LIBRARY_PATH` to include the llama.cpp build directory and CUDA libraries, and restarts automatically after 5 seconds on failure.
+A systemd unit that ensures the router is always running. It sets `LD_LIBRARY_PATH` to include the llama.cpp build directory and CUDA libraries, runs as user `maynard`, and restarts automatically after 5 seconds on failure (`Restart=always`).
 
 ---
 
@@ -44,38 +44,48 @@ A systemd unit that keeps `llama-server` alive. It runs as user `maynard`, sets 
 
 ### Deployment Pipeline
 
-The service is deployed via the Ansible playbook `deploy_tier0_router.yml`, which executes in two phases:
+The service is provisioned by the Ansible playbook **`deploy_tier0_router.yml`**, which executes in two plays:
 
-1. **Package binaries from `agx-orin`** — The playbook first archives `/opt/llama.cpp/build/bin` on the AGX Orin (which has the same ARM64 SM87 architecture), fetches the tarball to the control plane, then ships it to `orin-nano`. This avoids recompiling on the Nano.
+1. **Play 1 — Package binaries from `agx-orin` (`192.168.1.117`)**
+   - Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz` on the AGX Orin (which has the same ARM64 SM87 architecture).
+   - Fetches the archive to the Ansible control plane via `ansible.builtin.fetch`.
 
-2. **Deploy on `orin-nano`** — The second play:
+2. **Play 2 — Deploy to `orin-nano`**
    - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`).
    - Unarchives the precompiled ARM64 SM87 binaries into the build directory.
-   - Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face.
-   - Writes the `raphael-router.service` systemd unit to `/etc/systemd/system/`.
-   - Enables and starts the service.
-
-### Key ExecStart Command
-
-```
-llama-server -m /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf \
-  --host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99
-```
+   - Downloads the Qwen2.5-3B Q4_K_M GGUF model from Hugging Face (`huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF`) with a 300-second timeout.
+   - Writes the `raphael-router.service` systemd unit file to `/etc/systemd/system/`.
+   - Enables and starts the service with `daemon_reload: true`.
 
 ### Data Flow
 
-- **Input:** HTTP requests (OpenAI-compatible `/v1/chat/completions`) arrive on port `8085` from the orchestrator or other services.
-- **Processing:** The model performs fast triage — classifying intent, extracting entities, or generating short responses.
-- **Output:** JSON responses are returned to the caller, which may then escalate to the 32B model on `agx-orin` (port `8080`) or specialized sidecars (STT on `8001`, TTS on `8880`, RAG on `8002`) based on the router's classification.
+```
+Client Request
+      │
+      ▼
+orin-nano:8085 (llama-server / Qwen2.5-3B)
+      │
+      ├──► Triage decision returned
+      │
+      └──► Escalation to:
+            • agx-orin:8080 (Qwen2.5-32B, deep-strategist)
+            • agx-orin:8082 (Qwen2.5-VL-7B, vision)
+            • orin-nano:8001 (STT sidecar)
+            • orin-nano:8880 (TTS sidecar)
+            • orin-nano:8002 (RAG API)
+```
 
-### Environment
+### Key Ports on the Orin Nano Node
 
-| Variable | Value |
-|----------|-------|
-| `LD_LIBRARY_PATH` | `/opt/llama.cpp/build/bin:/usr/local/cuda/lib64` |
-| `WorkingDirectory` | `/opt/llama.cpp/build/bin` |
-| `Restart` | `always` (5s delay) |
-| `WantedBy` | `multi-user.target` |
+| Service | Port | Unit / Process |
+|---------|------|----------------|
+| Tier-0 Router (Qwen2.5-3B) | `8085` | `raphael-router.service` |
+| STT (faster-whisper) | `8001` | FastAPI/Uvicorn |
+| TTS (Kokoro-82M) | `8880` | FastAPI/Uvicorn |
+| RAG API | `8002` | FastAPI/Uvicorn |
+| Qdrant (vector DB) | `6333` | Qdrant server |
+
+The Tier-0 Router is the **entry point** for all LLM requests hitting the Orin Nano. It triages and either responds directly or forwards to the heavier models on `agx-orin` or the specialized sidecars co-located on the same node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:44 PM EST.*
