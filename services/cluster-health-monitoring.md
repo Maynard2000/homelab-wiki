@@ -35,22 +35,22 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Disk usage | `df -h` | Flags full or nearly-full filesystems |
 | Memory usage | `free -h` | Detects memory pressure or swap thrashing |
 
-Each task registers its output and displays it via `debug`, producing a consolidated report in the Ansible console. The playbook uses `gather_facts: yes` so that OS-level variables are available if needed for conditional logic.
+Each task registers its output and uses `debug` to print it. The playbook sets `gather_facts: yes` so Ansible collects OS and hardware facts before running the checks. All tasks are marked `changed_when: false` since they are purely read-only.
 
 ### Python Tools (lab-runner)
 
-These tools live in `lab-runner/tools/` and are registered in the lab-runner tool registry. They read node topology from `inventory.json` and execute checks concurrently over SSH.
+These tools are registered in the lab-runner tool registry and invoked programmatically. They read node topology from `inventory.json` and execute commands over SSH, often concurrently.
 
-- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed systemd services, and Docker status in a single pass.
-- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes in `inventory.json`.
-- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes.
-- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes.
-- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`.
+- **`cluster_health`** — Runs a fast, read-only health check across all discovered cluster nodes. Covers uptime, disk, memory, temperatures, failed services, and Docker status in a single pass.
+- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes. Useful for a quick "is everything alive?" check.
+- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all nodes. Critical for spotting thermal throttling on compact hardware like the Orin Nano and AGX Orin.
+- **`check_docker`** — Checks the status of the Docker service and lists running containers on all cluster nodes. Recent runs have shown Docker active on most nodes; some nodes (e.g., `maynard-Z170N-Gaming-5`, `appliance`) have returned non-zero exit codes indicating Docker issues.
+- **`audit_node`** — Runs a safe, read-only baseline and disk audit on a single target node from `inventory.json`. More detailed than the cluster-wide checks—useful for deep-diving into one machine.
 
 ### Supporting Tools
 
-- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, and updates `inventory.json` and `inventory.md`. This is how the inventory stays current when hardware changes.
-- **`topology.py`** — Aggregates node topology data for the lab-runner's internal graph.
+- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`. This is how the inventory stays current.
+- **`topology.py`** — Aggregates node information into a topology view used by other tools.
 
 ---
 
@@ -58,36 +58,33 @@ These tools live in `lab-runner/tools/` and are registered in the lab-runner too
 
 ### Inventory as the Single Source of Truth
 
-All Python health tools read from `~/lab-runner/inventory.json`, which is maintained by the `discover_nodes` tool. The Ansible playbook uses the standard `homelab-iac` `inventory.ini` file. Both inventories describe the same physical cluster but serve different execution engines.
+All Python tools read from `~/lab-runner/inventory.json`, which is populated and maintained by `discover_nodes`. The Ansible playbook uses `homelab-iac/inventory.ini` as its inventory source. Both inventories describe the same cluster nodes but serve different toolchains.
 
 ### Execution Flow
 
-1. **On-demand invocation** — The operator (or the AI assistant) calls a tool by name through the lab-runner tool registry. The tool reads `inventory.json`, fans out SSH connections concurrently, collects results, and returns a structured summary.
-2. **Ansible sweep** — Running `ansible-playbook cluster-health.yml` targets all hosts defined in `inventory.ini`, executes the three diagnostic commands, and prints a consolidated report.
+1. **On-demand invocation**: The operator (or the AI assistant) calls a tool by name through the lab-runner tool registry. The tool reads `inventory.json`, fans out SSH connections to each node, runs the relevant commands, and returns structured results.
+2. **Ansible path**: The operator runs `ansible-playbook cluster-health.yml` manually. Ansible reads `inventory.ini`, connects to all hosts, runs the three diagnostic commands, and prints results to stdout.
+3. **No scheduled execution**: Neither layer runs on a timer. There is no cron job or systemd timer wired to these health checks in the current codebase.
 
 ### Recent Changes
 
-- **`pi4-worker-01` renamed to `worker-01`** — Telemetry metadata, triage logic, and inventory files have been updated to reflect the new hostname. Any references to the old name are stale.
-- **`reset_sandbox` tool added** — A verified tool for immutable overlayroot resets now exists in the mutating tools set, gated behind a confirmation fence. This is relevant to sandbox node recovery but does not alter the read-only health monitoring stack.
-- **Background hang-watchdog (180s)** — A watchdog is now wired into task heartbeats and the ticket engine. If a health check or any lab-runner task hangs beyond 180 seconds, the watchdog fires, preventing silent stalls.
+- **`pi4-worker-01` renamed to `worker-01`** in telemetry metadata, triage, and inventory (commit `da25942`). Any references to the old hostname in monitoring output or inventory files should be updated.
+- **180-second background hang-watchdog** wired into task heartbeats and the ticket engine (commit `5bd72a6`), providing a safety net for long-running health checks that might stall.
+- **`reset_sandbox` tool** added with a mutating-tools confirmation gate and verified against `homelab-iac/inventory.ini` by checking boot timestamp changes (commits `e79e263`, `3aa41d3`, `e6c5a74`). This is a remediation tool rather than a monitoring tool, but it integrates with the same inventory.
 
-### Data Flow Summary
+### Key Nodes and Docker Status
 
-```
-inventory.json ──► Python tools ──► SSH fan-out ──► Node results
-                                                        │
-                                                        ▼
-                                              Structured summary
-                                              (returned to caller)
+From recent `check_docker` runs:
 
-inventory.ini ──► Ansible playbook ──► SSH tasks ──► Node results
-                                                        │
-                                                        ▼
-                                              Debug output
-                                              (console report)
-```
+- **`pihole`** — Docker active, running `caddy:2-alpine`
+- **`orin-nano`** — Docker active, running `otterwiki:2` and `qdrant:latest`
+- **`sandbox`** — Docker active, no running containers
+- **`ai-master`** — Docker active, no running containers
+- **`agx-orin`** — Docker active, no running containers
+- **`maynard-Z170N-Gaming-5`** — Error (exit status 4)
+- **`appliance`** — Error (non-zero exit)
 
-Both paths are **read-only** and **non-mutating**—they never change node state. The health layer is purely observational, making it safe to run at any time without risk of side effects.
+The error nodes warrant investigation—Docker may not be installed, the service may be stopped, or SSH access may be restricted.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:11 PM EST.*
