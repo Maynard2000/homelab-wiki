@@ -34,7 +34,7 @@ Choose a node from the homelab inventory based on the service's hardware require
 | `appliance` | Dedicated appliance role |
 | `worker-01` | Light compute / worker tasks |
 
-> **Note:** `worker-01` was previously named `pi4-worker-01`. The rename (commit `da25942`) propagated through telemetry metadata, triage rules, and the `homelab-iac` inventory. Always reference the node as `worker-01` going forward.
+> **Note:** `worker-01` was previously named `pi4-worker-01`. All telemetry metadata, triage references, and `inventory.ini` entries have been updated to the new name.
 
 ---
 
@@ -42,7 +42,7 @@ Choose a node from the homelab inventory based on the service's hardware require
 
 ### 1. Select Node
 
-Match the service's hardware requirements (CPU, RAM, GPU) to the appropriate node from the inventory above.
+Match the service's resource profile (CPU, RAM, GPU) to the appropriate node from the inventory table above.
 
 ### 2. Prepare Directory
 
@@ -52,66 +52,53 @@ Create the service directory on the selected node:
 /opt/<service>
 ```
 
-### 3. Deploy Service
+### 3. Deploy Service via Ansible
 
-Use Ansible playbooks from the `homelab-iac` repository to deploy:
+Use the canonical Ansible playbooks in `~/homelab-iac`:
 
 ```
 ~/homelab-iac/playbooks/<service>.yml
 ```
 
-The inventory file (`inventory.ini`) in `homelab-iac` defines all target nodes and their connection details. Playbooks are idempotent — safe to re-run.
+The inventory file (`inventory.ini`) in `homelab-iac` defines all target nodes and their connection details. Always pass this inventory explicitly when running playbooks to ensure correct targeting.
 
 ### 4. Start Service
 
 Ensure the service is started and enabled using the appropriate init system:
 
-- **systemd** — most nodes: `systemctl enable --now <service>`
-- **OpenRC** — Alpine-based containers or lightweight nodes
+- **systemd** — for most Linux nodes (`systemctl enable --now <service>`)
+- **OpenRC** — for Alpine-based or minimal containers
 
 ### 5. Verify Service
 
 Check the service status and logs to confirm it is running correctly:
 
-```bash
-systemctl status <service>
-journalctl -u <service> -n 50
-```
-
----
-
-## Verification & Rollback
-
-| Action | Command / Method |
-|---|---|
-| **Health Check** | Run a service-specific health check command |
-| **Logs** | Review service logs for errors or warnings |
-| **Rollback** | If issues are found, revert the deployment and troubleshoot |
+- **Health Check:** Run a health check command to verify the service is functioning.
+- **Logs:** Review service logs for any errors or warnings.
+- **Rollback:** If issues are found, roll back the service deployment and troubleshoot.
 
 ---
 
 ## Post-Deployment Hygiene
 
-After a successful deployment, complete these three steps to keep the homelab self-documenting:
+After a successful deployment, complete these three steps to keep the knowledge base in sync:
 
-1. **Git Commit** — Commit all playbook and config changes to the `homelab-iac` repository.
-2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section.
-3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index so the new service is discoverable via search.
-
----
-
-## Sandbox Reset Procedure
-
-For services deployed on `sandbox`, a verified reset path exists. The `reset_sandbox` tool (added in commit `e6c5a74`) performs an **immutable overlayroot reset** — it passes the `homelab-iac` `inventory.ini` and verifies the boot timestamp changes to confirm the reset completed (commit `3aa41d3`). This tool is gated behind the mutating-tools confirmation gate (commit `e79e263`), meaning it requires explicit operator approval before execution.
+| Step | Action |
+|---|---|
+| **Git Commit** | Commit all changes to the `homelab-iac` repository. |
+| **Update Wiki** | Link the runbook in `home.md` and update the `services/` section. |
+| **Reindex** | Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index. |
 
 ---
 
-## Operational Safeguards
+## Recent SOP Changes
 
-Recent hardening measures relevant to service bring-up:
+Recent commits have hardened the bring-up process:
 
-- **Hang Watchdog** — A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a deployment step stalls, the watchdog will flag it automatically.
-- **Tool Fence/Think Stripping** — The `create_tool` pipeline now strips fence/think markers and retries on syntax errors (commit `4cea7fc`), reducing silent failures during automated playbook generation.
+- **`reset_sandbox` tool added** — A verified tool for immutable overlayroot resets on the `sandbox` node. It passes `homelab-iac` `inventory.ini` and verifies boot timestamp changes to confirm a clean reset. This tool is now gated behind the mutating-tools confirmation gate.
+- **`create_tool` hardening** — Fence/think stripping and syntax retry logic improved for safer tool creation.
+- **Node rename** — `pi4-worker-01` renamed to `worker-01` across telemetry, triage, and inventory.
+- **Hang-watchdog wired** — A 180-second background hang-watchdog is now integrated into task heartbeats and the ticket engine, ensuring stalled deployments are detected and surfaced.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:39 PM EST.*
