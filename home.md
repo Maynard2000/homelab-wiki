@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 02:22 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 02:25 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Infrastructure
 *Pages related to the architecture and infrastructure of the system.*
@@ -48,7 +48,7 @@
 | Autonomous Voice Optimizer | [`services/autonomous-voice-optimizer`](/services/autonomous-voice-optimizer) | 2026-12-10 02:47 AM EST |
 | TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-09 09:32 PM EST |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-10 02:11 PM EST |
-| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-10 03:11 AM EST |
+| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-10 02:25 PM EST |
 | Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-10 03:16 AM EST |
 | Raphael Voice Pipeline – End-to-End Voice Orchestration | [`services/raphael-voice-pipeline`](/services/raphael-voice-pipeline) | 2026-12-10 03:19 AM EST |
 | Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-10 03:24 AM EST |
