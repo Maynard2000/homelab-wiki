@@ -40,58 +40,55 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 
 ## 2. What Each Service Does (Plain English)
 
-### Tier-0 — Router (`orin-nano:8085`)
+### Tier-0 — Prompt Router (`orin-nano:8085`)
 
-The **front door**. A small 3B-parameter model (`qwen2.5-3b-instruct`) that classifies every incoming prompt into one of three buckets:
-
-- **CHAT** — greetings, simple conversational replies, no tools needed.
-- **CODE** — single-file scripts, shell commands, status checks, git/file operations.
-- **STRATEGY** — architecture decisions, multi-file surgery, Ansible playbooks, root-cause diagnosis.
-
-The `router_triage.py` script first applies **fast heuristic rules** (keyword triggers, prompt length ≥ 601 chars, explicit `@router`/`@tactician`/`@strategist` tags). If heuristics are inconclusive, it sends the prompt to the 3B model with a 2.5-second timeout and asks for a single-word classification. On failure, it falls back to keyword matching.
+A lightweight 3B-parameter model whose **only job** is to classify an incoming user prompt into one of three tiers: **CHAT**, **CODE**, or **STRATEGY**. It runs `qwen2.5-3b-instruct` with `max_tokens: 6` and `temperature: 0.0` — it never generates prose, just a single classification word. The Python script `router_triage.py` wraps this model with heuristic fast-paths (keyword triggers, prompt length, explicit `@tier` tags) so the 3B model is only invoked when heuristics are ambiguous.
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
 
-Handles **CODE-tier** requests. Runs `qwen2.5-coder-7b` on a GTX 1080 Ti — fast enough for interactive coding tasks, tool lookups, and operational commands. This is the workhorse for day-to-day automation and file operations.
+A 7B coder model (`qwen2.5-coder-7b`) running on a GTX 1080 Ti. Handles **CODE-tier** requests: single-file scripts, shell commands, tool lookups, git operations, status checks, and memory/RAG searches. Fast enough for interactive use, smart enough for routine coding tasks.
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-Handles **STRATEGY-tier** requests. Runs `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B MoE model quantized to IQ4_XS) on the Jetson AGX Orin's 32 GB unified memory. Reserved for complex reasoning: architecture design, multi-file refactoring, system diagnosis, and Ansible playbook authoring.
+A 35B MoE model (`Qwen4-35B-A3B-UD-IQ4_XS`) running on the Jetson AGX Orin's 32 GB unified memory. Handles **STRATEGY-tier** requests: architecture design, multi-file refactoring, Ansible playbook authoring, root-cause diagnosis, and system planning. This is the heaviest tier — slow but capable of deep reasoning.
 
 ### Supporting Services
 
-- **RAG** (`agx-orin:8002`) — retrieval-augmented generation service that feeds context from indexed documents into prompts.
-- **Qdrant** (`agx-orin:6333`) — vector database backing the RAG pipeline for semantic search.
-- **STT** (`orin-nano:8001`) — speech-to-text transcription endpoint (`/v1/audio/transcriptions`).
-- **TTS** (`orin-nano:8880`) — text-to-speech synthesis endpoint (`/v1/audio/speech`).
-- **Vision** (`agx-orin:8082`) — on-demand vision model for image analysis (`/v1/chat/completions`).
-- **Mapper** (`orin-nano:8003`) — network/host mapping utility.
+- **RAG** (`agx-orin:8002`): Retrieval-augmented generation service (`raphael-rag.service`) that provides document context to inference calls.
+- **Qdrant** (`agx-orin:6333`): Vector database (`qdrant.service`) storing embeddings for semantic search.
+- **Vision** (`agx-orin:8082`): On-demand vision model endpoint (planned/future role: `vision-inference`).
+- **STT** (`orin-nano:8001`): Speech-to-text transcription endpoint.
+- **TTS** (`orin-nano:8880`): Text-to-speech synthesis endpoint.
+- **Mapper** (`orin-nano:8003`): Network/service mapping utility.
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Systemd Units & State
+### Systemd Units
 
-Each inference node runs `llama-server` as a **systemd service** (unit name `llama-server.service`, state: `enabled`). Supporting services on `agx-orin` include:
+Each inference node runs `llama-server` as a systemd service:
 
-- `qdrant.service` (port `6333`, enabled)
-- `raphael-rag.service` (port `8002`, enabled)
+- **`agx-orin`**: `llama-server.service` (port `8080`), `raphael-rag.service` (port `8002`), `qdrant.service` (port `6333`) — all `enabled` and `running`.
+- **`maynard-Z170N-Gaming-5`**: `llama-server.service` (port `8080`) — `enabled` and `running`.
+- **`orin-nano`**: Router model on port `8085`, plus STT/TTS/Mapper services.
 
-All services are detected as **running** with **zero drift** between defined intent and observed reality (per `profile_infra.yaml`).
+### Configuration Flow (`config.py`)
 
-### Configuration Flow
-
-The `config.py` module centralizes all endpoint URLs via environment variables with sensible defaults:
+All service URLs are defined in `config.py` with environment variable overrides:
 
 - `ROUTER_URL` → `http://192.168.1.116:8085/v1`
 - `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
 - `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1`
 - `VISION_URL` → `http://192.168.1.128:8082/v1/chat/completions`
-- `STT_URL` → `http://192.168.1.116:8001/v1/audio/transcriptions`
-- `TTS_URL` → `http://192.168.1.116:8880/v1/audio/speech`
 - `RAG_URL` → `http://192.168.1.128:8002`
-- `MAPPER_URL` → `http://192.1
+- `MAPPER_URL` → `http://192.168.1.116:8003`
+
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+
+### Request Routing Logic (`router_triage.py`)
+
+1. **Heuristic fast-path**: Explicit `@router`/`@3b` → CHAT; `@14
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:29 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:35 PM EST.*
