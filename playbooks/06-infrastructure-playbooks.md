@@ -23,51 +23,50 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing. Custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/` via Ansible templating, and local DNS host entries are configured through `pihole-FTL --config dns.hosts`.
 
 ### Alpine Appliance
-A minimal edge node running OpenRC (not systemd). Provides DNS via `dnsmasq`, firewall rules via `iptables`, and remote access via `openssh`. The `maynard` user and `wheel` group are granted passwordless sudo. Essential OpenRC services (`sshd`, `acpid`, `syslog`) are enabled and started on boot.
+A minimal edge node running OpenRC (not systemd). Core services include `sshd`, `acpid`, and `syslog`. The `maynard` user and `wheel` group have passwordless sudo. Package management uses `apk` via `community.general.apk`.
 
-### z170n — Piper Voice Training Pipeline
-A GPU-accelerated machine-learning workstation. The `deploy_raphael_train_z170n.yml` playbook sets up an isolated Python virtualenv at `/opt/raphael-train/.venv` with the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs, onnxruntime). It clones the Piper repository, builds the `monotonic_align` Cython extension, downloads a base `en_US-amy-medium` checkpoint for transfer learning, and deploys a `run_training.sh` wrapper that pauses `llama-server` during training to free GPU VRAM.
+### z170n Training Pipeline
+Deploys the **Raphael Piper Voice Training Pipeline** at `/opt/raphael-train`. Installs a Python virtualenv with the full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, librosa, demucs). Clones the Piper repo, downloads a base `en_US-amy-medium` checkpoint, and provides a `run_training.sh` wrapper that pauses `llama-server` during training to free GPU memory.
 
 ### Cluster Health
-A lightweight playbook (`cluster-health.yml`) runs against **all** hosts. It collects system uptime, disk usage (`df -h`), and memory usage (`free -h`) and prints them via `debug` output — a quick observability baseline with no external dependencies.
+A lightweight playbook (`cluster-health.yml`) that runs against **all hosts**, collecting uptime, disk usage (`df -h`), and memory usage (`free -h`) for quick observability.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
 ### Service Bring-Up SOP
-Every new service follows a standard runbook:
 
 1. **Select target node** from inventory (`appliance`, `pi4-worker-01`, etc.).
-2. **Create directory** on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`).
+2. **Prepare directory** on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** playbook from `~/homelab-iac/playbooks/<service>.yml`.
 4. **Start & enable** the service using systemd or OpenRC.
-5. **Verify** — health check, log review, rollback if needed.
+5. **Verify** — health check, review logs, rollback if needed.
 6. **Post-deploy hygiene** — commit to `homelab-iac`, update wiki.
 
 ### Key Playbook → Node Mapping
 
-| Playbook | Target Hosts | Init System |
+| Playbook | Target Host(s) | Init System |
 |---|---|---|
 | `pihole.yml` | Pi-hole node | systemd |
-| `appliance.yml` | Appliance | OpenRC |
-| `deploy_raphael_train_z170n.yml` | z170n | systemd |
-| `cluster-health.yml` | All nodes | N/A (read-only) |
+| `appliance.yml` | `appliance` | OpenRC |
+| `deploy_raphael_train_z170n.yml` | `z170n` | systemd |
+| `cluster-health.yml` | `all` | N/A (read-only) |
+| `otterwiki.yml` | OtterWiki host | Docker Compose |
 
-### Data Flows & Wiring
+### Data Flow Highlights
 
-- **Pi-hole → dnsmasq drop-ins:** Ansible copies templated config files to `/etc/dnsmasq.d/`, then notifies a handler to restart `pihole-FTL`.
-- **Pi-hole → DNS host entries:** The playbook calls `pihole-FTL --config dns.hosts` with a JSON list, bypassing manual UI edits.
-- **Pi-hole → `/opt/infra` structure:** Directories for Caddy and companion containers are created with ownership set to `tunnel_user`.
-- **z170n training pipeline:** Raw dataset is copied from the control node (`/tmp/raw_dataset.zip`), cloned into `/opt/raphael-train/piper`, and a base checkpoint is downloaded via a base64-encoded URL. The `run_training.sh` wrapper detects a running `llama-server`, pauses it, runs training, then resumes inference.
-- **Appliance sudo config:** `/etc/sudoers.d/wheel` is deployed with `visudo` validation to prevent syntax errors.
+- **Pi-hole** manages DNS for the network; dnsmasq drop-ins and `dns.hosts` entries are templated via Ansible variables (`pihole_hosts`, `dnsmasq_configs`).
+- **OtterWiki** runs as a Docker container at `/opt/otterwiki/`. Migration uses `rsync -aHAX --numeric-ids` to sync `app-data/` between nodes, followed by playbook updates to `hosts:` and upstream IP in `pihole.yml`.
+- **z170n training** copies `raw_dataset.zip` from the control node, builds a Cython extension (`monotonic_align`), and runs training in an isolated venv at `/opt/raphael-train/.venv`.
+- **Appliance** uses `community.general.apk` for package management and deploys sudoers rules via validated `lineinfile`/`copy` tasks.
 
-### Recent Changes (Git Log Highlights)
+### Recent Changes (Git Log)
 
-- **`reset_sandbox` tool added** — verified immutable overlayroot reset, wired into the mutating-tools confirmation gate with inventory path validation and boot-timestamp verification.
-- **`pi4-worker-01` renamed to `worker-01`** across telemetry metadata, triage, and inventory.
-- **180s background hang-watchdog** integrated into task heartbeats and the ticket engine.
-- **`create_tool` hardened** — fence/think stripping and syntax retry logic improved for reliability.
+- `reset_sandbox` tool added with immutable overlayroot reset, wired into the mutating-tools confirmation gate.
+- `pi4-worker-01` renamed to `worker-01` across telemetry, triage, and inventory.
+- 180s background hang-watchdog integrated into task heartbeats and the ticket engine.
+- `create_tool` hardened with fence/think stripping and syntax retry logic.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:34 PM EST.*
