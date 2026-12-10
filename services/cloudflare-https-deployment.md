@@ -6,13 +6,13 @@ This deployment provides **wildcard HTTPS** for all homelab services under the `
 
 ## What Is Installed & Configured
 
-| Component | Location | Purpose |
-|-----------|----------|---------|
-| Cloudflare DNS plugin | Caddy Docker image (custom build) | DNS-01 TLS challenge |
-| Wildcard DNS record | Cloudflare API (`maynard-homelab.dev`) | `*.maynard-homelab.dev` → `192.168.1.2` |
-| Caddyfile | `/opt/infra/caddy/Caddyfile` on pihole | Route definitions + TLS config |
-| API token | `/opt/infra/.env` on pihole (`0600`) | Cloudflare auth for cert issuance |
-| Custom Dockerfile | `/opt/infra/caddy/Dockerfile` | Builds Caddy with Cloudflare module |
+| Component | Host | Purpose |
+|-----------|------|---------|
+| Cloudflare API token | `.env.cloudflare` (repo) | Auth for cert issuance |
+| Wildcard DNS record | Cloudflare API | `*.maynard-homelab.dev` → `192.168.1.2` |
+| Custom Caddy image | `pihole` (`192.168.1.2`) | DNS-01 TLS challenge |
+| Caddyfile | `pihole` (`192.168.1.2`) | Route definitions + TLS |
+| API token copy | `/opt/infra/.env` (`0600`) | Runtime env for Caddy |
 
 ## How Each Piece Works
 
@@ -25,7 +25,7 @@ The first play runs on `localhost` and uses the Cloudflare API to ensure a wildc
 - **Proxied:** `false` (direct connection, not through Cloudflare's CDN)
 - **TTL:** 120 seconds
 
-The playbook is idempotent — it checks for an existing record and performs a `PUT` update or `POST` create as needed.
+The playbook is idempotent — it looks up the zone ID, checks for an existing wildcard record, and performs a `PUT` update or `POST` create as needed.
 
 ### Custom Caddy Build
 
@@ -40,54 +40,52 @@ COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a TXT record, so no inbound port 80/443 is needed from the internet.
 
-### TLS & Routing (Caddyfile)
+### Caddyfile Routes
 
-The Caddyfile uses a single wildcard block with named matchers for each service:
+The deployed Caddyfile uses a single wildcard site block with named matchers for each service:
+
+- **`pihole.maynard-homelab.dev`** → `host.docker.internal:8080` (Pi-hole admin)
+- **`jellyfin.maynard-homelab.dev`** → `192.168.1.10:8096` (Jellyfin media)
+- **`immich.maynard-homelab.dev`** → `192.168.1.10:2283` (Immich photos)
+- **`raphael.maynard-homelab.dev`** → Raphael AI assistant (basic auth)
+- **`wiki.home`** → `192.168.1.99:8080` (legacy HTTP route retained)
+
+TLS is configured globally in the wildcard block:
 
 ```
-*.maynard-homelab.dev {
-    tls {
-        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
-    }
-    ...
+tls {
+    dns cloudflare {env.CLOUDFLARE_API_TOKEN}
 }
 ```
 
-Caddy reads the token from the environment (injected via `/opt/infra/.env`), requests a wildcard certificate from Let's Encrypt using the Cloudflare DNS-01 challenge, and auto-renews it.
+### Docker Compose Wiring
 
-## Service Routes
+The Caddy container on pihole (`192.168.1.2`) is defined in the infra compose stack with these mounts:
 
-| Subdomain | Backend |
-|-----------|---------|
-| `pihole.maynard-homelab.dev` | `host.docker.internal:8080` |
-| `jellyfin.maynard-homelab.dev` | `192.168.1.10:8096` |
-| `immich.maynard-homelab.dev` | `192.168.1.10:2283` |
-| `raphael.maynard-homelab.dev` | `host.docker.internal:8090` |
+- `/opt/infra/caddy/Caddyfile` → `/etc/caddy/Caddyfile` (read-only)
+- `/opt/infra/caddy/data` → `/data` (TLS cert persistence)
+- `/opt/infra/caddy/config` → `/config`
+- `/opt/infra/pxe` → `/srv/pxe` (read-only)
+- `extra_hosts: host.docker.internal:host-gateway` for host-local services
 
-Each route uses a Caddy `@matcher` block to direct traffic by hostname to the correct internal service.
+The token is injected via `/opt/infra/.env` (mode `0600`) so Caddy reads `CLOUDFLARE_API_TOKEN` at runtime without baking it into the image.
 
 ## Deployment Flow
 
-1. **Play 1 — DNS Setup** (`hosts: localhost`):
-   - Reads `CLOUDFLARE_API_TOKEN` from `.env.cloudflare`
-   - Looks up the zone ID for `maynard-homelab.dev`
-   - Creates/updates the `*.maynard-homelab.dev` A record → `192.168.1.2`
+1. **Play 1** (`hosts: localhost`) — Creates/updates the wildcard DNS A record via Cloudflare API.
+2. **Play 2** (`hosts: pihole`) — Writes the `.env` token file, Dockerfile, and Caddyfile to `/opt/infra/caddy/`.
+3. **Compose stack** — The `pihole.yml` playbook's "Recreate /opt/infra Compose stack" handler rebuilds the Caddy image and restarts the container, triggering automatic certificate issuance via DNS-01.
 
-2. **Play 2 — Caddy Deploy** (`hosts: pihole`):
-   - Writes the API token to `/opt/infra/.env` (mode `0600`)
-   - Writes the custom `Dockerfile` with the Cloudflare plugin
-   - Writes the updated `Caddyfile` with wildcard TLS + legacy `.home` routes
-   - Triggers a Docker Compose rebuild (via the existing `pihole.yml` playbook's compose stack)
+## Service Routing Summary
 
-## Data Flow
+| Subdomain | Backend | Port |
+|-----------|---------|------|
+| `pihole.maynard-homelab.dev` | `host.docker.internal` | 8080 |
+| `jellyfin.maynard-homelab.dev` | `192.168.1.10` | 8096 |
+| `immich.maynard-homelab.dev` | `192.168.1.10` | 2283 |
+| `raphael.maynard-homelab.dev` | `host.docker.internal` | 8090 |
 
-```
-Client → *.maynard-homelab.dev (DNS resolves to 192.168.1.2)
-       → Caddy on pihole (TLS terminated with wildcard cert)
-       → Matcher routes to internal service on LAN
-```
-
-The wildcard DNS record means any new subdomain automatically resolves without additional DNS configuration — you only need to add a matcher block in the Caddyfile.
+Legacy `.home` routes (`pihole.home`, `jellyfin.home`, `immich.home`, `raphael.home`, `wiki.home`) remain active for LAN-only access without TLS.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:37 AM EST.*
