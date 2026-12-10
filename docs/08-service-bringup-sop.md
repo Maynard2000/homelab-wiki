@@ -32,7 +32,9 @@ Choose a node from the homelab inventory based on the service's hardware require
 | `maynard-Z170N-Gaming-5` | General-purpose compute |
 | `agx-orin` | Edge / embedded compute |
 | `appliance` | Dedicated appliance role |
-| `pi4-worker-01` | Light compute / worker |
+| `worker-01` | Light compute / worker tasks |
+
+> **Note:** `worker-01` was previously named `pi4-worker-01`. The rename (commit `da25942`) propagated through telemetry metadata, triage rules, and the `homelab-iac` inventory. Always reference the node as `worker-01` going forward.
 
 ---
 
@@ -40,7 +42,7 @@ Choose a node from the homelab inventory based on the service's hardware require
 
 ### 1. Select Node
 
-Match the service's resource profile to the right node from the inventory above. GPU-dependent workloads (LLM inference, image generation) belong on `ai-master`. Lightweight network services (DNS, DHCP) go on `pihole`. Use `sandbox` for anything experimental before promoting to production nodes.
+Match the service's hardware requirements (CPU, RAM, GPU) to the appropriate node from the inventory above.
 
 ### 2. Prepare Directory
 
@@ -50,32 +52,26 @@ Create the service directory on the selected node:
 /opt/<service>
 ```
 
-This is the canonical location for all service payloads, configs, and data directories. Keeping everything under `/opt` makes cleanup, backup, and auditing straightforward.
+### 3. Deploy Service
 
-### 3. Deploy Service via Ansible
-
-All deployments are driven through Ansible playbooks in the `homelab-iac` repository:
+Use Ansible playbooks from the `homelab-iac` repository to deploy:
 
 ```
 ~/homelab-iac/playbooks/<service>.yml
 ```
 
-Run the playbook against the target node. Ansible handles file templating, package installation, user creation, and configuration management idempotently — re-running the playbook on an already-deployed service should produce no changes.
+The inventory file (`inventory.ini`) in `homelab-iac` defines all target nodes and their connection details. Playbooks are idempotent — safe to re-run.
 
-### 4. Start & Enable Service
+### 4. Start Service
 
-Ensure the service is started and enabled at boot using the appropriate init system:
+Ensure the service is started and enabled using the appropriate init system:
 
-- **systemd** — most nodes (Ubuntu, Fedora, etc.)
-- **OpenRC** — Alpine-based or minimal containers
-
-```bash
-sudo systemctl enable --now <service>
-```
+- **systemd** — most nodes: `systemctl enable --now <service>`
+- **OpenRC** — Alpine-based containers or lightweight nodes
 
 ### 5. Verify Service
 
-Check the service status and review logs to confirm it is running correctly:
+Check the service status and logs to confirm it is running correctly:
 
 ```bash
 systemctl status <service>
@@ -86,37 +82,36 @@ journalctl -u <service> -n 50
 
 ## Verification & Rollback
 
-| Action | Command / Step |
+| Action | Command / Method |
 |---|---|
 | **Health Check** | Run a service-specific health check command |
 | **Logs** | Review service logs for errors or warnings |
 | **Rollback** | If issues are found, revert the deployment and troubleshoot |
 
-If a service fails verification, roll back immediately. Remove or disable the service, restore any prior configuration, and diagnose before re-attempting.
-
 ---
 
 ## Post-Deployment Hygiene
 
-Once the service is confirmed healthy, complete these three steps to keep the homelab self-documenting:
+After a successful deployment, complete these three steps to keep the homelab self-documenting:
 
-1. **Git Commit** — Commit all playbook and config changes to the `homelab-iac` repository. This ensures the deployment is fully reproducible and auditable.
-
-2. **Update Wiki** — Link the new runbook in `home.md` and update the `services/` section of the wiki so the service appears in the operational inventory.
-
-3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index. This ensures the wiki search and AI assistant can surface the new documentation immediately.
+1. **Git Commit** — Commit all playbook and config changes to the `homelab-iac` repository.
+2. **Update Wiki** — Link the runbook in `home.md` and update the `services/` section.
+3. **Reindex** — Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index so the new service is discoverable via search.
 
 ---
 
-## Quick Reference: Full Bring-Up Flow
+## Sandbox Reset Procedure
 
-```
-Pre-Flight Check → Select Node → Prepare /opt/<service>
-    → Deploy via Ansible → Start & Enable → Verify
-    → Git Commit → Update Wiki → Reindex
-```
-
-Every service on this cluster follows this same path. No exceptions, no manual-only deployments. If it isn't in `homelab-iac`, it doesn't exist.
+For services deployed on `sandbox`, a verified reset path exists. The `reset_sandbox` tool (added in commit `e6c5a74`) performs an **immutable overlayroot reset** — it passes the `homelab-iac` `inventory.ini` and verifies the boot timestamp changes to confirm the reset completed (commit `3aa41d3`). This tool is gated behind the mutating-tools confirmation gate (commit `e79e263`), meaning it requires explicit operator approval before execution.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:02 PM EST.*
+
+## Operational Safeguards
+
+Recent hardening measures relevant to service bring-up:
+
+- **Hang Watchdog** — A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a deployment step stalls, the watchdog will flag it automatically.
+- **Tool Fence/Think Stripping** — The `create_tool` pipeline now strips fence/think markers and retries on syntax errors (commit `4cea7fc`), reducing silent failures during automated playbook generation.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:26 AM EST.*
