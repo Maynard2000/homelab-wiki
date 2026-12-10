@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:35 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:37 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -34,7 +34,7 @@
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-10 02:57 AM EST |
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-09 10:56 PM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-09 10:25 PM EST |
-| AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-09 10:23 PM EST |
+| AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-10 03:37 AM EST |
 | AI Master Node | [`services/ai-master`](/services/ai-master) | 2026-12-10 12:27 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-09 10:28 PM EST |
 | Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-10 12:37 AM EST |
