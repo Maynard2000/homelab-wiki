@@ -38,89 +38,79 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 ### 2. `deploy-orin-multimodal.yml`
 
-**What it does:** Deploys a suite of multimodal AI sidecar services on the AGX Orin node — covering speech-to-text (STT), text-to-speech (TTS), and on-demand vision inference via Qwen2.5-VL-7B.
+**What it does:** Deploys three multimodal sidecar services — STT, TTS, and an on-demand vision model — on the AGX Orin node.
 
-**Target:** `agx-orin` (becomes root via `become: true`)
+**Target:** `agx-orin` (runs with `become: true`)
 
 **Key variables:**
 
-- `multimodal_root`: `/opt/raphael-multimodal`
-- `models_dir`: `/opt/models`
-- `llama_bin`: `/opt/llama.cpp/build/bin/llama-server`
-- `stt_port`: `8001`
-- `tts_port`: `8880`
-- `vision_port`: `8082`
+| Variable | Value |
+|---|---|
+| `multimodal_root` | `/opt/raphael-multimodal` |
+| `models_dir` | `/opt/models` |
+| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
+
+**Service ports:**
+
+- **STT** — port `8001`
+- **TTS** — port `8880`
+- **Vision** — port `8082`
 
 **Key actions:**
 
-- **System dependencies:** Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, and `curl` via `apt`.
-- **Directory structure:** Creates `/opt/raphael-multimodal` and subdirectories (`stt`, etc.) owned by user `maynard` with mode `0755`.
-- **Vision sidecar (`raphael-vision.service`):** Deploys a systemd unit that runs `llama-server` with the Qwen2.5-VL-7B model:
-  - **Model:** `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf` (from `/opt/models/qwen2.5-vl-7b/`)
-  - **Multimodal projector:** `mmproj-F16.gguf`
-  - **Flags:** `-ngl 99` (full GPU offload), `-c 8192` context, `-ctk q8_0` / `-ctv q8_0` KV-cache quantization, `-fa on` (flash attention)
-  - **Socket activation:** Requires `raphael-vision.socket` (starts on demand)
-  - **Runtime cap:** `RuntimeMaxSec=3600` (auto-stops after 1 hour)
-  - **Stop timeout:** `TimeoutStopSec=15`
-  - **User:** `maynard`
-  - **Install target:** `WantedBy=multi-user.target`
-- **Systemd reload:** Runs `systemctl daemon-reload` after unit file deployment.
+- Installs system audio and build dependencies via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+- Creates the directory structure under `/opt/raphael-multimodal/` (including an `stt` subdirectory), owned by user `maynard` with mode `0755`.
+- Deploys the **Raphael Vision Sidecar** as a systemd service (`raphael-vision.service`, mode `0644`):
+  - Runs `llama-server` with the **Qwen2.5-VL-7B-Instruct-Q4_K_M** GGUF model.
+  - Uses the multimodal projection file `mmproj-F16.gguf` for vision encoding.
+  - Binds to `0.0.0.0` on port `8082`.
+  - Offloads all layers to GPU (`-ngl 99`), context length `8192`, KV-cache quantized to `q8_0` for both keys and values, flash-attention enabled (`-fa on`).
+  - `TimeoutStopSec=15`, `RuntimeMaxSec=3600` (auto-restarts after 1 hour).
+  - Requires `raphael-vision.socket` (socket-activated) and starts after `network.target`.
+  - Installed with `WantedBy=multi-user.target`.
+- Reloads systemd after unit file deployment.
 
 ---
 
 ### 3. `deploy-orin-llm.yml`
 
-**What it does:** Builds and deploys a CUDA-accelerated `llama-server` instance running a 32B parameter model on the AGX Orin. This is the primary LLM inference endpoint for the homelab.
+**What it does:** Builds and deploys a CUDA-accelerated `llama-server` for a 32B-parameter model on the AGX Orin.
 
 **Target:** AGX Orin
 
-**Key actions:**
-
-- Compiles `llama.cpp` with CUDA support on-device.
-- Deploys the resulting `llama-server` binary and configures it as a systemd service for the 32B model.
+This playbook handles the full build pipeline — compiling `llama.cpp` with CUDA support and deploying the resulting `llama-server` binary to `/opt/llama.cpp/build/bin/`.
 
 ---
 
 ### 4. `deploy-gpt-sovits.yml`
 
-**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node. This provides higher-fidelity voice cloning and synthesis compared to the Piper-based TTS.
+**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node.
 
 ---
 
 ### 5. `finetune-gpt-sovits.yml`
 
-**What it does:** Runs a fine-tuning pipeline for GPT-SoVITS v2 on the `orin-nano`, training the model on custom voice clips to produce a personalized TTS voice.
+**What it does:** Fine-tunes a GPT-SoVITS v2 model on custom voice clips, also targeting `orin-nano`.
 
 ---
 
 ### 6. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker nodes, preparing the filesystem layout for data collection and harvesting pipelines.
+**What it does:** Creates dataset staging directories on worker nodes, used by the data-harvesting pipeline.
 
 ---
 
-## Service Port Summary
+## How It All Fits Together
 
-| Service | Port | Node |
-|---|---|---|
-| Piper TTS (`raphael-tts`) | `8880` | Ubuntu nodes |
-| STT sidecar | `8001` | `agx-orin` |
-| TTS sidecar | `8880` | `agx-orin` |
-| Vision sidecar (`raphael-vision`) | `8082` | `agx-orin` |
+The playbooks form a layered deployment stack:
 
----
+1. **LLM inference** (`deploy-orin-llm.yml`) builds the core `llama-server` binary on AGX Orin.
+2. **Multimodal sidecars** (`deploy-orin-multimodal.yml`) reuse that same `llama-server` binary to spin up the vision model alongside dedicated STT and TTS services.
+3. **Lightweight TTS** (`deploy_raphael_tts_ubuntu.yml`) provides a simpler Piper-based alternative on standard Ubuntu nodes.
+4. **Voice cloning** (`deploy-gpt-sovits.yml` / `finetune-gpt-sovits.yml`) handles the heavier GPT-SoVITS pipeline on `orin-nano`.
+5. **Data staging** (`deploy_raphael_harvester.yml`) prepares directories for training data collection.
 
-## Deployment Philosophy
-
-All playbooks follow a consistent pattern:
-
-1. **Install dependencies** via `apt` or `pip`.
-2. **Create directory structures** with correct ownership and permissions.
-3. **Copy application artifacts** (scripts, models, unit files) to target paths.
-4. **Deploy systemd units** and enable them for boot persistence.
-5. **Health-check** services to confirm successful startup before completing the run.
-
-This idempotent approach means any node can be rebuilt from zero by running the relevant playbook — no manual steps required.
+All systemd units use `WantedBy=multi-user.target` for boot persistence, and services are owned by dedicated users (`maynard` on AGX Orin, `raphael_user` on Ubuntu nodes) for isolation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:22 PM EST.*
