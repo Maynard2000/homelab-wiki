@@ -32,16 +32,16 @@ The `docker-compose.yml` defines a single service called `otterwiki`. It pulls t
 
 ### Ansible Playbook (`otterwiki.yml`)
 
-The playbook targets the `orin-nano` host group and performs these steps in order:
+The playbook targets the `orin-nano` host group and runs with `become: true` (root). It performs these tasks in order:
 
-- **Install `docker-compose-v2`** via apt (cached for 1 hour).
-- **Create directories** `/opt/otterwiki` and `/opt/otterwiki/app-data` owned by `maynard` with mode `2775`.
-- **Deploy the compose file** to `/opt/otterwiki/docker-compose.yml` (mode `0664`).
-- **Ensure Docker is enabled and running** via systemd.
-- **Bring the stack up** with `docker compose up -d --remove-orphans`.
-- **Enforce ownership** recursively on `app-data` to guarantee UID/GID alignment.
+- **Installs `docker-compose-v2`** via apt (cached for 1 hour).
+- **Creates `/opt/otterwiki` and `/opt/otterwiki/app-data`** owned by `maynard` with mode `2775` (setgid ensures new files inherit the group).
+- **Deploys the compose file** with the full service definition inline.
+- **Ensures Docker is enabled and running** via systemd.
+- **Brings the stack up** with `docker compose up -d --remove-orphans`.
+- **Enforces recursive ownership** on `app-data` to guarantee UID/GID alignment.
 
-A handler (`Recreate OtterWiki container`) fires `docker compose up -d --force-recreate` whenever the compose file changes, ensuring config updates take effect immediately.
+A handler named **Recreate OtterWiki container** fires whenever the compose file changes, running `docker compose up -d --force-recreate` to apply config updates without manual SSH.
 
 ---
 
@@ -50,30 +50,33 @@ A handler (`Recreate OtterWiki container`) fires `docker compose up -d --force-r
 ### Data Flow
 
 ```
-Browser → Pi-hole DNS (wiki.home) → orin-nano:8080 → container:80 → OtterWiki app
-                                                              ↕
-                                              /opt/otterwiki/app-data (bind mount)
+Browser → Pi-hole DNS (wiki.home → orin-nano IP)
+        → orin-nano:8080 → Docker port map → container:80
+        → OtterWiki reads/writes /app-data (bind mount)
+        → Git repo at /app-data/repository (version history)
 ```
 
-Pi-hole resolves `wiki.home` to the orin-nano IP. Traffic hits host port 8080, which Docker forwards to port 80 inside the container. All persistent state (Git repo, SQLite DB, uploaded files) lives under `/opt/otterwiki/app-data` on the host filesystem—surviving container recreation.
+Pi-hole resolves `wiki.home` to the orin-nano node's IP. No reverse proxy or TLS termination is configured at this layer—traffic hits port 8080 directly on the host.
 
 ### Migration Path
 
-If orin-nano needs to be replaced, the runbook (`migrate-otterwiki.md`) prescribes:
+If the wiki needs to move to a new node, the runbook (`migrate-otterwiki.md`) prescribes:
 
-1. **Stop** the container on the source node (`docker-compose down`).
-2. **Rsync** `/opt/otterwiki/app-data/` to the target, preserving UIDs (`rsync -aHAX --numeric-ids`).
-3. **Update** `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml` to point at the new node.
-4. **Verify** with `ansible-playbook --check --diff`, then apply and confirm `http://wiki.home` loads correctly.
+1. **Stop** the container on the source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync** data with `rsync -aHAX --numeric-ids` to preserve UIDs/GIDs
+3. **Update** `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`
+4. **Verify** with `ansible-playbook --check --diff`, then apply and confirm `http://wiki.home` loads correctly
 
-### Key Ports and Services Summary
+### Key Ports and Paths
 
-| Node | Service | Port |
-|---|---|---|
-| `orin-nano` | OtterWiki (Docker) | 8080 |
-| `orin-nano` | Docker daemon | 2376 (socket) |
+- **Host port 8080** — the only exposed port; maps to container port 80
+- **`/opt/otterwiki/docker-compose.yml`** — service definition (deployed by Ansible)
+- **`/opt/otterwiki/app-data/`** — persistent bind mount; survives container recreation
+- **Systemd unit: `docker`** — must be enabled/started before the compose stack runs
 
-The playbook uses `become: true` (root) for apt installs and systemd management, then delegates file ownership to `maynard` (UID 1000) to match the container's `PUID`/`PGID` environment variables. This avoids permission mismatches on the bind mount.
+### Recent Changes
+
+The playbook now targets `orin-nano` (previously `sandbox`), installs `docker-compose-v2` (not the legacy `docker-compose` package), and uses mode `2775` with setgid for stricter group inheritance on the data directory.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:31 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:44 PM EST.*
