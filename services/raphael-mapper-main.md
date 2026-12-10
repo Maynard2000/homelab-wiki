@@ -18,6 +18,15 @@
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 | **Framework** | FastAPI v1.0.0 |
 
+The service is **enabled and running** on `orin-nano`, confirmed by `profile_infra.yaml` detection. It sits alongside other Raphael services on the same host:
+
+- `raphael-stt` — port `8001`
+- `raphael-rag` — port `8002`
+- `raphael-mapper` — port `8003`
+- `otterwiki` — port `8080`
+- `raphael-router` — port `8085`
+- `raphael-tts` — port `8880`
+
 ---
 
 ## Service Components & Their Roles
@@ -47,25 +56,17 @@ Handles three web technologies:
 
 | Language | What It Extracts |
 |---|---|
-| **HTML** | Element tags, IDs, classes, `src`/`href` attributes |
+| **HTML** | Element tags, IDs, classes, `src`/`href` references |
 | **CSS** | Selectors, property declarations, media queries |
-| **JavaScript** | Function declarations, `fetch`/`XMLHttpRequest` calls, imports |
+| **JavaScript** | Function declarations, `fetch`/`axios` calls, DOM queries |
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat inventory of all configuration keys and their values across the repo.
+Parses `.json`, `.yml`, and `.yaml` files into a flat key-value map, enabling Raphael to understand configuration surfaces without reading full config files.
 
 ### 5. Contract Builder (`contract.py`)
 
-Cross-references parsed data to produce a **Contract Report**:
-
-- Verifies that HTML `id`/`class` references have matching CSS selectors
-- Checks that JS `fetch` URLs align with declared FastAPI routes
-- Flags broken or orphaned references
-
-Also provides:
-- `render_markdown()` — Generates LLM-ready Markdown summarizing the full AST + contract
-- `render_config_section()` — Appends a config key summary section
+Cross-references parsed data across languages to build a **contract report** — for example, verifying that a JavaScript `fetch("/api/users")` call matches a FastAPI `@app.get("/api/users")` route. Also renders the final **LLM-ready Markdown** and config sections.
 
 ---
 
@@ -73,63 +74,39 @@ Also provides:
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) runs on the control node targeting `orin-nano`.
-2. It ensures the `raphael` system user exists (unprivileged, `nologin` shell).
-3. Creates `/opt/raphael-mapper` and sets up an isolated Python `venv`.
-4. Copies application source into the install directory.
-5. Installs a **systemd unit** (`raphael-mapper.service`) that binds to port `8003` and runs under the `raphael` user.
-6. Enables and starts the service.
+1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`:
+   - Creates the `raphael` system user (unprivileged, `nologin`)
+   - Creates `/opt/raphael-mapper` and sets up an isolated Python `venv`
+   - Copies source files into the install directory
+   - Installs dependencies (FastAPI, uvicorn)
+   - Registers and enables `raphael-mapper.service` as a systemd unit
+
+2. **Systemd** manages the process lifecycle — starts on boot, restarts on failure, runs as the `raphael` user on port `8003`.
 
 ### Request Data Flow
 
 ```
-Client (tarball) ──POST /map──▶ FastAPI (port 8003)
-                                    │
-                                    ▼
-                              SHA-256 digest check
-                                    │
-                          ┌─── cache hit? ───┐
-                          │ Yes              │ No
-                          ▼                  ▼
-                    Return cached      Extract tar members
-                    JSON response      Filter by extension
-                          │            (.py .html .css .js .json .yml .yaml)
-                          │                  │
-                          │                  ▼
-                          │         Dispatch to parsers
-                          │         (py, web, config)
-                          │                  │
-                          │                  ▼
-                          │         build_contract_report()
-                          │         render_markdown()
-                          │                  │
-                          │                  ▼
-                          │         Store in LRU cache (max 16)
-                          │                  │
-                          └──────────────────┘
-                                    │
-                                    ▼
-                            JSON response returned
+Tarball upload → POST /map
+  → SHA-256 digest computed
+  → Cache check (OrderedDict, max 16 entries)
+  → If miss: extract tar, skip .git/venv/node_modules/dotfiles
+  → Dispatch by extension:
+      .py        → parse_python()
+      .html/.htm → parse_html()
+      .css       → parse_css()
+      .js        → parse_js()
+      .json/.yml/.yaml → parse_config()
+  → build_contract_report() cross-references all parsed data
+  → render_markdown() + render_config_section() produce LLM-ready output
+  → Response cached, returned as JSON
 ```
 
-### Caching
+### Key Design Decisions
 
-The service maintains an **in-memory LRU cache** (max 16 entries) keyed by SHA-256 of the uploaded tarball bytes. Identical repos return instantly with `"cache_hit": true`.
-
-### Ignored Paths
-
-Directories like `.git`, `__pycache__`, `venv`, `node_modules`, and any dot-prefixed directories are skipped during tarball extraction to avoid noise.
-
----
-
-## Quick Reference
-
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/health` | GET | Liveness + cache stats |
-| `/map` | POST | Full repo parse & contract |
-
-**Base URL:** `http://192.168.1.116:8003`
+- **Stateless with LRU cache**: An `OrderedDict` holds up to 16 recent parse results keyed by SHA-256 of the tarball bytes. Cache hits return instantly with `"cache_hit": true`.
+- **Ignored directories**: `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directories are skipped during extraction.
+- **Supported extensions only**: `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` — all other files are ignored.
+- **Error resilience**: Invalid tar archives return HTTP 400; empty payloads are rejected; UTF-8 decode errors are replaced rather than fatal.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:33 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:14 AM EST.*
