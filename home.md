@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:22 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:24 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -110,4 +110,4 @@
 | Deployment Playbook Reference | [`playbooks/17-deployment-playbook-reference`](/playbooks/17-deployment-playbook-reference) | 2026-12-10 03:35 AM EST |
 | TTS Deployment Playbooks | [`playbooks/18-tts-deployment-playbooks`](/playbooks/18-tts-deployment-playbooks) | 2026-12-10 03:45 AM EST |
 | Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | 2026-12-10 04:09 AM EST |
-| Ansible Playbook Overview | [`playbooks/ansible-playbook-overview`](/playbooks/ansible-playbook-overview) | 2026-12-09 11:53 PM EST |
+| Ansible Playbook Overview | [`playbooks/ansible-playbook-overview`](/playbooks/ansible-playbook-overview) | 2026-12-10 04:24 AM EST |
