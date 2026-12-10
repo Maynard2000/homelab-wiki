@@ -26,55 +26,80 @@ All files and directories are owned by `raphael_user` (defaults to `maynard`, th
 
 ### `sources.txt` — The Source Manifest
 
-This is a simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook populates it from four base64-encoded URL variables defined in the playbook's `vars` block:
+This is a simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook generates this file from base64-encoded URL variables (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`), decoding them at deploy time and writing the resolved URLs into the manifest.
 
-- **`ep1_url_b64`** — Episode 1 of the English Dub series
-- **`raphael_s2_clip_b64`** — Season 2 clip featuring Raphael
-- **`ep2_url_b64`** — Episode 2 of the English Dub series
-- **`s1_full_url_b64`** — Full Season 1 episode
+### `harvest_dataset.py` — The Batch Pipeline
 
-Each URL is decoded at deploy time via `base64 -d` and written into the manifest alongside its target time ranges. For example, Episode 1 contributes five short segments (e.g., `00:03:25–00:04:45`, `00:05:24–00:05:50`), while the Season 1 full episode contributes five longer segments spanning up to 12-minute windows.
+A self-contained Python 3 script that:
 
-### `harvest_dataset.py` — The Batch Harvester & Slicer
+- **Parses** `sources.txt` into a list of `(url, [ranges])` tuples.
+- **Downloads** each segment via `yt-dlp` into the `raw/` directory.
+- **Slices** raw audio into individual clips using `ffmpeg` silence detection, writing numbered `raphael_NNN.wav` files into `wavs/`.
+- **Tracks progress** via `.sliced_raw.log` so re-runs skip already-processed segments (incremental/idempotent).
+- **Auto-indexes** new clips by scanning existing `raphael_*.wav` filenames and continuing from the highest index.
 
-This is a self-contained Python 3 script with no external dependencies beyond `subprocess` (for calling `yt-dlp` and `ffmpeg`). It operates in three phases:
+### Directory Layout
 
-1. **Parse** — Reads `sources.txt`, skipping comments and blank lines, and builds a list of `(url, ranges)` tuples.
-2. **Download & Slice** — For each range not yet recorded in `.sliced_raw.log`, it invokes `yt-dlp` to download the raw segment into `/opt/raphael-tts/dataset/raw/`, then uses `ffmpeg` with silence detection to split the raw audio into individual WAV clips.
-3. **Index** — Each output clip is named `raphael_<N>.wav` where `<N>` is a monotonically increasing integer. The `next_clip_index()` function scans existing files in the `wavs/` directory to determine the next available number, ensuring no collisions across runs.
-
-The `.sliced_raw.log` file acts as an idempotency guard: once a source range has been processed, it is logged and skipped on subsequent runs, making the pipeline safe to re-run incrementally.
+```
+/opt/raphael-tts/
+├── scripts/
+│   └── harvest_dataset.py
+└── dataset/
+    ├── sources.txt
+    ├── .sliced_raw.log
+    ├── raw/          ← intermediate downloads
+    └── wavs/         ← final TTS-ready clips
+```
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment Target
+### Deployment Method
 
-The playbook targets a single host defined by the `target_worker` variable, defaulting to `worker-01`.
+The entire service is deployed via a single Ansible playbook:
 
-| Node | Role |
+```
+ansible-playbook homelab-iac/playbooks/deploy_raphael_harvester.yml \
+  -e "target_worker=worker-01"
+```
+
+| Setting | Value |
 |---|---|
-| `worker-01` | Alpine worker — runs harvester |
+| **Target Host** | `worker-01` (default) |
+| **Privilege Escalation** | `become: true` (root) |
+| **Owner User** | `maynard` (from `ansible_user`) |
 
-### Playbook Execution Flow
+### Playbook Task Flow
 
-The playbook runs with `become: true` (root privileges) and executes four tasks in sequence:
-
-1. **Create directories** — A `file` task with a loop ensures `dataset/`, `dataset/raw/`, and `dataset/wavs/` all exist with correct ownership (`maynard:maynard`) and `0755` mode.
-2. **Populate `sources.txt`** — A `shell` task decodes the four base64 URL variables, writes the manifest via a heredoc, and sets ownership.
-3. **Deploy `harvest_dataset.py`** — A `copy` task writes the full Python script inline to `/opt/raphael-tts/scripts/harvest_dataset.py` with `0755` permissions.
+1. **Create directories** — Ensures `dataset/`, `dataset/raw/`, and `dataset/wavs/` exist with correct ownership and `0755` mode.
+2. **Populate `sources.txt`** — Decodes base64 URL variables, writes the manifest with four source entries and their time-range segments.
+3. **Deploy `harvest_dataset.py`** — Copies the Python script into `/opt/raphael-tts/scripts/` with executable permissions.
 
 ### Data Flow
 
 ```
-sources.txt  ──▶  harvest_dataset.py  ──▶  raw/  ──▶  wavs/
-     │                    │                              │
-  URL + ranges      yt-dlp + ffmpeg          raphael_N.wav clips
-                    silence detection         (.sliced_raw.log tracks progress)
+YouTube URLs + time ranges
+        │
+        ▼
+  sources.txt (manifest)
+        │
+        ▼
+  yt-dlp download → raw/ (intermediate audio)
+        │
+        ▼
+  ffmpeg silence-slice → wavs/raphael_NNN.wav
+        │
+        ▼
+  .sliced_raw.log (progress tracking)
 ```
 
-The pipeline is **pull-based and manual-trigger**: there is no systemd timer or cron job wired in the playbook. The operator runs the script on demand (`python3 /opt/raphael-tts/scripts/harvest_dataset.py`), and it incrementally processes any new or unprocessed entries from `sources.txt`. Output WAV clips in `/opt/raphael-tts/dataset/wavs/` are then available for ingestion into the Piper TTS training workflow.
+### Key Design Decisions
+
+- **No systemd unit** — The harvester is run manually or on-demand; it is not a persistent daemon.
+- **No network ports** — This is a purely file-based batch pipeline with no exposed services.
+- **Idempotent re-runs** — The done log ensures that running the script multiple times won't re-download or re-slice already-processed segments.
+- **Base64 URL encoding** — Source URLs are stored base64-encoded in the playbook variables, decoded at runtime via shell `base64 -d`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:25 PM EST.*
