@@ -4,6 +4,8 @@
 
 This page documents the Ansible playbooks maintained in the `homelab-iac` repository. Each playbook automates the deployment, configuration, and lifecycle management of services across the homelab's nodes. Playbooks are the single source of truth for infrastructure state — running them from scratch should produce a fully operational environment.
 
+The repository also includes **mutating tools** (e.g., `reset_sandbox`) gated behind a confirmation mechanism, and a **180-second background hang-watchdog** wired into task heartbeats and the ticket engine for resilience.
+
 ---
 
 ## Playbook Inventory
@@ -38,79 +40,68 @@ This page documents the Ansible playbooks maintained in the `homelab-iac` reposi
 
 ### 2. `deploy-orin-multimodal.yml`
 
-**What it does:** Deploys three multimodal sidecar services — STT, TTS, and an on-demand vision model — on the AGX Orin node.
+**What it does:** Deploys Raphael Multimodal Sidecars — STT, TTS, and an on-demand vision service — onto the AGX Orin node.
 
-**Target:** `agx-orin` (runs with `become: true`)
+**Key actions (vision sidecar):**
 
-**Key variables:**
-
-| Variable | Value |
-|---|---|
-| `multimodal_root` | `/opt/raphael-multimodal` |
-| `models_dir` | `/opt/models` |
-| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
-
-**Service ports:**
-
-- **STT** — port `8001`
-- **TTS** — port `8880`
-- **Vision** — port `8082`
-
-**Key actions:**
-
-- Installs system audio and build dependencies via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
-- Creates the directory structure under `/opt/raphael-multimodal/` (including an `stt` subdirectory), owned by user `maynard` with mode `0755`.
-- Deploys the **Raphael Vision Sidecar** as a systemd service (`raphael-vision.service`, mode `0644`):
-  - Runs `llama-server` with the **Qwen2.5-VL-7B-Instruct-Q4_K_M** GGUF model.
-  - Uses the multimodal projection file `mmproj-F16.gguf` for vision encoding.
-  - Binds to `0.0.0.0` on port `8082`.
-  - Offloads all layers to GPU (`-ngl 99`), context length `8192`, KV-cache quantized to `q8_0` for both keys and values, flash-attention enabled (`-fa on`).
-  - `TimeoutStopSec=15`, `RuntimeMaxSec=3600` (auto-restarts after 1 hour).
-  - Requires `raphael-vision.socket` (socket-activated) and starts after `network.target`.
-  - Installed with `WantedBy=multi-user.target`.
-- Reloads systemd after unit file deployment.
+- Creates a systemd socket-activated service (`raphael-vision.service`) that runs **Qwen2.5-VL-7B** via `llama-server`:
+  - **Model:** `Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`
+  - **Multimodal projector:** `mmproj-F16.gguf`
+  - **Flags:** `-ngl 99` (full GPU offload), `-c 8192` context, `-ctk q8_0`, `-ctv q8_0`, `-fa on` (flash attention)
+  - **User:** `maynard`
+  - **Runtime cap:** `RuntimeMaxSec=3600` (1 hour max), `TimeoutStopSec=15`
+- Socket activation via `raphael-vision.socket` — the service starts on demand when a connection arrives, conserving GPU memory.
+- Reloads systemd after unit file creation.
 
 ---
 
 ### 3. `deploy-orin-llm.yml`
 
-**What it does:** Builds and deploys a CUDA-accelerated `llama-server` for a 32B-parameter model on the AGX Orin.
-
-**Target:** AGX Orin
-
-This playbook handles the full build pipeline — compiling `llama.cpp` with CUDA support and deploying the resulting `llama-server` binary to `/opt/llama.cpp/build/bin/`.
+**What it does:** Builds and deploys a CUDA-accelerated `llama-server` running a 32B parameter model on the AGX Orin. This is the primary LLM inference endpoint for the homelab.
 
 ---
 
-### 4. `deploy-gpt-sovits.yml`
+### 4. `deploy-gpt-sovits.yml` & `finetune-gpt-sovits.yml`
 
-**What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on the `orin-nano` node.
+**What they do:**
 
----
-
-### 5. `finetune-gpt-sovits.yml`
-
-**What it does:** Fine-tunes a GPT-SoVITS v2 model on custom voice clips, also targeting `orin-nano`.
+- **Deploy:** Installs GPT-SoVITS v2/v3 on `orin-nano` for high-quality voice cloning TTS.
+- **Fine-tune:** Runs a training pipeline against user-provided voice clips to adapt the model to a specific speaker.
 
 ---
 
-### 6. `deploy_raphael_harvester.yml`
+### 5. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker nodes, used by the data-harvesting pipeline.
+**What it does:** Creates dataset staging directories on worker nodes for data collection and harvester pipelines.
+
+---
+
+## Infrastructure Profile
+
+The `profile_infra.yaml` file defines node roles and expected service states. For the **ai-master** node:
+
+| Role | Details |
+|---|---|
+| `control-plane` | Cluster control plane |
+| `ansible-orchestrator` | Runs playbooks against fleet |
+| Service: `raphael-web` | Port `8090`, unit `raphael-web.service`, state: enabled |
+| Drift status | **None** — defined state matches detected state |
 
 ---
 
-## How It All Fits Together
+## Mutating Tools & Safety
 
-The playbooks form a layered deployment stack:
+Recent commits have hardened the tooling layer:
 
-1. **LLM inference** (`deploy-orin-llm.yml`) builds the core `llama-server` binary on AGX Orin.
-2. **Multimodal sidecars** (`deploy-orin-multimodal.yml`) reuse that same `llama-server` binary to spin up the vision model alongside dedicated STT and TTS services.
-3. **Lightweight TTS** (`deploy_raphael_tts_ubuntu.yml`) provides a simpler Piper-based alternative on standard Ubuntu nodes.
-4. **Voice cloning** (`deploy-gpt-sovits.yml` / `finetune-gpt-sovits.yml`) handles the heavier GPT-SoVITS pipeline on `orin-nano`.
-5. **Data staging** (`deploy_raphael_harvester.yml`) prepares directories for training data collection.
-
-All systemd units use `WantedBy=multi-user.target` for boot persistence, and services are owned by dedicated users (`maynard` on AGX Orin, `raphael_user` on Ubuntu nodes) for isolation.
+- **`reset_sandbox`** — A verified tool for immutable overlayroot resets. It passes the `homelab-iac` `inventory.ini` and verifies boot timestamp changes post-reset. Now gated behind the **mutating_tools confirmation gate** to prevent accidental execution.
+- **`create_tool` fence/think stripping** — Hardened syntax retry logic to prevent malformed tool creation.
+- **Hang-watchdog** — A 180-second background watchdog wired into task heartbeats and the ticket engine, ensuring stalled playbooks or tasks are detected and escalated.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:22 PM EST.*
+
+## Telemetry & Naming
+
+Per recent changes, `pi4-worker-01` has been renamed to **`worker-01`** across telemetry metadata, triage logic, and inventory files. Ensure any external references are updated accordingly.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:09 AM EST.*
