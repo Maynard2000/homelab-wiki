@@ -43,30 +43,36 @@ The entrypoint. Exposes two endpoints:
 
 ### 2. Python Parser (`parsers/py_parser.py`)
 
-Uses Python's stdlib `ast` module to extract:
+Uses Python's stdlib `ast` module to walk source files and extract:
 
-- Classes and inheritance bases
-- Sync/async function signatures with exact `start_line`–`end_line` spans
-- FastAPI `@app`/`@router` HTTP route decorators
-- Flags `PYTHON_SYNTAX_ERROR` if any file fails AST compilation
+- Function and class signatures (name, args, decorators, line numbers)
+- Import statements for cross-file dependency tracking
+- Docstrings for quick summarization
 
 ### 3. Web Parser (`parsers/web_parser.py`)
 
-Handles three web technologies:
+Handles three web file types:
 
-| Language | What It Extracts |
-|---|---|
-| **HTML** | Element tags, IDs, classes, `src`/`href` references |
-| **CSS** | Selectors, property declarations, media queries |
-| **JavaScript** | Function declarations, `fetch`/`axios` calls, DOM queries |
+- **HTML** (`parse_html`) — Extracts element structure, IDs, classes, and data attributes
+- **CSS** (`parse_css`) — Extracts selectors, properties, and media queries
+- **JavaScript** (`parse_js`) — Extracts function definitions, exports, and DOM references
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files into a flat key-value map, enabling Raphael to understand configuration surfaces without reading full config files.
+Parses `.json`, `.yml`, and `.yaml` files into a flat key-value map, useful for quickly understanding project configuration without reading full files.
 
 ### 5. Contract Builder (`contract.py`)
 
-Cross-references parsed data across languages to build a **contract report** — for example, verifying that a JavaScript `fetch("/api/users")` call matches a FastAPI `@app.get("/api/users")` route. Also renders the final **LLM-ready Markdown** and config sections.
+Cross-references all parsed files to build a **contract report**:
+
+- Verifies that HTML element IDs referenced in JS actually exist
+- Checks that CSS selectors match HTML elements
+- Flags broken cross-file references
+
+Also provides:
+
+- `render_markdown()` — Produces LLM-ready Markdown summarizing the entire repo
+- `render_config_section()` — Appends a config key summary section
 
 ---
 
@@ -74,39 +80,66 @@ Cross-references parsed data across languages to build a **contract report** —
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`:
-   - Creates the `raphael` system user (unprivileged, `nologin`)
-   - Creates `/opt/raphael-mapper` and sets up an isolated Python `venv`
-   - Copies source files into the install directory
-   - Installs dependencies (FastAPI, uvicorn)
-   - Registers and enables `raphael-mapper.service` as a systemd unit
+The Ansible playbook `deploy_mapper.yml` handles:
 
-2. **Systemd** manages the process lifecycle — starts on boot, restarts on failure, runs as the `raphael` user on port `8003`.
+1. Ensuring the `raphael` system user exists (unprivileged, `nologin`)
+2. Creating `/opt/raphael-mapper` directory
+3. Setting up an isolated Python `venv`
+4. Installing FastAPI and dependencies
+5. Configuring and enabling `raphael-mapper.service` via systemd
 
-### Request Data Flow
+### Data Flow
 
 ```
-Tarball upload → POST /map
-  → SHA-256 digest computed
-  → Cache check (OrderedDict, max 16 entries)
-  → If miss: extract tar, skip .git/venv/node_modules/dotfiles
-  → Dispatch by extension:
-      .py        → parse_python()
-      .html/.htm → parse_html()
-      .css       → parse_css()
-      .js        → parse_js()
-      .json/.yml/.yaml → parse_config()
-  → build_contract_report() cross-references all parsed data
-  → render_markdown() + render_config_section() produce LLM-ready output
-  → Response cached, returned as JSON
+Tarball Upload → SHA-256 Digest Check → Cache Hit? → Return Cached
+                                    ↓ (miss)
+                         Extract & Parse Files
+                                    ↓
+                    ┌───────────────┼───────────────┐
+                    ↓               ↓               ↓
+              Python AST      Web (HTML/CSS/JS)   Config
+                    ↓               ↓               ↓
+                    └───────────────┼───────────────┘
+                                    ↓
+                          Contract Report
+                                    ↓
+                     Markdown + JSON Response
 ```
 
-### Key Design Decisions
+### Caching
 
-- **Stateless with LRU cache**: An `OrderedDict` holds up to 16 recent parse results keyed by SHA-256 of the tarball bytes. Cache hits return instantly with `"cache_hit": true`.
-- **Ignored directories**: `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directories are skipped during extraction.
-- **Supported extensions only**: `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` — all other files are ignored.
-- **Error resilience**: Invalid tar archives return HTTP 400; empty payloads are rejected; UTF-8 decode errors are replaced rather than fatal.
+- LRU cache with **16 entries** max (`MAX_CACHE_ENTRIES = 16`)
+- Keyed by SHA-256 of the uploaded tarball bytes
+- Cache hits return immediately with `cache_hit: true`
+
+### Ignored Directories
+
+The parser skips `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directories.
+
+### Supported File Extensions
+
+| Language | Extensions |
+|---|---|
+| Python | `.py` |
+| HTML | `.html`, `.htm` |
+| CSS | `.css` |
+| JavaScript | `.js` |
+| Config | `.json`, `.yml`, `.yaml` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:14 AM EST.*
+
+## Quick Reference
+
+```bash
+# Health check
+curl -s http://192.168.1.116:8003/health
+
+# Map a repository
+curl -s -X POST http://192.168.1.116:8003/map \
+  -F "archive=@repo.tar.gz"
+
+# Check service status
+ssh raphael@192.168.1.116 "systemctl status raphael-mapper.service"
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:30 PM EST.*
