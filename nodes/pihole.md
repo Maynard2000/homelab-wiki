@@ -34,14 +34,14 @@
 
 Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`). Two custom configs are deployed by the playbook:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC addresses are tagged separately to avoid x86 PXE boot conflicts.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC addresses are tagged separately to avoid receiving x86 boot images.
 - **`05-raphael-dns.conf`** — Pins `raphael.home` to `192.168.1.2`.
 
-Upstream DNS resolvers are set to Cloudflare (`1.1.1.1`, `1.0.0.1`) via `pihole-FTL --config dns.upstreams`.
+Upstream DNS servers and local host records are set declaratively via `pihole-FTL --config` CLI commands in the playbook, ensuring idempotent re-application on every run.
 
-## Directory Layout
+## Directory Structure
 
-The playbook creates the following directory tree under `/opt/infra`, owned by user `maynard`:
+The playbook creates the following layout under `/opt/infra`, owned by user `maynard`:
 
 - `/opt/infra` — root of infrastructure assets
 - `/opt/infra/caddy` — Caddy binary and working directory
@@ -49,28 +49,46 @@ The playbook creates the following directory tree under `/opt/infra`, owned by u
 - `/opt/infra/caddy/config` — Caddyfile and configuration
 - `/opt/infra/pxe` — PXE boot images (netboot.xyz)
 
-## Installed Packages
-
-The playbook installs via `apt`:
-
-- **autossh** — persistent SSH tunnel management
-- **docker.io** + **docker-compose** — container runtime
-- **tailscale** — mesh VPN connectivity
-
 ## Deployment & Wiring
 
-Everything on this node is provisioned by a single Ansible playbook: `~/homelab-iac/playbooks/pihole.yml`. The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`.
+Everything is provisioned by a single Ansible playbook: `~/homelab-iac/playbooks/pihole.yml`.
 
-**Task flow:**
+**Key playbook steps:**
 
-1. Install system packages (autossh, docker, tailscale).
-2. Enable Pi-hole v6 drop-in directory loading (`misc.etc_dnsmasq_d true`).
-3. Set upstream DNS servers and local DNS host records via `pihole-FTL --config` CLI.
-4. Deploy custom dnsmasq drop-in files (`02-pxe.conf`, `05-raphael-dns.conf`) to `/etc/dnsmasq.d/`, triggering a `pihole-FTL` restart on change.
-5. Create the `/opt/infra` directory structure for Caddy and PXE assets.
-6. Download Alpine Linux and PXE boot images into `/opt/infra/pxe`.
+1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt.
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
+3. **Set upstream DNS** — Cloudflare resolvers (`1.1.1.1`, `1.0.0.1`).
+4. **Set local DNS hosts** — Five `*.home` records pointing to `192.168.1.2`.
+5. **Deploy dnsmasq drop-ins** — PXE and Raphael DNS configs copied to `/etc/dnsmasq.d/`, triggering a `pihole-FTL` restart on change.
+6. **Create directory structure** — `/opt/infra/{caddy,caddy/data,caddy/config,pxe}`.
+7. **Download Alpine Linux** — Base image for containerized workloads.
+8. **Configure autossh tunnels** — An SSH tunnel (`raphael-tunnel`) forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`).
 
-**Data flow:** Client devices on the network use `192.168.1.2` as their DNS resolver. Pi-hole intercepts queries, blocks known ad/tracker domains, and forwards the rest to Cloudflare. For `*.home` hostnames, Caddy on port 80 terminates HTTP and reverse-proxies to the appropriate backend service. PXE clients on the network receive DHCP offers with boot file references pointing back to `192.168.1.2` over TFTP.
+**Data flow:**
+
+```
+Client device → eth0:53 → pihole-FTL (ad-block + DNS)
+                              ↓ upstream: 1.1.1.1 / 1.0.0.1
+Client device → eth0:80 → Caddy (reverse proxy)
+                              ↓ routes to internal *.home services
+Bare-metal client → TFTP → /opt/infra/pxe → netboot.xyz
+```
+
+## Installed Packages
+
+Beyond Pi-hole and Caddy, the playbook installs:
+
+- **autossh** — Maintains persistent SSH tunnels (e.g., port 8090 → ai-master).
+- **docker.io / docker-compose** — Container runtime for future workloads.
+- **tailscale** — Mesh VPN connectivity for remote access.
+
+## Drift Status
+
+| Defined | Detected | Drift |
+|---------|----------|-------|
+| active | active | none |
+
+All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are both defined and detected. Both services (`pihole-FTL`, `caddy`) are enabled and running with no discrepancies.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:42 PM EST.*
