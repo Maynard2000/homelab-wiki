@@ -47,73 +47,70 @@ The `sandbox-immutable.yml` playbook configures the node's root filesystem as a 
 
 ---
 
-## Deployed Services
+## Deployed Services & Playbooks
 
 ### Nginx Container (`sandbox_nginx.yml`)
 
-A lightweight Nginx instance runs in Docker for testing reverse-proxy configs, static-site serving, or HTTP endpoint validation.
+A lightweight Nginx instance runs in Docker for HTTP testing:
 
-| Component | Detail |
-|-----------|--------|
+| Setting | Value |
+|---------|-------|
 | Container | `nginx_sandbox` |
 | Image | `nginx:alpine` |
-| Host Port | `8088` → container `80` |
+| Host Port | `8088` → Container `80` |
 | Restart Policy | `unless-stopped` |
-| Docker User | `maynard` (added to `docker` group) |
 
 **Deployment flow:**
 
-1. Ansible installs `docker.io` via apt
-2. User `maynard` is added to the `docker` group
-3. Docker service is started and enabled
-4. Container is pulled and started with port mapping `8088:80`
-5. Health check polls `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
+1. Ensures `docker.io` is installed via apt
+2. Adds user `maynard` to the `docker` group
+3. Starts and enables the `docker` systemd service
+4. Pulls and runs the `nginx:alpine` container on port 8088
+5. Verifies HTTP 200 response from `http://192.168.1.99:8088` (10 retries, 2s delay)
 
 ---
 
-## Reset & Recovery
+## Reset Tooling
 
 Recent commits added a **verified `reset_sandbox` tool** that leverages the immutable overlayroot design:
 
-- **Mechanism:** Triggers a reboot, which discards all tmpfs writes and restores the clean base image
-- **Verification:** Passes `homelab-iac` inventory and checks boot timestamp to confirm the reset completed
-- **Safety gate:** `reset_sandbox` is registered in the mutating-tools confirmation gate, requiring explicit operator approval before execution
+- **Purpose:** Triggers a reboot to wipe all root filesystem changes, returning the node to its clean base image
+- **Confirmation gate:** Added to `mutating_tools` confirmation gate (commit `e79e263`)—requires explicit operator approval before execution
+- **Verification:** Passes `homelab-iac` `inventory.ini` and verifies boot timestamp change post-reset (commit `3aa41d3`)
 
-This makes sandbox resets a one-command, auditable operation—no manual SSH and reboot required.
+This tool is safe to use because the overlayroot guarantees no persistent state survives a reboot.
 
 ---
 
 ## Data Flow & Wiring
 
 ```
-Operator / CI Pipeline
-        │
-        ▼
-  Ansible Playbooks (homelab-iac)
-        │
-        ├── sandbox-immutable.yml ──► overlayroot config + initramfs rebuild
-        │
-        └── sandbox_nginx.yml ─────► Docker install → nginx container :8088
-                                          │
-                                          ▼
-                                   HTTP health check (localhost delegate)
+Operator → Ansible Playbook → sandbox (192.168.1.99)
+                                    │
+                                    ├── overlayroot (tmpfs 1536m)
+                                    │     └── All writes → RAM (wiped on reboot)
+                                    │
+                                    ├── Docker Engine
+                                    │     └── nginx_sandbox :8088→80
+                                    │
+                                    └── eMMC (mmcblk0, 7.4G)
+                                          └── Read-only base image
 ```
 
-**Key paths:**
+**Key ports:**
 
-- Playbooks live in `~/homelab-iac/playbooks/`
-- Inventory source: `~/homelab-iac/inventory.json`
-- No systemd units are formally defined—services run inside Docker or are ephemeral
-- The node has no persistent state; all configuration is re-applied via Ansible after each reboot
+- `8088/tcp` — Nginx container (HTTP)
+- `22/tcp` — SSH (Ansible management)
 
 ---
 
 ## Operational Notes
 
-- **No drift:** `profile_infra.yaml` confirms defined and detected states match with zero drift
-- **No loaded models:** Unlike `agx-orin` or `maynard`, sandbox runs no LLM inference
-- **WLAN disabled:** `wlan0` is down; all traffic routes over wired `eth0`
-- **Memory:** RAM details not reported in probe data (`max_capacity` empty); the 1536 MB tmpfs overlay cap is the primary memory constraint for writable state
+- **No persistent services:** Since the root is immutable, any service deployed here is ephemeral. Use this node for validation only—never for production workloads.
+- **ARM64 only:** All container images must support `linux/arm64`. The Pi 4's Cortex-A72 will not run x86_64 images.
+- **Memory:** The tmpfs overlay is capped at 1536 MB. Heavy workloads may exhaust available RAM.
+- **Network:** `wlan0` is down; all traffic flows over `eth0` (Gigabit Ethernet).
+- **No drift:** `profile_infra.yaml` confirms defined state matches detected state with zero drift.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:45 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:51 PM EST.*
