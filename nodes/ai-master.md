@@ -56,57 +56,43 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself, used to push configuration to all other nodes
-- **git** — version control for the `homelab-iac` repository and wiki
-- **python3-pip** — Python package manager for tooling dependencies
+- **ansible** — the orchestration engine itself, used to push configuration to every other node in the lab.
+- **git** — version-control client for pulling IaC repos and tracking changes.
 
 ### Phase 2 — Service Configuration
 
-- Deploys and enables `raphael-web.service` as a systemd unit on port `8090`
-- Ensures the service starts on boot and is health-checked
+- **raphael-web.service** — a systemd unit that launches the Raphael web UI on port `8090`. The unit is set to `enabled` so it starts on boot.
 
 ---
 
-## How It's Wired Together
+## How It Is Wired Together
+
+### Network Identity
+
+`ai-master` is reachable at `192.168.1.102` over SSH. Its inventory entry in `homelab-iac/inventory.ini` (and mirrored in `inventory.json`) defines the address, SSH port, and FQDN used by every playbook that targets it.
 
 ### Data Flow
 
-```
-Operator Browser ──:8090──▶ raphael-web (ai-master)
-                                │
-                                ▼
-                    Ansible Playbooks ──SSH──▶ All Nodes
-                    (homelab-iac repo)
-```
-
-1. **Inbound:** The operator accesses the Raphael dashboard at `http://ai-master:8090` from any device on the LAN.
-2. **Outbound:** From this node, Ansible SSHes into every registered node (`agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`, `worker-01`, etc.) using the inventory defined in `~/homelab-iac/inventory.ini`.
-3. **No model serving:** The `loaded_models` list is empty—this node runs zero inference workloads.
-
-### Recent Operational Changes
-
-Recent commits show active hardening of the control plane:
-
-- **`reset_sandbox` tool** added with a mutating-tools confirmation gate and immutable overlayroot reset capability, verified against the `homelab-iac` inventory
-- **Background hang-watchdog** (180s timeout) wired into task heartbeats and the ticket engine
-- **`create_tool` fence/think stripping** hardened with syntax retry logic
-- **Node rename:** `pi4-worker-01` → `worker-01` propagated through telemetry metadata, triage, and inventory
+1. **Operator → ai-master:** The operator SSHes into `ai-master` and runs Ansible playbooks from `~/homelab-iac`.
+2. **ai-master → other nodes:** Ansible uses the inventory file to SSH into `agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`, `pi4-worker-01`, and other registered nodes, pushing configuration and restarting services as needed.
+3. **Operator → Raphael UI:** The operator (or Raphael itself) hits `http://192.168.1.102:8090` to access the web dashboard.
 
 ### Drift Status
 
-| Metric | Value |
-|--------|-------|
-| Defined State | active |
-| Detected State | active |
-| Drift | **none** |
-
-The node is fully in sync with its declared intent. No configuration drift detected.
+Per `profile_infra.yaml`, `ai-master` has **zero drift**—defined state matches detected state exactly. No models are loaded (`loaded_models: []`), consistent with its role as a pure orchestration node.
 
 ---
 
-## Summary
+## Recent Changes (Git Log)
 
-`ai-master` is the brain, not the brawn. It runs Ansible, serves the Raphael UI on port 8090, and holds no models. All heavy inference is delegated to GPU-equipped nodes (`agx-orin`, `maynard-Z170N-Gaming-5`). Its single systemd service (`raphael-web.service`) and clean drift status make it a reliable, low-maintenance control point for the entire homelab.
+Recent commits touching the homelab-iac repo include:
+
+- **reset_sandbox tool** added to mutating-tools confirmation gate, with verified immutable overlayroot reset and boot-timestamp validation via `inventory.ini`.
+- **create_tool hardening** — fence/think stripping and syntax retry logic improved.
+- **worker-01 rename** — `pi4-worker-01` renamed to `worker-01` in telemetry metadata, triage, and inventory.
+- **180s hang-watchdog** wired into task heartbeats and the ticket engine.
+
+These changes affect the orchestration layer that `ai-master` drives, but the node's own service footprint (single `raphael-web` service on port 8090) remains unchanged.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:45 PM EST.*
