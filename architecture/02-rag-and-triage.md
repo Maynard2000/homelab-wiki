@@ -24,84 +24,86 @@ The `classify_tier()` function uses a cascading decision chain:
 2. **Prompt length** — ≥ 601 characters → STRATEGY
 3. **Strategy keyword triggers** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd" → STRATEGY
 4. **Short-prompt heuristic** — ≤ 4 words with no known target identifiers (hostnames like `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `pi4-worker-01`, `cluster`, or file extensions `.py`, `.yml`, `.md`, `.json`) → CHAT
-5. **Tool keyword triggers** — "hardware", "ram", "status", "health", "restart", "deploy", "git", "service", "node", "gpu", "rag", "wiki", "log", etc. → CODE
-6. **LLM fallback** — If none of the above match, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens: 6` and `temperature: 0.0`. The model returns a single word.
-7. **Final fallback** — If the LLM call fails, defaults to STRATEGY if strategy triggers are present, otherwise CODE.
+5. **Tool keyword triggers** — "hardware", "ram", "status", "health", "scan", "check", "temp", "uptime", "search", "rag", "wiki", "log", "restart", "deploy", "git", "service", "node", "gpu", "show", "list" → CODE
+6. **LLM fallback** — If none of the above match, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens: 6` and `temperature: 0.0`. The model replies with a single tier word.
+7. **Final fallback** — If the LLM call fails or returns an unparseable response, the function defaults to STRATEGY if strategy triggers are present, otherwise CODE.
 
 ---
 
 ## 2. Capability Gate (`capability_gate.py`)
 
-After tier assignment, the **capability gate** determines whether the request can be fulfilled with available tools or requires pure reasoning. It returns a structured JSON verdict:
+After tier triage, the **capability gate** determines whether the request requires live tool execution and whether the required tools actually exist in the current registry.
+
+### Three Intent Classifications
 
 | Intent | Meaning |
 |--------|---------|
-| `REASONING` | No live data needed—pure chat, math, coding help |
-| `ACTION_AVAILABLE` | Needs live cluster/file/wiki data AND a matching tool exists |
-| `ACTION_MISSING` | Needs an action no registered tool can perform |
+| REASONING | No live data needed—pure knowledge/math/chat |
+| ACTION_AVAILABLE | Needs live cluster/file/wiki data AND a matching tool exists |
+| ACTION_MISSING | User wants an action no registered tool can perform |
 
 ### How It Works
 
-- **`_top_candidates()`** scores every tool in `REGISTRY` against the prompt and context using stem-matching (5-char prefixes). Current-prompt stems score 3× higher than context-only stems. The top 6 candidates are passed to the LLM.
-- **`evaluate_capability_gate()`** first checks for `create_tool` cues (explicit "make a tool" or confirmation of a previously offered tool scaffold). If matched, it short-circuits to `ACTION_AVAILABLE` with `mutating: True`.
-- For all other prompts, it sends the candidate tool list plus the user prompt to the router model (discovered dynamically via `/models` endpoint, defaulting to `qwen2.5-3b-instruct`) with a strict JSON output schema.
-- The `mutating` flag is set `True` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit.
+- **`_top_candidates(prompt, context, k=8)`** — Performs a lightweight stem-based keyword match against the tool `REGISTRY`. It extracts meaningful words (length ≥ 3, stop-word filtered) from the prompt and optional context, scores each tool by name/description overlap, and returns the top 8 candidates.
+- **`evaluate_capability_gate(prompt, prev_assistant)`** — Orchestrates the gate:
+  - **Fast-path for `create_tool`**: If the user says "make a tool" / "create a tool" (or confirms a prior offer), it short-circuits to `ACTION_AVAILABLE` with `mutating: True`.
+  - **Coding cue detection**: Phrases like "how would I", "bare metal", "arduino", "esp32" are detected and routed appropriately.
+  - **LLM classification**: A structured prompt (`GATE_PROMPT`) is sent to the router model requesting strict JSON output with `intent`, `matched_tools`, `mutating` flag, and `missing_capability`.
+- **`_get_router_model()`** — Dynamically discovers the active model ID from the router's `/models` endpoint, caching the result. Falls back to `qwen2.5-3b-instruct`.
+
+The `mutating` flag is set `True` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit—triggering an approval workflow before execution.
 
 ---
 
 ## 3. Context Budget Manager (`history_budget.py`)
 
-The context budget manager ensures conversation history fits within the model's token window.
+Long chat threads can exceed the model's context window. The budget manager packs conversation history into a token-efficient payload.
 
 ### Key Functions
 
 - **`est_tokens(text)`** — Estimates token count as `len(text) // 4` (minimum 1).
-- **`pack_history_for_ctx(thread, active_ctx_limit)`** — Allocates **35%** of the context limit to history. It first inserts a system summary message if one exists, then packs recent messages in reverse chronological order until the budget is exhausted.
-- **`compact_overflow_summary(existing_summary, overflow_msgs)`** — When messages drop out of the active window, the last 8 overflow messages (truncated to 400 chars each) are sent to `qwen2.5-3b-instruct` to merge into a concise bullet summary under 180 words. This summary is persisted in the thread object.
+- **`pack_history_for_ctx(thread, active_ctx_limit)`** — Allocates **35% of the active context limit** to history. It:
+  1. Prepends the thread's `summary` (if any) as a system message.
+  2. Walks messages in reverse (most recent first), accumulating token costs until the budget is exhausted.
+  3. Returns the packed message list in chronological order.
+- **`compact_overflow_summary(existing_summary, overflow_msgs)`** — When messages are dropped from the active window, the last 8 overflow messages are sent to `qwen2.5-3b-instruct` with a prompt to merge key technical decisions, hostnames, file paths, and outcomes into a concise bullet summary under 180 words (`max_tokens: 260`, `temperature: 0.1`).
 
-The global `CTX_LIMIT` is set via environment variable (default **8192 tokens**).
+### Wiring in `web.py`
+
+The global `CTX_LIMIT` defaults to **8192** tokens (configurable via env var). The `MAX_HISTORY` constant caps stored messages at **16** per thread. Thread state is persisted to `chat_threads.json` with a `.bak` fallback and protected by a `threading.RLock`.
 
 ---
 
 ## 4. RAG Indexing Pipeline (`sync_rag.py`)
 
-The RAG pipeline keeps the vector database grounded in canonical Git repositories.
+The RAG pipeline keeps a **Qdrant** vector store synchronized with canonical Git repositories.
 
-### Deployment & Data Flow
+### Data Flow
 
-| Component | Host | Port |
-|-----------|------|------|
-| Qdrant vector DB | `agx-orin` (`192.168.1.119`) | 6333 |
-| RAG API server | `agx-orin` (`192.168.1.119`) | 8002 |
+1. **Source collection** — Scans `~/homelab-iac` and `~/lab-runner` for files with extensions `.md`, `.yaml`, `.yml`, `.py`, skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
+2. **Change detection** — Computes a SHA-256 hash (first 16 chars) of each file's content. Compares against a persistent cache at `~/.cache/raphael_rag_hashes.json`. Only changed or new files are queued for re-indexing.
+3. **Batch upsert** — Sends changed documents to the Qdrant instance's `/index` endpoint in batches of **15**, with a 30-second timeout per batch.
+4. **Cache update** — Writes the new hash map back to disk after successful sync.
 
-- **Deployed via** Ansible playbook `deploy-orin-rag.yml` targeting `agx-orin`. Creates `/opt/raphael-rag/` with `qdrant_storage/` and `cache/` subdirectories, then runs the Qdrant container with `--restart unless-stopped`.
-- **Source repos indexed**: `~/homelab-iac` and `~/lab-runner`
-- **Allowed extensions**: `.md`, `.yaml`, `.yml`, `.py`
-- **Skipped paths**: `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`
+### Node Resolution
 
-### Incremental Sync Logic
-
-1. Collects all eligible files from both repos.
-2. Computes a SHA-256 hash (first 16 chars) of each file's content.
-3. Compares against a local hash cache at `~/.cache/raphael_rag_hashes.json`.
-4. Only files with changed hashes (or all files on `reset=True`) are sent to the RAG API's `/index` endpoint in batches of 15.
-5. After successful sync, the hash cache is updated.
+The `_rag_node_label()` function resolves the RAG host's IP against `~/lab-runner/inventory.json` to produce a human-readable `hostname (IP)` label for sync status messages.
 
 ---
 
-## 5. Wiring It All Together
+## 5. End-to-End Request Flow
 
-The FastAPI web server (`web.py`) orchestrates the full pipeline:
-
-1. **Incoming request** → `classify_tier()` assigns tier
-2. **Tier routing** → selects target model endpoint (3B, 14B, or 32B/35B)
-3. **Capability gate** → `evaluate_capability_gate()` determines if tools are needed
-4. **Context packing** → `pack_history_for_ctx()` fits thread history into budget
-5. **RAG retrieval** → relevant docs fetched from Qdrant for grounding
-6. **Model inference** → OpenAI-compatible client calls the selected model
-7. **Overflow compaction** → `compact_overflow_summary()` preserves key decisions from dropped messages
-
-The CLI runner (`runner.py`) provides a simple interface to the same `/api/chat` endpoint on `127.0.0.1:8090`, polling task status until completion.
+```
+User Prompt
+    │
+    ▼
+classify_tier()  ──► CHAT / CODE / STRATEGY
+    │
+    ▼
+evaluate_capability_gate()  ──► REASONING / ACTION_AVAILABLE / ACTION_MISSING
+    │
+    ▼
+pack_history
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:43 PM EST.*
