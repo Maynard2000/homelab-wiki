@@ -25,65 +25,81 @@ The homelab's voice synthesis stack has evolved from a lightweight Piper-based T
 
 A minimal Python HTTP server using `ThreadingHTTPServer` that loads the `en_US-amy-medium.onnx` voice model via `onnxruntime` and synthesizes speech from text requests. NumPy handles audio buffer manipulation. This is the original lightweight approach—fast and low-resource, but limited in voice quality. Deployed by `deploy_tts.yml`.
 
+### GPT-SoVITS v2 Engine (`orin-nano`)
+
+A neural text-to-speech engine cloned from the `RVC-Boss/GPT-SoVITS` repository into `/opt/gpt-sovits/repo`. It runs inside a dedicated Python venv at `/opt/gpt-sovits/venv` with JetPack 6 CUDA 12.6 PyTorch 2.8.0 wheels built for aarch64. The engine listens on **port 9880** and is managed by the `gpt-sovits-backend` systemd unit. Deployed by `deploy-gpt-sovits.yml`.
+
+Key deployment details:
+- System packages installed: `git`, `git-lfs`, `cmake`, `build-essential`, `ffmpeg`, `sox`, CUDA 12.6 libraries, and cuDNN 9.
+- PyTorch and Torchaudio are force-locked to JetPack 6 aarch64 wheels to prevent pip from pulling incompatible x86 builds.
+- A `.jp6_cudss0_locked` sentinel file confirms successful CUDA availability verification.
+
 ### Raphael TTS Sidecar (`orin-nano`)
 
 A FastAPI application deployed via `deploy-orin-multimodal.yml` that serves the custom `raphael.onnx` voice model. It exposes:
 
 - `GET /health` — returns status and whether the voice model is loaded
-- `POST /v1/audio/speech` — accepts a `SpeechRequest` (input text, voice name, response format) and returns synthesized audio
+- `POST /v1/audio/speech` — accepts a `SpeechRequest` (fields: `input`, `voice`, `response_format`) and returns synthesized audio
 
-The voice model is lazily loaded on first request from `/opt/raphael-multimodal/tts/voices/raphael.onnx`. Runs as systemd unit `raphael-tts`.
-
-### GPT-SoVITS v2 Engine (`orin-nano`)
-
-A full neural TTS inference backend deployed by `deploy-gpt-sovits.yml`. It clones the GPT-SoVITS repository, creates a Python venv with JetPack 6 CUDA 12.6 PyTorch/Torchaudio wheels, installs all dependencies (with torch force-locked to prevent pip from pulling incompatible versions), and runs the inference server on port **9880**. Systemd unit: `gpt-sovits-backend`.
+The voice model lives at `/opt/raphael-multimodal/tts/voices/raphael.onnx` with its config at the matching `.json` path. It is loaded lazily on first request via `PiperVoice.load()`. Managed by the `raphael-tts` systemd unit.
 
 ### Fine-Tuning Pipeline (`run_sage_finetune.py`)
 
-Deployed by `finetune-gpt-sovits.yml`, this script performs a 5-step GPT-SoVITS v2 fine-tune on verified "Great Sage" voice clips:
+A five-stage Python script that fine-tunes GPT-SoVITS v2 on eight curated "Great Sage" voice clips. The pipeline:
 
-1. **Prep** — extracts isolated vocals via ffmpeg (highpass 80 Hz, 32 kHz mono PCM), builds `train.list`
-2. **BERT/HuBERT feature extraction** — phoneme and BERT embeddings
-3. **SoVITS fine-tune** — FP32 training on the Orin Nano GPU
-4. **GPT fine-tune** — autoregressive model training
-5. **Weight export** — copies final `.pth` weights to `/opt/gpt-sovits/custom_weights`
+1. **Prepares** isolated vocal WAVs from `/opt/raphael-tts-dataset/isolated/`, resampling to 32 kHz mono PCM with an 80 Hz highpass filter.
+2. **Extracts** phonemes and BERT features using Chinese RoBERTa and HuBERT pretrained models.
+3. **Trains** the SoVITS (s2) model in FP32 using pretrained `s2G2333k.pth` and `s2D2333k.pth` weights.
+4. **Trains** the GPT (s1) model using the `s1bert25hz` checkpoint.
+5. **Copies** final weights to `/opt/gpt-sovits/custom_weights/`.
 
-The playbook stops both `raphael-tts` and `gpt-sovits-backend` to free unified memory, runs training asynchronously (up to 1800 s), then restarts both services and waits for port 9880 to confirm readiness.
+Deployed and executed by `finetune-gpt-sovits.yml`, which stops both inference services to free the Orin Nano's unified memory, runs training asynchronously (up to 1800 s), then restarts both services and waits for port 9880 to come back up.
 
 ### Nightly Voice Optimizer (`autonomous_voice_optimizer.py`)
 
-Deployed by `nightly-tts-train.yml`. A oneshot systemd service (`raphael-tts-nightly-train.service`) triggered daily at **03:00 AM** by `raphael-tts-nightly-train.timer`. It autonomously retrains the voice model using fresh data. A scoped sudoers rule (`/etc/sudoers.d/raphael-tts-train`) grants user `maynard` passwordless `systemctl start/stop/restart` for only the two TTS services—no broader privileges.
+An autonomous retraining script deployed by `nightly-tts-train.yml`. It runs as a oneshot systemd service (`raphael-tts-nightly-train.service`) triggered daily at **03:00 AM** by `raphael-tts-nightly-train.timer`. The script has passwordless sudo access to start/stop/restart only the `gpt-sovits-backend` and `raphael-tts` services (scoped via `/etc/sudoers.d/raphael-tts-train`).
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Playbooks
+### Playbook → Service Mapping
 
-| Playbook | Target | Role |
-|----------|--------|------|
-| `deploy_tts.yml` | `worker-01` | Legacy Piper server |
-| `deploy-gpt-sovits.yml` | `orin-nano` | GPT-SoVITS engine + deps |
-| `deploy-orin-multimodal.yml` | `orin-nano` | Raphael TTS sidecar |
-| `finetune-gpt-sovits.yml` | `orin-nano` | One-shot fine-tune run |
-| `nightly-tts-train.yml` | `orin-nano` | Timer + optimizer script |
+| Playbook | Target | What It Does |
+|----------|--------|--------------|
+| `deploy_tts.yml` | `worker-01` | Writes `/opt/piper/server.py`, restarts Piper |
+| `deploy-gpt-sovits.yml` | `orin-nano` | Clones repo, builds venv, installs CUDA deps |
+| `deploy-orin-multimodal.yml` | `orin-nano` | Deploys FastAPI sidecar + voice model |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stops services, runs training, restarts |
+| `nightly-tts-train.yml` | `orin-nano` | Installs optimizer script + 03:00 timer |
 
-### Key Paths & Ports
+### Systemd Units on `orin-nano`
 
-- **`/opt/piper/`** — legacy Piper model and server on `worker-01`
-- **`/opt/gpt-sovits/`** — repo, venv, pretrained models, custom weights on `orin-nano`
-- **`/opt/raphael-multimodal/tts/voices/raphael.onnx`** — sidecar voice model
-- **`/opt/raphael-tts-dataset/`** — isolated clips, training data, and fine-tune scripts
-- **Port 9880** — GPT-SoVITS inference backend
-- **Port 8880** — Raphael TTS sidecar (FastAPI)
+- **`gpt-sovits-backend`** — GPT-SoVITS inference server on port 9880
+- **`raphael-tts`** — FastAPI Piper sidecar on port 8880
+- **`raphael-tts-nightly-train.service`** — oneshot retraining job
+- **`raphael-tts-nightly-train.timer`** — daily 03:00 AM trigger
 
 ### Data Flow
 
-1. Voice clips are isolated (UVR-MDX-NET) into `/opt/raphael-tts-dataset/isolated/`
-2. `run_sage_finetune.py` preprocesses clips → trains SoVITS + GPT → exports weights to `/opt/gpt-sovits/custom_weights/`
-3. `gpt-sovits-backend` loads fine-tuned weights and serves on port 9880
-4. `raphael-tts` sidecar provides a lightweight fallback on port 8880
-5. Nightly timer retrains autonomously at 03:00, restarting services with updated weights
+```
+Text Request
+  → Raphael TTS Sidecar (:8880) → Piper ONNX → WAV response (fast path)
+  → GPT-SoVITS Backend (:9880) → Neural TTS → WAV response (high quality)
+
+Nightly (03:00):
+  autonomous_voice_optimizer.py
+    → stops inference services
+    → runs fine-tuning on updated clips
+    → copies new weights to /opt/gpt-sovits/custom_weights/
+    → restarts services with improved model
+```
+
+### Key Paths on `orin-nano`
+
+- `/opt/gpt-sovits/` — engine repo, venv, pretrained models, custom weights
+- `/opt/raphael-tts-dataset/` — isolated clips, training data, fine-tune script
+- `/opt/raphael-multimodal/tts/voices/` — `raphael.onnx` sidecar model
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:00 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:14 PM EST.*
