@@ -40,43 +40,51 @@ The app mounts multiple **routers** that extend its surface area:
 - **`profile_router`** — user/profile management
 - **`harness_router`** — proxy to the tool harness system
 - **`ui_version_router`** — tracks and serves UI version metadata
-- **`metrics_router`** — exposes internal metrics; a background `start_metrics_collector()` runs at startup
-- **`kv_lifecycle_router`** — key-value store lifecycle management (from `kv_lifecycle_routes`)
+- **`metrics_router`** — exposes internal metrics; a background `start_metrics_collector` task runs on startup
+- **`ticket_router`** — ticket engine for task tracking and workflow management
 
-### Static Frontend (`static/`)
+### Tool Registry & Execution
 
-The browser-facing UI lives in `static/` and includes:
+The `tools` module maintains a **REGISTRY** of available tools. Key functions:
 
-- **`app.js`** — Main client-side logic (chat, tab navigation, topology modal, multimodal controls)
-- **`topology_modal.js` / `topology_modal.css`** — Dynamic topology visualization
-- **`sw.js`** — Service worker for PWA capabilities
-- **`openers/`** — Static assets for file/media openers
+- `build_system_prompt` — assembles the LLM system prompt from registry metadata
+- `reload_registry` — hot-reloads tool definitions at runtime
 
-### Parser & Code Intelligence (`web_parser.py`)
+Tools live in `/home/maynard/lab-runner/tools`. Pending tool invocations are staged in `.pending_tools/`. Recent commits hardened the tool execution pipeline:
 
-A multi-language parser module providing deep code analysis using:
+- **`create_tool`** — fence/think stripping and syntax retry logic
+- **`reset_sandbox`** — verified immutable overlayroot reset tool, gated behind a mutating-tools confirmation gate; passes `homelab-iac` `inventory.ini` and verifies boot timestamp change post-reset
 
-- **HTML parsing** — via `BeautifulSoup`; extracts element IDs, classes, `data-*` attributes, script sources, and stylesheet links
-- **CSS parsing** — via `tinycss2`; extracts CSS custom properties (`--vars`), class selectors, and ID selectors
-- **JavaScript parsing** — via `tree-sitter` with the `tree_sitter_javascript` grammar; walks the AST to extract function declarations, DOM ID references, DOM selectors, and `fetch()` calls
+### Watchdog & Heartbeats
 
-This parser powers the wiki's code-intelligence features, enabling structural analysis of the homelab's own frontend code.
+A **180-second background hang-watchdog** (`start_watchdog`) is wired into task heartbeats and the ticket engine. If a task stops sending heartbeats within the window, the watchdog flags it — preventing silent hangs from stalling the orchestration loop.
 
-### Autonomous Ticket RCA Engine
+### Push Notifications
 
-A recent addition (commits `faf02b0`, `54340c6`) provides an **autonomous root-cause analysis engine** for service tickets. It processes tickets via JSON, with thinking tokens disabled for structured output, and persists results to a **Mailbox tab** on the homepage.
+The `push_notify` module manages Web Push subscriptions:
 
-### Agent Mutation Confirmation Gate
+- `get_public_key` — returns the VAPID public key
+- `save_subscription` / `remove_subscription` — manage browser push subscriptions
+- `send_push_async` — fires asynchronous push notifications to subscribed clients
 
-Commit `8c70cff` introduced a **confirmation gate** for agent-initiated mutations — destructive or state-changing actions require explicit user confirmation before execution. Commit `2edbf5b` added inheritance of prior user intent and tool context on confirmation turns, so the agent retains conversational continuity across the confirm/deny boundary.
+### Topology & Telemetry
 
-### Smart Task Routing
+- `render_svg` (from `topology`) — renders the network topology as SVG
+- `build_topology_json` (from `telemetry_payload`) — builds structured topology data for dashboards
 
-Recent commits added intelligent routing logic:
+### Web Parser (`web_parser.py`)
 
-- **Heavy tasks** (audits, scans) are routed to `agx-orin` with a **65K context window** (commits `c0abe0c`, `264c98b`)
-- **Policy questions** skip tool invocation entirely to reduce latency
-- **Tool output size** is capped for audit/scan tasks to prevent context overflow
+A static-analysis module that parses HTML, CSS, and JavaScript source files to extract structural metadata:
+
+- **HTML** — extracts element IDs, classes, `data-*` attributes, script sources, and stylesheet links via `BeautifulSoup`
+- **CSS** — extracts custom properties (`--vars`), class selectors, and ID selectors via `tinycss2`
+- **JavaScript** — parses functions, DOM selectors, and fetch calls using `tree-sitter` with the JavaScript grammar
+
+This powers the code-aware tooling that lets the AI understand and reason about web codebases.
+
+### Chat Thread Storage
+
+Conversation threads are persisted to `chat_threads.json` (path configurable via `THREADS_STORE_PATH` env var). A thread lock (`THREADS_LOCK`) ensures safe concurrent access. History is capped at `MAX_HISTORY = 16` messages per thread. Context limit defaults to **8192 tokens** (`CTX_LIMIT` env var).
 
 ---
 
@@ -84,29 +92,30 @@ Recent commits added intelligent routing logic:
 
 ### Deployment Flow
 
-1. **Ansible** (`ai-master.yml`) installs system packages, creates directories (`lab-runner/`, `tools/`, `systemd/user/`), and sets up the Python venv
-2. The app code is pulled into `/home/maynard/lab-runner`
-3. A **systemd user service** manages the FastAPI process lifecycle
+1. **Ansible** (`ai-master.yml`) installs system packages, creates directories, sets up the Python venv, and deploys the lab-runner codebase.
+2. A **systemd user service** manages the FastAPI process lifecycle under the `maynard` user.
+3. On startup, `web.py` initializes the tool registry, starts the metrics collector, and launches the watchdog.
 
-### Internal Data Flow
+### Data Flow
 
-```
-Browser → FastAPI :8090
-  ├── / → static/index.html (SPA)
-  ├── /api/threads → thread store (JSON)
-  ├── profile_router → user profiles
-  ├── harness_router → tool harness proxy
-  ├── metrics_router → metrics collector (background)
-  └── kv_lifecycle_router → KV store management
-```
+- **User requests** hit FastAPI on port `8090`, routed to the appropriate handler (chat, wiki, metrics, tickets).
+- **Tool calls** are staged in `.pending_tools/`, executed via the harness proxy, and results fed back into the LLM context.
+- **Heartbeats** from running tasks are monitored by the watchdog; ticket state is updated accordingly.
+- **Push notifications** are sent asynchronously to subscribed browsers when tasks complete or require attention.
 
-### Key Libraries
+### Key Environment Variables
 
-- **FastAPI** — async web framework
-- **BeautifulSoup** — HTML parsing
-- **tinycss2** — CSS parsing
-- **tree-sitter** — JavaScript AST parsing
-- **jq** — JSON processing (system-level)
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `CTX_LIMIT` | `8192` | LLM context window size |
+| `THREADS_STORE_PATH` | `chat_threads.json` | Thread persistence path |
+
+### Recent Changes (Git Log)
+
+- Renamed `pi4-worker-01` → `worker-01` across telemetry, triage, and inventory
+- Added `reset_sandbox` with confirmation gate and boot-timestamp verification
+- Hardened `create_tool` against malformed fence/think blocks
+- Wired 180s hang-watchdog into task heartbeats and ticket engine
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:29 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:32 AM EST.*
