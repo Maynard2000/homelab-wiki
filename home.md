@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:56 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:58 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Infrastructure
 *Pages related to the architecture and infrastructure of the system.*
@@ -62,7 +62,7 @@
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-10 03:14 PM EST |
 | Wiki Automation & Curation Tools | [`services/wiki-automation-tools`](/services/wiki-automation-tools) | 2026-12-10 03:17 PM EST |
 | Edge Inference & Vision Tools | [`services/edge-inference-tools`](/services/edge-inference-tools) | 2026-12-10 03:19 PM EST |
-| Voice Optimization Service | [`services/voice-optimization`](/services/voice-optimization) | 2026-12-10 05:00 AM EST |
+| Voice Optimization Service | [`services/voice-optimization`](/services/voice-optimization) | 2026-12-10 03:58 PM EST |
 
 ## Nodes and Hardware
 *Pages related to individual nodes and hardware components.*
