@@ -35,72 +35,60 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 
 ### Tier-0 — Fast Triage Router (`orin-nano:8085`)
 
-A lightweight 3B-parameter model (`Qwen2.5-3B-Instruct`) that answers one question: *"Which tier should handle this prompt?"* It returns a single word — `CHAT`, `CODE`, or `STRATEGY` — which the orchestrator uses to route the full request to the correct backend.
-
-The router uses a **two-pass classification**:
-
-1. **Keyword fast-path** — Hard-coded trigger lists in `router_triage.py` catch obvious cases instantly (e.g., `@router` → CHAT, `@32b`/`@strategist` → STRATEGY, prompts ≥ 601 chars → STRATEGY).
-2. **Model inference** — If keywords are ambiguous, the prompt is sent to the 3B model with a strict system prompt and `max_tokens: 6`, `temperature: 0.0` for deterministic classification. A 2.5-second timeout applies; on failure, it falls back to keyword heuristics.
+A lightweight 3B-parameter model (`Qwen2.5-3B-Instruct`) that answers one question: *"Which tier should handle this prompt?"* It returns a single word — `CHAT`, `CODE`, or `STRATEGY` — which the Python router uses to dispatch the request. The triage logic in `router_triage.py` first applies **keyword heuristics** (e.g., `@router`, `@32b`, trigger words like "refactor" or "deploy") before falling back to the 3B model itself with a 2.5-second timeout. If the model is unreachable, it defaults to `STRATEGY` for architecture keywords or `CODE` otherwise.
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
 
-Runs `qwen2.5-coder-7b` on a GTX 1080 Ti. Handles **CODE-tier** work: single-file scripts, shell commands, tool lookups, git operations, status checks, and memory/history search. This is the everyday workhorse — fast enough for interactive use, smart enough for code generation.
+Runs `qwen2.5-coder-7b` on a GTX 1080 Ti. This is the workhorse for **code generation, shell commands, tool lookups, and operational tasks** — anything that needs speed over depth. Deployed via the `z170n.yml` Ansible playbook, it compiles llama.cpp from source with CUDA support and runs as a systemd service.
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-Runs `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B MoE model, IQ4_XS quantized, split across 2 GGUF shards) on the Jetson AGX Orin's unified memory. Handles **STRATEGY-tier** work: architecture design, multi-file surgery, Ansible playbooks, root-cause diagnosis, and system planning. The 16K context window supports large codebase analysis.
+The heaviest tier, currently running `Qwen4-35B-A3B-UD-IQ4_XS` (a sharded GGUF model) on the Jetson AGX Orin's unified memory. This tier handles **architecture decisions, multi-file refactoring, Ansible playbook authoring, and root-cause diagnosis**. The `deploy-orin-llm.yml` playbook provisions a 16 GB NVMe swapfile at `/swapfile` to give the model headroom beyond physical RAM, sets context size to 16384 tokens, and manages the full build-and-deploy lifecycle.
 
 ### Supporting Services
 
-- **Vision** (`agx-orin:8082`) — On-demand image analysis endpoint.
-- **STT** (`orin-nano:8001`) — Speech-to-text via `/v1/audio/transcriptions`.
-- **TTS** (`orin-nano:8880`) — Text-to-speech via `/v1/audio/speech`.
-- **RAG** (`agx-orin:8002`) — Retrieval-augmented generation for knowledge lookups.
-- **Mapper** (`orin-nano:8003`) — Network topology and node discovery.
+- **Vision** (`agx-orin:8082`) — on-demand image/multimodal inference, listed as a future role in `profile_infra.yaml`.
+- **STT** (`orin-nano:8001`) — speech-to-text transcription endpoint.
+- **TTS** (`orin-nano:8880`) — text-to-speech synthesis endpoint.
+- **RAG** (`agx-orin:8002`) — retrieval-augmented generation service for document search.
+- **Mapper** (`orin-nano:8003`) — network/service discovery mapper.
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Deployment via Ansible
+### Ansible Playbooks
 
-Each tier is provisioned by a dedicated playbook in `homelab-iac/playbooks/`:
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `deploy-orin-llm.yml` | `agx-orin` | Build llama.cpp, download GGUF, create swapfile, install systemd unit |
+| `z170n.yml` | `maynard-Z170N-Gaming-5` | Configure GPU inference with GTX 1080 Ti |
 
-| Playbook | Target | Key Actions |
-|----------|--------|-------------|
-| `deploy-orin-llm.yml` | `agx-orin` | Build llama.cpp, download model, create systemd unit |
-| `z170n.yml` | `maynard-Z170N-Gaming-5` | Configure GPU inference (llama.cpp + GTX 1080 Ti) |
+The `deploy-orin-llm.yml` playbook follows this sequence:
 
-The `deploy-orin-llm.yml` playbook illustrates the standard pattern:
+1. **Swapfile creation** — checks for `/swapfile`, allocates 16 GB via `fallocate` if missing, sets `0600` permissions.
+2. **llama.cpp compilation** — runs `cmake --build` with all available vCPUs, targeting the `llama-server` binary. Only rebuilds when the git checkout changes (`when: git_llama.changed`).
+3. **Model download** — fetches the GGUF file from HuggingFace with a 1-hour timeout, owned by user `maynard`.
+4. **Systemd unit** — copies a service file to `/etc/systemd/system/llama-server.service` and enables it.
 
-1. **Swapfile** — Creates a 16 GB NVMe swapfile at `/swapfile` for unified memory headroom (critical on Jetson where RAM is shared between CPU and GPU).
-2. **Build** — Compiles `llama-server` from source via CMake with CUDA support (`cmake --build build --config Release`).
-3. **Model download** — Fetches GGUF models from HuggingFace to `/opt/models/` with a 1-hour timeout for large files.
-4. **Systemd unit** — Installs `/etc/systemd/system/llama-server.service` for persistent, auto-restarting operation.
+### Routing & Data Flow
 
-### Request Flow
-
-```
-User Prompt
-    │
-    ▼
-router_triage.py ──► orin-nano:8085 (3B model)
-    │                      │
-    │  returns CHAT/CODE/STRATEGY
-    │
-    ├─ CHAT ──────► orin-nano:8085 (3B answers directly)
-    ├─ CODE ──────► maynard-Z170N:8080 (7B coder)
-    └─ STRATEGY ──► agx-orin:8080 (35B strategist)
-```
-
-### Configuration (`config.py`)
-
-All endpoints are defined as environment variables with sensible defaults:
+The client-side `config.py` defines all endpoint URLs as environment-variable-backed defaults:
 
 - `ROUTER_URL` → `http://192.168.1.116:8085/v1`
 - `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
 - `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1`
-- `VISION_URL` → `http://192.168.1.128:80
+- `VISION_URL` → `http://192.168.1.128:8082/v1/chat/completions`
+
+The `router_triage.py` script calls `ROUTER_URL/chat/completions` with a 6-token, zero-temperature request to the 3B model. Based on the returned tier word, the orchestrator dispatches the full prompt to the corresponding backend.
+
+### Dynamic Node Extension
+
+Recent commits added **dynamic LLM node support** via the `EXTRA_LLM_NODES` environment variable (parsed as JSON in `config.py`). This allows adding additional inference backends at runtime without code changes — each node needs an `id` and `url` field. The orchestrator also gained **mode-aware Auto routing** and dedicated Profile/Machines tabs for visualizing which nodes are active.
+
+### Orchestrator Internals
+
+The orchestrator
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:49 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:18 PM EST.*
