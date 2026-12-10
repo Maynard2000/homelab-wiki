@@ -54,52 +54,62 @@ Three baseline services are enabled and started by the playbook:
 - **acpid** — ACPI event handler (power button, etc.)
 - **syslog** — System logging
 
-No application-level services are defined or detected. The `services` array in the node YAML is empty across all states (`defined: []`, `detected: []`, `future: []`).
-
 ---
 
-## Role & Future Plans
+## What Each Component Does
 
-| State | Role |
+| Component | Purpose |
 |---|---|
-| **Defined** | `diskless-alpine-node` |
-| **Detected** | `diskless-alpine-node` |
-| **Future** | `seaweedfs-volume` |
-
-The node's defined and detected roles are in sync (no drift). The future role of `seaweedfs-volume` indicates a planned expansion to serve as a distributed storage volume node, but no SeaweedFS packages, services, or ports are currently configured.
+| `dnsmasq` | Lightweight DNS forwarder / DHCP server (installed, not enabled by playbook) |
+| `iptables` | Firewall rules for network filtering |
+| `openssh` / `openssh-client` | SSH server and client for remote administration |
+| `dosfstools` / `e2fsprogs` | Utilities for FAT and ext filesystem management |
+| `python3` + pip/virtualenv | Python runtime for scripting and tooling |
+| `openssl` | TLS/crypto operations |
 
 ---
 
-## Deployment & Wiring
+## How It Is Deployed & Wired Together
 
-### Ansible Playbook
+### Deployment Path
 
-The node is provisioned via `~/homelab-iac/playbooks/appliance.yml`:
+The node is provisioned via the Ansible playbook `appliance.yml` in the `homelab-iac` repository:
 
-- **Target host:** `appliance`
-- **Privilege escalation:** `become: true` (root)
-- **Package manager:** `community.general.apk` (Alpine's `apk`)
-- **Tasks:** Install packages → patch sudoers → enable OpenRC services
+```
+~/homelab-iac/playbooks/appliance.yml
+```
 
-### Service Bringup SOP
+**Playbook flow:**
 
-Per the homelab's standard operating procedure, any future service deployment on `appliance` would follow:
+1. **Package install** — Uses `community.general.apk` to install all baseline packages with cache update.
+2. **Sudoers patch** — Ensures `/etc/sudoers` includes the drop-in directory, then writes `/etc/sudoers.d/wheel` with passwordless rules for `maynard` and the `wheel` group. Both tasks validate with `visudo -cf`.
+3. **Service enable** — Loops over `sshd`, `acpid`, `syslog` and sets each to `enabled: true` and `state: started` via the `ansible.builtin.service` module (OpenRC on Alpine).
 
-1. Select node based on resource requirements
-2. Create service directory (e.g., `/opt/<service>`)
-3. Deploy via Ansible playbook
-4. Start and enable using OpenRC
-5. Verify health, review logs, rollback if needed
+### Node Registration
+
+In `profile_infra.yaml`, the node is registered with:
+
+- **Role (defined & detected):** `diskless-alpine-node`
+- **Role (future):** `seaweedfs-volume`
+- **Services defined:** `[]` (none)
+- **Services detected:** `[]` (none)
+- **Status:** `active`, **drift:** `none`
 
 ### Network & Access
 
+- **IP:** `192.168.1.167`
 - **SSH:** Standard port 22 via `sshd`
-- **IP:** `192.168.1.167` on the `192.168.1.0/24` LAN
-- **No additional ports** are open or configured
+- **No application ports** are currently open beyond SSH
 
-### Drift Status
+### Data Flow
 
-The node reports **no drift** — defined state matches detected state. It is registered, reachable, and operating as expected for its current minimal role.
+With no active services, the node currently has no inbound data flows beyond SSH management traffic. When the future `seaweedfs-volume` role is activated, it will serve as a distributed storage volume node, likely exposing SeaweedFS data ports (typically 8080 for volume server, 9333 for master).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:08 PM EST.*
+
+## Current State Summary
+
+The `appliance` node is a **clean slate** — fully provisioned with baseline tooling and remote access, but intentionally idle. It is ready to accept a future service deployment following the standard bringup SOP (select node → prepare directory → deploy via Ansible → start service → verify).
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:48 PM EST.*
