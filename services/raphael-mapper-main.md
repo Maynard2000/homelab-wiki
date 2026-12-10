@@ -47,20 +47,25 @@ Handles three web technologies:
 
 | Language | What It Extracts |
 |---|---|
-| **HTML** | Element IDs, classes, form actions, link targets |
-| **CSS** | Selector names, media queries, custom properties |
-| **JS** | Function declarations, `fetch`/`axios` calls, event listeners |
+| **HTML** | Element tags, IDs, classes, `src`/`href` attributes |
+| **CSS** | Selectors, property declarations, media queries |
+| **JavaScript** | Function declarations, `fetch`/`XMLHttpRequest` calls, imports |
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files to extract key-value configuration pairs, enabling the contract report to surface environment-specific settings.
+Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat inventory of all configuration keys and their values across the repo.
 
 ### 5. Contract Builder (`contract.py`)
 
-Aggregates all parsed data into a **contract report** — a structured summary of routes, dependencies, and cross-file references. Also renders:
+Cross-references parsed data to produce a **Contract Report**:
 
-- `render_markdown()` — LLM-ready Markdown of the full AST map
-- `render_config_section()` — Appended config key summary
+- Verifies that HTML `id`/`class` references have matching CSS selectors
+- Checks that JS `fetch` URLs align with declared FastAPI routes
+- Flags broken or orphaned references
+
+Also provides:
+- `render_markdown()` — Generates LLM-ready Markdown summarizing the full AST + contract
+- `render_config_section()` — Appends a config key summary section
 
 ---
 
@@ -68,30 +73,63 @@ Aggregates all parsed data into a **contract report** — a structured summary o
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`:
-   - Creates `/opt/raphael-mapper` with an isolated Python `venv`
-   - Copies source files (`main.py`, `parsers/`, `contract.py`)
-   - Installs dependencies (FastAPI, uvicorn)
-   - Writes and enables `raphael-mapper.service`
+1. **Ansible playbook** (`deploy_mapper.yml`) runs on the control node targeting `orin-nano`.
+2. It ensures the `raphael` system user exists (unprivileged, `nologin` shell).
+3. Creates `/opt/raphael-mapper` and sets up an isolated Python `venv`.
+4. Copies application source into the install directory.
+5. Installs a **systemd unit** (`raphael-mapper.service`) that binds to port `8003` and runs under the `raphael` user.
+6. Enables and starts the service.
 
-2. **Systemd unit** (`raphael-mapper.service`) runs uvicorn bound to port `8003`, restarting on failure.
+### Request Data Flow
 
-### Data Flow (Request Lifecycle)
+```
+Client (tarball) ──POST /map──▶ FastAPI (port 8003)
+                                    │
+                                    ▼
+                              SHA-256 digest check
+                                    │
+                          ┌─── cache hit? ───┐
+                          │ Yes              │ No
+                          ▼                  ▼
+                    Return cached      Extract tar members
+                    JSON response      Filter by extension
+                          │            (.py .html .css .js .json .yml .yaml)
+                          │                  │
+                          │                  ▼
+                          │         Dispatch to parsers
+                          │         (py, web, config)
+                          │                  │
+                          │                  ▼
+                          │         build_contract_report()
+                          │         render_markdown()
+                          │                  │
+                          │                  ▼
+                          │         Store in LRU cache (max 16)
+                          │                  │
+                          └──────────────────┘
+                                    │
+                                    ▼
+                            JSON response returned
+```
 
-1. Client sends `POST /map` with a `.tar.gz` archive of a repository.
-2. `main.py` computes a **SHA-256 digest** of the raw bytes for cache lookup.
-3. **Cache hit** → returns the stored response immediately (with `cache_hit: true`).
-4. **Cache miss** → iterates tarball members, skipping `.git`, `__pycache__`, `venv`, `node_modules`, dotfiles, and non-code extensions.
-5. Each file is dispatched to the appropriate parser (`.py` → `py_parser`, `.html` → `web_parser`, etc.).
-6. `build_contract_report()` aggregates results; `render_markdown()` produces LLM-ready output.
-7. Response is stored in an **LRU cache** (max 16 entries, `OrderedDict`-based eviction).
+### Caching
 
-### Key Design Decisions
+The service maintains an **in-memory LRU cache** (max 16 entries) keyed by SHA-256 of the uploaded tarball bytes. Identical repos return instantly with `"cache_hit": true`.
 
-- **Stateless & cache-only**: No database. The in-memory LRU cache (16 entries) avoids re-parsing identical repos but is lost on restart.
-- **Extension whitelist**: Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` are processed — all other files are ignored.
-- **Error-tolerant decoding**: Files are decoded with `errors="replace"` to prevent a single bad encoding from crashing the entire parse.
-- **Tar safety**: Uses `tarfile.open(mode="r:*")` for auto-detection of compression; raises HTTP 400 on malformed archives.
+### Ignored Paths
+
+Directories like `.git`, `__pycache__`, `venv`, `node_modules`, and any dot-prefixed directories are skipped during tarball extraction to avoid noise.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:17 PM EST.*
+
+## Quick Reference
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Liveness + cache stats |
+| `/map` | POST | Full repo parse & contract |
+
+**Base URL:** `http://192.168.1.116:8003`
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:33 PM EST.*
