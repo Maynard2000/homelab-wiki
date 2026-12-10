@@ -27,29 +27,30 @@ The SAGE Fine-Tune Runner is a two-stage pipeline that trains a custom voice mod
 
 ## 2. What Each Service/Component Does
 
-### Data Pipeline Scripts
+### Data Acquisition & Curation
 
-- **`filter_pure_sage.py`** — Scans all WAVs in `/opt/raphael-tts-dataset/raw`, transcribes each with `faster-whisper` (small.en model, CPU/int8), and applies two regex gates:
-  - **SAGE_START_RE**: keeps only clips beginning with canonical Great Sage phrases ("notice", "answer", "confirmed", "analysis", etc.)
-  - **RIMURU_NOISE_RE**: rejects clips containing Rimuru's casual speech patterns ("gonna", "dude", "heck", etc.)
-  - Duration gate: 2.2–12.0 seconds only.
-  - Matched clips are passed through **UVR-MDX-NET-Inst_HQ_3** (audio-separator) to isolate vocals, then post-processed with ffmpeg (highpass 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM S16LE). Output lands in `/opt/raphael-tts-dataset/pure_sage` with a `pure_sage_manifest.json`.
+- **`mine_and_align_sage.py`** — Deployed by the `mine-sage-dataset.yml` playbook. It autonomously discovers candidate audio clips, runs transcript alignment, and populates the dataset directories with verified Great Sage speech.
 
-- **`mine_and_align_sage.py`** — Deployed by the `mine-sage-dataset.yml` playbook. Performs autonomous clip discovery and strict transcript alignment against the dataset root. Runs via the dataset-specific venv at `/opt/raphael-tts-dataset/venv/bin/python`.
+- **`filter_pure_sage.py`** — A two-pass filter that:
+  1. **Whisper transcription** — Uses `faster-whisper` (`small.en`, int8 on CPU) to transcribe every WAV in `/opt/raphael-tts-dataset/raw`. Clips must be 2.2–12 seconds long.
+  2. **Regex gating** — Keeps only clips whose transcript starts with a Great Sage phrase (e.g., "notice", "confirmed", "affirmative", "analysis") and rejects any containing Rimuru noise words ("gonna", "heck", "dude", etc.).
+  3. **UVR separation** — Runs `UVR-MDX-NET-Inst_HQ_3` to isolate vocals from background music/SFX.
+  4. **Audio normalization** — Applies `highpass=f=85`, `afftdn=nf=-25`, `loudnorm=I=-16:TP=-1.5:LRA=7`, resamples to 32 kHz mono PCM S16LE via ffmpeg.
+  5. **Manifest output** — Writes `pure_sage_manifest.json` with clip metadata and transcripts.
 
-- **`run_sage_finetune.py`** — The core training driver. Executes a 5-step GPT-SoVITS v2 pipeline:
-  1. **Phoneme & BERT feature extraction** — Uses `chinese-roberta-wwm-ext-large` and `chinese-hubert-base` pretrained models.
-  2. **SoVITS (vocoder) fine-tuning** — Trains from `s2G2333k.pth` / `s2D2333k.pth` pretrained weights.
-  3. **GPT (semantic) fine-tuning** — Trains from `s1bert25hz-5kh-longer` checkpoint.
-  4. **Weight export** — Copies final `.pth`/`.ckpt` to `/opt/gpt-sovits/custom_weights`.
-  5. **Validation** — Confirms model loads and generates test output.
+### Fine-Tuning Pipeline
 
-  All training runs in **FP32** (`is_half: False`) on CUDA device 0. The script hardcodes a curated clip list (IDs 0008–0161) with exact transcripts, re-processes each through ffmpeg (highpass 80 Hz, 32 kHz mono), and writes a `train.list` file in GPT-SoVITS format (`path|experiment|language|text`).
+- **`run_sage_finetune.py`** — The core training driver. It executes a 5-step process:
+  1. **Dataset prep** — Copies isolated vocal stems into `train_sage/wavs/`, applies a final highpass filter, and writes a `train.list` file mapping each clip to its transcript.
+  2. **Phoneme & BERT feature extraction** — Runs GPT-SoVITS's preprocessing to extract HuBERT and BERT embeddings from the text/audio pairs.
+  3. **SoVITS (vocoder) fine-tuning** — Trains the S2G/S2D models in FP32 (`is_half=False`) using the pretrained `s2G2333k.pth` / `s2D2333k.pth` weights.
+  4. **GPT (semantic) fine-tuning** — Trains the s1bert model using the pretrained `s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt` checkpoint.
+  5. **Weight export** — Saves final `.pth` and `.ckpt` files to `/opt/gpt-sovits/custom_weights`.
 
-### Systemd Services
+### Inference Services
 
-- **`raphael-tts`** — TTS inference server serving the Great Sage voice model.
-- **`gpt-sovits-backend`** — GPT-SoVITS API backend on `127.0.0.1:9880`. Both services are **stopped** during training to free the Orin Nano's unified memory, then **restarted** with fine-tuned weights after training completes.
+- **`raphael-tts`** — Systemd service that serves the fine-tuned voice model for real-time TTS inference.
+- **`gpt-sovits-backend`** — Systemd service exposing the GPT-SoVITS API on port `9880`. Both services are stopped during training to free the Orin Nano's unified memory, then restarted with the new weights.
 
 ---
 
@@ -57,38 +58,30 @@ The SAGE Fine-Tune Runner is a two-stage pipeline that trains a custom voice mod
 
 ### Ansible Playbook Flow
 
-The pipeline is orchestrated through three playbooks in `homelab-iac`:
-
-1. **`mine-sage-dataset.yml`** — Targets `orin-nano`, copies `mine_and_align_sage.py` to the dataset root, and executes it. Outputs mining summary via debug task.
-
-2. **`finetune-gpt-sovits.yml`** — The main training playbook:
-   - **Stop** `raphael-tts` and `gpt-sovits-backend` systemd units.
-   - Ensure `/opt/raphael-tts-dataset/train_sage` exists (owned by `maynard`).
-   - Copy `run_sage_finetune.py` from `homelab-iac/files/` to the training directory.
-   - **Run** the fine-tuning script with explicit `LD_LIBRARY_PATH` pointing to CUDA 12.6 libs (cudss, cusparselt, CUPTI) and NVIDIA aarch64 drivers. Executed as `maynard` (not root), async with 1800s timeout and 15s poll interval.
-   - **Restart** both systemd services with new weights.
-   - **Wait** for port `9880` on `127.0.0.1` (120s timeout) to confirm the backend is live.
+| Playbook | Target Host | Action |
+|----------|-------------|--------|
+| `curate-raphael-refs.yml` | `orin-nano` | Streams WAVs from `worker-01` and reference clips from `z170n` via `scp -3` |
+| `mine-sage-dataset.yml` | `orin-nano` | Deploys and runs `mine_and_align_sage.py` |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stops services, runs training, restarts services |
 
 ### Data Flow
 
-```
-raw/*.wav
-  → filter_pure_sage.py (Whisper + regex + UVR + ffmpeg)
-    → pure_sage/sage_*.wav + manifest.json
-      → mine_and_align_sage.py (alignment)
-        → isolated/*_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav
-          → run_sage_finetune.py (ffmpeg reprocess → train.list)
-            → train_sage/wavs/sage_*.wav
-              → GPT-SoVITS 5-step training
-                → /opt/gpt-sovits/custom_weights/*.pth
-                  → gpt-sovits-backend restarts on :9880
-```
+1. **Ingestion** — `curate-raphael-refs.yml` pulls raw WAV files from `worker-01` (`/opt/raphael-tts/dataset/wavs/*.wav`) and a predator reference clip from `z170n` into `orin-nano`'s `/opt/raphael-tts-dataset/raw/`.
+2. **Mining** — `mine-sage-dataset.yml` deploys and executes the miner script to discover and align additional clips.
+3. **Filtering** — `filter_pure_sage.py` is run manually or as part of the pipeline to produce clean, isolated Great Sage vocal stems in `/opt/raphael-tts-dataset/pure_sage/`.
+4. **Training** — `finetune-gpt-sovits.yml` stops `raphael-tts` and `gpt-sovits-backend`, copies `run_sage_finetune.py` to the training directory, and executes it asynchronously (1800s timeout, 15s poll interval) with the full CUDA 12.6 `LD_LIBRARY_PATH` set.
+5. **Service restart** — After training completes, both systemd services are restarted. The playbook waits up to 120 seconds for port `9880` to open, confirming the backend is serving with the new fine-tuned weights.
 
 ### Key Ports & Paths
 
-- **Inference API**: `127.0.0.1:9880` (gpt-sovits-backend)
-- **Pretrained weights**: `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/gsv-v2final-pretrained/`
-- **
+- **Inference API**: `127.0.0.1:9880` (GPT-SoVITS backend)
+- **Training logs**: `/opt/raphael-tts-dataset/train_sage/logs/raphael_sage/`
+- **Final weights**: `/opt/gpt-sovits/custom_weights/`
+- **Pretrained models**: `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/`
+
+### Memory Management
+
+The Orin Nano uses unified memory shared between
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:36 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:17 AM EST.*
