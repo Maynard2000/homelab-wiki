@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Lab-Runner** is the AI control-plane application running on `ai-master`. It serves as the orchestration layer for the homelab's AI capabilities — handling LLM routing, tool execution, multimodal pipelines (STT, TTS, vision, voice conversion), and the Raphael wiki/chat interface. It runs as a Python application under a systemd user service, deployed and managed via Ansible.
+The **Lab-Runner** is the AI control-plane application running on `ai-master`. It serves as the orchestration layer for the homelab's AI capabilities — handling LLM routing, tool execution, multimodal pipelines, and the Raphael wiki/chat interface. It runs as a Python application under a systemd user service, deployed and managed via Ansible.
 
 ---
 
@@ -21,7 +21,7 @@ The Ansible playbook `ai-master.yml` provisions the following on `ai-master`:
 
 **System packages installed:** `ansible`, `git`, `jq`, `python3-venv`.
 
-A dedicated Python virtual environment is created inside the runner directory, and the application dependencies are installed into it.
+A dedicated Python virtual environment is created inside the runner directory, and application dependencies are installed into it.
 
 ---
 
@@ -29,54 +29,54 @@ A dedicated Python virtual environment is created inside the runner directory, a
 
 ### Web Server & API (`web.py` / FastAPI)
 
-The main entry point is a **FastAPI** application serving on port **8090**. It exposes the Raphael chat interface, wiki pages, and internal APIs for the AI orchestration layer.
+The main entry point is a **FastAPI** application serving on port **8090**. It exposes the Raphael chat interface, wiki pages, and internal APIs for the AI orchestration layer. Key routes include:
+
+- `GET /` — serves `index.html` (the main SPA)
+- `GET /sw.js` — service worker for offline/PWA support
+- `GET /api/threads` — lists conversation threads sorted by last-updated timestamp
+
+The app mounts multiple **routers** that extend its surface area:
+
+- **`profile_router`** — user/profile management
+- **`harness_router`** — proxy to the tool harness system
+- **`ui_version_router`** — tracks and serves UI version metadata
+- **`metrics_router`** — exposes internal metrics; a background `start_metrics_collector()` runs at startup
+- **`kv_lifecycle_router`** — key-value store lifecycle management (from `kv_lifecycle_routes`)
 
 ### Static Frontend (`static/`)
 
 The browser-facing UI lives in `static/` and includes:
 
 - **`app.js`** — Main client-side logic (chat, tab navigation, topology modal, multimodal controls)
-- **`topology_modal.js` / `topology_modal.css`** — Dynamic topology visualization modal (recently updated)
+- **`topology_modal.js` / `topology_modal.css`** — Dynamic topology visualization
+- **`sw.js`** — Service worker for PWA capabilities
 - **`openers/`** — Static assets for file/media openers
 
 ### Parser & Code Intelligence (`web_parser.py`)
 
-A multi-language parser module providing deep code analysis:
+A multi-language parser module providing deep code analysis using:
 
-- **HTML parsing** — Extracts IDs, classes, data-attributes, script/style references via BeautifulSoup
-- **CSS parsing** — Extracts CSS variables, class/ID selectors via `tinycss2`
-- **JavaScript parsing** — Full AST analysis via `tree-sitter` (functions, DOM selectors, fetch calls)
+- **HTML parsing** — via `BeautifulSoup`; extracts element IDs, classes, `data-*` attributes, script sources, and stylesheet links
+- **CSS parsing** — via `tinycss2`; extracts CSS custom properties (`--vars`), class selectors, and ID selectors
+- **JavaScript parsing** — via `tree-sitter` with the `tree_sitter_javascript` grammar; walks the AST to extract function declarations, DOM ID references, DOM selectors, and `fetch()` calls
 
-This powers the "scout and surgery" workflow — giving the AI structural understanding of any frontend codebase before making edits.
+This parser powers the wiki's code-intelligence features, enabling structural analysis of the homelab's own frontend code.
 
-### Multimodal Pipeline (`multimodal.py`)
+### Autonomous Ticket RCA Engine
 
-Handles audio and vision processing:
+A recent addition (commits `faf02b0`, `54340c6`) provides an **autonomous root-cause analysis engine** for service tickets. It processes tickets via JSON, with thinking tokens disabled for structured output, and persists results to a **Mailbox tab** on the homepage.
 
-- **STT** (Speech-to-Text) — Configured via `STT_URL`
-- **TTS** (Text-to-Speech) — Configured via `TTS_URL`
-- **Vision** — Configured via `VISION_URL`
-- **RVC Voice Conversion** — Sends TTS output to an RVC server at `192.168.1.103:8890` for voice cloning/conversion via multipart form upload
+### Agent Mutation Confirmation Gate
 
-### Harness Proxy (`harness_proxy.py`)
+Commit `8c70cff` introduced a **confirmation gate** for agent-initiated mutations — destructive or state-changing actions require explicit user confirmation before execution. Commit `2edbf5b` added inheritance of prior user intent and tool context on confirmation turns, so the agent retains conversational continuity across the confirm/deny boundary.
 
-Recently modified. Acts as the tool-execution harness — managing how the AI's tool calls are parsed, validated, and executed. Recent commit caps consecutive tool parse/lint errors at **2 retries** to prevent runaway loops.
+### Smart Task Routing
 
-### KV Cache & Telemetry
+Recent commits added intelligent routing logic:
 
-- **`kv_lifecycle_routes.py`** — Manages the 4-zone KV cache architecture (recently added) with thread lifecycle management
-- **`metrics_ring.py`** — Ring-buffer metrics collection for the Metrics tab
-- **`telemetry_payload.py`** — Constructs telemetry payloads for monitoring
-
-### Orchestrator
-
-The orchestrator (referenced in commits) implements:
-
-- **4-zone KV cache architecture** — Segmented key-value context management
-- **Thread lifecycle** — Managing conversation threads
-- **Context-aware `create_tool` gate** — Deciding when tools can be created/invoked based on context
-- **Dynamic LLM nodes** — Mode-aware Auto routing across available models
-- **Node override** — Manual model selection per session
+- **Heavy tasks** (audits, scans) are routed to `agx-orin` with a **65K context window** (commits `c0abe0c`, `264c98b`)
+- **Policy questions** skip tool invocation entirely to reduce latency
+- **Tool output size** is capped for audit/scan tasks to prevent context overflow
 
 ---
 
@@ -84,36 +84,29 @@ The orchestrator (referenced in commits) implements:
 
 ### Deployment Flow
 
-1. **Ansible** (`ai-master.yml`) provisions packages, directories, and the Python venv
-2. **Systemd user service** manages the FastAPI process lifecycle
-3. The app listens on **port 8090**
+1. **Ansible** (`ai-master.yml`) installs system packages, creates directories (`lab-runner/`, `tools/`, `systemd/user/`), and sets up the Python venv
+2. The app code is pulled into `/home/maynard/lab-runner`
+3. A **systemd user service** manages the FastAPI process lifecycle
 
-### Data Flow
+### Internal Data Flow
 
 ```
-Browser → :8090 (FastAPI)
-  ├── /static/* → app.js, topology_modal.js/css
-  ├── /api/chat → Orchestrator → LLM (dynamic routing)
-  ├── /api/tools → harness_proxy.py → tool execution
-  ├── /api/multimodal → STT/TTS/Vision/RVC
-  │     └── RVC → 192.168.1.103:8890/convert
-  ├── /api/metrics → metrics_ring.py
-  └── /api/kv-cache → kv_lifecycle_routes.py (4-zone)
+Browser → FastAPI :8090
+  ├── / → static/index.html (SPA)
+  ├── /api/threads → thread store (JSON)
+  ├── profile_router → user profiles
+  ├── harness_router → tool harness proxy
+  ├── metrics_router → metrics collector (background)
+  └── kv_lifecycle_router → KV store management
 ```
 
-### Key Ports
+### Key Libraries
 
-| Service | Port |
-|---------|------|
-| Raphael (FastAPI) | `8090` |
-| RVC Voice Convert | `8890` |
-
-### Recent Architecture Additions
-
-- **Dedicated Profile/Machines tabs** — UI separation for node management
-- **Agent/Brainstorm/Raw themes** — Multiple interaction modes
-- **Chat/Machines/Metrics tabs** — Tabbed interface for different functions
-- **Mode-aware Auto routing** — Intelligent model selection based on task type
+- **FastAPI** — async web framework
+- **BeautifulSoup** — HTML parsing
+- **tinycss2** — CSS parsing
+- **tree-sitter** — JavaScript AST parsing
+- **jq** — JSON processing (system-level)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:58 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:29 AM EST.*
