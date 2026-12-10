@@ -25,66 +25,66 @@ The architecture promotes five core principles:
 | `pihole` (`192.168.1.2`) | RPi 4B v1.1, no GPU | 3.7 GB | DNS / Ad-blocking |
 | `sandbox` (`192.168.1.99`) | RPi 4B v1.5, no GPU | 3.7 GB | Experimentation |
 | `appliance` (`192.168.1.167`) | RPi 4B v1.5, no GPU | 7.6 GB | Utility / Appliance |
-| `pi4-worker-01` (`192.168.1.196`) | RPi 4B v1.1, no GPU | 3.7 GB | General Worker |
+| `pi4-worker-01` (`192.168.1.196`) | RPi 4B v1.1, no GPU | 3.7 GB | Edge Worker |
 
 ---
 
-## Service & Port Map
+## What Each Tier Does
 
-### Tier-2 — Deep Strategist (`agx-orin`)
+### Control Plane — `ai-master`
 
-- **llama-server** on port `8080` — runs `Qwen4-35B-A3B-UD-IQ4_XS` (split GGUF). Handles complex multi-step reasoning, architecture planning, and long-context analysis.
-- **Vision model** (future, on-demand) — planned for visual inference offload.
-- **RAG endpoint** on port `8002` — semantic search and retrieval-augmented generation.
+The orchestrator brain. Runs Python/FastAPI routing, tool registries, and state management. No model weights live here. It dispatches requests to the appropriate inference tier based on query complexity, manages a 4-zone KV cache architecture with thread lifecycle, and enforces a `capability_gate` for tool-call routing. Recent commits added dynamic LLM nodes, mode-aware Auto routing, and dedicated Profile/Machines tabs.
 
-### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
+### Tier-0: Sensory & Memory — `orin-nano`
 
-- **llama-server** on port `8080` — runs `qwen2.5-coder-7b`. Executes fast code generation, tactical Q&A, and routine tool-call reasoning at high token rates on the GTX 1080 Ti's 11 GB VRAM.
+Handles all real-time I/O pipelines:
 
-### Tier-0 — Sensory & Memory (`orin-nano`)
+- **STT** (speech-to-text) on port `8001` — audio transcription
+- **TTS** (text-to-speech) on port `8880` — voice synthesis
+- **Router** on port `8085` — lightweight request routing
+- **Mapper** on port `8003` — entity/namespace mapping
 
-- **Router LLM** on port `8085` — lightweight routing model that classifies incoming requests and decides which tier should handle them.
-- **STT (Speech-to-Text)** on port `8001` — local voice transcription endpoint (`/v1/audio/transcriptions`).
-- **TTS (Text-to-Speech)** on port `8880` — local speech synthesis endpoint (`/v1/audio/speech`).
-- **Mapper** on port `8003` — entity/intent mapping service.
+### Tier-1: Fast Tactician — `maynard-Z170N-Gaming-5`
 
-### Control Plane (`ai-master`)
+Runs `llama-server` on port `8080` with **qwen2.5-coder-7b** loaded. Handles everyday coding queries, quick completions, and tactical execution at high token rates on the GTX 1080 Ti's 11 GB VRAM. Bare-metal inference (no Docker).
 
-- **Raphael orchestrator** — Python/FastAPI application. No model weights stored locally. Routes requests to the appropriate tier based on complexity, mode (Agent / Brainstorm / Raw), and available hardware.
-- **PXE HTTP** on port `8081` — boot-image serving for node provisioning.
+### Tier-2: Deep Strategist — `agx-orin`
+
+The heavyweight reasoning node. Runs three services:
+
+- **llama-server** on port `8080` — loaded with **Qwen4-35B-A3B-UD-IQ4_XS** (multi-part GGUF)
+- **raphael-rag** on port `8002` — semantic RAG search service
+- **qdrant** on port `6333` — vector database for embeddings
 
 ---
 
 ## How It's Wired Together
 
-### Configuration Flow
+### Service Endpoints (from `config.py`)
 
-All service endpoints are defined in `config.py` and resolved from environment variables (`.env` file). Key defaults:
+| Service | Endpoint |
+|:---|:---|
+| LLM (local default) | `http://127.0.0.1:8080/v1` |
+| Tier-1 Coder | `http://192.168.1.103:8080/v1` |
+| Tier-2 Strategist | `http://192.168.1.128:8080/v1` |
+| Router | `http://192.168.1.116:8085/v1` |
+| STT | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG | `http://192.168.1.128:8002` |
+| Vision | `http://192.168.1.128:8082/v1/chat/completions` |
+| Mapper | `http://192.168.1.116:8003` |
 
-- `ROUTER_URL` → `http://192.168.1.116:8085/v1` (orin-nano router)
-- `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1` (agx-orin deep model)
-- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1` (maynard fast model)
-- `STT_URL` → `http://192.168.1.116:8001/v1/audio/transcriptions`
-- `TTS_URL` → `http://192.168.1.116:8880/v1/audio/speech`
-- `RAG_URL` → `http://192.168.1.128:8002`
-- `MAPPER_URL` → `http://192.168.1.116:8003`
+### Data Flow
 
-Additional LLM nodes can be injected at runtime via the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), enabling dynamic scaling without config changes.
+1. User request hits the orchestrator on `ai-master`.
+2. The router (`orin-nano:8085`) classifies complexity and routes to Tier-1 or Tier-2.
+3. Voice input flows through STT (`orin-nano:8001`) → orchestrator → inference tier → TTS (`orin-nano:8880`).
+4. RAG queries hit `agx-orin:8002`, which queries Qdrant (`:6333`) for semantic context.
+5. Tool calls pass through `capability_gate` with a 2-retry cap on consecutive parse/lint errors.
 
-### Request Lifecycle
+### Deployment
 
-1. **Inbound request** hits the orchestrator on `ai-master`.
-2. **Router model** (orin-nano:8085) classifies complexity and selects a tier.
-3. **Mode-aware routing** — Agent mode may chain tool calls across tiers; Brainstorm mode escalates to the 35B model; Raw mode uses the fastest available model.
-4. **4-zone KV cache** (recent commit `350d283`) manages thread lifecycle and context windows across multi-turn conversations.
-5. **Tool gate** — `create_tool` is context-aware; consecutive tool parse/lint errors are capped at 2 retries (commit `44e802c`) to prevent runaway loops.
-
-### Infrastructure-as-Code
-
-- **`inventory.json`** — machine-readable node registry with hardware specs, OS, Docker availability, and last-seen timestamps.
-- **`profile_infra.yaml`** — declarative intent per node: defined roles, services, ports, and systemd units. Tracks drift between `defined` (operator intent) and `detected` (observed reality).
-- **Ansible playbooks** in `~/homelab-iac` provision services. Each worker runs its `llama-server` as a systemd unit (`llama-server.service`), enabled at boot.
-- **Wiki guard** (`_wiki_guard`) enforces linting rules including max 4-column mobile tables and centralized path/markdown validation (commits `c1c32d0`, `
+All worker services are managed via **systemd units** (e.g., `llama-server.service`, `qdrant.service`, `raphael-rag.service`) and provisioned through Ansible playbooks in `~/homelab-iac`. The `profile_infra.yaml` file declares defined vs. detected vs. future state per node, enabling drift detection. SSH access uses `~/.ssh/id_ed25519` with user `ubuntu`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:53 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:48 PM EST.*
