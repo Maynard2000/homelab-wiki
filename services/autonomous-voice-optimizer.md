@@ -28,78 +28,75 @@ The Autonomous Voice Optimizer is a self-tuning pipeline that continuously impro
 
 ### 1. Dataset Mining (`mine_and_align_sage.py`)
 
-Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`) that GPT-SoVITS consumes during fine-tuning.
+Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`). This is the raw material the model trains on.
 
-### 2. Nightly Evaluation Cycle
+### 2. Hyperparameter Grid Sweep
 
-The optimizer synthesizes three benchmark prompts through the live TTS backend (`127.0.0.1:9880`), then scores each output using:
+The optimizer iterates over combinations of training hyperparameters (learning rate, batch size, epochs, etc.) using `itertools`. Each combination produces a new experiment under `…/logs/raphael_sage/`.
 
-- **Word Accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcription.
-- **Fingerprint Similarity** — a 48-dimensional spectral vector (24 log-mel band means + standard deviations) derived from the generated WAV, compared via cosine similarity against a reference fingerprint.
+### 3. Nightly Evaluation & Benchmarking
 
-Results are appended to `history.jsonl` for trend tracking.
+Three fixed benchmark prompts are synthesized each night via the TTS backend at `127.0.0.1:9880`. The resulting WAVs are scored using:
 
-### 3. Hyperparameter Grid Sweep
+- **Word accuracy** — a dynamic-programming edit-distance metric comparing expected vs. actual transcription.
+- **Audio fingerprinting** — a 48-dimensional log-spectral band vector (mean + std across 24 bands) is computed from each WAV to detect drift or degradation over time.
 
-The script iterates over combinations of GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.) using `itertools`. Each trial trains a new experiment under `logs/raphael_sage/`, evaluates it, and records the score.
+Results are appended to `history.jsonl` for longitudinal tracking.
 
 ### 4. Model Promotion
 
-When a trial outperforms the current best, the optimizer:
+When a new experiment scores higher than the current best, the optimizer promotes its weights to `/opt/gpt-sovits/custom_weights` and updates `best_voice_profile.json` — a JSON snapshot of the winning hyperparameter configuration.
 
-1. Copies the winning checkpoint weights into `/opt/gpt-sovits/custom_weights`.
-2. Writes a `best_voice_profile.json` snapshot.
-3. Restarts the TTS backend via `systemctl` (`svc_ctl("restart", …)`) so the new weights take effect.
+### 5. Service Control
 
-### 5. Kokoro Fallback TTS (Orin Node)
-
-A separate Kokoro-82M engine runs on the Orin node, exposed via a FastAPI service:
-
-- **`GET /health`** — returns engine status, active voice, and DSP config.
-- **`POST /v1/audio/speech`** — accepts a `SpeechRequest` (text input, voice name, response format) and returns synthesized WAV audio with peak-normalized stereo output.
-
-This serves as a lightweight fallback or comparison engine alongside the heavier GPT-SoVITS pipeline.
+The script manages the GPT-SoVITS inference service via `systemctl` (restart, reload) to pick up new weights without manual intervention.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Deployment
-
-The training pipeline is deployed via the Ansible playbook `deploy_raphael_train_z170n.yml`, which:
-
-- Runs `ffmpeg` to normalize and silence-trim source audio (`loudnorm=I=-16:TP=-1.0`, 22050 Hz mono).
-- Installs ECAPA-TDNN speaker verification (SpeechBrain) and `faster-whisper` for transcription-based filtering.
-- Sets up the training directory structure and virtualenvs.
-
-The Orin Kokoro engine is deployed via `deploy-orin-kokoro.yml`.
-
-### Service Control
-
-The optimizer manages the TTS backend through systemd:
-
-```python
-def svc_ctl(action: str, unit: str) -> None:
-    subprocess.run(["sudo", "/bin/systemctl", action, unit], check=True)
-```
-
-This allows the script to restart the inference server after promoting new weights without manual intervention.
-
 ### Data Flow
 
-1. **Mining** → produces WAVs + `sage_train.list` in `/opt/raphael-tts-dataset/train_sage/`.
-2. **Training** → GPT-SoVITS reads the list, writes checkpoints to `logs/raphael_sage/`.
-3. **Evaluation** → optimizer calls `127.0.0.1:9880`, synthesizes benchmark prompts, scores outputs.
-4. **Promotion** → best weights copied to `custom_weights/`, profile JSON updated, backend restarted.
-5. **History** → every run's metrics appended to `nightly_eval/history.jsonl` for longitudinal analysis.
+```
+Source Audio
+  → mine_and_align_sage.py (dataset venv)
+    → train_sage/wavs/ + sage_train.list
+      → GPT-SoVITS training (GPT-SoVITS venv)
+        → logs/raphael_sage/<experiment>/
+          → Nightly eval via 127.0.0.1:9880
+            → history.jsonl + fingerprint scoring
+              → Promote best → custom_weights/
+```
 
-### Key Ports and Paths
+### Key Ports & Endpoints
 
-- **TTS Inference**: `127.0.0.1:9880` (GPT-SoVITS backend)
-- **Kokoro API**: FastAPI on Orin node (`/v1/audio/speech`, `/health`)
-- **PYTHONPATH**: set to `/opt/gpt-sovits/repo` + `GPT_SoVITS` subdirectory for all subprocess calls
+- **`127.0.0.1:9880`** — GPT-SoVITS inference API. The optimizer POSTs benchmark text here and receives synthesized WAV for scoring.
 
-The entire system runs as a single script with no external scheduler dependency — it can be invoked manually or via cron for nightly cycles.
+### Python Environments
+
+Two isolated venvs prevent dependency conflicts:
+
+- `/opt/gpt-sovits/venv/bin/python3` — runs training and inference (heavy ML deps: PyTorch, etc.)
+- `/opt/raphael-tts-dataset/venv/bin/python` — runs mining/alignment (lighter audio tooling)
+
+### Environment Variables
+
+The optimizer sets `PYTHONPATH` to include both the repo root and `GPT_SoVITS` subdirectory so that model imports resolve correctly during subprocess calls.
+
+### Systemd Integration
+
+Service restarts are handled via `sudo systemctl <action> <unit>`, ensuring the inference backend reloads with new weights after promotion.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:29 PM EST.*
+
+## Recent Changes (from Git)
+
+Recent commits have focused on hardening the tooling around the optimizer's ecosystem:
+
+- **`reset_sandbox` tool** added with a confirmation gate and boot-timestamp verification via `homelab-iac` inventory — ensures sandbox resets are intentional and validated.
+- **Hang-watchdog** (180s timeout) wired into task heartbeats and the ticket engine for reliability.
+- **Node rename**: `pi4-worker-01` → `worker-01` across telemetry, triage, and inventory files.
+- **Tool fence/think stripping** hardened with syntax retry logic for more robust automated tool invocations.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:47 AM EST.*
