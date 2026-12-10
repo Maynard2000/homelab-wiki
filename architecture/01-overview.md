@@ -29,32 +29,33 @@ The architecture promotes five core principles:
 
 ---
 
-## What Each Tier Does
+## What Each Node Runs
 
-### Control Plane — `ai-master`
+### `ai-master` — Control Plane
 
-The orchestrator brain. Runs Python/FastAPI routing, tool registries, and state management. No model weights live here. It dispatches requests to the appropriate inference tier based on query complexity, manages a 4-zone KV cache architecture with thread lifecycle, and enforces a `capability_gate` for tool-call routing. Recent commits added dynamic LLM nodes, mode-aware Auto routing, and dedicated Profile/Machines tabs.
+The brain that routes requests. Runs the Raphael orchestrator (Python/FastAPI), PXE boot HTTP server on port **8081**, and the web UI. No GPU, no model weights—just routing logic, tool registries, and state.
 
-### Tier-0: Sensory & Memory — `orin-nano`
+### `orin-nano` — Tier-0: Sensory & Memory
 
 Handles all real-time I/O pipelines:
 
-- **STT** (speech-to-text) on port `8001` — audio transcription
-- **TTS** (text-to-speech) on port `8880` — voice synthesis
-- **Router** on port `8085` — lightweight request routing
-- **Mapper** on port `8003` — entity/namespace mapping
+- **STT** (speech-to-text) on port **8001** — `/v1/audio/transcriptions`
+- **TTS** (text-to-speech) on port **8880** — `/v1/audio/speech`
+- **Router** on port **8085** — `/v1` (mode-aware auto-routing)
+- **Mapper** on port **8003** — entity/mapping service
+- **Wiki host** — serves the knowledge base
 
-### Tier-1: Fast Tactician — `maynard-Z170N-Gaming-5`
+### `maynard-Z170N-Gaming-5` — Tier-1: Fast Tactician
 
-Runs `llama-server` on port `8080` with **qwen2.5-coder-7b** loaded. Handles everyday coding queries, quick completions, and tactical execution at high token rates on the GTX 1080 Ti's 11 GB VRAM. Bare-metal inference (no Docker).
+Dedicated discrete-VRAM inference node. Runs `llama-server` on port **8080** with **qwen2.5-coder-7b** loaded. Handles fast, everyday coding and tactical queries at high token throughput.
 
-### Tier-2: Deep Strategist — `agx-orin`
+### `agx-orin` — Tier-2: Deep Strategist
 
-The heavyweight reasoning node. Runs three services:
+The heavyweight reasoning node with 30 GB RAM and Orin GPU. Runs three services:
 
-- **llama-server** on port `8080` — loaded with **Qwen4-35B-A3B-UD-IQ4_XS** (multi-part GGUF)
-- **raphael-rag** on port `8002` — semantic RAG search service
-- **qdrant** on port `6333` — vector database for embeddings
+- **llama-server** on port **8080** — loaded model: `Qwen4-35B-A3B-UD-IQ4_XS` (35B reasoning model for complex planning)
+- **Qdrant** on port **6333** — vector database for semantic search
+- **Raphael-RAG** on port **8002** — retrieval-augmented generation service
 
 ---
 
@@ -64,27 +65,29 @@ The heavyweight reasoning node. Runs three services:
 
 | Service | Endpoint |
 |:---|:---|
-| LLM (local default) | `http://127.0.0.1:8080/v1` |
-| Tier-1 Coder | `http://192.168.1.103:8080/v1` |
-| Tier-2 Strategist | `http://192.168.1.128:8080/v1` |
-| Router | `http://192.168.1.116:8085/v1` |
-| STT | `http://192.168.1.116:8001/v1/audio/transcriptions` |
-| TTS | `http://192.168.1.116:8880/v1/audio/speech` |
-| RAG | `http://192.168.1.128:8002` |
-| Vision | `http://192.168.1.128:8082/v1/chat/completions` |
-| Mapper | `http://192.168.1.116:8003` |
+| Local LLM (default) | `http://127.0.0.1:8080/v1` |
+| Tier-1 Fast (Z170N) | `http://192.168.1.103:8080/v1` |
+| Tier-2 Deep (AGX Orin) | `http://192.168.1.128:8080/v1` |
+| Router (Orin Nano) | `http://192.168.1.116:8085/v1` |
+| STT (Orin Nano) | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS (Orin Nano) | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG (AGX Orin) | `http://192.168.1.128:8002` |
+| Vision (AGX Orin) | `http://192.168.1.128:8082/v1/chat/completions` |
+| Mapper (Orin Nano) | `http://192.168.1.116:8003` |
+| PXE HTTP (ai-master) | `http://127.0.0.1:8081` |
 
 ### Data Flow
 
-1. User request hits the orchestrator on `ai-master`.
-2. The router (`orin-nano:8085`) classifies complexity and routes to Tier-1 or Tier-2.
-3. Voice input flows through STT (`orin-nano:8001`) → orchestrator → inference tier → TTS (`orin-nano:8880`).
-4. RAG queries hit `agx-orin:8002`, which queries Qdrant (`:6333`) for semantic context.
-5. Tool calls pass through `capability_gate` with a 2-retry cap on consecutive parse/lint errors.
+1. **User request** hits the orchestrator on `ai-master`.
+2. The **Router** on `orin-nano:8085` applies mode-aware auto-routing—deciding whether a query needs fast tactical inference, deep reasoning, or tool execution.
+3. **Fast queries** dispatch to `maynard-Z170N:8080` (qwen2.5-coder-7b).
+4. **Complex planning** escalates to `agx-orin:8080` (Qwen4-35B).
+5. **RAG lookups** hit `agx-orin:8002`, which queries Qdrant (`:6333`) for semantic context.
+6. **Voice input** transcribes via `orin-nano:8001`; **voice output** synthesizes via `orin-nano:8880`.
 
-### Deployment
+### Deployment & IaC
 
-All worker services are managed via **systemd units** (e.g., `llama-server.service`, `qdrant.service`, `raphael-rag.service`) and provisioned through Ansible playbooks in `~/homelab-iac`. The `profile_infra.yaml` file declares defined vs. detected vs. future state per node, enabling drift detection. SSH access uses `~/.ssh/id_ed25519` with user `ubuntu`.
+All worker services are managed via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file declares each node's roles, services, ports, and systemd units (e.g., `qdrant.service`, `raphael-rag.service`, `llama-server.service`). A three-state model tracks intent:
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:48 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:51 PM EST.*
