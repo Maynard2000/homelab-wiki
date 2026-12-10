@@ -40,71 +40,89 @@ Installed via `apt`:
 
 ### 2. Directory Structure
 
-The playbook creates the following directories under user `maynard`:
+The playbook creates the following directories under user `mayn`:
 
-- **`/home/maynard/lab-runner/`** — root of the Raphael runner application
-- **`/home/maynard/lab-runner/tools/`** — tool definitions and scripts the AI agent can invoke
-- **`/home/maynard/.config/systemd/user/`** — user-level systemd unit files for the Raphael service
+- `~/homelab-iac/` — cloned infrastructure repo
+- `~/ Raphael/` — Raphael web runner application root
+- `~/ Raphael/venv/` — Python virtualenv for Raphael dependencies
 
-### 3. Python Virtual Environment
+### 3. Raphael Web Runner
 
-A dedicated Python venv is created inside the runner directory, and Raphael's dependencies are installed into it. This isolates the AI agent's Python stack from system packages.
+The primary service on this node is **`raphael-web.service`**, a user-level systemd unit:
 
-### 4. Raphael Runner Service
+- **Port:** `8090`
+- **State:** enabled and running
+- **Framework:** FastAPI-based AI agent interface
+- **Role:** Serves as the Raphael orchestration brain — accepting tasks, dispatching tools, and coordinating multi-node work
 
-The Raphael web runner listens on **port 8090** (defined as `raphael_port` in the playbook vars). It is managed as a **user-level systemd service** (unit files placed in `~/.config/systemd/user/`), started and enabled via the standard service bring-up SOP: deploy via Ansible → start with systemd → verify health and logs.
+The service is defined in `profile_infra.yaml` with:
+
+```yaml
+services:
+  - name: raphael-web
+    port: '8090'
+    unit: raphael-web.service
+    state: enabled
+```
+
+### 4. Role Assignments
+
+Per `profile_infra.yaml`, the node carries these roles:
+
+- **Defined roles:** `control-plane`, `ansible-orchestrator`
+- **Detected roles:** `control-plane`, `ansible-orchestrator`
+- **Future roles:** none planned
+- **Drift:** none — defined and detected state are in sync
 
 ---
 
-## How It Is Wired Together
+## How It's Wired Together
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`ai-master.yml`) targets `hosts: ai-master` with `become: true`.
-2. Key variables:
-   - `ctrl_user: maynard`
-   - `ctrl_home: /home/maynard`
-   - `runner_dir: /home/maynard/lab-runner`
-   - `raphael_port: 8090`
-3. Tasks run in order: install packages → create directories → set up venv → install Raphael → configure systemd user unit → start and enable.
+1. **Provisioning:** The playbook `homelab-iac/playbooks/ai-master.yml` targets `hosts: ai-master` and installs packages, creates directories, and configures the Raphael environment.
+2. **Service Management:** `raphael-web.service` runs as a user-level systemd unit on port `8090`. It is enabled at boot and monitored for state.
+3. **Orchestration:** From this node, Ansible playbooks are executed against other cluster nodes (workers, appliances, Pi-hole, etc.) using the `homelab-iac` inventory.
 
-### Service Architecture
+### Recent Capability Additions
 
-The AI Master Node runs the **Raphael orchestrator**, which has evolved through recent commits to include:
+Recent commits have expanded the node's tooling:
 
-- **4-zone KV cache architecture** — manages conversation context across multiple memory zones for efficient LLM interaction.
-- **Thread lifecycle management** — handles creation, routing, and teardown of agent threads.
-- **Context-aware `create_tool` gate** — dynamically decides when to instantiate new tools based on conversation context.
-- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before escalation, preventing runaway loops.
-- **Dynamic LLM node routing** — the orchestrator routes inference requests to available GPU nodes (like `z170n`) based on mode and availability.
-- **Mode-aware Auto routing** — supports Agent, Brainstorm, and Raw themes with dedicated routing logic.
+- **`reset_sandbox` tool** — A verified tool for immutable overlayroot resets. It passes the `homelab-iac` `inventory.ini` and verifies boot timestamp changes to confirm the reset succeeded. This tool is gated behind the mutating-tools confirmation gate.
+- **180s hang-watchdog** — A background watchdog wired into task heartbeats and the ticket engine, ensuring stalled tasks are detected and escalated.
+- **Hardened tool creation** — `create_tool` now includes fence/think stripping and syntax retry logic for more robust tool generation.
 
-### Data Flow
+### Data Flow Summary
 
 ```
-User → Raphael Web UI (:8090)
-         ↓
-   Orchestrator (KV cache, thread mgmt)
-         ↓
-   Tool execution (local, in /lab-runner/tools/)
-         ↓
-   LLM inference → routed to GPU nodes (e.g., z170n)
+User → Raphael Web (:8090) → Task Engine → Tool Dispatch
+                                         ↓
+                              Ansible Playbooks → Cluster Nodes
+                                         ↓
+                              Telemetry & Ticket Engine
+                              (180s hang-watchdog)
 ```
 
-The node itself does **not** run inference — it orchestrates. All heavy LLM compute is delegated to GPU-equipped nodes in the cluster. The `ai-master` focuses on:
+### Service Bringup SOP
 
-- Serving the web interface
-- Managing tool execution pipelines
-- Maintaining conversation state via the KV cache
-- Routing requests to appropriate inference backends
+Per the standard operating procedure in `wiki.home/runbooks/service-bringup-sop.md`:
 
-### Post-Deployment Hygiene
-
-Per the service bring-up SOP:
-- Health checks verify the service is responding on port 8090.
-- Logs are reviewed for errors or warnings.
-- Changes are committed to the `homelab-iac` repository.
-- The wiki is updated to reflect any new services or configuration changes.
+1. Select the target node
+2. Prepare the service directory (`/opt/<service>`)
+3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
+4. Start and enable the service via systemd
+5. Verify health checks and review logs
+6. Commit changes to `homelab-iac` and update the wiki
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:23 PM EST.*
+
+## Key Facts at a Glance
+
+- **No GPU** — all inference is offloaded; this node is pure orchestration
+- **Single service** — `raphael-web` on port `8090` is the only defined service
+- **Zero drift** — declared state matches detected state perfectly
+- **Upgrade path** — empty DIMM slot allows 32 GB total RAM
+- **Probed:** 2026-12-06T08:51:43Z
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:37 AM EST.*
