@@ -30,71 +30,75 @@ The core service is **Raphael**, a Python web application serving as the homelab
 - **Web Push notifications** via `pywebpush` + `py-vapid`
 - **OpenAI-compatible API routing** to downstream inference nodes
 - **Dynamic LLM node routing** with mode-aware Auto routing and dedicated Profile/Machines tabs
+- **Autonomous root-cause service ticket engine** and homepage Mailbox tab
+- **Agent mutation confirmation gate** with Brainstorm profile context
+- **Code audit indexer** and hardware-agnostic `scan_source_directories` tools
+- **Intelligent task routing**: heavy tasks routed to `agx-orin` with 65K context; audit/scan tasks routed to 65K context with capped tool output; policy questions skip tools entirely
 
 ### Key Python Dependencies
 
 | Package | Purpose |
 |---------|---------|
 | `fastapi` 0.165 + `uvicorn` 0.55 | Async web framework & ASGI server |
-| `openai` 3.61 | Client library for LLM API calls |
+| `openai` 3.61 | OpenAI-compatible client for LLM routing |
+| `httpx2` 2.17 / `aiohttp` 3.14 | Async HTTP for downstream API calls |
 | `pywebpush` 2.5 + `py-vapid` 1.9 | Web Push notification delivery |
-| `httpx2` 2.17 + `aiohttp` 3.14 | Async HTTP client for node routing |
 | `pydantic` 2.14 | Request/response schema validation |
+| `ddgs` 9.16 / `lxml` 6.2 | DuckDuckGo search & HTML parsing for tools |
+| `requests` 2.34 | Synchronous HTTP for tool execution |
 | `python-dotenv` 1.2 | Environment variable loading |
-| `ddgs` 9.16 | DuckDuckGo search integration |
-| `lxml` 6.2 | HTML/XML parsing for tool results |
-| `opentelemetry-api` 1.45 | Observability instrumentation |
+| `PyYAML` 6.0 | YAML config parsing |
+| `cryptography` 51.0 | VAPID key handling for push |
 
 ## Deployment & Wiring
 
 ### Ansible Playbook: `deploy_ai_master.yml`
 
-The control plane is provisioned via an Ansible playbook targeting the `control` host group. The playbook performs these steps in order:
+The entire control plane is provisioned via a single Ansible playbook targeting the `control` host group:
 
-1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, and `openssh-client` via apt.
-2. **Python venv** — creates a virtual environment at `~/lab-runner/.venv`.
-3. **Pinned dependencies** — copies `ai-master-requirements.txt` into the app directory and installs all packages into the venv.
-4. **Systemd user unit** — deploys `raphael-web.service` to `~/.config/systemd/user/`.
-5. **State drop-in** — adds `state.conf` setting `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and `TimeoutStopSec=3`.
-6. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without an active login session.
-7. **Enable & start** — reloads user systemd, enables the unit, and starts it immediately.
+1. **System packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
+2. **Python venv** — creates `~/lab-runner/.venv` and installs pinned dependencies from `ai-master-requirements.txt`
+3. **Systemd user unit** — deploys `raphael-web.service` to `~/.config/systemd/user/`
+4. **State drop-in** — adds `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` via `state.conf`
+5. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without login
+6. **Enable & start** — `systemctl --user enable raphael-web.service`
 
-### Service Configuration
+### Service Details
 
-The `raphael-web.service` unit runs:
-
-```
-uvicorn web:app --host <node-ip> --port 8090
-```
-
-- **Working directory:** `~/lab-runner`
-- **Restart policy:** `always` with 3-second delay
-- **Environment:** `PYTHONUNBUFFERED=1`, `THREADS_STORE_PATH` set via drop-in
+- **Unit**: `raphael-web.service` (user-scoped systemd)
+- **ExecStart**: `~/lab-runner/.venv/bin/uvicorn web:app --host <loopback-ip> --port 8090`
+- **Port**: `8090`
+- **Restart policy**: `always` with 3-second delay
+- **Environment**: `PYTHONUNBUFFERED=1`, `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json`
 
 ### Data Flow
 
 ```
-Browser/PWA → :8090 (Uvicorn) → Raphael FastAPI app
-  ├─ Chat threads → /mnt/raphael-state/chat_threads.json
-  ├─ LLM inference → z170n :8080 (llama.cpp, Qwen2.5-Coder-14B)
-  ├─ TTS pipeline → thinkpad-p53 (Piper, en_US-amy-medium)
-  ├─ Web Push → pywebpush → browser push subscriptions
-  └─ Tool harness → 4-zone KV cache → context-aware execution
+Browser → :8090 (Uvicorn) → Raphael FastAPI
+                                ├── Chat threads → /mnt/raphael-state/chat_threads.json
+                                ├── LLM inference → z170n :8080 (llama.cpp, Qwen2.5-Coder-14B, 24K ctx)
+                                ├── Heavy tasks → agx-orin (65K ctx)
+                                ├── Tool execution → local subprocess / HTTP
+                                └── Web Push → pywebpush → browser VAPID subscription
 ```
 
-### Downstream Worker Nodes
+### Downstream Inference: `z170n`
 
-| Node | Role |
-|------|------|
-| `z170n` | GPU inference (llama.cpp + GTX 1080 Ti, port 8080) |
-| `thinkpad-p53` | TTS server (Piper voice pipeline) |
+The primary GPU worker runs **llama.cpp** on a GTX 1080 Ti:
 
-The `z170n` node runs `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` with a 24,576-token context window, built from source with CUDA architecture 61. The `thinkpad-p53` runs a Piper TTS server deployed via `deploy_raphael_tts_ubuntu.yml` using the `en_US-amy-medium` voice model, with `ffmpeg` and `yt-dlp` installed for audio processing.
+- **Model**: `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf` (alias `qwen2.5-coder-14b`)
+- **Port**: `8080`
+- **Context size**: 24,576 tokens
+- **CUDA arch**: 61 (Pascal)
+- **Stack directory**: `/home/maynard/ai-stack/`
 
-### Port Summary
+### Profile Registration
 
-- **8090** — Raphael FastAPI control plane (Uvicorn on `ai-master`)
-- **8080** — llama.cpp inference server (on `z170n`)
+In `profile_infra.yaml`, `ai-master` is registered with:
+
+- **Roles**: `control-plane`, `ansible-orchestrator`
+- **Service**: `raphael-web` on port `8090`, state `enabled` and `running`
+- **Accelerator**: `none` (confirms no local GPU inference)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:49 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:27 AM EST.*
