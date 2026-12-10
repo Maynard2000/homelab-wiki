@@ -50,9 +50,9 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 
 ### 3. SSH Key & `host_vars` Precedence (2026-11-30)
 
-**Problem:** Even after fixing `hosts.yml`, a leftover `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` file containing `ansible_connection: local` overrode the inventory and caused playbooks to run on `ai-master` (`192.168.1.102`) instead of the target node.
+**Problem:** Even after fixing `hosts.yml`, a leftover `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` file with `ansible_connection: local` overrode the inventory and ran playbooks on `ai-master` (`192.168.1.102`) instead of the target node.
 
-**Fix:** Removed the stale `host_vars` override and installed the public key (`/home/maynard/.ssh/id_ed25519_homelab.pub`) onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker are now active on `192.168.1.99`.
+**Fix:** Removed the stale `host_vars` override and installed `/home/maynard/.ssh/id_ed25519_homelab.pub` onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker are now active on `192.168.1.99`.
 
 **Verified pattern:** Both `sandbox-pi` (`192.168.1.99`) and `appliance-pi` (`192.168.1.167`) connect over passwordless SSH and execute Docker/Ansible tasks cleanly.
 
@@ -62,18 +62,19 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 
 | Rule | Detail |
 |:---|:---|
-| ARM64 images only | Verify `linux/arm64` support for `sandbox-pi` |
-| Alpine userland | Use `community.general.apk` + `ansible.builtin.service` on `appliance-pi` |
-| SSH, never local | Confirm `ansible_connection: ssh` before running playbooks |
-| Port 8080 reserved | Use `8088` (or higher) on `sandbox-pi` |
-| Docker module FQCN | Always use `community.docker.docker_container` |
-| Port mapping order | `HOST:CONTAINER` in Docker port strings |
+| ARM64 check | All images must support `linux/arm64` |
+| Alpine packages | Use `community.general.apk` on `appliance-pi` |
+| Service control | Use `ansible.builtin.service` (OpenRC) |
+| Inventory connection | Always SSH, never `local` |
+| SSH key | `/home/maynard/.ssh/id_ed25519_homelab` |
+| Port 8080 | Reserved on `sandbox-pi` — do not use |
+| Docker module | Use `community.docker.docker_container` |
 
 ---
 
 ## Future Roadmap
 
-The `future-projects.md` file in `homelab-iac` is currently an empty placeholder. No planned projects have been documented yet. This section will be populated as new initiatives are scoped and committed to the repository.
+The `future-projects.md` file in `homelab-iac` remains a placeholder. No active future project entries are currently documented. This section will be populated as new initiatives are scoped and committed to the repository.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:24 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:37 PM EST.*
