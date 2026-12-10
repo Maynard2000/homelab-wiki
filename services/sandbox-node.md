@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Sandbox Node** (`sandbox-pi`) is a Raspberry Pi 4 Model B serving as the homelab's container prototyping and staging environment. It sits at `192.168.1.99` on the LAN and is managed remotely via Ansible over SSH from `ai-master`. Its role is to let you test container images, port bindings, and deployment patterns before promoting anything to production nodes like `appliance-pi`.
+The **Sandbox Node** (`sandbox-pi`) is a Raspberry Pi 4 Model B serving as the homelab's container prototyping and staging environment. It sits at `192.168.1.99` on the LAN and is managed remotely via Ansible over SSH from `ai-master`. Its role is to let you test container images, port bindings, and deployment patterns before promoting anything to production nodes.
 
 ---
 
@@ -10,14 +10,13 @@ The **Sandbox Node** (`sandbox-pi`) is a Raspberry Pi 4 Model B serving as the h
 
 | Attribute | Value |
 |---|---|
-| **Node** | `sandbox-pi` (`192.168.1.99`) |
+| **Node** | `sandbox` (`192.168.1.99`) |
 | **Model** | Raspberry Pi 4 Model B Rev 1.5 |
 | **Architecture** | `aarch64` (ARM64) |
 | **CPU** | Cortex-A72, 4 cores, 1800 MHz |
 | **Storage** | `mmcblk0` (7.4 GB eMMC), `zram0` (compressed swap) |
 | **Network (wired)** | `eth0` — up, 1000 Mb/s, MAC `e4:5f:01:9c:47:6f` |
 | **Network (wireless)** | `wlan0` — down, MAC `e4:5f:01:9c:47:70` |
-| **GPU / PCI** | None detected |
 
 > **Key constraint:** Because this is ARM64, every container image pulled onto this node **must** support `linux/arm64`. This is a hard rule logged in the lessons-learned file and enforced during playbook design.
 
@@ -41,11 +40,7 @@ A single Nginx container is deployed as a staging test workload:
 | **Container port** | `80` |
 | **Restart policy** | `unless-stopped` |
 
-Port `8080` was originally attempted but failed with `address already in use` because a `python3` service already listens on `0.0.0.0:8080`. Port `8088` was chosen instead and verified working.
-
-### 3. Reset Sandbox Tool
-
-A dedicated tool (`reset_sandbox.py`) provides a verified, immutable-overlayroot reset workflow. It is gated behind the mutating-tools confirmation system so it cannot fire accidentally.
+Port `8080` was originally attempted but failed with `address already in use` because a `python3` service already listens on `0.0.0.0:8080`. Port `8088` was chosen as the working alternative.
 
 ---
 
@@ -53,58 +48,58 @@ A dedicated tool (`reset_sandbox.py`) provides a verified, immutable-overlayroot
 
 ### Ansible Playbook: `sandbox_nginx.yml`
 
-The playbook targets the `sandbox` host group and runs with `become: true` (root). It executes these tasks in order:
+The entire node setup is codified in a single Ansible playbook targeting the `sandbox` host group:
 
-1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present.
-2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to `docker`.
-3. **Start Docker service** — `ansible.builtin.service` starts and enables `docker`.
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, binds `8088:80`, sets restart policy `unless-stopped`.
-5. **Verify HTTP 200** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` (delegated to localhost) up to 10 retries with 2-second delays.
-6. **Report status** — Debug message confirms the container is reachable.
+1. **Ensure Docker is installed** — `ansible.builtin.package` installs `docker.io` with cache update.
+2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
+3. **Start Docker service** — `ansible.builtin.service` enables and starts the `docker` systemd unit.
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, starts it with port mapping `8088:80` and `unless-stopped` restart policy.
+5. **Verify Nginx responds** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` for HTTP 200 (up to 10 retries, 2s delay), delegated to `localhost`.
+6. **Report status** — Debug message confirms verification.
 
-### Inventory & SSH
+### Inventory & SSH Connectivity
 
 - **Inventory file:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml`
+- **Structure:** Standard YAML `all → children → sandbox / appliance` hierarchy.
 - **SSH key:** `/home/maynard/.ssh/id_ed25519_homelab`
-- **Structure:** Standard YAML `all → children → sandbox / appliance` with `ansible_connection: ssh` (not `local`).
-- **Pre-flight check:** Always run `ansible -i .../hosts.yml sandbox -m ping` before executing new staging playbooks.
+- **Connection:** SSH (not local). A prior mistake used `ansible_connection: local`, which risked executing tasks on `ai-master` instead of the Pi. This was corrected and the pattern verified with `ansible -i ... sandbox -m ping`.
 
-### Reset Sandbox Workflow (`reset_sandbox.py`)
+### Reset Sandbox Tool (`reset_sandbox.py`)
 
-The reset tool performs a three-step verified reboot:
+A dedicated tool exists for resetting the sandbox to a clean state using its immutable overlayroot filesystem:
 
-1. **Capture boot timestamp** — SSHes to `192.168.1.99` and runs `uptime -s` to record the pre-reset boot time.
-2. **Reboot via Ansible** — Invokes an Ansible reboot command using the `homelab-iac/inventory.ini` inventory file.
-3. **Verify boot timestamp changed** — After the node comes back, it re-checks `uptime -s` and confirms the timestamp differs from the pre-reset value, proving the node truly rebooted.
+1. **Locates the sandbox node** from the `homelab-iac` inventory (`~/homelab-iac/inventory.ini`).
+2. **Records boot timestamp** via `uptime -s` over SSH before reset.
+3. **Triggers a reboot** via Ansible.
+4. **Verifies boot timestamp change** after reboot to confirm the overlayroot reset took effect.
 
-The tool reads node details from the homelab-iac inventory, locates the sandbox node by hostname, and uses the node's IP for direct SSH verification. It is registered in the mutating-tools confirmation gate, meaning it requires explicit approval before execution.
+This tool is gated behind a confirmation step in the mutating-tools pipeline (`reset_sandbox` was added to the confirmation gate per commit `e79e263`).
 
----
-
-## Data Flow Summary
+### Data Flow Summary
 
 ```
-ai-master
+ai-master (control node)
   │
-  ├── Ansible (SSH, key: id_ed25519_homelab)
-  │     └── sandbox_nginx.yml ──► sandbox-pi (192.168.1.99)
-  │           ├── installs docker.io
-  │           ├── deploys nginx_sandbox container
-  │           └── binds 8088 → 80
+  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
+  │         │
+  │         ├── Docker Engine (systemd: docker.service)
+  │         │       └── nginx_sandbox container (:8088 → :80)
+  │         │
+  │         └── overlayroot (immutable FS, reset via reboot)
   │
-  └── reset_sandbox.py
-        ├── SSH: uptime -s (before)
-        ├── Ansible reboot via homelab-iac/inventory.ini
-        └── SSH: uptime -s (after, verify changed)
+  └── homelab-iac/
+        ├── inventory.ini (node registry)
+        ├── sandbox.yaml (hardware profile)
+        └── docs/LESSONS.md (engineering log)
 ```
 
 ---
 
-## Lessons Learned (from `LESSONS.md`)
+## Lessons Learned (Key Entries)
 
-- **Port conflict:** Port `8080` is occupied by a `python3` service on `sandbox-pi`. Always check `ss -tlnp` before assigning container host ports.
-- **Inventory syntax:** Early attempts used play-level list syntax with `ansible_connection: local`, which risked running tasks locally on `ai-master` instead of SSHing to the Pi. Fixed by converting to standard YAML group structure with explicit SSH.
-- **ARM64 images only:** All container images must have `linux/arm64` manifests. This is non-negotiable on this hardware.
+- **Port conflict on 8080:** A `python3` service occupies `0.0.0.0:8080`. Always check `ss -tlnp` before assigning container ports.
+- **Inventory syntax:** Use standard YAML group structure with explicit SSH connection — never `ansible_connection: local` for remote nodes.
+- **ARM64 images only:** All container images must have `linux/arm64` manifests.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:42 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:59 PM EST.*
