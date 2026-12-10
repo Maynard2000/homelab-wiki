@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:11 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:13 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -27,7 +27,7 @@
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-10 01:58 AM EST |
 | Node Deep-Dive: pi4-worker-01 | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-10 02:13 AM EST |
 | Node Deep-Dive: pihole | [`nodes/pihole`](/nodes/pihole) | 2026-12-10 02:03 AM EST |
-| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-09 09:59 PM EST |
+| Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-10 03:13 AM EST |
 | Node Deep-Dive: sandbox | [`nodes/sandbox`](/nodes/sandbox) | 2026-12-10 02:06 AM EST |
 | Service Deep-Dive: Pi-hole DNS, Caddy, autossh & Tailscale | [`services/caddy-and-tailscale`](/services/caddy-and-tailscale) | 2026-12-10 01:38 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-09 09:40 PM EST |
