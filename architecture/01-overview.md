@@ -24,70 +24,68 @@ The architecture promotes five core principles:
 | `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, Orin GPU | 30 GB | Tier-2: Deep Strategist |
 | `pihole` (`192.168.1.2`) | RPi 4B v1.1, no GPU | 3.7 GB | DNS / Ad-blocking |
 | `sandbox` (`192.168.1.99`) | RPi 4B v1.5, no GPU | 3.7 GB | Experimentation |
-| `appliance` (`192.168.1.167`) | RPi 4B v1.5, no GPU | 7.6 GB | Utility / Appliance |
-| `pi4-worker-01` (`192.168.1.196`) | RPi 4B v1.1, no GPU | 3.7 GB | Edge Worker |
+| `appliance` (`192.168.1.167`) | RPi 4B v1.5, no GPU | 7.6 GB | Edge Appliance |
+| `worker-01` (`192.168.1.196`) | RPi 4B v1.1, no GPU | 3.7 GB | Edge Worker |
+
+> **Note:** `worker-01` was renamed from `pi4-worker-01` (commit `da25942`) to decouple node identity from hardware model, per architectural directive DIR-003.
 
 ---
 
-## What Each Node Runs
+## Tier Breakdown & Services
 
-### `ai-master` — Control Plane
+### Tier-0 — Sensory & Memory (`orin-nano`)
 
-The brain that routes requests. Runs the Raphael orchestrator (Python/FastAPI), PXE boot HTTP server on port **8081**, and the web UI. No GPU, no model weights—just routing logic, tool registries, and state.
+Handles real-time I/O: speech-to-text, text-to-speech, semantic RAG search, and the orchestrator router.
 
-### `orin-nano` — Tier-0: Sensory & Memory
+- **STT** — `:8001/v1/audio/transcriptions` (Whisper-based)
+- **TTS** — `:8880/v1/audio/speech`
+- **Mapper** — `:8003` (semantic chunking/embedding)
+- **Router** — `:8085/v1` (orchestrator entry point)
 
-Handles all real-time I/O pipelines:
+### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
 
-- **STT** (speech-to-text) on port **8001** — `/v1/audio/transcriptions`
-- **TTS** (text-to-speech) on port **8880** — `/v1/audio/speech`
-- **Router** on port **8085** — `/v1` (mode-aware auto-routing)
-- **Mapper** on port **8003** — entity/mapping service
-- **Wiki host** — serves the knowledge base
+Runs a fast coding model for everyday queries and code generation.
 
-### `maynard-Z170N-Gaming-5` — Tier-1: Fast Tactician
+- **llama-server** — `:8080`, model: `qwen2.5-coder-7b`
+- Bare-metal inference (no Docker); systemd-managed
 
-Dedicated discrete-VRAM inference node. Runs `llama-server` on port **8080** with **qwen2.5-coder-7b** loaded. Handles fast, everyday coding and tactical queries at high token throughput.
+### Tier-2 — Deep Strategist (`agx-orin`)
 
-### `agx-orin` — Tier-2: Deep Strategist
+Hosts the large reasoning model and vector database for complex planning and RAG retrieval.
 
-The heavyweight reasoning node with 30 GB RAM and Orin GPU. Runs three services:
+- **llama-server** — `:8080`, model: `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF)
+- **Qdrant** — `:6333` (vector store, `qdrant.service`)
+- **Raphael-RAG** — `:8002` (retrieval-augmented generation API, `raphael-rag.service`)
+- **Vision model** — planned on `:8082` (future, on-demand)
 
-- **llama-server** on port **8080** — loaded model: `Qwen4-35B-A3B-UD-IQ4_XS` (35B reasoning model for complex planning)
-- **Qdrant** on port **6333** — vector database for semantic search
-- **Raphael-RAG** on port **8002** — retrieval-augmented generation service
+### Control Plane (`ai-master`)
+
+Lightweight FastAPI orchestrator. Routes requests to the correct tier, manages tool registries, and maintains state. No model weights stored locally.
+
+---
+
+## Recent Additions (from Git)
+
+| Feature | Commit | Summary |
+|:---|:---|:---|
+| Ticket RCA Engine | `faf02b0` | Autonomous root-cause service ticket engine + homepage Mailbox tab |
+| Hang Watchdog | `5bd72a6` | 180s background watchdog wired into task heartbeats |
+| `inspect_docker` tool | `5bb0354` | Verified read-only Docker inspection; `create_tool` routed to `agx-orin` |
+| Grounded RCA | `98577ca` | Ticket RCA investigator grounded in cluster profile + registered tools |
 
 ---
 
-## How It's Wired Together
+## Deployment & Wiring
 
-### Service Endpoints (from `config.py`)
+All worker services are provisioned via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file declares each node's roles, services, ports, and systemd units in a three-state model:
 
-| Service | Endpoint |
-|:---|:---|
-| Local LLM (default) | `http://127.0.0.1:8080/v1` |
-| Tier-1 Fast (Z170N) | `http://192.168.1.103:8080/v1` |
-| Tier-2 Deep (AGX Orin) | `http://192.168.1.128:8080/v1` |
-| Router (Orin Nano) | `http://192.168.1.116:8085/v1` |
-| STT (Orin Nano) | `http://192.168.1.116:8001/v1/audio/transcriptions` |
-| TTS (Orin Nano) | `http://192.168.1.116:8880/v1/audio/speech` |
-| RAG (AGX Orin) | `http://192.168.1.128:8002` |
-| Vision (AGX Orin) | `http://192.168.1.128:8082/v1/chat/completions` |
-| Mapper (Orin Nano) | `http://192.168.1.116:8003` |
-| PXE HTTP (ai-master) | `http://127.0.0.1:8081` |
+- **Defined** — operator-authored intent (authoritative)
+- **Detected** — machine-observed reality (read-only, refreshed by discovery)
+- **Future** — planned work (excluded from drift calculations)
 
-### Data Flow
+Drift is reported per-node; currently all registered nodes show **drift: none**.
 
-1. **User request** hits the orchestrator on `ai-master`.
-2. The **Router** on `orin-nano:8085` applies mode-aware auto-routing—deciding whether a query needs fast tactical inference, deep reasoning, or tool execution.
-3. **Fast queries** dispatch to `maynard-Z170N:8080` (qwen2.5-coder-7b).
-4. **Complex planning** escalates to `agx-orin:8080` (Qwen4-35B).
-5. **RAG lookups** hit `agx-orin:8002`, which queries Qdrant (`:6333`) for semantic context.
-6. **Voice input** transcribes via `orin-nano:8001`; **voice output** synthesizes via `orin-nano:8880`.
-
-### Deployment & IaC
-
-All worker services are managed via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file declares each node's roles, services, ports, and systemd units (e.g., `qdrant.service`, `raphael-rag.service`, `llama-server.service`). A three-state model tracks intent:
+The control plane's `config.py` wires everything together via environment variables, pointing `ROUTER_URL` to `orin-nano:8085`, `ORIN_LLM_URL` to `agx-orin:8080`, `Z170N_LLM_URL` to `maynard:8080`, and `RAG_URL` to `agx-orin:8002`. SSH access uses `~/.ssh/id_ed25519` with a configurable user. PXE boot serving runs locally on `ai-master:8081` for diskless node provisioning.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:51 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:47 AM EST.*
