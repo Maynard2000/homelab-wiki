@@ -2,7 +2,7 @@
 
 ## Overview
 
-The homelab runs a multi-tier text-to-speech stack across three nodes: an **Alpine-based worker** (`pi4-worker-01`) for lightweight ONNX inference, an **Ubuntu compute node** (`thinkpad-p53`) for GPU-accelerated Piper synthesis, and an **NVIDIA Orin Nano** (`orin-nano`) for Kokoro-82M ONNX TTS and GPT-SoVITS fine-tuning. All deployments are driven by Ansible playbooks in `homelab-iac/playbooks/`.
+The homelab runs a multi-tier text-to-speech stack across three nodes, each serving a distinct role: lightweight ONNX inference on Alpine, GPU-accelerated synthesis on Ubuntu, and high-fidelity Kokoro-82M plus GPT-SoVITS fine-tuning on an NVIDIA Orin Nano. All deployments are driven by Ansible playbooks in `homelab-iac/playbooks/`.
 
 ---
 
@@ -37,70 +37,59 @@ The homelab runs a multi-tier text-to-speech stack across three nodes: an **Alpi
 Installs `ffmpeg`, `yt-dlp`, `espeak-ng`, `py3-onnxruntime`, `py3-numpy`, `curl`, `bash`, and `python3` via `apk`. Downloads the **en_US-amy-medium** Piper voice model (`.onnx` + `.onnx.json`) from HuggingFace. Creates a directory tree at `/opt/raphael-tts/` with subdirectories for models, refs, output, and scripts. Deploys:
 
 - **`extract_ref.sh`** — pulls a reference audio clip from a YouTube video (specific timestamp range), normalizes it with `ffmpeg` (highpass/lowpass/loudnorm), and saves a clean WAV reference.
-- **`raphael_speak.py`** — native ONNX Runtime + espeak-ng synthesis wrapper for on-device speech generation without GPU.
+- **`raphael_speak.py`** — native ONNX Runtime + espeak-ng synthesis wrapper that converts text to speech using the downloaded Piper model.
 
 ### Ubuntu GPU Piper Server (`deploy_raphael_tts_ubuntu.yml`)
 
-Installs system dependencies via `apt`, creates a Python virtualenv at `/opt/piper/venv` with `onnxruntime-gpu` and `numpy`. Downloads the same **en_US-amy-medium** voice model into `/opt/piper/voices/`. Deploys a **`server.py`** HTTP server that:
+Installs system dependencies via `apt` (`ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`). Creates a Python virtualenv at `/opt/piper/venv` with `numpy` and `onnxruntime-gpu`. Downloads the same **en_US-amy-medium** voice model into `/opt/piper/voices/`. Deploys a **`server.py`** HTTP server that:
 
-- Loads the ONNX model with `CUDAExecutionProvider` (falls back to CPU).
-- Uses `espeak-ng --ipa=3` for phoneme ID mapping.
+- Loads the ONNX model with `CUDAExecutionProvider` (GPU) and falls back to `CPUExecutionProvider`.
+- Uses `espeak-ng` for phoneme ID mapping.
 - Serves synthesized audio over HTTP via `ThreadingHTTPServer`.
 
 ### Kokoro-82M ONNX TTS (`deploy-orin-kokoro.yml`)
 
-Targets `agx-orin`. Creates `/opt/raphael-multimodal/tts/kokoro/`, installs `kokoro-onnx` and `soundfile` into the multimodal venv, and downloads the Kokoro-82M ONNX model bundle from GitHub. Serves TTS on **port 8880**.
+Targets `agx-orin`. Creates `/opt/raphael-multimodal/tts/kokoro/`. Installs `kokoro-onnx` and `soundfile` into the multimodal venv at `/opt/raphael-multimodal/venv`. Downloads the Kokoro-82M ONNX model and voices bundle from GitHub. Serves TTS on **port 8880**.
 
 ### GPT-SoVITS Fine-Tuning (`finetune-gpt-sovits.yml`)
 
-Stops `raphael-tts` and `gpt-sovits-backend` systemd services to free unified memory. Runs `run_sage_finetune.py` (async, 1800s timeout) for FP32 dataset prep and fine-tuning. Restarts both services and waits for port **9880** to open.
+Targets `orin-nano`. Stops `raphael-tts` and `gpt-sovits-backend` systemd services to free unified memory. Ensures training directory at `/opt/raphael-tts-dataset/train_sage/`. Copies `run_sage_finetune.py` and runs dataset prep + FP32 fine-tuning (SoVITS + GPT) with CUDA library paths configured for aarch64. Restarts both services and waits for GPT-SoVITS backend on **port 9880** (120s timeout).
 
 ### Nightly Voice Optimizer (`nightly-tts-train.yml`)
 
-Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`. Configures a **systemd oneshot service** (`raphael-tts-nightly-train.service`) triggered daily at **03:00 AM** via timer. Grants `maynard` passwordless `systemctl` control over `gpt-sovits-backend` and `raphael-tts` only (via `/etc/sudoers.d/raphael-tts-train`).
+Targets `orin-nano`. Removes deprecated `nightly_tts_trainer.py`. Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`. Configures a sudoers rule allowing `maynard` passwordless `systemctl` control over `gpt-sovits-backend` and `raphael-tts` only. Installs a **oneshot** systemd service (`raphael-tts-nightly-train.service`) with CUDA `LD_LIBRARY_PATH` set for aarch64. Enables a **03:00 AM daily timer** (`raphael-tts-nightly-train.timer`).
 
 ---
 
 ## 4. How It's Wired Together
 
-### Directory Layout
+### Playbook → Node Mapping
 
-| Node | Key Paths |
-|------|-----------|
-| `pi4-worker-01` | `/opt/raphael-tts/{models,refs,output,scripts}` |
-| `thinkpad-p53` | `/opt/raphael-tts/` + `/opt/piper/{voices,venv}` |
-| `orin-nano` | `/opt/raphael-multimodal/tts/kokoro/` + `/opt/raphael-tts-dataset/train_sage/` |
+| Playbook | Target Host |
+|----------|-------------|
+| `deploy_raphael_tts_alpine.yml` | `pi4-worker-01` |
+| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` |
+| `deploy-orin-kokoro.yml` | `agx-orin` |
+| `finetune-gpt-sovits.yml` | `orin-nano` |
+| `nightly-tts-train.yml` | `orin-nano` |
+
+### Key Ports
+
+- **8880** — Kokoro-82M ONNX TTS on `orin-nano`
+- **9880** — GPT-SoVITS backend on `orin-nano`
 
 ### Systemd Units (orin-nano)
 
-- **`raphael-tts`** — Kokoro-82M inference service (port 8880)
-- **`gpt-sovits-backend`** — GPT-SoVITS inference (port 9880)
-- **`raphael-tts-nightly-train.service`** — oneshot voice optimizer, timer at 03:00 daily
+- **`raphael-tts`** — main TTS inference service
+- **`gpt-sovits-backend`** — GPT-SoVITS inference backend
+- **`raphael-tts-nightly-train.service`** — oneshot voice optimizer (03:00 AM daily via timer)
 
 ### Data Flow
 
-1. **Reference extraction** (`extract_ref.sh` on Alpine) pulls and normalizes audio clips for voice cloning.
-2. **Piper synthesis** runs on both Alpine (CPU-only ONNX) and Ubuntu (CUDA-accelerated), using the same voice model.
-3. **Kokoro-82M** on Orin provides higher-quality TTS via port 8880.
-4. **GPT-SoVITS** fine-tuning on Orin improves voice quality nightly; the optimizer restarts inference services with updated weights.
-
-### Deployment Commands
-
-```bash
-# Alpine worker
-ansible-playbook playbooks/deploy_raphael_tts_alpine.yml -e target_worker=pi4-worker-01
-
-# Ubuntu GPU node
-ansible-playbook playbooks/deploy_raphael_tts_ubuntu.yml -e target_worker=thinkpad-p53
-
-# Orin Nano Kokoro
-ansible-playbook playbooks/deploy-orin-kokoro.yml
-
-# GPT-SoVITS fine-tune
-ansible-playbook playbooks/finetune-gpt-sovits.yml
-
-# Nightly optimizer
-ansible-playbook playbooks/nightly-tts-train.yml
+1. **Reference extraction** (`extract_ref.sh` on Alpine) pulls and normalizes audio from YouTube → clean WAV reference.
+2. **Synthesis** — text is phonemized via `espeak-ng`, fed through the Piper ONNX model (CPU on Alpine, GPU on Ubuntu), and returned as audio.
+3. **Fine-tuning** — verified clips are isolated, prepped, and used to fine-tune GPT-SoVITS weights on `orin-nano`. Services are stopped during training to free memory, then restarted with updated weights.
+4. **Nightly optimization** — the autonomous optimizer runs at 03:00 AM, restarting services as needed via passwordless sudo.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:31 PM EST.*
