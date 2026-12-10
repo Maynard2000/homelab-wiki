@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:01 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 04:06 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -86,7 +86,7 @@
 | Autonomous Voice Optimizer | [`services/autonomous-voice-optimizer`](/services/autonomous-voice-optimizer) | 2026-12-10 02:47 AM EST |
 | TTS Environment Inspector | [`services/inspect-tts-env`](/services/inspect-tts-env) | 2026-12-09 11:46 PM EST |
 | Raphael Tool Registry | [`tools/03-tool-registry`](/tools/03-tool-registry) | 2026-12-10 01:32 AM EST |
-| Lab Runner Tool Suite | [`tools/lab-runner-tools`](/tools/lab-runner-tools) | 2026-12-09 11:19 PM EST |
+| Lab Runner Tool Suite | [`tools/lab-runner-tools`](/tools/lab-runner-tools) | 2026-12-10 04:06 AM EST |
 | Lab-Runner Core Engine | [`services/lab-runner-core`](/services/lab-runner-core) | 2026-12-10 12:29 AM EST |
 | Lab-Runner Tool Catalog | [`services/lab-runner-tools-catalog`](/services/lab-runner-tools-catalog) | 2026-12-10 12:31 AM EST |
 
