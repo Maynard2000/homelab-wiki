@@ -36,37 +36,45 @@ The Orin playbook handles model loading, DSP setup, and API server configuration
 
 Recent commits have focused on **operational safety** rather than new voice features:
 
-| Change | Purpose |
+| Commit | Summary |
 |--------|---------|
-| `reset_sandbox` tool added | Immutable overlayroot reset with confirmation gate |
-| `reset_sandbox` wired to inventory | Passes `homelab-iac` `inventory.ini`, verifies boot timestamp change |
-| `create_tool` hardening | Fence/think stripping and syntax retry logic |
-| Hang-watchdog (180s) | Wired into task heartbeats and ticket engine |
-| Worker rename | `pi4-worker-01` → `worker-01` in telemetry, triage, inventory |
+| `e79e263` | Added `reset_sandbox` to mutating-tools confirmation gate |
+| `3aa41d3` | Passes `homelab-iac` inventory.ini; verifies boot timestamp change in `reset_sandbox` |
+| `e6c5a74` | Added verified `reset_sandbox` tool for immutable overlayroot reset |
+| `4cea7fc` | Hardened `create_tool` fence/think stripping and syntax retry |
+| `da25942` | Renamed `pi4-worker-01` → `worker-01` in telemetry, triage, and inventory |
+| `5bd72a6` | Wired 180s background hang-watchdog into task heartbeats and ticket engine |
+
+### Key Safety Mechanisms
+
+- **Mutating-tools confirmation gate**: Destructive operations like `reset_sandbox` now require explicit confirmation before execution, preventing accidental node resets.
+- **Hang-watchdog (180s)**: A background watchdog monitors task heartbeats. If a task produces no heartbeat for 180 seconds, it is flagged and escalated via the ticket engine — critical for long-running TTS synthesis jobs that could stall.
+- **`reset_sandbox` verification**: After a sandbox reset, the tool verifies the operation succeeded by checking that the node's boot timestamp has changed, using the `homelab-iac` inventory for node targeting.
 
 ---
 
-## How It Is Wired Together
+## How It's Wired Together
 
 ### Data Flow
 
-1. **Client** sends a `POST /v1/audio/speech` request with text payload.
-2. **FastAPI server** on the Orin receives the request, loads the Kokoro-82M model via `get_engine()`.
-3. **Model inference** produces raw float32 audio arrays (left/right channels).
-4. **DSP stage** normalizes peaks, clips, and converts to `int16` PCM bytes.
-5. **Response** returns WAV-formatted stereo audio to the caller.
+1. **Client request** → `POST /v1/audio/speech` on the Orin's FastAPI server.
+2. **Kokoro-82M engine** synthesizes raw float32 audio tensors.
+3. **DSP normalization** scales, clips, and converts to `int16` stereo PCM.
+4. **WAV response** returned to the caller.
 
-### Key Implementation Details
+### Task Engine Integration
 
-- The `SpeechRequest` Pydantic model enforces the schema: `input` (str), `voice` (str, default `af_aoede`), `response_format` (str, default `wav`).
-- The `/health` endpoint reports engine name (`kokoro-82m`), active voice, and current DSP configuration — useful for monitoring and readiness probes.
-- Audio conversion uses `np.clip` to hard-limit samples, then scales by `32767.0` and casts to `np.int16` for standard 16-bit PCM encoding.
+The hang-watchdog (`5bd72a6`) ensures that if the TTS synthesis or any downstream task stalls, the system detects it within 180 seconds and opens a ticket — preventing silent failures from going unnoticed.
 
-### Safety Gates
+### Node Naming
 
-The `reset_sandbox` tool (recently added) requires explicit confirmation before executing and validates success by checking that the node's boot timestamp has changed after the overlayroot reset. This prevents accidental sandbox destruction and confirms the reset actually took effect.
-
-The 180-second hang-watchdog monitors task heartbeats — if a task stops reporting within 180 seconds, the watchdog triggers and the ticket engine logs the incident. This catches stuck TTS inference jobs or deadlocked audio pipelines before they cascade.
+Per commit `da25942`, the worker node formerly known as `pi4-worker-01` is now consistently referenced as **`worker-01`** across telemetry metadata, triage logic, and Ansible inventory files. Any references to the old name are stale.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 05:02 AM EST.*
+
+## Summary
+
+The voice stack is a single-purpose TTS deployment on the Jetson AGX Orin, provisioned via Ansible and hardened with operational safeguards. Recent work prioritized **reliability** — confirmation gates, hang detection, and verified resets — over new audio features.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:01 PM EST.*
