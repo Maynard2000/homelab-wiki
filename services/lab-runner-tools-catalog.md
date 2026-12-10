@@ -4,6 +4,8 @@
 
 The **Lab-Runner** is the AI-assisted orchestration layer for this homelab. It provides a suite of tools that an LLM agent can invoke to inspect, audit, and manage cluster nodes over SSH. The system has evolved through recent commits to support dynamic LLM node routing, mode-aware auto-routing, a 4-zone KV cache architecture, and hardened tool-parsing with retry caps.
 
+Recent development has added an **autonomous root-cause service ticket engine** (ticket RCA investigator grounded in cluster profile and registered tools), a **homepage Mailbox tab** for ticket persistence, and smart routing logic that sends heavy tasks to `agx-orin` with 65K context while skipping tools on policy questions.
+
 ---
 
 ## Installed Tools
@@ -20,6 +22,8 @@ The following tools are registered and available to the agent harness:
 | `create_tool` | Scaffold a new tool (only on explicit user request) |
 | `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
 | `fetch_url` | Fetch and extract readable plain text from a URL |
+| `read_inventory` | Read and return the current cluster inventory state |
+| `scan_source_directories` | Deep file scan of source repos with content hashing |
 
 ---
 
@@ -31,58 +35,60 @@ The following tools are registered and available to the agent harness:
 
 - **`cluster_health`** — A fast, read-only sweep across all discovered nodes. Checks core services and reports pass/fail status. Designed for quick situational awareness.
 
-- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all nodes. Helpful for thermal monitoring in the homelab.
+- **`cluster_temps`** — Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes in `inventory.json`.
 
-- **`cluster_uptime`** — Reports how long each node has been up and its 1-minute load average. Quick indicator of system stress.
+- **`cluster_uptime`** — Reports uptime and 1-minute load average across all nodes in `inventory.json`.
 
-- **`create_tool`** — A gated tool: the agent only invokes this when the user explicitly asks to build a new tool. It scaffolds the tool definition and registers it.
+- **`create_tool`** — ONLY invoked when the user explicitly asks to create, build, or make a new tool. Scaffolds a new tool definition.
 
-- **`discover_nodes`** — Scans the local LAN for SSH-accessible machines, detects OS, init system, hardware (RAM, GPU), and Docker status, then updates `inventory.json` and `inventory.md`.
+- **`discover_nodes`** — Scans the local LAN to discover SSH-accessible cluster nodes. Detects OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`.
 
-- **`fetch_url`** — Retrieves a URL and extracts readable plain-text content, useful for pulling documentation or web resources into the agent's context.
+- **`fetch_url`** — Fetches a URL and extracts readable plain text content from the response.
 
----
+- **`read_inventory`** — Reads and returns the current state of the cluster inventory, confirming which nodes are registered and their properties.
 
-## Architecture & Wiring
-
-### Agent Harness & Tool Parsing
-
-The agent loop parses tool calls via `json.loads` on `function.arguments`. Recent commit `44e802c` caps consecutive tool parse/lint errors at **2 retries** before aborting, preventing runaway loops on malformed LLM output.
-
-### 4-Zone KV Cache Architecture
-
-Commit `350d283` introduced a **4-zone KV cache** with thread lifecycle management and a context-aware `create_tool` gate. This means:
-
-- Tool definitions are cached in zones to reduce redundant LLM context loading.
-- Thread lifecycle hooks manage cache invalidation between sessions.
-- The `create_tool` gate checks context before allowing new tool creation.
-
-### Dynamic LLM Node Routing
-
-Commit `1a069cb` added **dynamic LLM nodes** with **mode-aware Auto routing** and dedicated **Profile/Machines tabs**. The orchestrator can now:
-
-- Route requests to different LLM backends based on mode (Agent, Brainstorm, Raw themes from commit `385dee7`).
-- Override node selection per-request.
-- Display available machines and metrics in dedicated UI tabs.
-
-### Node Inventory
-
-All cluster tools reference `inventory.json` as the source of truth for node addresses, credentials, and hardware metadata. The `discover_nodes` tool keeps this file current via LAN scanning.
-
-### Wiki Guard
-
-Commits `c1c32d0` and `5c1e1ca` centralized path/markdown linting and error recovery in `_wiki_guard`, enforcing a **max 4-column mobile table** rule across all wiki pages.
+- **`scan_source_directories`** — Performs a deep file scan of specified source directories (e.g., `~/lab-runner`, `~/homelab-iac`). Supports configurable max files, depth limits, hidden file inclusion, content scanning, and hash limits. Used for compliance audits and hardware-agnostic directive verification.
 
 ---
 
-## Data Flow Summary
+## Recent Architecture Additions
 
-1. **User request** → Agent harness parses intent
-2. **Tool selection** → Agent picks tool from catalog, constructs JSON arguments
-3. **Execution** → Tool runs over SSH against nodes listed in `inventory.json`
-4. **Response** → Results returned to agent, formatted for user consumption
+### Ticket RCA Engine
 
-The system is designed around **read-only safety** — most tools audit and report rather than modify state, with `create_tool` as the only write-path tool, gated behind explicit user intent.
+A new **autonomous root-cause service ticket engine** has been added. It is grounded in the cluster profile and registered tools, meaning it can autonomously investigate service tickets by invoking diagnostic tools and correlating results. Key behaviors:
+
+- Thinking tokens are disabled for JSON ticket RCA to keep output structured
+- Prior user intent and tools are inherited on mutation confirmation turns
+- Results persist to the homepage **Mailbox tab**
+
+### Smart Routing
+
+Recent commits introduced intelligent task routing:
+
+- **Heavy tasks** (audits, scans, large-context analysis) are routed to `agx-orin` with a 65K context window
+- **Policy questions** skip tool invocation entirely
+- **Tool output size** is capped for audit/scan tasks to prevent context overflow
+
+### Source Compliance Scanning
+
+The `scan_source_directories` tool enables automated verification against hardware-agnostic directives (DIR-001 through DIR-008). A typical workflow:
+
+1. Scan `~/lab-runner` and `~/homelab-iac` with content scanning enabled
+2. Read live inventory with `read_inventory`
+3. Cross-reference findings against directive rules
+4. Report violations or confirm compliance
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:01 PM EST.*
+
+## Deployment & Wiring
+
+The Lab-Runner operates as an agent harness that orchestrates tool calls against cluster nodes via SSH. Key architectural points:
+
+- **Inventory-driven**: All node-targeting tools read from `inventory.json` as the source of truth
+- **LLM routing**: Tasks are dispatched to different model endpoints based on complexity — lighter tasks use local models (e.g., `qwen2.5-coder-14b` on `z170n`), heavy tasks route to `agx-orin`
+- **4-zone KV cache**: Supports long-context sessions by partitioning cache across zones
+- **Retry caps**: Tool parsing includes hardened retry logic to prevent infinite loops on malformed responses
+- **Ticket persistence**: RCA results are stored and surfaced via the homepage Mailbox tab for review
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:31 AM EST.*
