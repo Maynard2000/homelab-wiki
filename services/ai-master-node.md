@@ -42,17 +42,17 @@ Installed via `apt`:
 
 The playbook creates the following directories under user `maynard`:
 
-- `/home/maynard/lab-runner` — root of the Raphael runner workspace
-- `/home/maynard/lab-runner/tools` — tool definitions and scripts for the AI agent
-- `/home/maynard/.config/systemd/user` — user-level systemd unit files
+- **`/home/maynard/lab-runner/`** — root of the Raphael runner application
+- **`/home/maynard/lab-runner/tools/`** — tool definitions and scripts the AI agent can invoke
+- **`/home/maynard/.config/systemd/user/`** — user-level systemd unit files for the Raphael service
 
 ### 3. Python Virtual Environment
 
-A Python venv is created inside the runner directory, and Raphael's dependencies are installed into it. This isolates the AI agent's Python stack from the system Python.
+A dedicated Python venv is created inside the runner directory, and Raphael's dependencies are installed into it. This isolates the AI agent's Python stack from system packages.
 
 ### 4. Raphael Runner Service
 
-The Raphael runner is a **FastAPI-based web application** that listens on **port 8090**. It exposes an HTTP API that serves as the AI agent interface — accepting prompts, dispatching tool calls, and returning structured responses. The service runs as a **user-level systemd unit** under `maynard`, ensuring it starts on login/boot without requiring root.
+The Raphael web runner listens on **port 8090** (defined as `raphael_port` in the playbook vars). It is managed as a **user-level systemd service** (unit files placed in `~/.config/systemd/user/`), started and enabled via the standard service bring-up SOP: deploy via Ansible → start with systemd → verify health and logs.
 
 ---
 
@@ -66,44 +66,45 @@ The Raphael runner is a **FastAPI-based web application** that listens on **port
    - `ctrl_home: /home/maynard`
    - `runner_dir: /home/maynard/lab-runner`
    - `raphael_port: 8090`
-3. Tasks run in order: install packages → create directories → set up venv → install Raphael → configure systemd user unit.
+3. Tasks run in order: install packages → create directories → set up venv → install Raphael → configure systemd user unit → start and enable.
 
-### Network & Ports
+### Service Architecture
 
-| Service | Port | Protocol |
-|---------|------|----------|
-| Raphael Runner | 8090 | HTTP |
+The AI Master Node runs the **Raphael orchestrator**, which has evolved through recent commits to include:
 
-The node communicates over `eno1` at 1000 Mb/s. Inbound requests hit port 8090; outbound requests (e.g., to inference nodes like `z170n`) use standard ephemeral ports.
+- **4-zone KV cache architecture** — manages conversation context across multiple memory zones for efficient LLM interaction.
+- **Thread lifecycle management** — handles creation, routing, and teardown of agent threads.
+- **Context-aware `create_tool` gate** — dynamically decides when to instantiate new tools based on conversation context.
+- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before escalation, preventing runaway loops.
+- **Dynamic LLM node routing** — the orchestrator routes inference requests to available GPU nodes (like `z170n`) based on mode and availability.
+- **Mode-aware Auto routing** — supports Agent, Brainstorm, and Raw themes with dedicated routing logic.
 
-### Recent Architecture Changes
+### Data Flow
 
-Per recent commits, the orchestrator now features:
+```
+User → Raphael Web UI (:8090)
+         ↓
+   Orchestrator (KV cache, thread mgmt)
+         ↓
+   Tool execution (local, in /lab-runner/tools/)
+         ↓
+   LLM inference → routed to GPU nodes (e.g., z170n)
+```
 
-- **4-zone KV cache architecture** — manages context windows across multiple zones for efficient memory use during long conversations.
-- **Thread lifecycle management** — handles creation, persistence, and cleanup of conversation threads.
-- **Context-aware `create_tool` gate** — dynamically decides whether to instantiate a new tool based on conversation context.
-- **Tool parse/lint error cap** — consecutive tool parse or lint errors are capped at 2 retries before the harness gives up, preventing runaway loops.
+The node itself does **not** run inference — it orchestrates. All heavy LLM compute is delegated to GPU-equipped nodes in the cluster. The `ai-master` focuses on:
 
-### Service Bring-Up SOP
+- Serving the web interface
+- Managing tool execution pipelines
+- Maintaining conversation state via the KV cache
+- Routing requests to appropriate inference backends
 
-Following the standard runbook, the node is brought online by:
+### Post-Deployment Hygiene
 
-1. Selecting the node (`ai-master`).
-2. Ensuring `/home/maynard/lab-runner` exists.
-3. Running the Ansible playbook.
-4. Starting the systemd user service.
-5. Verifying health via HTTP check on port 8090 and reviewing logs.
+Per the service bring-up SOP:
+- Health checks verify the service is responding on port 8090.
+- Logs are reviewed for errors or warnings.
+- Changes are committed to the `homelab-iac` repository.
+- The wiki is updated to reflect any new services or configuration changes.
 
 ---
-
-## Role in the Cluster
-
-The AI Master Node does **not** perform GPU inference. Instead, it:
-
-- Orchestrates infrastructure via Ansible playbooks across all homelab nodes.
-- Hosts the Raphael AI agent, which can invoke tools, query other services, and route inference requests to GPU-equipped nodes.
-- Serves as the single pane of glass for homelab automation and AI-driven operations.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:37 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:23 PM EST.*
