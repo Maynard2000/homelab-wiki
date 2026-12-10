@@ -50,46 +50,47 @@ Port `8080` was originally attempted but failed with `address already in use` be
 
 ### Ansible Inventory
 
-The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure (`all → children → sandbox / appliance`). SSH is the connection method, authenticated with the key `/home/maynard/.ssh/id_ed25519_homelab`. An earlier misconfiguration using `ansible_connection: local` was corrected to ensure playbooks execute remotely on `sandbox-pi` rather than locally on `ai-master`.
+The node is defined in `/home/maynard/.hermes/inventories/sandbox/hosts.yml` using a standard YAML structure:
 
-**Pre-flight check (always run before new playbooks):**
-
-```bash
-ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
+all → children → sandbox / appliance
+```
+
+- **Connection:** SSH via `/home/maynard/.ssh/id_ed25519_homelab` (never `local` — this was a past misconfiguration that risked running playbooks on `ai-master` instead of the remote Pi).
+- **Pre-flight check:** Always run `ansible -i .../hosts.yml sandbox -m ping` before executing staging playbooks.
 
 ### Playbook: `sandbox_nginx.yml`
 
 The deployment playbook runs against the `sandbox` host group with `become: true` (root privileges). Here is the task flow:
 
-1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present with cache update.
+1. **Install Docker** — `ansible.builtin.package` installs `docker.io` with cache update.
 2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
-3. **Start Docker service** — `ansible.builtin.service` starts and enables the `docker` systemd unit.
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, starts it with port mapping `8088:80`, and sets restart policy to `unless-stopped`.
-5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with 2-second delays until HTTP 200 is returned.
-6. **Report status** — `ansible.builtin.debug` outputs the final verification result.
+3. **Start Docker service** — `ansible.builtin.service` ensures Docker is `started` and `enabled` on boot.
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, starts it with port mapping `8088:80`, and sets `restart_policy: unless-stopped`.
+5. **Verify HTTP response** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay, expecting HTTP 200.
+6. **Report status** — `ansible.builtin.debug` outputs the final verification message.
 
-### Data Flow Summary
+### Data Flow
 
 ```
-ai-master (Ansible controller)
+ai-master (Ansible control)
   │  SSH (id_ed25519_homelab)
   ▼
 sandbox-pi (192.168.1.99)
-  ├── systemd: docker.service (enabled, started)
-  ├── Docker Engine (docker.io)
-  │     └── nginx_sandbox container
-  │           ├── image: nginx:alpine (ARM64)
-  │           ├── port: 8088 → 80
-  │           └── restart: unless-stopped
-  └── python3 service (pre-existing, port 8080)
+  │  systemd: docker.service
+  ▼
+nginx_sandbox container
+  │  port 8088 → 80
+  ▼
+HTTP 200 verified from localhost
 ```
 
-### Lessons Learned (Operational Notes)
+### Lessons Learned & Guardrails
 
-- **Port conflicts:** Always check for existing listeners before assigning host ports. Port `8080` is occupied by a `python3` service on this node.
-- **ARM64 images only:** Verify image architecture compatibility before pulling.
-- **Inventory hygiene:** Never use `ansible_connection: local` for remote nodes — always confirm SSH connectivity with a ping module first.
+- **Port conflicts:** Always check for existing listeners before binding host ports. The `python3` service on `8080` is a known blocker.
+- **ARM64 images only:** Verify `linux/arm64` support before pulling any image.
+- **Inventory syntax:** The inventory must use proper `all → children` YAML structure with SSH connection — play-level list syntax and `ansible_connection: local` are explicitly prohibited.
+- **Module note:** `community.docker.docker_container` is used (not `ansible.builtin.docker_container`) for full container management capabilities.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 06:42 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 10:28 PM EST.*
