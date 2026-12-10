@@ -55,6 +55,25 @@ The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker
 
 ---
 
+## Immutable Root Filesystem (overlayroot)
+
+The `sandbox-immutable.yml` playbook configures a **tmpfs-based overlayroot** so that every reboot resets the root filesystem back to a clean base image. This makes `sandbox` ideal for disposable experiments—any accidental breakage is wiped on restart.
+
+**Configuration:**
+
+- **Overlay mode:** `tmpfs:size=1536m` (1.5 GB RAM-backed overlay)
+- **Config file:** `/etc/overlayroot.conf`
+- **Initramfs hook:** Rebuilt via `update-initramfs -u` when config changes
+
+**How to update the base OS:**
+
+1. Run the playbook with `-e overlay_mode=disabled`
+2. Reboot (now writable)
+3. Apply patches/updates
+4. Re-enable overlayroot and reboot again
+
+---
+
 ## Network Interfaces
 
 | Interface | State | Speed | Driver |
@@ -62,68 +81,49 @@ The `sandbox_nginx.yml` playbook deploys a lightweight Nginx instance via Docker
 | `eth0` | up | 1000 Mb/s | `bcmgenet` |
 | `wlan0` | down | n/a | `brcmfmac` |
 
-The node uses wired Ethernet exclusively. Wi-Fi is present but disabled.
+Only wired Ethernet is active. Wi-Fi is available but unused.
 
 ---
 
 ## Deployment & Wiring
 
-### How It Fits Together
+### Ansible Playbooks
 
-```
-┌─────────────────────────────────────────────┐
-│  sandbox (192.168.1.99)                     │
-│                                             │
-│  ┌───────────────────────────────────────┐  │
-│  │  Docker Engine (docker.io)            │  │
-│  │  ┌─────────────────────────────────┐  │  │
-│  │  │  nginx_sandbox (nginx:alpine)   │  │  │
-│  │  │  :80 → host :8088              │  │  │
-│  │  └─────────────────────────────────┘  │  │
-│  └───────────────────────────────────────┘  │
-│                                             │
-│  eth0: 1000 Mb/s → LAN                     │
-└─────────────────────────────────────────────┘
-```
+| Playbook | Purpose |
+|----------|---------|
+| `sandbox_nginx.yml` | Deploy Nginx container |
+| `sandbox-immutable.yml` | Configure tmpfs overlayroot |
 
-### Service Bring-Up SOP
-
-Per the homelab runbook (`service-bringup-sop.md`), deploying anything new on `sandbox` follows this sequence:
-
-1. **Prepare Directory** — Create the service directory on the node (e.g., `/opt/<service>`)
-2. **Deploy via Ansible** — Run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`
-3. **Start & Enable** — Ensure the service is running via systemd or Docker restart policy
-4. **Verify** — Health check the endpoint, review logs
-5. **Commit & Document** — Push changes to `homelab-iac`, update wiki
+Both playbooks target `hosts: sandbox` with `become: true` (root privileges).
 
 ### Data Flow
 
-- **Inbound:** HTTP requests to `192.168.1.99:8088` hit the Nginx container on port 80
-- **Outbound:** The node can reach other homelab nodes (e.g., `agx-orin`, `maynard-Z170N-Gaming-5`) over the LAN for testing integrations
-- **No persistent data** — The Nginx container runs with default config; no volumes are mounted
+```
+Operator → Ansible → sandbox (192.168.1.99)
+                         ↓
+                    Docker daemon
+                         ↓
+                    nginx_sandbox:8088
+```
 
----
+No systemd services are formally registered in `profile_infra.yaml` for this node. The Nginx container runs under Docker's restart policy (`unless-stopped`), not a systemd unit.
 
-## Profile Registration
+### Recent Git Activity
 
-From `profile_infra.yaml`, the sandbox node is registered with:
-
-- **Roles (defined & detected):** `staging-worker`, `ci-sandbox`
-- **Services defined:** `[]` (empty — Nginx is ad-hoc, not formally tracked)
-- **Services detected:** `[]`
-- **Drift:** `none`
-- **Loaded models:** none
-
-This means the node is intentionally lightweight in its formal profile. The Nginx container is a manual/experimental deployment rather than a managed service with a systemd unit or formal profile entry.
+Recent commits show `sandbox` is referenced in:
+- Telemetry metadata (renamed from `pi4-worker-01` to `worker-01`)
+- Task heartbeats and ticket engine wiring
+- Tool routing (`create_tool` routes to `agx-orin`, not sandbox)
 
 ---
 
 ## Key Takeaways
 
-- **ARM64 only** — All container images must support `aarch64`
-- **No formal service management** — Services are deployed ad-hoc via Ansible playbooks, not tracked in `profile_infra.yaml`
-- **Docker-based** — The node relies on Docker for containerized workloads rather than native systemd services
-- **Safe experimentation** — Nothing here impacts production; ideal for testing new playbooks, container configs, or network integrations before rolling out to `agx-orin` or `maynard-Z170N-Gaming-5`
+1. **Disposable by design** — overlayroot ensures no persistent state survives reboot
+2. **ARM64 constraint** — all containers must support `linux/arm64`
+3. **No formal services** — operates as ad-hoc experimentation target
+4. **Docker-first** — containerized workloads, not systemd services
+5. **Safe staging ground** — test playbooks here before promoting to production nodes
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 12:57 AM EST.*
