@@ -4,7 +4,7 @@
 
 The Wiki Automation & Curation Tools are a suite of Python-based utilities that keep the homelab's internal wiki (OtterWiki) continuously up to date. Rather than requiring manual documentation effort, these tools inspect recent Git commits across the lab's infrastructure repositories, pull relevant context from a RAG (Retrieval-Augmented Generation) knowledge base, and then use an LLM — prompted as "Raphael, sole author of wiki.home" — to synthesize or update wiki pages automatically. The system runs on the `agx-orin` machine and supports both one-shot manual steps and a background curation loop that works through subjects one at a time.
 
-Recent development has focused on three areas: a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate in the orchestrator, **error-recovery hardening** in the harness (capping consecutive tool parse/lint errors at 2 retries), and **centralized linting** in `_wiki_guard` with a max 4-column mobile table linter.
+Recent development has focused on four areas: **hardening the `create_tool` fence/think stripping and syntax retry logic**, **adding `reset_sandbox` to the mutating-tools confirmation gate**, **wiring a 180-second background hang-watchdog into task heartbeats and the ticket engine**, and **renaming `pi4-worker-01` to `worker-01`** across telemetry metadata, triage, and inventory.
 
 ---
 
@@ -18,74 +18,85 @@ Recent development has focused on three areas: a **4-zone KV cache architecture*
 | `wiki_manage.py` | `lab-runner/tools/wiki_manage.py` | Low-level wiki CRUD (create, read, delete pages) |
 | `wiki_read.py` | `lab-runner/tools/wiki_read.py` | Reads existing wiki page content |
 | `wiki_write.py` | `lab-runner/tools/wiki_write.py` | Publishes new or updated wiki page content |
-| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Searches for relevant documentation and runbook context |
-| `_wiki_guard.py` | `lab-runner/tools/_wiki_guard.py` | Centralized path/markdown linting and error recovery |
+| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Searches the public web for docs, releases, troubleshooting |
+| `capability_gate.py` | `lab-runner/capability_gate.py` | Intent detection and mutating-tool confirmation gate |
 
 ---
 
-## What Each Service Does
+## What Each Service / Component Does
 
 ### `curate_wiki.py` — Orchestrator
 
-The top-level driver. It accepts a subject (or iterates through a manifest), detects recent Git changes in the relevant infrastructure repos, assembles context via RAG, and hands everything to the planner for LLM synthesis. Recent commits added a **4-zone KV cache architecture** with thread lifecycle management and a context-aware `create_tool` gate, meaning the orchestrator now decides intelligently when to invoke downstream tools rather than firing them unconditionally.
+The top-level entry point. It accepts a subject name, pulls recent Git diffs from the relevant infrastructure repo, queries the RAG knowledge base for context, and hands everything to `_wiki_planner.py` for LLM synthesis. The output is published via `wiki_write.py`.
 
 ### `_wiki_planner.py` — Prompt Builder & Synthesizer
 
 Constructs the LLM prompt by combining:
-- Recent commit diffs from infrastructure repos
-- RAG-retrieved context chunks from the vector store
+- Recent commit messages and diffs
+- RAG-retrieved context chunks
 - The existing wiki page (if updating)
 
-The LLM (served on `z170n` at `192.168.1.103`) generates the page content. Recent commits added **mode-aware Auto routing** and dedicated **Profile/Machines tabs**, allowing the planner to select different synthesis strategies depending on the page type.
+It then calls the LLM and returns the synthesized Markdown.
 
 ### `_wiki_architect.py` — Taxonomy Manager
 
-Loads the subject manifest and optimizes the wiki's page structure — deciding which pages should exist, how they relate, and what topics they cover.
+Loads a subject manifest (the list of all wiki pages the lab should document) and ensures the wiki's structure stays organized. It can detect gaps and suggest new pages.
 
-### `wiki_write.py` — Publisher
+### `wiki_write.py` — Page Publisher
 
-Writes the synthesized Markdown to OtterWiki's Git-backed repository at `/opt/otterwiki/app-data/repository`. After a successful write, a **Git post-commit hook** triggers a Python re-indexer that chunks the new page and updates the vector store.
+Pushes new or updated Markdown content to OtterWiki. After a successful write, a **Git post-commit hook** in `/opt/otterwiki/app-data/repository` triggers a re-indexer so the semantic vector RAG stays current.
 
-### `wiki_search.py` — Context Retriever
+### `wiki_search.py` — Web & Semantic Search
 
-Upgraded from exact keyword/regex matching to **semantic vector retrieval**. It embeds the query via `z170n` (`192.168.1.103`) and returns the top 3–5 matching Markdown chunks from the vector store on `sandbox` (`192.168.1.99`). This allows Raphael to find relevant runbooks by concept without filling the 24,576-token context window.
+Searches the public web for up-to-date documentation, release notes, or troubleshooting info. It accepts a `query` argument and returns relevant results. A planned upgrade will embed the query via the `z170n` node and return the top 3–5 matching Markdown chunks from the sandbox using semantic vector retrieval.
 
-### `_wiki_guard.py` — Linting & Error Recovery
+### `capability_gate.py` — Intent & Mutation Gate
 
-Centralizes all path validation and Markdown linting. Enforces a **max 4-column mobile table linter** to keep wiki pages readable on phones. Handles error recovery with a cap of 2 consecutive retries before escalating.
+This module classifies incoming requests as read-only or mutating. It maintains a set of **mutating tools** that require explicit confirmation before execution:
+
+- `remember_fact`
+- `git_sync`
+- `wiki_write`
+- `wiki_manage`
+- `restart_service`
+- `update_topology_cfg`
+- `create_tool`
+- `save_skill`
+- `reset_sandbox` *(recently added)*
+
+When a mutating tool is detected, the gate returns `mutating: True`, which triggers a confirmation step before the action proceeds. Read-only tools like `read_file`, `repo_map`, `grep_repo`, and `read_inventory` are automatically appended to explicit tool matches to ensure context is always available.
 
 ---
 
-## How It Is Wired Together
-
-### Key Nodes
-
-| Node | IP | Role |
-|---|---|---|
-| `agx-orin` | — | Runs lab-runner tools (curate_wiki, planner, guard) |
-| `z170n` | `192.168.1.103` | LLM inference (Qwen2.5-Coder-14B) + embedding model |
-| `sandbox` | `192.168.1.99` | Vector store (sqlite-vec) + OtterWiki repository |
+## How It Is Deployed & Wired Together
 
 ### Data Flow
 
-1. **Trigger** — `curate_wiki.py` runs manually or on a schedule, targeting a subject.
-2. **Change Detection** — `_wiki_planner.py` inspects recent Git commits in infrastructure repos.
-3. **Context Retrieval** — `wiki_search.py` embeds the query via `z170n` and retrieves top chunks from the sqlite-vec database on `sandbox` (`192.168.1.99`).
-4. **Synthesis** — The planner sends the assembled prompt to the LLM on `z170n` (`192.168.1.103`), which generates Markdown.
-5. **Linting** — `_wiki_guard.py` validates the output (table columns, paths, formatting). Up to 2 retries on lint failures.
-6. **Publish** — `wiki_write.py` commits the page to `/opt/otterwiki/app-data/repository`.
-7. **Re-index** — A Git post-commit hook fires a Python re-indexer that chunks the new page and updates the sqlite-vec embeddings on `sandbox`.
+1. **Trigger** — A manual invocation or background curation loop calls `curate_wiki.py` with a subject.
+2. **Git Diff** — `_wiki_planner.py` pulls recent commits from the relevant repo.
+3. **RAG Context** — Relevant chunks are retrieved from the semantic vector RAG (backed by `sqlite-vec`).
+4. **LLM Synthesis** — The planner builds a prompt and calls the LLM.
+5. **Publish** — `wiki_write.py` pushes the result to OtterWiki.
+6. **Re-index** — A Git post-commit hook in `/opt/otterwiki/app-data/repository` fires the re-indexer, keeping the vector store in sync.
 
-### Vector Store Architecture
+### Capability Gate Wiring
 
-- **Engine:** sqlite-vec (single-file, zero external daemons)
-- **Location:** `/opt/otterwiki/app-data/` on `sandbox` (`192.168.1.99`)
-- **Embedding Model:** Served on `z170n` (`192.168.1.103`) via `llama-server` or a dedicated systemd service (e.g., nomic-embed-text or bge-small-en-v1.5)
-- **Statelessness:** `ai-master` remains completely stateless; all state lives in the single sqlite-vec file
+The `capability_gate.py` module sits in front of all tool invocations. It:
+- Scans the incoming request for tool names in its `REGISTRY`
+- Checks whether any matched tool is in the `mutating_tools` set
+- Returns an intent classification (`ACTION_AVAILABLE`) with the `mutating` flag
+- Ensures core read-only tools (`read_file`, `repo_map`, `grep_repo`, `read_inventory`) are always available alongside any explicit tool match
+
+### Recent Changes
+
+- **`reset_sandbox` added to mutating gate** — The immutable overlayroot reset tool now requires confirmation, preventing accidental sandbox wipes. It passes `homelab-iac` `inventory.ini` and verifies boot timestamp changes post-reset.
+- **`create_tool` hardening** — Fence/think stripping and syntax retry logic were hardened to reduce parse failures during tool creation.
+- **180s hang-watchdog** — A background watchdog is wired into task heartbeats and the ticket engine, killing tasks that exceed 180 seconds without progress.
+- **`worker-01` rename** — `pi4-worker-01` was renamed to `worker-01` across telemetry metadata, triage logic, and inventory files.
 
 ### Deployment
 
-All infrastructure — the embedding service, indexer script, and Git post-commit hook — is codified in **Maynard2000/homelab-iac** via Ansible playbooks before being applied to the target nodes.
+All infrastructure changes are codified in **Maynard2000/homelab-iac** via Ansible playbooks. The embedding service, indexer script, and Git hook are managed through these playbooks before being applied to the target nodes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:10 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:17 PM EST.*
