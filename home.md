@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 05:29 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 05:32 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture and Infrastructure
 *Pages related to the architecture and infrastructure of the system.*
@@ -69,7 +69,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-10 01:53 AM EST |
+| Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-10 05:32 AM EST |
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-10 01:55 AM EST |
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-10 01:58 AM EST |
 | Node Deep-Dive: ai-master | [`nodes/ai-master`](/nodes/ai-master) | 2026-12-10 02:01 AM EST |
