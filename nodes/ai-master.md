@@ -56,55 +56,46 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other homelab host.
+- **ansible** — the orchestration engine itself, enabling this node to push playbooks to every other registered host in the inventory.
+- **git** — required for version-controlled infrastructure-as-code workflows and pulling the `homelab-iac` repository.
+- **python3-pip** — Python package manager used to install service dependencies (e.g., Flask, FastAPI) for the Raphael web application.
 
-### Phase 2 — Raphael Runner
+### Phase 2 — Service Configuration
 
-The `raphael-web.service` systemd unit is deployed to `/etc/systemd/system/`, configured to start on boot and bind to port `8090`. This serves the Raphael dashboard UI.
+- **raphael-web.service** — a systemd unit file is deployed to `/etc/systemd/system/`, configured to start on boot (`enabled`) and run the Raphael web application on port `8090`.
 
 ---
 
-## How It Wires Together
+## How It Is Wired Together
+
+### Network Position
+
+`ai-master` sits at `192.168.1.102` on the lab's Gigabit LAN. It communicates with all other nodes via SSH (standard port 22) to execute Ansible tasks. Its only inbound service is `raphael-web` on port `8090`, which serves the operational dashboard.
+
+### Ansible Orchestration Flow
+
+1. The `homelab-iac` repository (hosted at `~/homelab-iac`) contains `inventory.ini` and all playbooks.
+2. `ai-master` runs `ansible-playbook` against the inventory, SSHing into each node to apply configuration.
+3. Recent commits show active development of **mutating tools** (e.g., `reset_sandbox`) that are gated through a confirmation step, and a **180-second background hang-watchdog** wired into task heartbeats and the ticket engine.
 
 ### Data Flow
 
-1. **Operator → ai-master:** The operator SSHes into `ai-master` or accesses the Raphael web UI at `http://192.168.1.102:8090`.
-2. **ai-master → All Nodes:** From here, Ansible playbooks in `~/homelab-iac/playbooks/` are executed against the full inventory defined in `~/homelab-iac/inventory.json`. Each node (e.g., `agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`) receives its own playbook targeting its hardware profile.
-3. **State Tracking:** The `profile_infra.yaml` file records defined vs. detected state for every node. `ai-master` itself shows **zero drift**—its defined roles and services match what is observed at runtime.
+```
+User Browser → :8090 (raphael-web) → ai-master local app
+ai-master → SSH → agx-orin, maynard-Z170N-Gaming-5, orin-nano, worker-01, etc.
+```
 
-### Network Topology
-
-| Node | IP | Role |
-|------|----|------|
-| `ai-master` | `192.168.1.102` | Control plane |
-| `agx-orin` | (inventory) | Tier-2 deep strategist |
-| `maynard-Z170N-Gaming-5` | (inventory) | Tier-1 fast tactician |
-| `orin-nano` | (inventory) | Edge worker |
-
-All nodes communicate over the `192.168.1.0/24` LAN. `ai-master` initiates SSH connections outbound; no inbound ports are opened beyond `8090` for the Raphael UI.
-
-### Service Lifecycle
-
-Per the **Service Bringup SOP** (`runbooks/service-bringup-sop.md`):
-
-1. Prepare the service directory on the target node.
-2. Deploy via the relevant Ansible playbook.
-3. Start and enable the systemd unit.
-4. Verify with health checks and log review.
-5. Commit changes to `homelab-iac` and update the wiki.
+No inference models are loaded on this node (`loaded_models: []`). All LLM serving is delegated to GPU-equipped nodes (`agx-orin` and `maynard-Z170N-Gaming-5`).
 
 ---
 
-## Recent Changes
+## Drift Status
 
-Recent commits have focused on the **orchestrator and Raphael UI** rather than `ai-master` hardware changes:
+| Defined | Detected | Drift |
+|---------|----------|-------|
+| active | active | **none** |
 
-- **Dynamic LLM nodes & mode-aware Auto routing** — expanded the routing logic to handle multiple inference backends.
-- **4-zone KV cache architecture** — added thread lifecycle management and context-aware tool gating in the orchestrator.
-- **Tool parse/lint error cap** — harness now retries consecutive tool errors at most 2 times before failing.
-- **Wiki guard improvements** — centralized path/markdown linting and enforced a max 4-column mobile table rule.
-
-These changes reflect active development on the control plane software stack that `ai-master` hosts and executes.
+The node is fully in sync with its declared intent. No configuration drift has been observed.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:40 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:01 AM EST.*
