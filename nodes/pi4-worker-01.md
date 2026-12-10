@@ -38,69 +38,76 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **No persistent storage.** All writes are ephemeral. Any state must be pushed back to the control plane or re-fetched on reboot.
-- **No Docker.** The node does not run containerized workloads; it serves as a lightweight, bare-metal compute target.
+- **No persistent storage.** The absence of block devices confirms the node is fully diskless. All state is ephemeral and lost on reboot.
 
 ---
 
-## Role in the Cluster
+## Services & Components
 
-`worker-01` is registered in the homelab inventory and referenced in the **Service Bringup SOP** (`homelab-iac/docs/runbooks/service-bringup-sop.md`) as a valid target node for service deployment alongside `orin` and `appliance`. Its role is that of a **transient compute worker** — it can receive and execute tasks but does not host persistent services.
+`worker-01` does **not** appear in `profile_infra.yaml` with defined services. Unlike `agx-orin` (which runs `qdrant`, `raphael-rag`, and `llama-server`) or `pihole` (which runs `pihole-FTL` and `caddy`), `worker-01` has no persistent service definitions. It functions as a **bare worker** — available for task execution rather than hosting long-running daemons.
 
-Unlike heavier nodes in the cluster (e.g., `agx-orin` running Qdrant, Raphael-RAG, and llama-server; or `maynard-Z170N-Gaming-5` running inference with a GTX 1080 Ti), `worker-01` carries **no defined services** in `profile_infra.yaml`. It is a pure execution target.
+Its role in the cluster is as a **transient compute target** for workloads dispatched by the orchestration layer.
 
 ---
 
 ## Deployment & Wiring
 
-### How Services Reach `worker-01`
+### Boot & Network Flow
 
-Per the Service Bringup SOP, deploying to `worker-01` follows this flow:
+1. **PXE Boot:** The Pi 4 netboots via PXE. The `pihole` node serves as the **PXE boot server** (defined role in `profile_infra.yaml`), delivering the Alpine Linux aarch64 netboot image over the network.
+2. **RAM Root:** The kernel and initramfs load into RAM. OpenRC initializes the base system. No overlay or persistent root is configured by default.
+3. **Network:** `eth0` comes up via DHCP on the `192.168.1.0/24` segment, obtaining `192.168.1.196`. DNS resolution is handled by `pihole` (port 53).
 
-1. **Select node** — `worker-01` is chosen as the target from the inventory.
-2. **Prepare directory** — Create `/opt/<service>` on the node via SSH.
-3. **Deploy via Ansible** — Playbooks from `~/homelab-iac/playbooks/<service>.yml` push the service configuration.
-4. **Start service** — Use **OpenRC** (Alpine's init system) to start and enable the service.
-5. **Verify** — Health check and log review confirm the service is running.
+### Sandbox Reset (`reset_sandbox`)
 
-### Sandbox Reset Tooling
+Recent commits added a **verified `reset_sandbox` tool** (commits `e6c5a74`, `3aa41d3`, `e79e263`) that leverages the diskless nature of this node:
 
-Recent commits have added a **`reset_sandbox`** tool specifically for this node's immutable overlayroot pattern:
-
-- **Commit `e6c5a74`:** Added `reset_sandbox` as a verified tool for immutable overlayroot reset — this reverts the RAM filesystem to a clean state after task execution.
-- **Commit `3aa41d3`:** Wired `reset_sandbox` to pass `homelab-iac/inventory.ini` and verify boot timestamp changes, ensuring the node truly rebooted to a clean state.
-- **Commit `e79e263`:** Added `reset_sandbox` to the **mutating tools confirmation gate**, requiring explicit operator approval before the sandbox is reset.
+- **Immutable overlayroot reset:** The tool resets the node to a clean state by exploiting the RAM-only filesystem — a reboot returns the node to its pristine boot image.
+- **Inventory-aware:** The tool passes `homelab-iac/inventory.ini` and verifies the boot timestamp changed, confirming a true reset occurred.
+- **Confirmation gate:** `reset_sandbox` is registered in the **mutating tools confirmation gate** (commit `e79e263`), requiring explicit approval before execution.
 
 ### Task Execution & Watchdog
 
-- **Commit `5bd72a6`:** A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine. If a task on `worker-01` stops sending heartbeats for 180 seconds, the watchdog triggers and the ticket engine is notified.
-- **Commit `4cea7fc`:** Hardened `create_tool` with fence/think stripping and syntax retry logic, improving reliability of tool creation on the node.
+- **Background hang-watchdog:** A 180-second watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a dispatched task on `worker-01` stops sending heartbeats for 180 seconds, the watchdog flags it.
+- **Tool hardening:** The `create_tool` fence/think stripping and syntax retry logic (commit `4cea7fc`) ensures that tasks dispatched to this node are cleanly formatted before execution.
+
+### Service Bringup SOP
+
+Per the **service bringup runbook** (`service-bringup-sop.md`), if a persistent service is ever needed on `worker-01`:
+
+1. Select the node (`worker-01` is listed as a valid target).
+2. Create a service directory (e.g., `/opt/<service>`).
+3. Deploy via Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`.
+4. Start and enable using **OpenRC** (Alpine's init system, not systemd).
+5. Verify with health checks and log review.
 
 ---
 
 ## Data Flow Summary
 
 ```
-Control Plane (Ansible / homelab-iac)
-  │
-  ├─ SSH ──► worker-01 (192.168.1.196)
-  │            │
-  │            ├─ Executes task in RAM
-  │            ├─ Sends heartbeats (180s watchdog)
-  │            └─ reset_sandbox reverts to clean state
-  │
-  └─ Telemetry ──► Inventory / Ticket Engine
+pihole (PXE/DNS) ──netboot──▶ worker-01 (RAM boot)
+                                    │
+                                    ▼
+                            OpenRC init, eth0 up
+                                    │
+                                    ▼
+                            Task dispatch + heartbeat
+                            (180s hang-watchdog)
+                                    │
+                                    ▼
+                            reset_sandbox → reboot
+                            (clean slate, no persistence)
 ```
 
 ---
 
 ## Key Takeaways
 
-- `worker-01` is a **stateless, diskless Pi 4** — ideal for ephemeral task execution where persistence is unnecessary.
-- It uses **OpenRC**, not systemd, for service management.
-- The **`reset_sandbox`** tool ensures clean state between tasks, gated behind operator confirmation.
-- The **180s hang-watchdog** provides automated failure detection for long-running tasks.
-- No services are defined for this node in `profile_infra.yaml` — it is purely a compute target, not a service host.
+- `worker-01` is intentionally **stateless** — no services, no persistent storage, no drift.
+- It is a **utility node** for ephemeral compute, not a service host.
+- The `reset_sandbox` tool makes it safe to run untrusted or experimental workloads, since a single reboot guarantees a clean environment.
+- The 180-second hang-watchdog provides observability into task health without requiring persistent agents on the node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:59 PM EST.*
