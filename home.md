@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:40 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-10 03:42 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture & Operations
 *System overview, design decisions, operational runbooks, lessons learned, and future roadmap.*
@@ -36,7 +36,7 @@
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-10 03:40 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-10 03:37 AM EST |
 | AI Master Node | [`services/ai-master`](/services/ai-master) | 2026-12-10 12:27 AM EST |
-| Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-09 10:28 PM EST |
+| Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-10 03:42 AM EST |
 | Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-10 12:37 AM EST |
 | Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-10 01:24 AM EST |
 
