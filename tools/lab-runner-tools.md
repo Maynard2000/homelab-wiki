@@ -35,65 +35,72 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
 | `read_inventory` | List all known machines, IPs, OS, hardware, RAM, GPUs |
-| `discover_nodes` | LAN scan to discover SSH-accessible nodes; updates inventory |
+| `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
 
-### Knowledge & Memory
+### Knowledge & Web
 
 | Tool | What It Does |
 |------|--------------|
-| `remember_fact` | Appends a bullet point to `MEMORY.md` |
-| `save_skill` | Appends a validated runbook/workflow to `SKILLS.md` |
+| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
+| `web_search` | Search the public web for docs, releases, troubleshooting |
 | `wiki_read` | List or read Markdown pages on `wiki.home` |
 | `wiki_search` | Read-only keyword search across wiki pages |
 
-### Web & External
+### Persistence & Version Control
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract readable plain text from a URL |
-| `web_search` | Search the public web for docs, releases, troubleshooting |
+| `remember_fact` | Append a bullet point to `MEMORY.md` |
+| `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
+| `git_sync` | Stage, commit, and push changes in `raphael` or `homelab-iac` repos |
 
-### Automation & Deployment
+### Provisioning & Mutation
 
 | Tool | What It Does |
 |------|--------------|
-| `create_tool` | Create a new tool module (only on explicit request) |
-| `git_sync` | Stage, commit, and push changes in allowed repos |
+| `create_tool` | Build a new tool module (explicit user request only) |
 | `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
-| `code_audit_indexer` | Audit a source file across cluster nodes; build symbol index |
+| `reset_sandbox` | Immutable overlayroot reset via `homelab-iac` inventory |
 
 ---
 
-## (3) How It Is Deployed and Wired Together
+## (3) How It Is Wired Together
 
-### Orchestrator & Dispatch Flow
+### Tool Dispatch Flow
 
-1. **Request arrives** → the orchestrator classifies intent using the 4-zone KV cache (short-term context, tool schemas, session state, and long-term memory zones).
-2. **Thread lifecycle** manages multi-step conversations: each tool invocation runs within a thread that tracks state, allowing chained calls (e.g., `discover_nodes` → `cluster_health` → `remember_fact`).
-3. **`create_tool` gate** — a context-aware check that only activates when the user explicitly says "create," "build," or "make" a new tool. This prevents accidental tool generation during normal operations.
-
-### Error Handling & Safety
-
-- The **harness** wraps every tool execution. If a tool produces a parse or lint error, the harness retries up to **2 consecutive times** before aborting the call. This prevents runaway retry loops while still allowing transient failures to self-heal.
-- `_wiki_guard.py` centralizes all path validation and Markdown linting, enforcing rules like the max 4-column mobile table constraint. It provides error recovery so malformed output can be caught and corrected before reaching the user.
+1. **Request arrives** → orchestrator classifies intent against `TOOL_NAME` / `TOOL_DESC` registry.
+2. **`create_tool` gate** → only activates on explicit "create/build/make a tool" phrasing; otherwise bypassed.
+3. **`run(**kwargs)`** → matched tool executes in a managed thread; results stream back to the orchestrator.
+4. **Error fence** → `create_tool` strips fence/think tokens and retries syntax up to 2 times before aborting.
 
 ### Inventory as Single Source of Truth
 
-Most cluster-facing tools (`audit_node`, `check_docker`, `cluster_health`, `cluster_temps`, `cluster_uptime`, `read_inventory`) read from `~/lab-runner/inventory.json` to determine target nodes, IPs, and capabilities. The `discover_nodes` tool is the only tool that *writes* to inventory — it performs a LAN scan, detects OS/init/hardware/RAM/GPU/Docker status via SSH, and updates both `inventory.json` and `inventory.md`.
+All cluster-facing tools (`audit_node`, `cluster_health`, `cluster_temps`, `cluster_uptime`, `check_docker`) read from `~/lab-runner/inventory.json`. The `discover_nodes` tool is the only tool that *writes* to this file—it scans the LAN, detects SSH-accessible hosts, and refreshes both `inventory.json` and `inventory.md`.
+
+### `reset_sandbox` — Mutation Safety
+
+Recent commits hardened `reset_sandbox`:
+
+- It now passes the `homelab-iac` `inventory.ini` to identify target nodes.
+- It verifies the boot timestamp actually changes after the overlayroot reset, confirming the operation succeeded.
+- It is gated behind the mutating-tools confirmation flow, requiring explicit user approval before execution.
+
+### Background Watchdog
+
+A **180-second hang-watchdog** runs in the background, wired into task heartbeats and the ticket engine. If a tool invocation exceeds 180 seconds without a heartbeat, the watchdog flags it and the ticket engine records the stall.
 
 ### Git Integration
 
-The `git_sync` tool is scoped to two allowed repositories: **raphael** (wiki and tool source) and **homelab-iac** (infrastructure-as-code). It handles staging, committing, and pushing in a single call, keeping the lab's configuration and documentation version-controlled.
+The `git_sync` tool operates on two allowed repositories:
 
-### Recent Enhancements
+- **`raphael`** — the wiki and knowledge base
+- **`homelab-iac`** — infrastructure-as-code (Ansible inventories, playbooks)
 
-Recent commits have added:
+It stages, commits, and pushes changes, keeping the control plane's local state synchronized with remote origins.
 
-- **Dynamic LLM nodes** and **mode-aware Auto routing** for flexible model selection
-- **Dedicated Profile/Machines tabs** and **Agent/Brainstorm/Raw themes** for UI organization
-- **Node override** capability allowing per-node parameter customization
-- **Chat/Machines/Metrics tabs** for structured output presentation
-- **4-zone KV cache architecture** replacing the previous simpler cache, enabling context-aware tool gating and efficient multi-turn conversations
+### Node Naming Convention
+
+Per recent commit `da25942`, the worker node formerly named `pi4-worker-01` is now referenced as **`worker-01`** across telemetry metadata, triage logic, and inventory files.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 11:19 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:06 AM EST.*
