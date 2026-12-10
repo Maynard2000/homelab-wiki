@@ -41,28 +41,28 @@ The FastAPI app receives a tarball of a repository via file upload, extracts it,
 
 Uses Python's stdlib `ast` module to extract:
 
-- **Classes** — name, base classes, methods (with async flag, args, return type, line ranges)
-- **Functions** — name, args, return type, async flag, line ranges
-- **Routes** — detects FastAPI-style decorators (`@app.get`, `@router.post`, etc.) and records HTTP method, path, router owner, handler name, and line number
-- **Syntax errors** — captured gracefully rather than crashing the parse
+- **Classes** — name, base classes, line range, and all methods (including async detection, argument lists, and return annotations).
+- **Top-level functions** — name, async flag, arguments, return type, and line range.
+- **Routes** — detects FastAPI/Flask-style decorators (`@app.get`, `@router.post`, etc.) by inspecting `ast.Call` nodes whose attribute name matches an HTTP method. Extracts method, path, router owner, handler name, and line number.
+- **Syntax errors** — if `ast.parse` fails, the error message and line number are captured rather than crashing.
 
 ### `contract.py` — Cross-File Contract Verifier
 
-Builds a consistency report across the parsed repository:
+This is the "surgeon" layer that catches broken references across files:
 
-- **HTML ID checks** — verifies that every `getElementById` / `#id` selector in JavaScript references an ID that actually exists in the HTML templates
-- **API route checks** — verifies that every `fetch()` or `EventSource` URL in JavaScript matches a defined FastAPI route (with parameterized route matching, e.g. `/items/{item_id}`)
-- **Python syntax error surfacing** — includes any syntax errors found during parsing as warnings
+- **HTML ID ↔ JS DOM queries** — collects all `id` attributes from parsed HTML templates, then checks every `getElementById` / `#id` selector in JavaScript files. Missing IDs produce `MISSING_HTML_ID` warnings.
+- **JS fetch/EventSource ↔ Python routes** — normalizes URLs (strips query params, replaces `${...}` template expressions with `{param}`), then matches against discovered FastAPI route paths using parameterized regex. Unmatched calls produce `MISSING_API_ROUTE` warnings.
+- **Python syntax errors** — surfaces any `PYTHON_SYNTAX_ERROR` from the parser.
 
-Outputs a structured report with `defined_html_ids`, `defined_api_routes`, and a `warnings` list. Also provides `render_markdown()` to produce a human-readable Markdown summary of the entire repo map.
+The `render_markdown` function formats the full parsed result plus contract report into a single Markdown document suitable for LLM consumption.
 
-### `config_parser.py` — Configuration Key Extractor
+### `config_parser.py` — Config Key Map
 
-Handles `.json` and YAML-style config files:
+Handles `.json` and YAML-like config files:
 
-- **JSON** — parses and extracts top-level keys
-- **YAML/INI-like** — line-scans for top-level `key:` patterns (skipping comments and indented lines)
-- Returns file path, line count, and up to 40 top-level keys
+- **JSON** — parses the file and extracts top-level keys.
+- **YAML/INI-style** — scans for top-level `key:` lines (no leading whitespace, not comments), recording the key name and line number.
+- Caps output at 40 keys per file to keep token counts bounded.
 
 ---
 
@@ -70,44 +70,34 @@ Handles `.json` and YAML-style config files:
 
 ### Ansible Playbook Flow (`deploy_mapper.yml`)
 
-1. **User creation** — ensures the `raphael` system user exists (nologin, no home)
-2. **Directory setup** — creates `/opt/raphael-mapper` owned by `raphael`
-3. **venv creation** — runs `python3 -m venv` as the `raphael` user
-4. **Dependency install** — pip-installs all packages into the venv
-5. **App file copy** — copies source from `files/raphael-mapper/` to the install directory
-6. **Systemd unit** — writes `raphael-mapper.service` to `/etc/systemd/system/`
-7. **Enable & start** — activates the service with `daemon_reload`
-
-### Systemd Unit Details
-
-- **Type:** `simple`
-- **ExecStart:** `/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003`
-- **Restart policy:** `always` with 3-second delay
-- **Runs as:** `raphael` user/group
-- **Wanted by:** `multi-user.target`
+1. **User creation** — ensures the `raphael` system user exists with `nologin` shell and no home directory.
+2. **Directory setup** — creates `/opt/raphael-mapper` owned by `raphael`.
+3. **Virtual environment** — runs `python3 -m venv` as the `raphael` user (idempotent via `creates` guard).
+4. **Dependency install** — pip-installs all packages into the venv.
+5. **App file copy** — syncs `files/raphael-mapper/` to the install directory; triggers a restart handler on change.
+6. **Systemd unit** — writes `/etc/systemd/system/raphael-mapper.service` with:
+   - `Type=simple`, runs as `raphael:raphael`
+   - `ExecStart=.../venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003`
+   - `Restart=always`, `RestartSec=3`
+7. **Enable & start** — activates the service at boot.
 
 ### Data Flow
 
 ```
-Client (Raphael orchestrator)
-  │  POST tarball upload
+Client (Raphael pipeline)
+  │  POST tarball
   ▼
-FastAPI (port 8003)
-  │  extract → dispatch per file extension
-  ├── .py  → py_parser.py (stdlib ast)
-  ├── .html → BeautifulSoup
-  ├── .css → tinycss2
-  ├── .js  → tree-sitter-javascript
-  └── .json/.yaml → config_parser.py
+orin-nano:8003 (uvicorn → FastAPI)
+  │  extract & dispatch
+  ├── py_parser.py    → AST (classes, functions, routes)
+  ├── contract.py     → cross-file warnings + Markdown render
+  └── config_parser.py → top-level config keys
   │
   ▼
-contract.py → cross-file verification
-  │
-  ▼
-JSON response (AST map + contract warnings)
+JSON response (structured map)
 ```
 
-The service is entirely stateless between requests (aside from the in-memory LRU cache), making it safe to restart without data loss.
+The service is entirely stateless—each request is self-contained. The LRU cache provides a minor optimization for repeated uploads of identical content, but no persistent storage is used.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 09:24 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:42 AM EST.*
