@@ -27,86 +27,69 @@ The SAGE Fine-Tune Runner is a two-stage pipeline that trains a custom voice mod
 
 ## 2. What Each Service/Component Does
 
-### `filter_pure_sage.py` — Voice Isolation & Filtering
+### Data Pipeline Scripts
 
-This script is the quality gate. It:
+- **`filter_pure_sage.py`** — Scans all WAV files in `/opt/raphael-tts-dataset/raw`, transcribes each with `faster-whisper` (small.en model, CPU/int8), and applies two regex gates:
+  - **SAGE_START_RE**: the clip must begin with a known Great Sage phrase (e.g., "notice", "confirmed", "analysis", "unique skill").
+  - **RIMURU_NOISE_RE**: the clip must *not* contain Rimuru's casual speech patterns ("gonna", "dude", "heck", etc.).
+  - Clips passing both filters (duration 2.2–12 s) are then run through **UVR-MDX-NET-Inst_HQ_3** to isolate the vocal stem. The vocal is post-processed with `ffmpeg` (highpass 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM S16LE) and written to `/opt/raphael-tts-dataset/pure_sage/`. A `pure_sage_manifest.json` records all curated clips with transcripts.
 
-- Scans all WAV files in `/opt/raphael-tts-dataset/raw`
-- Transcribes each clip using **faster-whisper** (`small.en` model, CPU int8)
-- Applies two regex filters:
-  - **SAGE_START_RE**: matches known Great Sage phrases ("notice", "confirmed", "analysis", "unique skill", etc.)
-  - **RIMURU_NOISE_RE**: rejects clips containing Rimuru's casual speech patterns ("gonna", "dude", "heck", etc.)
-- Only clips that match SAGE patterns **and** contain no Rimuru noise pass through
-- Runs **UVR-MDX-NET-Inst_HQ_3** (via `audio-separator`) to isolate vocals from background music/SFX
-- Post-processes with ffmpeg: highpass at 85 Hz, FFT denoise, loudness normalization to -16 LUFS, resampled to 32 kHz mono PCM
-- Outputs a `pure_sage_manifest.json` with transcripts and file paths
+- **`mine_and_align_sage.py`** — Deployed by the `mine-sage-dataset.yml` playbook. Performs autonomous clip discovery and strict transcript alignment against the dataset root.
 
-### `mine_and_align_sage.py` — Autonomous Dataset Mining
+- **`run_sage_finetune.py`** — The core training driver. It:
+  1. Copies and re-processes 8 verified Great Sage clips from the isolated directory into `/opt/raphael-tts-dataset/train_sage/wavs/` (highpass 80 Hz, 32 kHz mono).
+  2. Writes a `train.list` file mapping each WAV to its transcript text.
+  3. Runs a **5-step GPT-SoVITS v2 pipeline** in FP32 (`is_half: False`):
+     - **[1/5]** Extract phonemes & BERT features (using `chinese-roberta-wwm-ext-large` and `chinese-hubert-base` pretrained models).
+     - **[2/5]** Fine-tune the SoVITS vocoder (s2G/s2D models, pretrained from `gsv-v2final-pretrained`).
+     - **[3/5]** Fine-tune the GPT semantic model (s1bert25hz checkpoint).
+     - **[4/5]** Export final weights.
+     - **[5/5]** Copy trained `.pth`/`.ckpt` files to `/opt/gpt-sovits/custom_weights`.
 
-Deployed via the `mine-sage-dataset.yml` playbook. This script autonomously discovers new source audio, extracts candidate clips, and aligns transcripts to audio boundaries. It runs on orin-nano using the dataset venv at `/opt/raphael-tts-dataset/venv/bin/python`.
+### Systemd Services
 
-### `run_sage_finetune.py` — 5-Step Training Pipeline
-
-The core training driver. It executes a sequential 5-step process:
-
-1. **Dataset preparation** — copies isolated vocal stems into `train_sage/wavs/`, applies highpass filtering, generates a `train.list` manifest with pipe-delimited format (`path|experiment|language|transcript`)
-2. **Phoneme & BERT feature extraction** — uses Chinese-RoBERTa-wwm-ext-large and Chinese-HuBERT-base pretrained models to extract semantic features
-3. **SoVITS (vocoder) fine-tuning** — trains the audio generation model from pretrained weights (`s2G2333k.pth`, `s2D2333k.pth`)
-4. **GPT (semantic) fine-tuning** — trains the text-to-semantic-token model from `s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`
-5. **Weight export** — saves final `.pth`/`.ckpt` files to `/opt/gpt-sovits/custom_weights`
-
-All training runs in **FP32** (`is_half: False`) on CUDA device 0, with `PYTHONPATH` set to include both the repo root and GPT_SoVITS directory.
+- **`raphael-tts`** — The TTS inference server that serves synthesized speech.
+- **`gpt-sovits-backend`** — The GPT-SoVITS model backend API, listening on `127.0.0.1:9880`. Both services are **stopped** during training to free the Orin Nano's unified memory, then **restarted** with the newly trained weights afterward.
 
 ---
 
-## 3. How It's Deployed and Wired Together
+## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook Flow
+### Ansible Playbooks
 
-The pipeline is orchestrated by two playbooks targeting `orin-nano`:
+| Playbook | Target Host | Role |
+|----------|-------------|------|
+| `mine-sage-dataset.yml` | `orin-nano` | Copies and runs the dataset miner |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Full fine-tune pipeline |
 
-**`mine-sage-dataset.yml`** (dataset preparation):
-- Copies `mine_and_align_sage.py` to `/opt/raphael-tts-dataset/`
-- Executes it with the dataset venv Python interpreter
-- Outputs mining summary for review
+### Deployment Flow
 
-**`finetune-gpt-sovits.yml`** (training execution):
-1. **Stops inference services** — halts `raphael-tts` and `gpt-sovits-backend` systemd units to free the Orin Nano's unified memory for training
-2. **Ensures training directory** exists at `/opt/raphael-tts-dataset/train_sage` (owned by `maynard`)
-3. **Copies** `run_sage_finetune.py` into the training directory
-4. **Runs training** — sets `LD_LIBRARY_PATH` to include CUDA 12.6 libraries (cudss, cusparselt, CUPTI) and executes the fine-tune script. Runs asynchronously with 1800s timeout and 15s poll interval
-5. **Restarts inference** — brings `gpt-sovits-backend` and `raphael-tts` back online with the new fine-tuned weights
-6. **Health check** — waits up to 120s for port `127.0.0.1:9880` to open, confirming the backend is serving
+1. **Dataset mining** (`mine-sage-dataset.yml`):
+   - Copies `mine_and_align_sage.py` to `/opt/raphael-tts-dataset/`.
+   - Executes it with the dataset venv (`/opt/raphael-tts-dataset/venv/bin/python`).
+   - Outputs mining summary for review.
 
-### Data Flow
+2. **Fine-tuning** (`finetune-gpt-sovits.yml`):
+   - **Stops** `raphael-tts` and `gpt-sovits-backend` systemd services to free GPU memory.
+   - Ensures the training directory exists (owned by `maynard`).
+   - Copies `run_sage_finetune.py` to the training directory.
+   - Sets `LD_LIBRARY_PATH` to include CUDA 12.6 libraries (cudss, cusparselt, CUPTI) and NVIDIA aarch64 libs.
+   - Runs the fine-tune script **asynchronously** (1800 s timeout, 15 s poll interval) as the non-root user.
+   - **Restarts** both inference services with the new weights.
+   - **Waits** up to 120 s for port `9880` on `127.0.0.1` to confirm the backend is healthy.
+
+### Data Flow Summary
 
 ```
-raw/*.wav → filter_pure_sage.py → isolated/ (UVR vocals)
-                                         ↓
-                              pure_sage/ (cleaned, normalized)
-                                         ↓
-                    train_sage/wavs/ (highpass, 32kHz mono)
-                                         ↓
-                    train_sage/train.list (manifest)
-                                         ↓
-              run_sage_finetune.py → custom_weights/*.pth
-                                         ↓
-                    gpt-sovits-backend loads new weights
+raw/*.wav
+  → filter_pure_sage.py (Whisper + regex + UVR + ffmpeg)
+    → pure_sage/*.wav + manifest.json
+      → run_sage_finetune.py (5-step GPT-SoVITS v2 FP32)
+        → custom_weights/*.pth, *.ckpt
+          → gpt-sovits-backend restarts on :9880
 ```
 
-### Key Ports & Services
-
-- **`gpt-sovits-backend`** — systemd service serving the inference API on `127.0.0.1:9880`
-- **`raphael-tts`** — systemd service for TTS orchestration (depends on backend)
-- Both are stopped during training to reclaim GPU/unified memory on the Jetson Orin Nano's shared architecture
-
-### CUDA Library Path
-
-The training environment requires explicit `LD_LIBRARY_PATH` configuration pointing to:
-- `/opt/gpt-sovits/venv/lib/python3.10/site-packages/nvidia/cudss/lib`
-- `/opt/gpt-sovits/venv/lib/python3.10/site-packages/nvidia/cusparselt/lib`
-- `/usr/local/cuda/lib64`
-- `/usr/local/cuda-12.6/targets
+All operations run on **orin-nano** under the `maynard` user account, with the GPT-SoVITS venv providing Python 3.10 and CUDA 12.6 dependencies on the ARM64 Jetson platform.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 04:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 07:20 PM EST.*
