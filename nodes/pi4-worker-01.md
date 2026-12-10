@@ -1,4 +1,4 @@
-# Pi 4 Worker Node (`pi4-worker-01`) — Deep Dive
+# Node Deep-Dive: `pi4-worker-01` (`192.168.1.196`)
 
 ## Overview
 
@@ -38,67 +38,60 @@
 ### Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **Memory is unreported.** The probe returned empty fields for `max_capacity`, `total_slots`, and `slots`. This is a known limitation of the diskless Alpine probe and does not necessarily mean RAM is absent — the Pi 4 typically ships with 1–8 GB depending on variant.
+- **Memory is unreported.** The probe returned empty fields for `max_capacity`, `total_slots`, and `slots`. This is a known gap in the diskless Alpine probe path — the node's RAM size is not captured in `pi4-worker-01.yaml`.
 
 ---
 
-## Services & Roles
+## Roles & Services
 
-Per the canonical Node YAML (`profile_infra.yaml`), `pi4-worker-01` has **no currently defined or detected services**:
+Per the node YAML in `profile_infra.yaml`, `pi4-worker-01` carries the following role assignments:
 
-| Category | Details |
+| Category | Roles |
 |---|---|
-| **Defined Role** | `diskless-alpine-worker` |
-| **Detected Role** | `diskless-alpine-worker` |
-| **Future Role** | `seaweedfs-volume` |
-| **Defined Services** | None |
-| **Detected Services** | None |
-| **Loaded Models** | None |
+| **Defined** | `diskless-alpine-worker` |
+| **Detected** | `diskless-alpine-worker` |
+| **Future** | `seaweedfs-volume` |
 
-The node's role is purely as a **transient compute worker** — it is available for on-demand task execution via Ansible but does not host any persistent services today.
-
-### Future Plans: SeaweedFS Volume
-
-The `future` role of `seaweedfs-volume` indicates a planned deployment of a [SeaweedFS](https://github.com/seaweedfs/seaweedfs) distributed storage volume on this node. This would give the homelab a lightweight, S3-compatible object store backed by the Pi's network-attached RAM. No playbook or port assignment exists yet in the canonical files.
+- **Currently defined services:** **None.** Both `services.defined` and `services.detected` are empty arrays. No ports, systemd/OpenRC units, or model endpoints are registered.
+- **Future plans:** A `seaweedfs-volume` role is earmarked, indicating the node may eventually serve as a distributed storage volume node using SeaweedFS.
+- **Loaded models:** None (`loaded_models: []`). This node does not run any LLM inference workloads.
 
 ---
 
-## How It Is Deployed & Wired Together
+## Deployment & Wiring
 
-### Network Boot & Identity
+### How the Node Is Managed
 
-The node PXE-boots Alpine Linux into RAM over `eth0`. Its identity (`pi4-worker-01`) and IP (`192.168.1.196`) are assigned via the homelab's DHCP/DNS infrastructure. SSH access is configured through the standard inventory endpoint variables (`${INVENTORY.pi4-worker-01.ssh_port}`, `${INVENTORY.pi4-worker-01.fqdn}`).
+1. **Hardware declaration:** The file `homelab-iac/hardware/pi4-worker-01.yaml` captures probe data (CPU, NIC, block devices) and is the source of truth for hardware specs.
+2. **Profile registration:** The node YAML block in `profile_infra.yaml` registers the node with `registered: true`, assigns its role, and tracks defined vs. detected state.
+3. **Endpoint resolution:** The node's address, SSH port, and FQDN are resolved via `${INVENTORY.pi4-worker-01.*}` template variables from `~/homelab-iac/inventory.json`.
+4. **Service bringup (when needed):** Per the Service Bringup SOP (`wiki.home/runbooks/service-bringup-sop.md`), deploying a service to this node would follow the standard flow:
+   - Select node based on resource requirements
+   - Create service directory (e.g., `/opt/<service>`)
+   - Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
+   - Start and enable using **OpenRC** (not systemd — Alpine default)
+   - Verify with health checks and log review
 
-### Ansible & IaC Integration
+### Data Flow
 
-- **Inventory:** The node is registered in `~/homelab-iac/inventory.json` and referenced in `profile_infra.yaml` under the `pi4-worker-01` key.
-- **Hardware Declaration:** `homelab-iac/hardware/pi4-worker-01.yaml` captures the probed hardware state (CPU, NIC, block devices) and is consumed by the topology/telemetry pipeline.
-- **Service Bringup:** Per the Service Bringup SOP (`wiki.home/runbooks/service-bringup-sop.md`), any future service on this node would follow the standard flow: select node → prepare `/opt/<service>` directory → deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`) → start via OpenRC → verify health and logs.
+Since no services are currently running, there are no active data flows. The node's contribution to the cluster is primarily as a **registered, probe-monitored resource** — its hardware YAML feeds the topology map and drift detection pipeline. The `status.drift` field is `none`, meaning defined and detected states are in sync.
 
-### Drift Status
+### Historical Note
 
-The node reports **zero drift** — its defined state (active, diskless-alpine-worker) matches its detected state exactly. No models are loaded, no services are running, and no discrepancies exist between intent and reality.
-
-### Data Flow Summary
-
-1. **Boot:** PXE → Alpine RAM disk → network identity assigned
-2. **Discovery:** Hardware probe writes `pi4-worker-01.yaml` → ingested by telemetry
-3. **Orchestration:** Ansible targets the node via SSH for ad-hoc or playbook-driven tasks
-4. **No persistent data path** — all state is ephemeral and lost on reboot
+A prior session recorded that `pi4-worker-01` encountered errors while checking Docker status. This aligns with the diskless Alpine environment — Docker may not be installed or may fail to initialize without persistent storage for its overlay filesystem.
 
 ---
 
 ## Cluster Context
 
-`pi4-worker-01` sits alongside heavier nodes in the cluster:
+`pi4-worker-01` sits alongside these active inference nodes:
 
 | Node | IP | Role |
 |---|---|---|
-| `agx-orin` | *(see inventory)* | Tier-2 deep strategist / edge AI |
-| `maynard-Z170N-Gaming-5` | *(see inventory)* | Tier-1 fast tactician / inference |
-| `pi4-worker-01` | `192.168.1.196` | Diskless Alpine worker |
+| `agx-orin` | *(see inventory)* | Tier-2 deep strategist |
+| `maynard-Z170N-Gaming-5` | *(see inventory)* | Tier-1 fast tactician |
 
-The Pi 4 is best suited for lightweight, short-lived tasks — CI runners, network utilities, or future SeaweedFS volume hosting — rather than GPU-accelerated inference workloads handled by the AGX Orin or the GTX 1080 Ti-equipped desktop.
+Both run `llama-server` on port **8080** with loaded models. `pi4-worker-01` does not participate in LLM inference today.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 05:10 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-09 08:50 PM EST.*
