@@ -21,90 +21,79 @@ The `z170n` node (Intel i7-6700K, NVIDIA GTX 1080 Ti) runs llama.cpp-style infer
 
 ---
 
-## 2. What Each Service Does (Plain English)
+## 2. What Each Service Does
+
+### Vision Analysis (`vision_analyze.py`)
+
+A Python tool plugin registered in the lab-runner tool registry on `ai-master`. When the LLM agent needs to interpret an image—whether a screenshot, a network diagram, or a terminal capture—it invokes this tool. The tool sends the image payload to the AGX Orin, which runs **Qwen2.5-VL-7B** to produce a structured textual description. This keeps all image data on the LAN.
 
 ### Tiered Inference Strategy
 
-The homelab splits LLM work into two tiers to balance speed and depth:
-
-- **Fast tier (`z170n`):** Everyday queries, tool-call loops, and lightweight chat run on the GTX 1080 Ti at high token rates. This node is the workhorse for routine interactions—no need to wake the AGX Orin for a simple question.
-- **Heavy tier (`agx-orin`):** Complex planning, multi-file code surgery, and vision-language tasks escalate to the AGX Orin's 32B-class model. The Orin's unified memory architecture handles larger context windows and multimodal inputs that wouldn't fit comfortably on the 1080 Ti's 11 GB VRAM.
-
-### Vision Analysis Tool
-
-The `vision_analyze.py` tool on `ai-master` sends images (screenshots, diagrams, terminal captures) to the AGX Orin's Qwen2.5-VL-7B model for local image understanding. This keeps all visual data on the LAN—no cloud OCR or external vision APIs.
+- **Tier 1 (Fast):** Everyday queries, tool-call loops, and short completions are routed to `z170n` on port 8080. The GTX 1080 Ti's 11 GB VRAM handles quantized GGUF models at high token throughput.
+- **Tier 2 (Heavy):** Complex multi-step reasoning, multi-file code surgery, and long-context tasks escalate to the AGX Orin's 32B-class model, which has the memory bandwidth and unified memory to handle larger parameter counts.
 
 ### Tool Registry & Agent Plugins
 
-The `ai-master` control plane hosts a registry of Python-based tool plugins that the LLM agent can invoke during task execution. Key tools include:
+The `ai-master` node hosts the lab-runner tool registry—a collection of Python scripts the LLM agent can invoke as callable tools. Key tools include:
 
 - **`vision_analyze.py`** — delegates image understanding to the AGX Orin
 - **`stage_netboot.py`** — stages hands-free netboot profiles on the PXE server
-- **`read_inventory`** — lists all known cluster machines, their IPs, OS, hardware, RAM, and GPUs from `inventory.json`
-- **`fetch_url`** — fetches and extracts readable plain text from HTTP/HTTPS URLs
+- **`read_inventory`** — lists all cluster machines, IPs, OS, hardware, RAM, and GPUs from `inventory.json`
 - **`git_sync`** — stages, commits, and pushes changes in allowed local repos (`raphael` or `homelab-iac`)
-- **`remember_fact`** / **`save_skill`** — appends facts to `MEMORY.md` or validated runbooks to `SKILLS.md`
-- **`wiki_read`** / **`wiki_search`** — read-only access to wiki.home Markdown pages
-- **`web_search`** — searches the public web for documentation, releases, or troubleshooting info
+- **`remember_fact`** / **`save_skill`** — persist knowledge to `MEMORY.md` and `SKILLS.md`
+- **`wiki_read`** / **`wiki_search`** — read-only access to the wiki at `http://wiki.home`
+- **`fetch_url`** — extracts readable plain text from HTTP/HTTPS URLs
+- **`web_search`** — searches the public web for documentation and troubleshooting
 
-### Local-First Privacy Services
+### Node Identity Notes
 
-Beyond inference, the homelab runs several privacy-sensitive services entirely on the LAN and Tailscale HTTPS:
-
-- **Voice transcription** — local speech-to-text
-- **Great Sage DSP speech synthesis** — local text-to-speech
-- **Semantic RAG search** — local vector/embedding search over homelab knowledge
+Per infrastructure rule **INF-002**, `jetson-orin` in `ARCHITECTURE.md` is the same physical node as `agx-orin` in `inventory.json`. Both describe an NVIDIA Jetson AGX Orin edge AI worker. Per rule **INF-001**, prefer `read_inventory` over `ARCHITECTURE.md` when node specs conflict, since inventory reflects live discovery.
 
 ---
 
-## 3. How It's Deployed & Wired Together
-
-### Infrastructure as Code
-
-All worker services are provisioned declaratively via **Ansible playbooks** stored in `~/homelab-iac`. The workflow is:
-
-1. **Inspect & commit** — playbook changes are reviewed and committed to Git before execution
-2. **Execute** — Ansible applies the declarative state to target nodes
-3. **Verify** — post-deployment checks confirm services are running correctly
+## 3. How It Is Deployed & Wired Together
 
 ### Data Flow
 
-```
-User Query
-    │
-    ▼
-ai-master (Control Plane)
-    │
-    ├──► z170n:8080 (Fast Inference — everyday queries)
-    │
-    ├──► agx-orin (Heavy Reasoning — 32B model)
-    │         │
-    │         └──► Qwen2.5-VL-7B (Vision Analysis)
-    │
-    └──► Tool Plugins (vision_analyze.py, stage_netboot.py, etc.)
-```
+1. **User query** arrives at the LLM agent (hosted on `ai-master`).
+2. The agent evaluates complexity:
+   - Simple queries → forwarded to `z170n:8080` (llama.cpp server) for fast inference.
+   - Complex queries → forwarded to `agx-orin` for 32B-class reasoning.
+   - Image inputs → routed to `vision_analyze.py`, which calls the AGX Orin's Qwen2.5-VL-7B endpoint.
+3. Results stream back through the agent to the user.
 
-- **`ai-master`** acts as the control plane—it never holds heavy model weights or vector databases. It routes requests, manages tool invocations, and maintains state.
-- **`z170n`** serves as the fast inference node, running GGUF models on port 8080 via llama.cpp-style serving.
-- **`agx-orin`** handles the heavy lifting—both text reasoning (32B-class) and vision-language tasks (Qwen2.5-VL-7B).
+### Network & Security
 
-### Recent Changes
+- All inference traffic stays on the **LAN** or **Tailscale** overlay—no external API calls.
+- The `z170n` inference server listens on **port 8080** (HTTP).
+- The AGX Orin exposes its inference endpoints on the LAN; exact port assignments should be verified via `inventory.json` or live service inspection.
 
-Recent commits have focused on hardening the tool ecosystem:
+### Deployment Method
 
-- **`reset_sandbox`** tool added with a mutating-tools confirmation gate and inventory verification
-- **`create_tool`** hardened with fence/think stripping and syntax retry logic
-- **180s background hang-watchdog** wired into task heartbeats and the ticket engine
-- **`pi4-worker-01` renamed to `worker-01`** across telemetry metadata, triage, and inventory
+- **`homelab-iac`** repository manages infrastructure-as-code, including PI routing, tool registries, and state management. Per the repo README, it explicitly **never stores heavy model weights or vector databases**—those live on the nodes themselves.
+- Tool plugins are Python scripts in the lab-runner registry on `ai-master`, invoked by the agent at runtime.
+- Node provisioning and netboot staging are handled via `stage_netboot.py` and the PXE server.
 
-### Key Ports & Endpoints
+### Recent Changes (Git Log)
 
-| Service | Node | Port |
-|:---|:---|:---|
-| Fast Inference (llama.cpp) | `z170n` | 8080 |
-| Wiki | `wiki.home` | 80 (HTTP) |
+Recent commits have focused on **tool safety and telemetry**:
 
-> **Note:** Additional ports for the AGX Orin inference server and other services are not specified in the current Canonical Git Files. Use `read_inventory` or check Ansible playbooks in `homelab-iac` for authoritative port mappings.
+- `reset_sandbox` was added as a verified tool for immutable overlayroot resets, wired into the mutating-tools confirmation gate.
+- `create_tool` received hardened fence/think stripping and syntax retry logic.
+- `pi4-worker-01` was renamed to `worker-01` in telemetry metadata, triage, and inventory.
+- A 180-second background hang-watchdog was wired into task heartbeats and the ticket engine.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:19 PM EST.*
+
+## Quick Reference
+
+| Node | Role | Key Service |
+|:---|:---|:---|
+| `agx-orin` | Vision + heavy reasoning | Qwen2.5-VL-7B, 32B model |
+| `z170n` | Fast inference | llama.cpp on `:8080` |
+| `ai-master` | Agent + tool registry | Lab-runner, Python plugins |
+
+> **Action item:** Populate exact IPv4 addresses by running `read_inventory` and updating this page. The Canonical Git Files do not currently contain static IP mappings for these nodes.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:36 PM EST.*
