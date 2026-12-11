@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 02:41 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 02:44 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -57,7 +57,7 @@
 | TTS Deployment Playbooks | [`playbooks/18-tts-deployment-playbooks`](/playbooks/18-tts-deployment-playbooks) | 2026-12-11 01:33 PM EST |
 | Ansible Playbook Catalog Reference | [`playbooks/19-ansible-playbook-catalog-reference`](/playbooks/19-ansible-playbook-catalog-reference) | 2026-12-11 02:01 PM EST |
 | Voice Optimization Playbooks | [`playbooks/20-voice-optimization-playbooks`](/playbooks/20-voice-optimization-playbooks) | 2026-12-11 02:38 PM EST |
-| Voice Optimization Playbooks | [`playbooks/21-voice-optimization-playbooks`](/playbooks/21-voice-optimization-playbooks) | 2026-12-11 10:55 AM EST |
+| Voice Optimization Playbooks | [`playbooks/21-voice-optimization-playbooks`](/playbooks/21-voice-optimization-playbooks) | 2026-12-11 02:44 PM EST |
 | Voice Optimization Playbooks | [`playbooks/voice-optimization-playbooks`](/playbooks/voice-optimization-playbooks) | 2026-12-11 10:57 AM EST |
 
 ## Tools
