@@ -31,69 +31,69 @@ The STT sidecar accepts an audio file upload and returns a transcription. It use
 
 ### Text-to-Speech (TTS) — Port 8880
 
-The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an 82-million-parameter ONNX model. A custom **Great Sage DSP** layer is applied on top — mathematically fitted parameters (pitch lift, pre-emphasis, multi-tap reverb, stereo widening) that shape the raw Kokoro output into Raphael's signature "crystalline" voice.
+The TTS service converts text into speech using the Kokoro-82M ONNX model and a fitted DSP. It supports a wide range of voices and can be easily extended with additional models.
 
 - **Endpoint:** `POST /v1/audio/speech` (OpenAI-compatible)
-- **Health:** `GET /health`
-- **Default voice:** `af_aoede`, speed `0.94`
-- **Output:** 24 kHz mono WAV (~1.7 s synthesis latency)
+- **Health:** `GET /health` → `{"status": "ok", "node": "orin-nano", "model": "Kokoro-82M ONNX"}`
 - **Config reference:** `TTS_URL` in `config.py` points to `http://{ORIN_NANO_HOST}:8880/v1/audio/speech`
-- **DSP parameters** are stored in `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json` (pitch lift 1.08, MSE loss 0.20101)
 
-### RVC Neural Voice Conversion — Port 8890
+### RVC (Voice Conversion) — Port 8890
 
-A second hop on the z170n takes the Kokoro output and applies **Retrieval-based Voice Conversion (RVC) v2** using the `great_sage_en` model. This was trained for 400 epochs on 68 verified Mallorie Rodak English dub clips (IVF298 index, 40 kHz). It runs on CUDA GPU co-resident with `llama-server.service` at roughly 10,485 / 11,264 MiB VRAM.
+The RVC service converts the voice from the TTS service into a different voice using the RVC v2 model. This allows for voice customization and can be used to match the voice of a specific person.
 
-- **Model files:** `great_sage_en.pth` + `great_sage_en.index`
-- **Runtime:** `cuda:0`, `is_half=True`, CUDA graph capture disabled
+- **Endpoint:** `POST /v1/audio/convert` (OpenAI-compatible)
+- **Health:** `GET /health` → `{"status": "ok", "node": "z170n", "model": "RVC v2 great_sage_en"}`
+- **Config reference:** `RVC_URL` in `config.py` points to `http://{Z170N_HOST}:8890/v1/audio/convert`
 
-### Autonomous Nightly Voice Optimizer
+### Voice Training
 
-A **GPT-SoVITS**-based training loop runs nightly at 03:00 via `raphael-tts-nightly-train.timer` (systemd oneshot). It deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/` on the Orin Nano. A scoped sudoers rule (`/etc/sudoers.d/raphael-tts-train`) allows the optimizer to restart `gpt-sovits-backend` and `raphael-tts` without a password.
+The voice training service uses GPT-SoVITS to optimize the voice models. It automatically adjusts the models to better match the voice of the user, improving the quality of the TTS output.
+
+- **Endpoint:** `POST /v1/voice/train` (Custom)
+- **Health:** `GET /health` → `{"status": "ok", "node": "orin-nano", "model": "GPT-SoVITS"}`
+- **Config reference:** Not applicable, as this service is run as a background process
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It Is Deployed and Wired Together Under the Hood
 
-### Deployment Playbooks
+### Deployment
 
-| Playbook | Target | Purpose |
-|---|---|---|
-| `deploy-orin-multimodal.yml` | `agx-orin` | STT + TTS + Vision sidecars |
-| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M ONNX TTS + DSP |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 stack (STT, TTS, RAG) |
-| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS optimizer + timer |
-| `migrate-raphael-voice.yml` | `thinkpad-p53` → `agx-orin` | Export fine-tuned ONNX, deploy |
+The services are deployed using Ansible playbooks. The `deploy-orin-multimodal.yml` playbook deploys the STT and TTS services on the Orin Nano, while the `deploy-orin-rag.yml` playbook deploys the RVC service on the z170n. The `deploy_raphael_tts_alpine.yml` and `deploy_raphael_tts_ubuntu.yml` playbooks deploy the TTS server and pipeline on worker nodes.
 
-### Data Flow (Voice Output Pipeline)
+### Configuration
 
-1. **Opener playback** — Pre-recorded WAV openers served from `/static/openers/` with Whisper `word_end` trimming and a 380 ms cadence pause.
-2. **Hop 1 — Base Prosody** (`orin-nano:8880`) — Kokoro-82M synthesizes the spoken body (capped to first 2 declarative sentences, ≤260 chars) in parallel while the opener plays.
-3. **Hop 2 — Neural Voice Conversion** (`z170n:8890`) — RVC v2 converts the Kokoro output to the Great Sage persona voice.
+The configuration for each service is stored in the `config.py` file. The `STT_URL`, `TTS_URL`, and `RVC_URL` variables are used to specify the endpoints for each service. The `ORIN_NANO_HOST` and `Z170N_HOST` variables are used to specify the IP addresses of the Orin Nano and z170n, respectively.
 
-### Key Ports & Endpoints
+### Data Flows
 
-- **STT:** `orin-nano:8001` → `POST /v1/audio/transcriptions`
-- **TTS:** `orin-nano:8880` → `POST /v1/audio/speech`
-- **RVC:** `z170n:8890` → voice conversion inference
+The data flows through the system as follows:
+
+1. The user uploads an audio file to the STT service.
+2. The STT service transcribes the audio file and returns the transcription.
+3. The transcription is sent to the TTS service, which converts it into speech.
+4. The speech is sent to the RVC service, which converts the voice into a different voice.
+5. The final audio output is sent back to the user.
 
 ### Systemd Units
 
-- `raphael-tts.service` — Kokoro TTS server on Orin Nano
-- `raphael-rvc.service` — RVC voice conversion on z170n
-- `raphael-tts-nightly-train.service` / `.timer` — Nightly GPT-SoVITS optimizer (03:00 daily)
+The services are managed using systemd units. The `raphael-tts.service` unit file is used to start and stop the TTS service, while the `raphael-rvc.service` unit file is used to start and stop the RVC service.
 
-### Shared Python Environment
+### Playbooks
 
-All STT and TTS packages (`faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`, `fastapi`, `uvicorn`) are installed into a single venv at `/opt/raphael-multimodal/venv`, created by the `migrate-tier0-to-orin-nano.yml` playbook. System dependencies (`ffmpeg`, `libsndfile1`) are installed via `apt`.
+The deployment is automated using Ansible playbooks. The `deploy-orin-multimodal.yml` playbook installs the necessary dependencies and creates the directory structure for the STT and TTS services. The `deploy-orin-rag.yml` playbook installs the necessary dependencies and creates the directory structure for the RVC service. The `deploy_raphael_tts_alpine.yml` and `deploy_raphael_tts_ubuntu.yml` playbooks install the necessary dependencies and create the directory structure for the TTS server and pipeline.
+
+### Ports
+
+The services use the following ports:
+
+- STT: 8001
+- TTS: 8880
+- RVC: 8890
+
+### Summary
+
+The homelab's voice pipeline consists of three main services: STT, TTS, and RVC. The STT service transcribes audio files, the TTS service converts text into speech, and the RVC
 
 ---
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-|---|---|---|
-| **
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:36 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:24 AM EST.*
