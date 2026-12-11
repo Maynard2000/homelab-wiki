@@ -35,20 +35,20 @@ The audio pipeline includes a **DSP normalization stage** that:
 A second hop converts Kokoro's output into a custom voice profile using **Retrieval-based Voice Conversion (RVC) v2**:
 
 - **Model:** `great_sage_en.pth` + `great_sage_en.index` (IVF298, 40 kHz, 400 epochs trained on 68 verified Mallorie Rodak English dub clips).
-- **Parameters:** `F0_UP_KEY` (pitch shift, redacted in docs), `is_half=True` for FP16 inference.
-- **Runtime:** CUDA GPU (`cuda:0`) with CUDA graph capture disabled, co-resident with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM (~0.4 GiB headroom).
+- **Parameters:** `F0_UP_KEY` (pitch shift, redacted), half-precision inference (`is_half=True`), CUDA graph capture disabled.
+- **Runtime:** CUDA GPU (`cuda:0`), co-resident with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM (~0.4 GB headroom).
 - **Service unit:** `raphael-rvc.service`.
 
 ---
 
-## Full Audio Pipeline — End-to-End Flow
+## End-to-End Audio Pipeline
 
-The voice pipeline is a multi-hop chain designed for low-latency spoken responses:
+The full voice response follows a multi-hop flow:
 
-1. **Opener playback** — Pre-recorded openers are served from `/static/openers/` at `0 ms` latency, followed by a `380 ms` cadence pause. Whisper `word_end` trimming aligns the transition.
-2. **Body text capping** — The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays.
-3. **Hop 1 — Base Prosody Synthesis (`orin-nano:8880`)** — Kokoro-82M generates 24 kHz mono WAV with natural prosody (~1.7 s latency).
-4. **Hop 2 — Neural Voice Conversion (`z170n:8890`)** — RVC v2 transforms the base voice into the custom `great_sage_en` profile at 40 kHz output.
+1. **Opener playback** — Pre-recorded openers served from `/static/openers/` at `0 ms` latency, followed by a `380 ms` cadence pause. Whisper `word_end` trimming ensures clean transitions.
+2. **Body capping** — The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays.
+3. **Hop 1 — Base Prosody Synthesis** (`orin-nano:8880`) — Kokoro-82M generates 24 kHz mono WAV with natural prosody.
+4. **Hop 2 — Neural Voice Conversion** (`z170n:8890`) — RVC v2 transforms the base voice into the custom profile at 40 kHz output.
 
 ---
 
@@ -56,28 +56,34 @@ The voice pipeline is a multi-hop chain designed for low-latency spoken response
 
 ### Ansible Playbook
 
-The TTS engine is deployed via `homelab-iac/playbooks/deploy-orin-multimodal.yml`, which:
-- Installs Kokoro-82M model weights and dependencies on `orin-nano`.
-- Generates the FastAPI application inline (health endpoint checks `VOICE_PATH` existence).
-- Configures `raphael-tts.service` as a systemd unit.
+The playbook `deploy-orin-multimodal.yml` (in `homelab-iac/playbooks/`) handles:
+
+- Installing Kokoro-82M model weights and dependencies on `orin-nano`.
+- Configuring the FastAPI app with `/health` and `/v1/audio/speech` endpoints.
+- Setting up `raphael-tts.service` as a systemd unit.
+- Verifying voice model presence via `os.path.exists(VOICE_PATH)` in the health check.
 
 ### Systemd Units
 
-| Service | Host | Port |
-|---------|------|------|
-| `raphael-tts.service` | `orin-nano` (`8880`) | 8880 |
-| `raphael-rvc.service` | `z170n` (`8890`) | 8890 |
+| Unit | Host | Purpose |
+|------|------|---------|
+| `raphael-tts.service` | `orin-nano` | Kokoro TTS FastAPI server |
+| `raphael-rvc.service` | `z170n` | RVC v2 voice conversion |
 
 ### VRAM Co-Residency on `z170n`
 
-The RVC service shares GPU memory with `llama-server.service` (LLM inference). Combined usage is ~10,485 MiB out of 11,264 MiB available, leaving ~0.4 GiB headroom. CUDA graph capture is disabled on RVC to avoid memory fragmentation conflicts.
+The RVC service shares GPU memory with `llama-server.service`. Total usage sits at ~10,485 MiB out of 11,264 MiB available, leaving ~0.4 GB headroom. CUDA graph capture is disabled to avoid additional memory allocation that could trigger OOM conditions.
 
-### Recent Hardening (from commits)
+---
 
-- **Harness state machine** refactored into a 4-phase model: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE` (commit `3b90bcc`).
-- **2-stage stall abort** added to the watchdog with ticket dedup, max-seq IDs, and secret redaction (commit `dac8ccd`).
-- **TOOL SAFETY INVARIANT** synced with `harness_policy.MUTATING_TOOLS` (commit `f29edaa`).
-- **RAG sync** now includes OtterWiki and sends deleted document paths during incremental `sync_rag` (commits `dfe0085`, `aafa184`).
+## Recent Hardening & Integration
+
+Recent commits have strengthened the surrounding infrastructure:
+
+- **Harness state machine** — Refactored into a 4-phase model: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`, making tool execution more predictable and auditable.
+- **Stall detection** — 2-stage stall abort logic with ticket deduplication and max-sequence IDs prevents runaway tasks.
+- **RAG sync** — `sync_rag` now includes OtterWiki documents and sends deleted document paths during incremental syncs, keeping the vector store (Qdrant) consistent.
+- **Tool safety** — `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS` to ensure destructive operations are properly gated.
 
 ---
 
@@ -85,20 +91,20 @@ The RVC service shares GPU memory with `llama-server.service` (LLM inference). C
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | Converts written text into spoken audio — the core function of Kokoro-82M on `orin-nano`. |
-| **STT** | Speech-to-Text | The inverse pipeline (Whisper-based) that captures user voice input; referenced in `_wiki_planner.py` watch lists. |
-| **RVC** | Retrieval-based Voice Conversion | Neural model that transforms a base TTS voice into a target voice profile using feature retrieval from an index. |
-| **DSP** | Digital Signal Processing | The normalization stage that prevents clipping and formats audio for playback. |
-| **PCM** | Pulse-Code Modulation | Raw digital audio format; the pipeline outputs 16-bit PCM for WAV encoding. |
-| **IVF** | Inverted File (index) | The `.index` file in RVC uses an IVF298 structure to speed up nearest-neighbor retrieval during voice conversion. |
-| **VRAM** | Video RAM | GPU memory; RVC and llama-server must co-exist within the 11,264 MiB budget on `z170n`. |
-| **FP16** | Float-16 (half precision) | `is_half=True` enables FP16 inference to reduce VRAM usage and increase throughput. |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both RVC and llama-server run on `cuda:0`. |
-| **RAG** | Retrieval-Augmented Generation | Used in post-commit workflows to search indexed knowledge before generating responses. |
-| **IaC** | Infrastructure as Code | Ansible playbooks in `homelab-iac/` define all service deployments declaratively. |
-| **AST** | Abstract Syntax Tree | Used by the repo mapper to understand code structure for wiki generation. |
-| **KV-cache** | Key-Value Cache | GPU memory allocated for LLM context (`--ctx-size 8192`); competes with RVC for VRAM. |
-| **OOM** | Out of Memory | The risk when RVC + llama-server exceed available VRAM; ~0.4 GiB headroom is the
+| **TTS** | Text-to-Speech | Converts written text into spoken audio; Kokoro-82M handles this on `orin-nano` |
+| **STT** | Speech-to-Text | Converts spoken audio into text (Whisper); the inverse of TTS in the voice pipeline |
+| **RVC** | Retrieval-based Voice Conversion | Neural model that transforms one voice into another using feature retrieval; runs on `z170n` |
+| **DSP** | Digital Signal Processing | The normalization stage that prevents clipping and formats audio output |
+| **PCM** | Pulse-Code Modulation | Raw audio format; output is 16-bit PCM for WAV compatibility |
+| **VRAM** | Video Random-Access Memory | GPU memory; RVC and llama-server must share it carefully (~0.4 GB headroom) |
+| **OOM** | Out of Memory | Critical failure when VRAM is exhausted; CUDA graph capture disabled to avoid this |
+| **RAG** | Retrieval-Augmented Generation | Enhances LLM responses with retrieved documents; `sync_rag` keeps Qdrant in sync |
+| **IVF** | Inverted File Index | Index structure used by RVC's `.index` file for efficient feature retrieval (IVF298) |
+| **WAV** | Waveform Audio File Format | Container format for the synthesized audio output |
+| **IaC** | Infrastructure as Code | Ansible playbooks (`deploy-orin-multimodal.yml`) define voice infrastructure declaratively |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both TTS and RVC leverage CUDA acceleration |
+| **API** | Application Programming Interface | The HTTP endpoints (`/v1/audio/speech`, `/health`) that expose voice services |
+| **KV-cache** | Key-Value Cache | GPU memory used by llama-server to store attention keys/values; competes with RVC for VRAM |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:44 PM EST.*
