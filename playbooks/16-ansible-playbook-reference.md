@@ -29,82 +29,78 @@ Key components in place:
 
 The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where `ansible_connection: local` caused playbooks to execute on `ai-master` itself instead of SSH-ing to the intended remote node.
 
-A stale `host_vars/sandbox-pi.yml` file previously overrode `hosts.yml` and forced local execution. That file has been **removed**. Both `sandbox-pi` and `appliance-pi` now connect over passwordless SSH and execute Docker/Ansible tasks cleanly.
-
-**Verified working pattern:** Always run a connectivity check before executing new playbooks:
+A stale `host_vars/sandbox-pi.yml` override file previously existed that re-introduced `ansible_connection: local`, silently overriding `hosts.yml` and running tasks locally on `ai-master` (`192.168.1.102`). That file has been **removed**. The verified working pattern is:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-### Playbooks
+Always run this ping check before executing any new staging playbook.
 
-Playbooks live under `/home/maynard/.hermes/playbooks/`. Each targets a named group (`sandbox` or `appliance`) from the inventory. Example: `deploy-gpt-sovits.yml` deploys a GPT-SoVITS container stack to the sandbox node.
+### SSH & Privilege Escalation
+
+Passwordless SSH is established by copying the public key `/home/maynard/.ssh/id_ed25519_homelab.pub` to `maynard@192.168.1.99` (and `appliance-pi`) via `ssh-copy-id`. Both nodes now accept passwordless SSH and execute Docker/Ansible tasks with passwordless `sudo`.
 
 ### Docker on `sandbox-pi`
 
-Docker is active and accessible via passwordless `sudo` on `sandbox-pi` (`192.168.1.99`). A known constraint: **port `8080` is occupied** by an existing `python3` service on that host. Container port mappings must avoid `8080` or the bind will fail with `address already in use`.
+Docker is active on `sandbox-pi` (`192.168.1.99`). A known constraint: **port `8080` is reserved** — an existing `python3` service already listens on `0.0.0.0:8080`. Container port mappings must avoid this port or they will fail with `address already in use`.
 
 ### `reset_sandbox` Tool
 
 Located at `lab-runner/tools/reset_sandbox.py`, this tool performs an **immutable overlayroot reset** on the sandbox node. It:
 
-- Reads the homelab-iac `inventory.ini` to locate the sandbox node by hostname/IP.
-- Verifies the reset by checking the boot timestamp before and after.
-- Is gated behind a **confirmation fence** — it requires explicit user confirmation before executing, and strips `fence`/`think` tokens from input to prevent accidental invocation.
-- Is registered as a **mutating tool**, meaning it appears in the confirmation-gate pipeline alongside other destructive operations.
+- Reads the homelab-iac `inventory.ini` to discover nodes.
+- Locates the sandbox node by hostname/IP from inventory.
+- Executes the overlayroot reset and verifies the boot timestamp changed post-reset.
+- Is gated behind a **confirmation fence** — it is classified as a mutating tool and requires explicit confirmation before execution.
+- Includes hardened fence/think stripping and syntax retry logic for safe invocation.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### SSH & Authentication Flow
+### Data Flow
 
 ```
 ai-master (192.168.1.102)
   │
-  ├── SSH key: /home/maynard/.ssh/id_ed25519_homelab
-  │     └── ssh-copy-id → maynard@sandbox-pi (192.168.1.99)
-  │     └── ssh-copy-id → maynard@appliance-pi (192.168.1.167)
+  ├── Ansible Control Node
+  │     ├── Inventory: /home/maynard/.hermes/inventories/sandbox/hosts.yml
+  │     ├── Playbooks: /home/maynard/.hermes/playbooks/
+  │     └── SSH Key:   /home/maynard/.ssh/id_ed25519_homelab
   │
-  └── Passwordless sudo enabled on both targets
+  ├── SSH → sandbox-pi (192.168.1.99)
+  │     ├── Docker (containerized services)
+  │     ├── Port 8080 reserved (python3 service)
+  │     └── overlayroot (immutable FS, resettable via reset_sandbox)
+  │
+  └── SSH → appliance-pi (192.168.1.167)
+        └── Alpine Linux production appliance
 ```
 
 ### Inventory Structure
 
-The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` follows this hierarchy:
+The inventory uses standard YAML groups:
 
-```
-all
- └── children
-      ├── sandbox    → sandbox-pi (192.168.1.99)
-      └── appliance  → appliance-pi (192.168.1.167)
-```
+- `all` → `children` → `sandbox` (contains `sandbox-pi`) and `appliance` (contains `appliance-pi`).
+- Connection is via SSH using the dedicated ed25519 key — **never** `ansible_connection: local`.
+- The `reset_sandbox` tool reads from the homelab-iac `inventory.ini` to resolve node IPs and hostnames programmatically.
 
-No `host_vars/` overrides exist. All connection variables (SSH key path, user) are defined at the group or host level in `hosts.yml` itself.
+### Deployment Patterns
 
-### Playbook Execution Pattern
+1. **Ping verification** — always confirm connectivity with `ansible -i <inventory> <group> -m ping` before running playbooks.
+2. **Playbook execution** — playbooks in `/home/maynard/.hermes/playbooks/` target specific inventory groups (`sandbox` or `appliance`).
+3. **Container deployment** — Docker tasks on `sandbox-pi` must avoid port `8080`; use alternative host port mappings.
+4. **Sandbox reset** — invoke `reset_sandbox` through the lab-runner tool chain with confirmation; the tool verifies boot timestamp change to confirm the overlayroot was actually reset.
 
-1. **Pre-flight:** Ping the target group to confirm SSH connectivity.
-2. **Execute:** Run the playbook with `-i` pointing to the inventory file.
-3. **Verify:** Check service status or container health post-deploy.
+### Lessons Learned (Operational Guardrails)
 
-### `reset_sandbox` Data Flow
-
-1. Tool reads `inventory.ini` from the homelab-iac repo.
-2. Parses nodes, identifies the sandbox node by hostname.
-3. Captures current boot timestamp.
-4. After user confirmation, triggers overlayroot reset on `sandbox-pi`.
-5. Verifies success by confirming the boot timestamp changed.
-
-### Port Constraints on `sandbox-pi`
-
-| Port | Status |
+| Pitfall | Fix |
 |---|---|
-| `8080` | **Occupied** — `python3` service on `0.0.0.0:8080` |
-| Other ports | Available for container mapping |
-
-When deploying containers, choose host ports other than `8080` to avoid bind conflicts.
+| `ansible_connection: local` in inventory | Use SSH with dedicated key |
+| Stale `host_vars` override file | Removed; never re-add |
+| Port `8080` conflict on `sandbox-pi` | Choose alternate host port |
+| Unverified playbook execution | Always ping first |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:36 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:47 PM EST.*
