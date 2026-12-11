@@ -24,77 +24,82 @@ The `classify_tier()` function uses a cascading decision chain:
 2. **Prompt length** — ≥ 601 characters → STRATEGY
 3. **Strategy keyword triggers** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd" → STRATEGY
 4. **Short-prompt heuristic** — ≤ 4 words with no known target identifiers (hostnames like `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, or file extensions `.py`, `.yml`, `.md`, `.json`) → CHAT
-5. **Tool keyword triggers** — "hardware", "ram", "status", "scan", "check", "wiki", "log", "restart", "deploy", "git", "service", "node", "gpu", etc. → CODE
-6. **LLM fallback** — Sends the prompt (truncated to 500 chars) to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens: 6` and `temperature: 0.0`. The model replies with a single word.
-7. **Default** — If the LLM call fails, falls back to STRATEGY if strategy triggers are present, otherwise CODE.
+5. **Tool keyword triggers** — "hardware", "ram", "status", "scan", "check", "wiki", "rag", "deploy", "git", "service", "gpu", etc. → CODE
+6. **LLM fallback** — If none of the above match, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens: 6` and `temperature: 0.0`. The model replies with a single word.
+7. **Final fallback** — If the LLM call fails, defaults to STRATEGY if strategy triggers are present, otherwise CODE.
 
 ---
 
 ## 2. Capability Gate (`capability_gate.py`)
 
-After tier assignment, the **capability gate** determines whether the matched model tier actually has the tools needed to fulfill the request. It classifies intent into one of three outcomes:
+After tier assignment, the **capability gate** determines whether the user's request can actually be fulfilled with the tools available on the target node. It classifies intent into one of three outcomes:
 
-- **REASONING** — Purely conceptual; no live cluster data, file access, or tool invocation needed.
-- **ACTION_AVAILABLE** — The request requires live data or an action, and a matching tool exists in the `REGISTRY`.
-- **ACTION_MISSING** — The request demands an action no registered tool can perform.
+- **REASONING** — Purely conceptual; no live cluster data, files, or tools needed.
+- **ACTION_AVAILABLE** — The request needs live data and a matching tool exists in the registry.
+- **ACTION_MISSING** — The request requires an external action no registered tool can perform.
 
 ### How It Works
 
-1. **Candidate tool selection** — `_top_candidates()` scores every tool in `REGISTRY` against the prompt using stem-matching (5-char prefixes). Current-prompt words score 3× in tool names, 2× in descriptions; context words score 1×. The top 8 candidates are returned.
-2. **LLM classification** — The prompt and candidate tool list are sent to the router model with a strict JSON output schema (`intent`, `matched_tools`, `mutating`, `missing_capability`).
-3. **Shortcut rules** — Hard-coded pattern matching bypasses the LLM for known flows:
-   - "curate the wiki" / "discover wiki" → immediately routes to `curate_wiki` tool.
-   - "make a tool" / "create a tool" → routes to `create_tool` if present in registry.
-   - Confirmation cues ("yes", "confirm", "go ahead") following a prior offer → auto-approves the pending action.
+1. **Fast-path shortcuts** — Hard-coded keyword checks bypass the LLM for common patterns:
+   - "curate the wiki" / "discover wiki" → immediately maps to `curate_wiki` tool.
+   - "make a tool" / "create a tool" → maps to `create_tool` (if confirmed in prior assistant message).
+2. **Candidate tool selection** — `_top_candidates()` scores all tools in `REGISTRY` against the prompt using stem-matching (5-char prefixes). Current-prompt stems score 3× in tool names, 2× in descriptions; context stems score 1×. Top 8 candidates are selected.
+3. **LLM classification** — The gate prompt is sent to the router model (fetched from `/models`, defaults to `qwen2.5-3b-instruct`). The model returns strict JSON with `intent`, `matched_tools`, `mutating` flag, and `missing_capability`.
 
-The `mutating` flag is set to `true` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit—this gates destructive operations behind approval.
+### Tier-Aware Tool Scoping
+
+Recent commits introduced **lean scoped tools** on memory-constrained nodes. On `agx-orin` with 8K context, only a core subset of tools is presented to the model, reducing prefill latency and unified RAM pressure. On 64K nodes, the full static tool prefix is used. A `find_tool` meta-tool was added so the model can discover additional tools on demand even under lean scoping.
 
 ---
 
 ## 3. Context Budget Manager (`history_budget.py`)
 
-Every model has a finite context window. The budget manager ensures conversation history never exceeds the allocated token budget.
+The context budget manager ensures conversation history never exceeds the model's context window.
 
 ### Key Mechanics
 
-- **Token estimation** — `est_tokens()` uses a simple heuristic: `len(text) // 3` (approximately 3 characters per token for English/mixed content).
-- **Budget allocation** — `pack_history_for_ctx()` allocates **32%** of the active context limit to conversation history. The remaining 68% is reserved for the system prompt, RAG context, and the model's response.
-- **Packing strategy** — Messages are packed from most-recent backward. A rolling summary (if present) is inserted first as a system message. Once the budget is exhausted, older messages are dropped.
-- **Overflow compaction** — `compact_overflow_summary()` takes the messages that fell out of the window (last 8, truncated to 400 chars each) and asks `qwen2.5-3b-instruct` to merge them into a concise bullet summary under 180 words. This summary is stored in the thread and reused in future turns.
-
-The `CTX_LIMIT` environment variable (default `8192`) controls the total context window. On the 64K `agx-orin` node, this is raised significantly, allowing much larger context budgets.
+- **Token estimation** — `est_tokens()` uses a simple heuristic: `len(text) // 3` (minimum 1).
+- **Budget allocation** — History is capped at **32%** of the active context limit (`CTX_LIMIT`, default 8192 tokens). This leaves room for the system prompt, RAG context, and the model's response.
+- **Packing strategy** — `pack_history_for_ctx()` starts with the rolling summary (if any), then packs recent messages backwards until the budget is exhausted.
+- **Overflow compaction** — `compact_overflow_summary()` takes messages that fell out of the active window, sends them (last 8, truncated to 400 chars each) to `qwen2.5-3b-instruct`, and asks for a merged bullet summary under 180 words. This preserves key technical decisions, hostnames, and file paths.
 
 ---
 
 ## 4. RAG Indexing Pipeline (`sync_rag.py`)
 
-The RAG (Retrieval-Augmented Generation) pipeline keeps a **Qdrant** vector database synchronized with the canonical Git repositories.
+The RAG pipeline keeps the vector store (Qdrant) in sync with canonical Git repositories.
 
 ### Data Flow
 
-1. **Document collection** — `_collect_repo_docs()` walks two repos: `~/homelab-iac` and `~/lab-runner`. It indexes only `.md`, `.yaml`, `.yml`, and `.py` files, skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
-2. **Change detection** — Each file's content is hashed with SHA-256 (first 16 hex chars). Hashes are cached in `~/.cache/raphael_rag_hashes.json`. Only files whose hash changed (or all files on `reset=True`) are re-indexed.
-3. **Batch upsert** — Changed documents are sent in batches of 15 to the Qdrant `/index` endpoint (`RAG_URL`). The response reports the number of chunks upserted.
-4. **Result reporting** — Returns a summary like: *"RAG sync complete on `agx-orin` (10.x.x.x): updated 3 changed doc(s); 47 unchanged."*
+1. **Source collection** — Scans `~/homelab-iac` and `~/lab-runner` for `.md`, `.yaml`, `.yml`, `.py` files, skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
+2. **Change detection** — Each file's SHA-256 hash (first 16 chars) is compared against a local cache at `~/.cache/raphael_rag_hashes.json`. Only changed or new files are re-indexed.
+3. **Batch upsert** — Changed docs are sent in batches of 15 to the Qdrant `/index` endpoint via `RAG_URL`. The first batch includes `reset: true` if a full rebuild is requested.
+4. **Result** — Returns a summary of updated chunks and unchanged files.
 
 ---
 
-## 5. Wiring & Data Flow
+## 5. Wiring in `web.py`
 
-All four subsystems are orchestrated by `web.py` (FastAPI application):
+All four subsystems are imported and orchestrated in the main FastAPI application:
 
-- **`/api/chat`** endpoint receives a `ChatReq` (prompt, thread_id, target_node, mode).
-- Calls `classify_tier()` → determines model tier.
-- Calls `evaluate_capability_gate()` → determines tool availability.
-- Calls `pack_history_for_ctx()` → assembles the context window.
-- Builds the system prompt via `build_system_prompt()` from the tool registry.
-- Sends the final payload to the appropriate model via the OpenAI-compatible client pointed at `API_URL`.
+```python
+from router_triage import classify_tier
+from capability_gate import evaluate_capability_gate
+from history_budget import pack_history_for_ctx, compact_overflow_summary
+```
 
-The `runner.py` CLI script provides a headless interface, polling `/api/chat` and `/api/tasks/{task_id}` for async tool execution results.
+The `CTX_LIMIT` environment variable (default `8192`) controls the context window. The `ChatReq` model accepts `prompt`, `thread_id`, `target_node`, and `mode`. The `/api/chat` endpoint runs the full pipeline: triage → capability gate → history packing → model inference → response.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
+| TLA / Term | Full Name | Why It Matters Here |
+|-----------|-----------|---------------------|
+| RAG | Retrieval-Augmented Generation | Grounds model responses in canonical Git files via Qdrant vector search |
+| TLA | Three-Letter Acronym | Abbreviation convention used throughout the homelab docs |
+| IaC | Infrastructure as Code | The `homelab-iac` repo indexed by RAG contains all Ansible/playbook definitions |
+| API | Application Programming Interface | All inter
+
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:52 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:56 PM EST.*
