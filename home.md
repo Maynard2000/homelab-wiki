@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 01:23 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 01:25 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -97,7 +97,7 @@
 | OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-11 12:55 AM EST |
 | TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-11 01:14 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-11 01:23 AM EST |
-| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-10 08:23 PM EST |
+| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-11 01:25 AM EST |
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-10 09:06 PM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-10 09:09 PM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-10 09:12 PM EST |
