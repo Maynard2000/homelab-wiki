@@ -29,24 +29,20 @@ Recent work has focused on **incremental sync** (deleted document paths are now 
 The app exposes three HTTP endpoints:
 
 - **`GET /health`** — Returns status, node name (`orin-nano`), model identifier, and the current point count in Qdrant. Useful for monitoring and uptime checks.
-- **`POST /index`** — Accepts a batch of documents (each with `source`, `path`, `text`), chunks them, embeds each chunk, and upserts into Qdrant. Supports a `reset` flag to wipe and rebuild the entire collection. On non-reset upserts, it first deletes stale points for the same `source`/`path` pair so re-indexed documents don't accumulate duplicates.
-- **`POST /search`** — Accepts a query string and limit (default 5), embeds the query with the BGE prefix (`"Represent this sentence for searching relevant passages: "`), queries Qdrant for the nearest vectors, and returns ranked results with source metadata and text snippets.
+- **`POST /index`** — Accepts a batch of documents (each with `source`, `path`, `text`), chunks them, embeds each chunk, and upserts into Qdrant. Supports a `reset` flag to wipe and rebuild the entire collection. On non-reset upserts, it first deletes stale points for the same `source`/`path` pair to prevent duplicates.
+- **`POST /search`** — Accepts a query string and a `limit` (default 5). Prepends the BGE query prefix (`"Represent this sentence for searching relevant passages: "`), embeds the query, and performs a nearest-neighbor search in Qdrant. Returns matching chunks with source metadata.
 
-### Chunking Strategy (`chunk_markdown`)
+### Chunking Logic (`chunk_markdown`)
 
-Documents are split on double-newlines into blocks. Short blocks (< 90 chars), headings, and horizontal rules are merged with the next block to preserve context. Blocks are then packed into **900-character chunks** with **140-character overlap** so that sentences spanning chunk boundaries aren't lost. Oversized blocks are split with a sliding window.
+Documents are split on double-newlines into blocks. Short blocks (< 90 chars) or headings are merged with the next block to preserve context. Blocks exceeding 900 characters are further split with a 140-character overlap to avoid losing meaning at chunk boundaries.
 
-### Point Identity & Deduplication
+### Embedding Pipeline
 
-Each chunk gets a deterministic MD5-based point ID derived from `source:path:chunk_index`. A normalized SHA-256 hash (whitespace-collapsed, first 16 hex chars) is stored in the payload for content-change detection. Before upserting, `_delete_doc_points` removes all existing points matching the same `source` and `path` filter, preventing stale duplicates.
-
-### Embedding Model
-
-The `BAAI/bge-small-en-v1.5` model produces **384-dimensional** dense vectors. It runs locally via FastEmbed with the model cache at `/opt/raphael-rag/cache`. Query-side embeddings are prefixed with the BGE retrieval instruction string to improve search quality.
+Each chunk is prefixed with its `[source/path]` tag before embedding, giving the model positional context. The `BAAI/bge-small-en-v1.5` model (384 dimensions) is loaded via **FastEmbed** and cached at `/opt/raphael-rag/cache`. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, making upserts idempotent.
 
 ### Qdrant Vector Database
 
-Qdrant runs locally on `localhost:6333`. The collection `homelab_knowledge` is created on startup if it doesn't exist, configured with cosine distance. All vector operations (upsert, delete, search) go through the `qdrant_client` Python SDK.
+Qdrant runs locally on port **6333**. The collection `homelab_knowledge` uses cosine distance. Each stored point carries a payload with `source`, `path`, `chunk` index, a normalized SHA-256 hash (first 16 chars), and the raw chunk text.
 
 ---
 
@@ -54,58 +50,47 @@ Qdrant runs locally on `localhost:6333`. The collection `homelab_knowledge` is c
 
 ### Deployment via Ansible
 
-The service is deployed through the playbook `migrate-tier0-to-orin-nano.yml`, which templates `server.py` with the correct `rag_root` and `qdrant_port` variables, writes it to the Orin Nano, and ensures the FastEmbed cache directory exists.
+The playbook `migrate-tier0-to-orin-nano.yml` templates `server.py` onto the Orin Nano, substituting `{{ rag_root }}` for the cache path and `{{ qdrant_port }}` for the Qdrant endpoint. The service starts automatically and calls `ensure_collection()` at boot to create the collection if it doesn't already exist.
 
 ### Sync Pipeline Integration
 
-The `sync_rag` pipeline (triggered on every commit) now includes **OtterWiki** documents and sends **deleted document paths** so the RAG index stays in sync with the wiki. This means:
+The `sync_rag` pipeline (triggered on every commit) sends documents to `POST /index`. Recent changes include:
 
-- New/updated pages are chunked, embedded, and upserted.
-- Deleted pages have their vectors explicitly removed.
-- The collection reflects the current state of all indexed knowledge bases.
+- **Deleted document paths** are now sent during incremental sync, allowing the server to remove stale points.
+- **OtterWiki** is included in the sync scope, expanding the indexed knowledge base.
 
-### Data Flow
+### Harness State Machine
 
-1. **Sync trigger** → Git commit fires `sync_rag`
-2. **Document collection** → Markdown files gathered (wiki, OtterWiki, lessons)
-3. **Chunking** → `chunk_markdown()` splits into 900-char overlapping segments
-4. **Embedding** → FastEmbed produces 384-dim vectors per chunk
-5. **Upsert** → Vectors + payload sent to Qdrant via `POST /index`
-6. **Query** → Raphael tools call `POST /search` with a natural-language question
-7. **Results** → Ranked text chunks returned for LLM context injection
+The 4-phase harness (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) governs automated operations that invoke the RAG server. The `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS` to ensure destructive operations are gated.
 
-### Port & Network Summary
+### Data Flow Summary
 
-| Service | Endpoint |
-|---------|----------|
-| RAG Server | `orin-nano` : (FastAPI default) |
-| Qdrant | `localhost:6333` |
+1. **Git commit** triggers `sync_rag` → sends docs to `POST /index`
+2. Server chunks, embeds, and upserts into Qdrant
+3. Raphael components query `POST /search` for context-aware answers
+4. `GET /health` provides monitoring and point-count verification
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Meaning | Why It Matters Here |
-|------|---------|---------------------|
-| **RAG** | Retrieval-Augmented Generation | The core pattern: retrieve relevant docs, inject into LLM prompt for grounded answers |
-| **API** | Application Programming Interface | The HTTP contract other services use to index/search |
-| **DB** | Database | Qdrant is the vector database storing embeddings |
-| **KV-cache** | Key-Value Cache | Not used here, but relevant to LLM inference on Orin Nano |
-| **MD5** | Message Digest 5 | Used for deterministic point IDs in Qdrant |
-| **SHA** | Secure Hash Algorithm | SHA-256 used for content-change detection hashes |
-| **SDK** | Software Development Kit | The `qdrant_client` Python library |
-| **IaC** | Infrastructure as Code | Ansible playbooks deploy and configure this service |
-| **TLA** | Three-Letter Acronym | This section's naming convention |
-| **Cosine** | Cosine Similarity | Distance metric for comparing embedding vectors |
-| **FastEmbed** | Fast Embedding Library | Lightweight Python library running BGE models locally |
-| **BGE** | BAAI General Embedding | The specific embedding model family used |
-| **TTS** | Text-to-Speech | Separate service on Orin Nano (GPT-SoVITS adapter) |
-| **DSP** | Digital Signal Processing | Applied to TTS output via `raphael_dsp.json` |
-| **OOM** | Out of Memory | Risk when embedding large batches on edge hardware |
-| **TTL** | Time to Live | Not explicitly used, but relevant for cache invalidation |
-| **AST** | Abstract Syntax Tree | Not used here; relevant to code-analysis tools elsewhere in the lab |
-| **MoE** | Mixture of Experts | Not used here; relevant to LLM architecture choices |
-| **STT** | Speech-to-Text | Complementary to TTS in the multimodal pipeline |
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **RAG** | Retrieval-Augmented Generation | Core pattern: retrieve relevant docs from Qdrant, feed them to an LLM for grounded answers |
+| **API** | Application Programming Interface | The HTTP contract (`/health`, `/index`, `/search`) that all consumers use |
+| **DB** | Database | Qdrant serves as the vector database storing embeddings |
+| **LLM** | Large Language Model | Downstream consumer of RAG search results for context-aware generation |
+| **MD5** | Message Digest 5 | Used for deterministic point IDs (idempotent upserts) |
+| **SHA** | Secure Hash Algorithm | SHA-256 normalized hash stored in payload for dedup verification |
+| **IaC** | Infrastructure as Code | Ansible playbooks deploy and configure the service declaratively |
+| **AST** | Abstract Syntax Tree | Referenced in code-trained embedding contexts for code-aware chunking |
+| **KV-cache** | Key-Value Cache | Related concept in LLM inference; not used here but relevant to Orin Nano resource management |
+| **TTS** | Text-to-Speech | The co-located `tts_adapter_server.py` on Orin Nano shares the same node resources |
+| **OOM** | Out of Memory | Critical concern on Orin Nano's constrained RAM; model caching and chunk sizing prevent OOM |
+| **TTL** | Time to Live | Not explicitly used, but relevant for cache invalidation strategies in sync pipelines |
+| **Cosine Distance** | — | Similarity metric for 384-dim vectors; values range 0 (identical) to 2 (opposite) |
+| **FastEmbed** | — | Lightweight Python library for running embedding models without heavy frameworks like PyTorch |
+| **Sidecar** | — | Architecture pattern: RAG server runs alongside other services on the same node, sharing resources |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:26 PM EST.*
