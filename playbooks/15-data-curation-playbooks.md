@@ -28,38 +28,36 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 ### `curate_refs.py` — General Reference Clip Curator
 
-1. **Pre-screens** all raw `.wav` files by duration (4–11 s) and SNR score. Clips shorter than 3.5 s are discarded immediately. SNR is computed by comparing the 85th-percentile frame RMS against the 15th-percentile noise floor.
-2. **Shortlists** the top 25 scoring clips for further processing.
-3. **Vocal stem isolation** via `audio-separator` using the `UVR-MDX-NET-Inst_HQ_3.onnx` model — strips instrumental/background audio, keeping only the voice.
-4. **Denoising & normalization** — applies `ffmpeg` highpass, FFT denoise, and loudness normalization to 32 kHz mono PCM.
-5. **Transcription** — sends each cleaned clip to the local STT service at `127.0.0.1:8001` via a multipart POST to `/v1/audio/transcriptions`.
-6. **Outputs** final candidates to `/opt/raphael-tts-dataset/curated/`.
+1. **Pre-screens** all raw `.wav` files by duration (4–11 s) and SNR score, ranking them against an ideal ~6.5 s target.
+2. **Shortlists** the top 25 clips by combined SNR-minus-duration-penalty score.
+3. **Isolates vocals** using the `UVR-MDX-NET-Inst_HQ_3` model via `audio-separator`, writing stems to `/isolated/`.
+4. **Transcribes** each isolated vocal stem by POSTing it to the local STT service at `127.0.0.1:8001/v1/audio/transcriptions`.
+5. Outputs a ranked manifest of the best reference clips.
 
 ### `filter_pure_sage.py` — Great Sage Character Filter
 
-1. **Transcribes** every raw clip using a local `faster-whisper` model (`small.en`, CPU int8) with word-level timestamps.
-2. **Regex matching** — keeps clips whose transcript starts with Great Sage phrasing (e.g., "Notice", "Confirmed", "Answer", "Analysis complete") and **rejects** clips containing Rimuru casual speech patterns ("gonna", "dude", "awesome", "slime").
-3. **Vocal isolation** — same MDX model as above, applied to matched clips.
-4. **Cleans** via `ffmpeg` (highpass 85 Hz, FFT denoise, loudnorm to −16 LUFS, 32 kHz mono).
-5. **Outputs** to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json` index.
-
-### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Driver
-
-1. **Assembles training set** — copies 8 hand-picked isolated clips into `train_sage/wavs/`, applies highpass + 32 kHz normalization, and writes a `train.list` manifest mapping each file to its transcript.
-2. **Runs 5-stage pipeline** inside the GPT-SoVITS repo:
-   - Extract phonemes & BERT features
-   - Prepare HuBERT content features
-   - Train S2 (semantic-to-mel) model
-   - Train S1 (text-to-semantic) model
-   - Export final weights to `/opt/gpt-sovits/custom_weights/`
+1. Scans all raw `.wav` files (2.2–12 s duration window).
+2. Transcribes each clip using a **local `faster-whisper` model** (`small.en`, CPU int8) with word-level timestamps.
+3. Applies two regex gates:
+   - **SAGE_START_RE** — clip must begin with Great Sage phrasing ("Notice", "Answer", "Confirmed", "Analysis complete", etc.).
+   - **RIMURU_NOISE_RE** — clip must *not* contain Rimuru casual speech ("gonna", "dude", "slime", "heck", etc.).
+4. Runs MDX vocal isolation on matched clips, then applies **ffmpeg cleanup**: highpass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resample to 32 kHz mono PCM.
+5. Writes cleaned clips to `/pure_sage/` with a `pure_sage_manifest.json`.
 
 ### `mine_and_align_sage.py` — Autonomous Dataset Miner
 
-Deployed by `mine-sage-dataset.yml`. Scans source media for additional Great Sage dialogue, aligns transcripts to audio segments, and appends new clips to the dataset automatically.
+Deployed and executed via the `mine-sage-dataset.yml` playbook. Mines additional Great Sage clips from source material and performs strict transcript alignment against the curated set.
 
-### `harvest_dataset.py` — Incremental Batch Harvester
+### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning Driver
 
-Deployed by `deploy_raphael_harvester.yml`. Uses a `sources.txt` manifest of URLs and timestamp ranges to slice specific segments from source video/audio via `ffmpeg`, feeding new raw clips into the pipeline.
+1. Assembles a `train.list` from 8 hardcoded Great Sage clips (IDs 0008–0161), each with its ground-truth transcript.
+2. Runs ffmpeg on each isolated stem: highpass 80 Hz → 32 kHz mono PCM → `/train_sage/wavs/`.
+3. Executes the full GPT-SoVITS v2 training pipeline in 5 stages:
+   - **[1/5]** Extract phonemes & BERT features (Chinese-RoBERTa-wwm-ext-large + HuBERT)
+   - **[2/5]** Prepare semantic token features
+   - **[3/5]** Train S2 semantic model (from `s2G2333k.pth` pretrained)
+   - **[4/5]** Train S2 acoustic model (from `s2D2333k.pth` pretrained)
+   - **[5/5]** Export final weights to `/opt/gpt-sovits/custom_weights/`
 
 ---
 
@@ -67,26 +65,25 @@ Deployed by `deploy_raphael_harvester.yml`. Uses a `sources.txt` manifest of URL
 
 ### Ansible Playbooks
 
-| Playbook | Target Host | What It Does |
-|----------|-------------|--------------|
-| `curate-raphael-refs.yml` | `orin-nano` | Streams WAVs from worker-01, deploys & runs `curate_refs.py` |
-| `mine-sage-dataset.yml` | `orin-nano` | Deploys & runs `mine_and_align_sage.py` |
-| `deploy_raphael_harvester.yml` | `orin-nano` | Deploys `harvest_dataset.py` + `sources.txt` manifest |
+| Playbook | Target Host | Role |
+|----------|-------------|------|
+| `curate-raphael-refs.yml` | `orin-nano` | Stream wavs, deploy & run `curate_refs.py` |
+| `deploy_raphael_harvester.yml` | `orin-nano` | Deploy `harvest_dataset.py` + `sources.txt` |
+| `mine-sage-dataset.yml` | `orin-nano` | Deploy & run `mine_and_align_sage.py` |
 
 ### Data Flow
 
-1. **Ingestion** — `worker-01` stores raw `.wav` files at `/opt/raphael-tts/dataset/wavs/`. The `curate-raphael-refs.yml` playbook uses `scp -3` (direct host-to-host transfer via the control node) to stream them to `orin-nano`.
-2. **Processing** — All curation scripts run on `orin-nano` under the `maynard` user, using the dedicated venv at `/opt/raphael-tts-dataset/venv/`.
-3. **STT** — The local speech-to-text service listens on `127.0.0.1:8001` and exposes a Whisper-compatible `/v1/audio/transcriptions` endpoint.
-4. **Training** — `run_sage_finetune.py` invokes GPT-SoVITS training steps using pretrained models from `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/` (v2 final pretrained checkpoints, Chinese RoBERTa BERT, HuBERT base).
-5. **Output** — Fine-tuned weights land in `/opt/gpt-sovits/custom_weights/`, ready for inference deployment.
+1. **Ingest** — Raw `.wav` files live on `worker-01` at `/opt/raphael-tts/dataset/wavs/`. The `curate-raphael-refs.yml` playbook streams them to `orin-nano` via `scp -3` (direct worker→orin transfer through the control node).
+2. **Curate** — `curate_refs.py` runs inside the dataset venv on `orin-nano`, producing isolated stems and transcriptions.
+3. **Filter** — `filter_pure_sage.py` applies character-specific regex + local Whisper to extract Great Sage-only clips.
+4. **Mine** — `mine-sage-dataset.yml` deploys and runs the autonomous miner for additional source material.
+5. **Fine-tune** — `run_sage_finetune.py` assembles the final training set and drives GPT-SoVITS training, exporting weights to `/opt/gpt-sovits/custom_weights/`.
 
-### Key Dependencies
+### Key Ports & Services
 
-- **`audio-separator`** with `UVR-MDX-NET-Inst_HQ_3.onnx` — vocal/instrumental separation
-- **`faster-whisper`** (`small.en`) — local transcription with word timestamps
-- **`ffmpeg`** — denoising, resampling, loudness normalization, audio slicing
-- **GPT-SoVITS v2** — full pretrained stack for voice cloning fine-tuning
+- **STT API** — `127.0.0.1:8001` on `orin-nano` (local speech-to-text, used by `curate_refs.py` via multipart HTTP POST).
+- **GPT-SoVITS** — Training runs locally on `orin-nano` GPU (`_CUDA_VISIBLE_DEVICES=0`), no network exposure.
+- **SCP transfer** — Uses `BatchMode=yes` and `StrictHostKeyChecking=no` for unattended automation between `worker-01` and `orin-nano`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:34 PM EST.*
