@@ -34,68 +34,65 @@ Every playbook must pass a **three-stage gate** before execution:
 
 An optional fourth stage, **check-diff**, can be enabled to perform a dry-run (`--check --diff`) showing exactly what would change without applying it.
 
-### `reset_sandbox` — Immutable Overlayroot Reset
-
-A **verified mutating tool** that resets a sandbox node's overlayroot to a clean state. It is gated behind the mutating-tools confirmation flow (added in commit `e79e263`). The tool:
-
-- Passes the `homelab-iac` `inventory.ini` to identify the target node.
-- Verifies the reset by checking that the **boot timestamp changes**, confirming the overlay was truly wiped and the node rebooted fresh.
-- Is designed for nodes running an immutable overlayroot filesystem where manual cleanup is unreliable.
-
 ---
 
-## How It Is Deployed and Wired Together
-
-### Node Naming Convention
-
-Recent commits renamed `pi4-worker-01` to **`worker-01`** across telemetry metadata, triage scripts, and inventory files. The canonical node roles are:
-
-| Node Role | Purpose |
-|-----------|---------|
-| `orin` | Primary compute node |
-| `appliance` | Dedicated service node |
-| `worker-01` | General-purpose worker |
+## How It All Wires Together
 
 ### Service Bring-Up SOP
 
-Every new service follows a strict five-step deployment flow:
+When deploying a new service, the standard operating procedure follows a strict sequence:
 
-1. **Select the target node** — Choose the appropriate node role (`orin`, `appliance`, `worker-01`).
-2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** — Run the playbook at `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start and enable** — Ensure the service is started via **systemd** or **OpenRC** and enabled for boot.
-5. **Verify** — Check service status and logs to confirm healthy operation.
+1. **Select the target node** — Choose the appropriate node based on workload fit (e.g., `orin`, `appliance`, `pi4-worker-01`).
+2. **Prepare directory** — Create the service directory on the selected node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** — Run the corresponding playbook from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start and enable** — Ensure the service is started and enabled using the appropriate init system (**systemd** or **OpenRC**).
+5. **Verify** — Check service status and logs to confirm it is running correctly.
 
-### Verification and Rollback
+### Verification & Rollback
 
-After deployment:
+After deployment, the SOP mandates:
 
-- **Health check** — Run a service-specific health check command.
+- **Health check** — Run a health check command to verify the service is functioning.
 - **Log review** — Inspect service logs for errors or warnings.
-- **Rollback** — If issues arise, revert the deployment and troubleshoot.
+- **Rollback** — If issues are found, roll back the deployment and troubleshoot before retrying.
 
 ### Post-Deployment Hygiene
 
-- **Git commit** all changes to the `homelab-iac` repository.
-- **Update wiki** — Link the runbook in `home.md` and update the services page.
+Once a service is confirmed healthy:
 
-### Inventory and Data Flow
-
-The Ansible execution flow works as follows:
-
-1. `iac_gate.py` validates the playbook (yamllint → ansible-lint → syntax-check).
-2. On pass, `ansible-playbook` runs against the inventory at `/home/maynard/.hermes/inventories/`.
-3. Playbooks reference hardware specs from `~/homelab-iac/hardware/<node>.yaml`.
-4. Role assignments come from `profile_infra.yaml`.
-5. Tasks execute on the target node, creating directories, copying configs, and managing systemd/OpenRC units.
-
-### Watchdog Integration
-
-A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine (commit `5bd72a6`), ensuring that if an Ansible task or playbook run hangs, it is detected and escalated automatically.
-
-### Hardened Tool Execution
-
-The `create_tool` pipeline includes **fence/think stripping and syntax retry** logic (commit `4cea7fc`), making automated tool creation more robust by cleaning malformed LLM output before execution and retrying on syntax errors.
+- **Git commit** — Commit all changes to the `homelab-iac` repository.
+- **Update wiki** — Link the runbook in `home.md` and update the services documentation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:40 PM EST.*
+
+## Data Flow Summary
+
+```
+profile_infra.yaml          ← declares desired state
+        │
+        ▼
+hardware/<node>.yaml        ← provides hardware facts
+        │
+        ▼
+playbooks/<service>.yml     ← executes deployment tasks
+        │
+        ▼
+iac_gate.py                 ← validates before execution
+        │
+        ▼
+ansible-playbook            ← runs against inventory
+        │
+        ▼
+/opt/<service>              ← deployed artifact on target node
+```
+
+The inventory files under `/home/maynard/.hermes/inventories/` map hostnames to IP addresses and group nodes by role. Playbooks reference these groups to target the correct machines. Hardware YAML files supply node-specific facts (GPU presence, disk UUIDs) so that a single playbook can adapt to heterogeneous hardware without conditional hacks.
+
+---
+
+## Key Lessons Learned
+
+Per `docs/LESSONS.md`, a notable past issue involved the inventory path at `/home/maynard/.hermes/inventories/` — reinforcing that inventory file locations must be kept consistent and documented to avoid deployment failures. Always verify the inventory path resolves correctly before running syntax checks or live playbooks.
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:16 PM EST.*
