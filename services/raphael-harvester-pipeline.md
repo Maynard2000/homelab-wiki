@@ -36,72 +36,73 @@ The Raphael Harvester Pipeline is an automated, multi-stage system for collectin
 
 ### Harvester & Slicer (`worker-01`)
 
-The `deploy_raphael_harvester.yml` playbook targets `worker-01` (default via `target_worker` variable) and runs with `become: true`. It performs two major tasks:
+The harvester reads `sources.txt`, which maps each source URL to one or more `MM:SS` time ranges. For every entry it:
 
-1. **Source manifest generation** — Writes a `sources.txt` file containing base64-encoded YouTube URLs paired with precise MM:SS time ranges. Each line maps a source video to one or more clip windows (e.g., `00:03:25-00:04:45,00:05:24-00:05:50`). The URLs are stored base64-encoded in Ansible vars (`ep1_url_b64`, `raphael_s2_clip_b64`) and decoded at deploy time.
+1. **Downloads** the source audio/video from the listed URL (YouTube sources are stored base64-encoded in the playbook variables for obfuscation).
+2. **Slices** the audio into individual clips using ffmpeg's silence-detection filter, cutting only within the specified time windows.
+3. **Writes** each clip into `/opt/raphael-tts/dataset/` as a numbered WAV file ready for curation.
 
-2. **Harvester script deployment** — Copies `harvest_dataset.py` into `/opt/raphael-tts/scripts/`. This Python script uses `argparse`, `subprocess`, and `pathlib` to:
-   - Read `sources.txt` incrementally (skipping already-harvested clips)
-   - Download source audio via ffmpeg
-   - Slice clips at the specified time ranges using ffmpeg silence detection
-   - Output individual WAV files into `dataset_dir`
-
-All files are owned by `{{ raphael_user }}` (defaults to `ansible_user`, typically `maynard`).
+The script (`harvest_dataset.py`) is idempotent — it skips clips that already exist, making it safe to re-run incrementally as new sources are added.
 
 ### Curation Pipeline (`orin-nano`)
 
-The `curate-raphael-refs.yml` playbook runs on `orin-nano` and executes a four-stage audio curation process:
+Once raw clips land on disk, the curation playbook (`curate-raphael-refs.yml`) runs on `orin-nano`, which has the GPU/CPU headroom for heavier audio processing. It executes `curate_refs.py` inside a dedicated virtualenv (`curator_venv`) and performs four stages:
 
-- **Vocal stem isolation** — Separates voice from background music/noise
-- **Denoising** — Removes residual artifacts
-- **32 kHz normalization** — Standardizes sample rate and amplitude for TTS training consistency
-- **STT transcription** — Runs speech-to-text to generate reference transcripts
+- **Vocal stem isolation** — separates the voice track from background music/SFX using source separation.
+- **Denoising** — removes residual noise floor.
+- **32 kHz normalization** — resamples and normalizes loudness to a consistent target for TTS training.
+- **STT transcription** — runs speech-to-text to produce reference transcripts paired with each clip.
 
-The playbook deploys `curate_refs.py` from the repo's `files/` directory, then executes it inside a dedicated virtual environment (`{{ curator_venv }}/bin/python3`). It runs as the unprivileged user (`become: false`) and displays the top 5 curated Great Sage reference clips on completion.
+The playbook then displays the top 5 curated Great Sage reference clips so the operator can spot-check quality before committing them to the training set.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook Flow
+### Ansible Playbooks
+
+| Playbook | Target Host | Role |
+|----------|-------------|------|
+| `deploy_raphael_harvester.yml` | `worker-01` | Deploys harvester scripts & sources manifest |
+| `curate-raphael-refs.yml` | `orin-nano` | Runs curation pipeline |
+
+### Deployment Flow
+
+1. **`deploy_raphael_harvester.yml`** targets `worker-01` (default via `target_worker` variable). It:
+   - Creates `/opt/raphael-tts/dataset/` and writes `sources.txt` with the URL-to-timerange manifest.
+   - Copies `harvest_dataset.py` into `/opt/raphael-tts/scripts/` with mode `0755`, owned by `maynard`.
+   - Source URLs are stored as base64-encoded variables (`ep1_url_b64`, `raphael_s2_clip_b64`) and decoded at runtime.
+
+2. **`curate-raphael-refs.yml`** targets `orin-nano`. It:
+   - Copies `curate_refs.py` from the repo's `files/` directory into `{{ dataset_root }}`.
+   - Executes the script via `{{ curator_venv }}/bin/python3` (no `become` — runs as `maynard`).
+   - Registers stdout and displays the top 5 curated clips for review.
+
+### Data Flow Summary
 
 ```
-Control Node
-  │
-  ├─► deploy_raphael_harvester.yml ──► worker-01
-  │     • become: true
-  │     • Writes sources.txt manifest
-  │     • Deploys harvest_dataset.py
-  │
-  └─► curate-raphael-refs.yml ──► orin-nano
-        • become: false
-        • Deploys curate_refs.py from files/
-        • Runs curation in curator_venv
+sources.txt (URLs + time ranges)
+        │
+        ▼
+  harvest_dataset.py  ──►  /opt/raphael-tts/dataset/*.wav
+        (worker-01)
+        │
+        │  (manual or scheduled transfer)
+        ▼
+  curate_refs.py  ──►  curated clips + transcripts
+        (orin-nano)
 ```
-
-### Data Flow
-
-1. **Source audio** is identified by YouTube URLs (base64-encoded in playbook vars) with hand-curated MM:SS ranges targeting Great Sage dialogue.
-2. **`harvest_dataset.py`** on `worker-01` downloads and slices these into individual clips stored in `/opt/raphael-tts/dataset/`.
-3. **Clips are transferred** to `orin-nano` (or accessed via shared storage) for curation.
-4. **`curate_refs.py`** on `orin-nano` processes raw clips through isolation → denoise → normalize → transcribe, producing clean reference samples ready for Piper TTS fine-tuning.
 
 ### Key Variables
 
-| Variable | Default | Role |
-|----------|---------|------|
-| `target_worker` | `worker-01` | Ansible host pattern |
-| `raphael_user` | `maynard` | File ownership |
-| `raphael_dir` | `/opt/raphael-tts` | Working root |
-| `dataset_dir` | `/opt/raphael-tts/dataset` | Clip output |
-| `dataset_root` | `/opt/raphael-tts-dataset` | Curation workspace |
-| `curator_venv` | (defined in inventory) | Python venv for curation |
+- `raphael_user` / `maynard` — file ownership on both hosts
+- `curator_venv` — Python virtualenv path on `orin-nano` for curation dependencies
+- `target_worker` — allows overriding the harvester target host (defaults to `worker-01`)
 
-### Recent Pipeline-Adjacent Changes
+### Recent Changes
 
-- **`da25942`** — Renamed `pi4-worker-01` → `worker-01` across inventory, telemetry, and triage configs.
-- **`5bd72a6`** — Wired a 180-second background hang-watchdog into task heartbeats; if a harvester run stalls, the watchdog triggers a ticket.
-- **`e6c5a74` / `3aa41d3`** — Added `reset_sandbox` tool (immutable overlayroot reset) with confirmation gate, ensuring a clean slate between pipeline runs if needed.
+- Commit `da25942` renamed `pi4-worker-01` → `worker-01` across inventory, telemetry, and triage configs.
+- The 180-second hang-watchdog (commit `5bd72a6`) monitors task heartbeats, ensuring long-running harvest or curation jobs are flagged if they stall.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:50 PM EST.*
