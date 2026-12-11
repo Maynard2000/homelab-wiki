@@ -46,57 +46,84 @@ Three systemd services are defined, enabled, and confirmed running:
 
 **What each service does:**
 
-- **llama-server** — Runs the primary LLM inference workload using llama.
-- **qdrant** — Provides a vector storage and similarity search service.
-- **raphael-rag** — Implements a Retrieval-Augmented Generation pipeline for enhanced language understanding and generation.
+- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a 35-billion-parameter Mixture-of-Experts model quantized to IQ4_XS format, split across 2 GGUF shards). The model is loaded at `:8080` and bound to `0.0.0.0` for network-wide access. Context window is set to **65,536 tokens**, enabling deep-strategist reasoning over long documents.
 
-## RAG Knowledge Hits
+- **qdrant** — A vector database that stores and retrieves high-dimensional embeddings. It powers semantic search across the homelab's knowledge base, enabling the RAG pipeline to find relevant document chunks by meaning rather than keyword matching.
 
-The RAG pipeline is a critical component for handling complex queries and generating responses. It combines retrieval and generation techniques to provide more accurate and contextually relevant results.
+- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service. It orchestrates the flow: ingest documents → chunk → embed → store in Qdrant → retrieve relevant chunks at query time → augment the LLM prompt with retrieved context. Recent commits show it now handles incremental sync (including deleted document paths) and syncs Qdrant on every commit.
 
-## Deployment and Wiring Together
+---
 
-### Ports
+## Deployment & Configuration
 
-- **llama-server**: Listens on port 8080 for incoming LLM inference requests.
-- **qdrant**: Listens on port 6333 for vector storage and similarity search operations.
-- **raphael-rag**: Listens on port 8002 for RAG pipeline requests.
+### Ansible Playbooks
 
-### Systemd Units
+The node is configured through two primary playbooks:
 
-Each service is managed by a systemd unit file:
+**`setup-agx-orin.yml`** — Baseline provisioning:
+- Sets static IP `192.168.1.128/24` via NetworkManager (`nmcli`) on interface `eno1`
+- Configures DNS to `192.168.1.2` (Pi-hole) and `1.1.1.1` (Cloudflare)
+- Grants passwordless sudo to user `maynard`
+- Installs build toolchain: `cmake`, `build-essential`, `python3-venv`, `git`, `curl`, `htop`, `tmux`
+- Sets CUDA environment variables (`PATH`, `LD_LIBRARY_PATH`) via `/etc/profile.d/cuda.sh`
+- Locks Jetson power mode to **MAXN** (mode 0) for maximum GPU/CPU performance
+- Creates a `jetson-clocks.service` oneshot unit to lock clocks at boot
+- Ensures Docker is started and enabled
 
-- **llama-server.service**: Manages the LLM inference server.
-- **qdrant.service**: Manages the vector storage and similarity search service.
-- **raphael-rag.service**: Manages the RAG pipeline service.
+**`tune-agx-architect.yml`** — Role-specific tuning:
+- Re-applies `nvpmodel -m 0` and `jetson_clocks` for sustained performance
+- Deploys the `llama-server.service` systemd unit configured for the Architect role
+- Points to model path: `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- Binds to `0.0.0.0:8080` with 65536 context size
+- Runs as user `maynard`
 
-### Playbooks
+### Systemd Unit Architecture
 
-Ansible playbooks are used to deploy and configure the services:
+```
+jetson-clocks.service (oneshot, boot-time)
+    └── Locks CPU/GPU clocks to max frequency
 
-- **setup-agx-orin.yml**: Configures the basic system settings, installs dependencies, and sets up network interfaces.
-- **profile_infra.yaml**: Defines the inventory and roles for the node, including the services to be deployed.
+llama-server.service (persistent)
+    └── /opt/llama.cpp/build/bin/llama-server
+        --model /opt/models/.../Qwen4-35B-A3B-UD-IQ4_XS-*.gguf
+        --host 0.0.0.0 --port 8080 --ctx-size 65536
 
-### Data Flows
+qdrant.service (persistent)
+    └── Vector DB on port 6333
 
-1. **llama-server**: Receives inference requests, processes them using the LLM model, and returns the results.
-2. **qdrant**: Stores vectors and handles similarity searches, providing data for the RAG pipeline.
-3. **raphael-rag**: Uses the vectors from Qdrant and the LLM inference from llama-server to generate responses to queries.
+raphael-rag.service (persistent)
+    └── RAG pipeline on port 8002
+```
+
+### Data Flow
+
+1. **Document ingestion** → `raphael-rag` chunks and embeds documents, stores vectors in `qdrant`
+2. **Query time** → `raphael-rag` retrieves top-k relevant chunks from `qdrant`
+3. **Generation** → Retrieved context is injected into the prompt sent to `llama-server` on port 8080
+4. **Response** → LLM generates a grounded answer using the retrieved knowledge
+
+### Network Wiring
+
+- **Inbound**: Port 8080 (LLM API), 6333 (Qdrant API), 8002 (RAG API) — all accessible on the `192.168.1.0/24` LAN
+- **DNS**: Resolves via Pi-hole at `192.168.1.2`
+- **Gateway**: `192.168.1.1`
+- **Interface**: `eno1` at 1 Gb/s (wired only; WiFi is down)
+
+---
+
+## Recent Changes (from Git)
+
+Recent commits reflect ongoing hardening and RAG pipeline improvements:
+- **Tool safety invariant** synced with harness policy for mutating tools
+- **Watchdog hardening**: 2-stage stall abort, ticket deduplication, max-sequence IDs, and secret redaction
+- **Harness refactor**: 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
+- **RAG sync improvements**: Incremental sync now sends deleted document paths; OtterWiki included in sync; Qdrant synced on every commit
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model — A type of deep learning model designed to understand and generate human-like text.
-- **Qdrant**: A vector database that allows for efficient similarity search and retrieval.
-- **RAG**: Retrieval-Augmented Generation — A technique that combines retrieval and generation to improve the quality and relevance of generated responses.
-- **CUDA**: Compute Unified Device Architecture — A parallel computing platform and application programming interface (API) model created by NVIDIA.
-- **GPU**: Graphics Processing Unit — A specialized processor designed to perform many calculations in parallel, making it ideal for tasks like machine learning inference.
-- **Ansible**: A configuration management and automation tool that simplifies the deployment and management of infrastructure.
-- **systemd**: A system and service manager for Linux operating systems.
-- **inventory**: A list of resources and their properties that Ansible uses to manage them.
-- **roles**: A way to organize and reuse Ansible playbooks and roles.
-- **services**: Applications or processes that run on a system and provide specific functionality.
-
-These components work together to create a robust and efficient edge AI node capable of handling complex inference tasks and providing intelligent responses.
+| TLA / Term | Full Name | Why
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:32 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:18 PM EST.*
