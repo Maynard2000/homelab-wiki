@@ -22,71 +22,67 @@ The architecture promotes five core principles:
 | `orin-nano` (`192.168.1.116`) | Jetson Orin NX, Orin GPU | 15.3 GB | Tier-0: Sensory & Memory |
 | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti | 15.1 GB | Tier-1: Fast Tactician |
 | `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, Orin GPU | 30 GB | Tier-2: Deep Strategist |
-| `pihole` (`192.168.1.2`) | RPi 4B v1.1, no GPU | 3.7 GB | DNS / Ad-blocking |
-| `sandbox` (`192.168.1.99`) | RPi 4B v1.5, no GPU | 3.7 GB | Immutable Sandbox |
-| `appliance` (`192.168.1.167`) | RPi 4B v1.5, no GPU | 7.6 GB | Utility Appliance |
-| `worker-01` (`192.168.1.196`) | RPi 4B v1.1, no GPU | 3.7 GB | Edge Worker |
+| `pihole` (`192.168.1.2`) | Raspberry Pi 4B v1.1 | 3.7 GB | DNS / Ad-blocking |
+| `sandbox` (`192.168.1.99`) | Raspberry Pi 4B v1.5 | 3.7 GB | Experimentation |
+| `appliance` (`192.168.1.167`) | Raspberry Pi 4B v1.5 | 7.6 GB | Utility / Appliance |
+| `worker-01` (`192.168.1.196`) | Raspberry Pi 4B v1.1 | 3.7 GB | General Worker |
 
 ---
 
-## What Each Tier Does
+## Service & Port Map
 
-### Control Plane — `ai-master` (`192.168.1.102`)
+### `agx-orin` (`192.168.1.128`) — Tier-2 Deep Strategist
 
-The brain that never touches model weights. Runs Python/FastAPI routing, tool registries, and state management. All LLM calls are proxied outward to inference nodes. Configuration lives in `config.py`, which reads environment variables and `.env` to resolve service URLs at runtime.
+- **llama-server** — port `8080`, unit `llama-server.service`. Runs `Qwen4-35B-A3B-UD-IQ4_XS` (35B MoE reasoning model). Handles complex multi-file code surgery and architectural planning.
+- **raphael-rag** — port `8002`, unit `raphael-rag.service`. Semantic RAG search endpoint for document retrieval and knowledge grounding.
+- **qdrant** — port `6333`, unit `qdrant.service`. Vector database backing the RAG pipeline.
 
-### Tier-0: Sensory & Memory — `orin-nano` (`192.168.1.116`)
+### `maynard-Z170N-Gaming-5` (`192.168.1.103`) — Tier-1 Fast Tactician
 
-Handles real-time I/O pipelines:
+- **llama-server** — port `8080`. Runs `qwen2.5-coder-7b` on the GTX 1080 Ti's discrete VRAM. Delivers high-token-rate responses for everyday queries and tool loops.
 
-- **Speech-to-Text** — `STT_URL` at port `8001` (`/v1/audio/transcriptions`)
-- **Text-to-Speech** — `TTS_URL` at port `8880` (`/v1/audio/speech`)
-- **Router** — `ROUTER_URL` at port `8085` (`/v1`) for request dispatch
-- **Mapper** — `MAPPER_URL` at port `8003` for entity/metadata mapping
-- **Wiki host** — serves the knowledge wiki by default
+### `orin-nano` (`192.168.1.116`) — Tier-0 Sensory & Memory
 
-### Tier-1: Fast Tactician — `maynard-Z170N-Gaming-5` (`192.168.1.103`)
+- **Router** — port `8085`. Lightweight routing layer (`ROUTER_URL`) that dispatches requests to the appropriate inference tier.
+- **STT** — port `8001`. Voice transcription endpoint (`/v1/audio/transcriptions`).
+- **TTS** — port `8880`. Speech synthesis endpoint (`/v1/audio/speech`).
+- **Mapper** — port `8003`. Network/service discovery mapper.
+- **Model** — `Qwen2.5-3B-Instruct-Q4_K_M.gguf` for lightweight local tasks.
 
-Bare-metal inference node with a dedicated GTX 1080 Ti (11 GB VRAM). Runs `llama-server` on port `8080` serving **qwen2.5-coder-7b** for high-speed code generation and tactical queries. No Docker—direct systemd service for minimum overhead.
+### `ai-master` (`192.168.1.102`) — Control Plane
 
-### Tier-2: Deep Strategist — `agx-orin` (`192.168.1.128`)
-
-The heavyweight reasoning node (30 GB unified memory). Three systemd services:
-
-- **`llama-server`** (port `8080`) — serves **Qwen4-35B-A3B-UD-IQ4_XS** for complex multi-file planning and architectural reasoning
-- **`raphael-rag`** (port `8002`) — semantic RAG retrieval endpoint
-- **`qdrant`** (port `6333`) — vector database for embedding storage and similarity search
+- Runs the Raphael orchestrator (Python/FastAPI). No heavy model weights or vector DBs.
+- Default local LLM endpoint: `127.0.0.1:8080` (configurable via `LLM_HOST`/`LLM_PORT`).
+- PXE HTTP service on port `8081` for network boot provisioning.
 
 ---
 
 ## How It's Wired Together
 
-### Service Discovery & Configuration
+### Configuration Flow
 
-All node metadata lives in `~/homelab-iac/inventory.json` (machine-observed) and `profile_infra.yaml` (operator-authored intent). The `config.py` module resolves URLs from environment variables with sensible defaults:
+`config.py` is the single source of truth for all endpoint URLs. It reads from `.env` and falls back to hardcoded defaults. Key data flows:
 
-| Service | Target Node | Port |
-|:---|:---|:---|
-| Fast LLM (`Z170N_LLM_URL`) | `maynard-Z170N-Gaming-5` | `8080` |
-| Deep LLM (`ORIN_LLM_URL`) | `agx-orin` | `8080` |
-| RAG (`RAG_URL`) | `agx-orin` | `8002` |
-| STT (`STT_URL`) | `orin-nano` | `8001` |
-| TTS (`TTS_URL`) | `orin-nano` | `8880` |
-| Router (`ROUTER_URL`) | `orin-nano` | `8085` |
+1. **User query** arrives at `ai-master`'s FastAPI orchestrator.
+2. The **router** on `orin-nano:8085` classifies complexity and routes to the right tier.
+3. Simple queries → `maynard-Z170N-Gaming-5:8080` (fast 7B coder).
+4. Complex planning → `agx-orin:8080` (35B reasoning model).
+5. RAG-augmented queries hit `agx-orin:8002` → Qdrant `6333` for vector search.
+6. Voice input → `orin-nano:8001` (STT) → orchestrator → TTS `orin-nano:8880` for spoken output.
 
-### Deployment & IaC Flow
+### Deployment & IaC
 
-1. **Inventory** — `inventory.json` is the single source of truth for node IPs, hardware specs, and Docker availability.
-2. **Profile** — `profile_infra.yaml` declares defined roles, services, and expected ports per node. Drift is detected by comparing `defined` vs. `detected` states.
-3. **Ansible** — Playbooks in `~/homelab-iac` provision systemd units (`llama-server.service`, `qdrant.service`, `raphael-rag.service`) on each node.
-4. **Sandbox** — The `sandbox` node (`192.168.1.99`) uses an immutable overlayroot; the `reset_sandbox` tool (recently added to the mutating-tools confirmation gate) restores it to a known-good state via boot timestamp verification.
+All worker services are managed via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file defines each node's roles, services, and expected state using a three-state model:
 
-### Recent Operational Changes
+- **Defined** — operator-authored intent (authoritative).
+- **Detected** — machine-observed reality (read-only, refreshed by discovery).
+- **Future** — planned work (excluded from drift calculations).
 
-- **`reset_sandbox`** is now gated behind the mutating-tools confirmation fence, passing `homelab-iac` inventory and verifying boot timestamp changes post-reset.
-- **`worker-01`** was renamed from `pi4-worker-01` across telemetry metadata, triage, and inventory.
-- A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine for resilience.
-- Tool creation hardened with fence/think stripping and syntax retry logic.
+Each node's `status.drift` field reports `none` when defined and detected states match. Services run as **systemd units** (or openrc on Alpine-based Pi nodes), and `inventory.json` is the live discovery snapshot updated via periodic probing.
+
+### Recent Changes
+
+Recent commits tightened context-window handling (`n_ctx=active_ctx_limit` passed to telemetry parsing), clamped `max_tokens` dynamically for 8K context, gated multi-hop loops to spool tools, and added cross-repo zero-match fallback to `grep_repo`. Model identifiers in `config.py` now explicitly track each node's loaded GGUF path for accurate routing.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:29 PM EST.*
