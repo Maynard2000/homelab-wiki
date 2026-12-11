@@ -33,81 +33,83 @@ The Raphael Voice Pipeline is a multi-node, Ansible-driven system that trains, f
 **`worker-01`** (Alpine – `deploy_raphael_tts_alpine.yml`)
 - Native Alpine packages: `py3-onnxruntime`, `py3-numpy`, `espeak-ng`, `ffmpeg`, `yt-dlp`
 - Voice model in `/opt/raphael-tts/models/`
-- Reference audio extractor script (`extract_ref.sh`)
-- CLI synthesis wrapper (`raphael_speak.py`)
+- CLI synthesis wrapper `raphael_speak.py` in `/opt/raphael-tts/scripts/`
+- Reference audio extractor `extract_ref.sh` (yt-dlp + ffmpeg pipeline)
 
 ---
 
-## 2. What Each Service Does (Plain English)
+## 2. What Each Service/Component Does
 
-### Frontend Cue Splitter
-Responses open with one of 10 canonical Great Sage markers (`Notice.`, `Answer.`, `Affirmative.`, etc.). Each opener is a pre-generated WAV file served from `/static/openers/` with **0 ms** latency, followed by a **380 ms** cadence pause. Openers use comma-carrier prosody, 65% F0 pitch-contour flattening (via `parselmouth`), RVC v2 conversion, and Whisper `word_end` trimming.
+### TTS HTTP Server (port 8880)
 
-### TTS HTTP Server (`/v1/audio/speech`)
-A FastAPI-compatible endpoint accepting JSON with an `input` text field. It loads the voice model at startup, synthesizes a WAV buffer, and returns it as `audio/wav`. A `/health` endpoint reports `status: ok` and `voice_loaded: true/false`.
+Both `thinkpad-p53` and `agx-orin` expose a `/v1/audio/speech` endpoint. A POST request containing `{ "input": "text" }` returns a WAV audio buffer. The server loads the ONNX model into an inference session at startup and keeps it warm in memory. A `/health` endpoint reports `{"status": "ok", "voice_loaded": true}` for readiness probes.
+
+### Two-Hop Acoustic Synthesis
+
+Responses open with one of **10 canonical Great Sage markers** (`Notice.`, `Answer.`, `Affirmative.`, `Confirmed.`, `Understood.`, `Report.`, `Warning.`, `Negative.`, `Error.`, `Query.`). Each opener is a pre-generated WAV file served from `/static/openers/` with **0 ms latency**, followed by a **380 ms cadence pause**. The spoken body is then synthesized by the TTS engine. Openers use comma-carrier prosody, 65% F0 pitch-contour flattening (via `parselmouth`), RVC v2 conversion, and Whisper `word_end` trimming.
 
 ### STT Sidecar (`raphael-stt`)
-A **faster-whisper** speech-to-text service running as a systemd unit under user `maynard`. It transcribes incoming audio for the assistant's listening pipeline.
 
-### Training & Export Pipeline
-On `thinkpad-p53`, PyTorch Lightning fine-tunes the Piper model. The `migrate-raphael-voice.yml` playbook finds the latest `.ckpt` checkpoint, exports it to ONNX format (`raphael.onnx`), fetches it to a staging directory, then deploys it to `agx-orin` and restarts the TTS service.
+A `faster-whisper` service runs on `agx-orin` under user `maynard`, providing speech-to-text transcription as a companion to the TTS pipeline.
+
+### CLI Synthesis Wrapper (`worker-01`)
+
+`raphael_speak.py` runs ONNX inference directly via `onnxruntime` without an HTTP server—suitable for lightweight, on-demand synthesis on resource-constrained Alpine nodes.
 
 ### Reference Audio Extractor
-`extract_ref.sh` uses `yt-dlp` to pull a specific audio segment from a YouTube video, then applies highpass/lowpass filtering and loudness normalization via `ffmpeg` to produce a clean reference clip.
+
+`extract_ref.sh` uses `yt-dlp` to download a specific YouTube segment, then applies `ffmpeg` filtering (highpass 120 Hz, lowpass 8 kHz, loudness normalization to −16 LUFS) to produce a clean 22 kHz mono reference clip.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Ansible Playbooks
 
-1. **`deploy_raphael_tts_ubuntu.yml`** → installs system deps, creates venv, downloads base voice model, deploys `server.py` on `thinkpad-p53`
-2. **`deploy_raphael_tts_alpine.yml`** → installs native Alpine packages, downloads voice model, deploys CLI scripts on `worker-01`
-3. **`deploy-orin-kokoro.yml` / `deploy-orin-multimodal.yml`** → deploys Kokoro TTS engine and STT sidecar on `agx-orin`
-4. **`migrate-raphael-voice.yml`** → exports fine-tuned checkpoint → fetches to staging → copies to `agx-orin` → restarts `raphael-tts` → verifies health → retires legacy services on `thinkpad-p53` and `worker-01`
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | Full TTS server + training env |
+| `deploy_raphael_tts_alpine.yml` | `worker-01` | Native Alpine CLI synthesis |
+| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro TTS engine |
+| `deploy-orin-multimodal.yml` | `agx-orin` | Multimodal + STT sidecar |
+| `migrate-raphael-voice.yml` | all three | Export → deploy fine-tuned voice |
 
-### Ports & Endpoints
+### Voice Migration Flow (`migrate-raphael-voice.yml`)
 
-- **Port 8880** – TTS HTTP server (both `thinkpad-p53` and `agx-orin`)
-- **`/v1/audio/speech`** – POST endpoint for synthesis
-- **`/health`** – GET health check (returns JSON with `status` and `voice_loaded`)
+1. **Export** – On `thinkpad-p53`, find the latest PyTorch Lightning `.ckpt` checkpoint, export it to `raphael.onnx` via `piper.train.export_onnx`, and copy the config JSON alongside it.
+2. **Fetch** – `ansible.builtin.fetch` pulls both files to `ai-master` staging at `/tmp/raphael-voice/`.
+3. **Deploy** – Copy `raphael.onnx` + `.json` to `agx-orin:/opt/raphael-multimodal/tts/voices/`, restart `raphael-tts`, and verify health via `http://localhost:8880/health`.
+4. **Retire** – Stop and disable legacy `raphael-tts` systemd units on `thinkpad-p53` and `worker-01`.
 
 ### Systemd Units
 
-- **`raphael-tts`** – TTS service on `agx-orin` (restarted after voice migration)
-- **`raphael-stt`** – faster-whisper STT sidecar on `agx-orin` (user: `maynard`, after `network.target`)
+- **`raphael-tts`** – Runs the TTS HTTP server (port 8880). Active on `agx-orin`; disabled on `thinkpad-p53` and `worker-01` after migration.
+- **`raphael-stt`** – Runs `faster-whisper` sidecar on `agx-orin` under user `maynard`.
 
-### Data Flow
+### Data Flow Summary
 
 ```
-Text Input → Frontend Cue Splitter (opener WAV, 0ms)
-           → TTS Server (port 8880, /v1/audio/speech)
-           → ONNX Inference (CUDA or CPU)
-           → WAV Output
+User text → Frontend Cue Splitter (static/app.js)
+  → Pre-cached opener WAV (0 ms) + 380 ms pause
+  → POST /v1/audio/speech → agx-orin:8880 (Kokoro/Piper ONNX)
+  → WAV response → DSP post-processing → Speaker output
 ```
-
-The `migrate-raphael-voice.yml` playbook orchestrates the full lifecycle: training checkpoint discovery → ONNX export → cross-node fetch → deployment → health verification → legacy retirement.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Meaning | Why It Matters Here |
-|------------|---------|---------------------|
-| **TTS** | Text-to-Speech | Core function – converts text to spoken audio |
-| **STT** | Speech-to-Text | Reverse pipeline – transcribes audio for the assistant |
-| **ONNX** | Open Neural Network Exchange | Portable model format enabling inference across hardware |
-| **GPU** | Graphics Processing Unit | Accelerates ONNX inference via CUDA |
-| **CPU** | Central Processing Unit | Fallback inference provider when GPU unavailable |
-| **CLI** | Command-Line Interface | `worker-01` uses CLI synthesis, no HTTP server |
-| **IaC** | Infrastructure as Code | Ansible playbooks in `homelab-iac` automate all deployments |
-| **DSP** | Digital Signal Processing | Post-processing applied to Kokoro output (`apply_raphael_dsp`) |
-| **F0** | Fundamental Frequency (pitch) | 65% flattening applied to openers for monotone calibration |
-| **RVC** | Retrieval-based Voice Conversion | v2 conversion applied to opener WAVs for voice identity |
-| **WAV** | Waveform Audio File Format | Output format for all synthesized speech |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA GPU runtime used by `onnxruntime-gpu` |
-| **Venv** | Virtual Environment | Isolated Python dependency space at `/opt/piper/venv` |
-| **ECAPA-TDNN** | Efficient CNNs with Positional Attention for speaker verification |
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| TTS | Text-to-Speech | Core function—converts text to natural speech |
+| STT | Speech-to-Text | Companion service for voice input transcription |
+| ONNX | Open Neural Network Exchange | Portable model format enabling cross-hardware inference |
+| DSP | Digital Signal Processing | Post-processing (pitch, loudness) applied to synthesized audio |
+| CLI | Command-Line Interface | `worker-01` uses CLI synthesis instead of HTTP server |
+| IAC | Infrastructure as Code | Ansible playbooks define all deployments declaratively |
+| F0 | Fundamental Frequency | Pitch contour; flattened 65% for monotone opener calibration |
+| RVC | Retrieval-based Voice Conversion | Converts reference audio to Raphael's voice character |
+| LUFS | Loudness Units relative to Full
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:33 AM EST.*
