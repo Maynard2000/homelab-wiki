@@ -40,85 +40,81 @@ The Raphael Voice Pipeline is a multi-node, Ansible-driven system that trains, f
 
 ## 2. What Each Service Does (Plain English)
 
-### TTS HTTP Server (`/opt/piper/server.py` on `thinkpad-p53`)
+### Two-Hop Acoustic Synthesis
 
-A lightweight Python HTTP server that accepts text via POST to `/v1/audio/speech`, runs it through espeak-ng for phoneme conversion, feeds phoneme IDs into the ONNX model via `onnxruntime` (GPU-accelerated with CUDA fallback to CPU), and returns a WAV audio stream. It also exposes `/health` for liveness checks.
+Raphael's voice is produced in two stages:
 
-### Kokoro TTS + STT Sidecar (`agx-orin`)
+1. **Great Sage Openers** – Ten canonical markers (`Notice.`, `Answer.`, `Affirmative.`, `Confirmed.`, `Understood.`, `Report.`, `Warning.`, `Negative.`, `Error.`, `Query.`) are pre-generated WAV files served from `/static/openers/`. Each opener uses comma-carrier prosody, 65% F0 pitch-contour flattening (via `parselmouth`), RVC v2 conversion, and Whisper `word_end` trimming. They play instantly (0 ms) followed by a 380 ms cadence pause.
 
-The **primary production voice node**. Runs the fine-tuned `raphael.onnx` model behind a FastAPI-style HTTP server on port 8880. The companion `raphael-stt` systemd unit runs faster-whisper for speech-to-text, enabling full voice-in/voice-out loops. DSP post-processing (`apply_raphael_dsp`) applies pitch and prosody shaping to match the Great Sage character.
+2. **Spoken Body** – The main response text is synthesized via the Kokoro/Piper engine on `agx-orin` or `thinkpad-p53`, producing natural-sounding speech that follows the opener's cadence.
 
-### Fine-Tuned Voice Export (`migrate-raphael-voice.yml`)
+### TTS HTTP Server (`/v1/audio/speech`)
 
-This playbook automates the full voice lifecycle:
-1. Finds the latest PyTorch Lightning checkpoint on `thinkpad-p53`
-2. Exports it to ONNX format (`raphael.onnx`)
-3. Fetches the model to a staging directory
-4. Deploys it to `agx-orin`'s voices directory
-5. Restarts the TTS service and verifies health
-6. Retires legacy TTS services on `thinkpad-p53` and `worker-01`
+Both `thinkpad-p53` and `agx-orin` expose a FastAPI-compatible endpoint at `POST /v1/audio/speech`. Callers send JSON with an `input` field; the server returns a WAV audio stream. A `/health` endpoint reports `{"status": "ok", "voice_loaded": true/false}`.
 
-### Frontend Cue Splitter (Great Sage Openers)
+### STT Sidecar (`raphael-stt`)
 
-Responses open with one of 10 canonical markers (`Notice.`, `Answer.`, `Affirmative.`, etc.). Each opener is a pre-generated WAV file with comma-carrier prosody, 65% F0 pitch-flattening (via `parselmouth`), RVC v2 conversion, and Whisper word-end trimming. Served from `/static/openers/` with 0ms latency followed by a 380ms cadence pause before the spoken body.
+On `agx-orin`, a faster-whisper service runs as a systemd unit under user `maynard`. It transcribes incoming audio into text for downstream processing (e.g., feeding the LLM harness).
+
+### CLI Synthesis (`worker-01`)
+
+`raphael_speak.py` uses ONNX Runtime + espeak-ng phonemization to produce speech locally without a network server—useful for lightweight or offline tasks.
 
 ---
 
-## 3. How It's Deployed & Wired Together
-
-### Deployment Flow
-
-```
-thinkpad-p53 (train) → export ONNX → fetch to staging → deploy to agx-orin → restart + health check
-```
-
-### Key Ports & Endpoints
-
-- **Port 8880** – TTS HTTP API on both `thinkpad-p53` and `agx-orin`
-  - `POST /v1/audio/speech` – accepts text, returns WAV
-  - `GET /health` – returns JSON with `status: "ok"` and `voice_loaded: true/false`
-
-### Systemd Units
-
-| Unit | Node | Purpose |
-|------|------|---------|
-| `raphael-tts` | `agx-orin` | Kokoro TTS server (port 8880) |
-| `raphael-stt` | `agx-orin` | faster-whisper STT (user: `maynard`) |
+## 3. How It Is Deployed & Wired Together
 
 ### Ansible Playbooks
 
-- `deploy_raphael_tts_ubuntu.yml` – Full Piper setup on `thinkpad-p53`
-- `deploy_raphael_tts_alpine.yml` – Native Alpine TTS on `worker-01`
-- `deploy-orin-kokoro.yml` / `deploy-orin-multimodal.yml` – Kokoro + STT on `agx-orin`
-- `migrate-raphael-voice.yml` – Export fine-tuned checkpoint and deploy to production
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | Full server + training env |
+| `deploy_raphael_tts_alpine.yml` | `worker-01` | Native Alpine CLI synth |
+| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro TTS service |
+| `deploy-orin-multimodal.yml` | `agx-orin` | Multimodal + STT sidecar |
+| `migrate-raphael-voice.yml` | All three | Export → deploy fine-tuned voice |
 
-### Data Flow
+### Voice Migration Flow (`migrate-raphael-voice.yml`)
 
-1. **Training**: Audio clips → PyTorch Lightning on `thinkpad-p53` → `.ckpt` checkpoint
-2. **Export**: Checkpoint → `piper.train.export_onnx` → `raphael.onnx` + config JSON
-3. **Deploy**: Ansible copies model to `agx-orin`, restarts service
-4. **Inference**: HTTP POST → Kokoro/Piper engine → WAV response
-5. **Frontend**: Pre-cached openers play instantly, then streamed body audio follows
+1. **Export** – On `thinkpad-p53`, find the latest PyTorch Lightning `.ckpt` checkpoint, run `piper.train.export_onnx` to produce `raphael.onnx`, and copy the matching `raphael.onnx.json` config.
+2. **Fetch** – `ansible.builtin.fetch` pulls both files to `/tmp/raphael-voice/` on the control node.
+3. **Deploy** – Copy to `agx-orin:/opt/raphael-multimodal/tts/voices/`, restart `raphael-tts` systemd unit, verify health via `http://localhost:8880/health`.
+4. **Retire** – Stop and disable legacy `raphael-tts` on `thinkpad-p53` and `worker-01`.
+
+### Data Flow Summary
+
+```
+User text → Harness (4-phase state machine)
+  → Great Sage opener (pre-cached WAV, 0ms)
+  → POST /v1/audio/speech on agx-orin:8880
+  → Kokoro engine + apply_raphael_dsp
+  → WAV response → client playback
+```
+
+### Systemd Units on `agx-orin`
+
+- **`raphael-tts.service`** – `Type=simple`, runs the Kokoro-backed HTTP server on port 8880.
+- **`raphael-stt.service`** – `Type=simple`, `User=maynard`, runs faster-whisper for speech-to-text.
+
+### Key Ports
+
+- **8880/TCP** – TTS synthesis endpoint on both `thinkpad-p53` and `agx-orin`
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA | Full Name | Why It Matters Here |
-|-----|-----------|---------------------|
-| TTS | Text-to-Speech | Core function – converts text to Raphael's voice |
-| STT | Speech-to-Text | Enables voice input via faster-whisper sidecar |
-| ONNX | Open Neural Network Exchange | Portable model format for cross-hardware inference |
-| DSP | Digital Signal Processing | Post-processing for pitch/prosody shaping |
-| F0 | Fundamental Frequency | Pitch contour – flattened 65% for monotone character |
-| RVC | Retrieval-based Voice Conversion | Converts voice characteristics to match target |
-| KV-cache | Key-Value Cache | Not used here, but relevant for LLM inference co-located |
-| IaC | Infrastructure as Code | All deployments are Ansible playbooks (version-controlled) |
-| CLI | Command-Line Interface | `worker-01` uses CLI synthesis, not HTTP server |
-| GPU | Graphics Processing Unit | `thinkpad-p53` uses CUDA for accelerated inference |
-| WAV | Waveform Audio File Format | Output format for all synthesized speech |
-| API | Application Programming Interface | HTTP endpoints for programmatic voice access |
-| DSP | Digital Signal Processing | `apply_raphael_dsp` shapes the voice
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | Core function—converts text to Raphael's voice |
+| **STT** | Speech-to-Text | Reverse pipeline; transcribes user audio via faster-whisper |
+| **ONNX** | Open Neural Network Exchange | Portable model format; enables inference across CPU/GPU/Jetson |
+| **DSP** | Digital Signal Processing | Post-processing (pitch, loudness) applied to synthesized audio |
+| **F0** | Fundamental Frequency | Pitch contour; flattened 65% for monotone opener calibration |
+| **RVC** | Retrieval-based Voice Conversion | Converts opener audio to target voice timbre |
+| **ECAPA-TDNN** | Efficient Channel Attention Perceiver – Time-Delay Neural Network | Speaker verification model; measures 0.645 cosine similarity |
+| **WAV** | Waveform Audio File Format | Output container for synthesized speech |
+| **
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:05 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:51 PM EST.*
