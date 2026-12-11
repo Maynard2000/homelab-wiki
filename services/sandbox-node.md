@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Sandbox Node** (`sandbox-pi`) is a Raspberry Pi 4 Model B serving as the homelab's container prototyping and staging environment. It sits at `192.168.1.99` on the LAN and is managed remotely via Ansible over SSH from `ai-master`. Its role is to let you test container images, port bindings, and deployment patterns before promoting anything to production nodes.
+The **Sandbox Node** (`sandbox`) is a Raspberry Pi 4 Model B serving as the homelab's container prototyping and staging environment. It sits at `192.168.1.99` on the LAN and is managed remotely via Ansible over SSH from `ai-master`. Its role is to let you test container images, port bindings, and deployment patterns before promoting anything to production nodes.
 
 ---
 
@@ -40,66 +40,62 @@ A single Nginx container is deployed as a staging test workload:
 | **Container port** | `80` |
 | **Restart policy** | `unless-stopped` |
 
-Port `8080` was originally attempted but failed with `address already in use` because a `python3` service already listens on `0.0.0.0:8080`. Port `8088` was chosen as the working alternative.
+Port `8080` was originally attempted but failed with `address already in use` because a `python3` service already listens on `0.0.0.0:8080`. Port `8088` was chosen as the next available port.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Ansible Playbook: `sandbox_nginx.yml`
+### Ansible Inventory & SSH
 
-The entire node setup is codified in a single Ansible playbook targeting the `sandbox` host group:
+The sandbox is managed through two inventory sources:
 
-1. **Ensure Docker is installed** — `ansible.builtin.package` installs `docker.io` with cache update.
+- **Canonical inventory:** `homelab-iac/inventory.ini` — used by the `reset_sandbox` tool and general IaC operations.
+- **Hermes inventory:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml` — uses standard YAML `all → children → sandbox / appliance` structure with SSH via `/home/maynard/.ssh/id_ed25519_homelab`.
+
+> **Lesson learned:** An earlier version of the Hermes inventory used play-level list syntax and `ansible_connection: local`, which risked executing tasks locally on `ai-master` instead of SSH-ing to `.99`. This was corrected. Always verify connectivity with `ansible -i ... sandbox -m ping` before running new playbooks.
+
+### Playbook: `sandbox_nginx.yml`
+
+The deployment playbook runs against the `sandbox` host group with `become: true` and executes these tasks in order:
+
+1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present.
 2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
 3. **Start Docker service** — `ansible.builtin.service` enables and starts the `docker` systemd unit.
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, starts it with port mapping `8088:80` and `unless-stopped` restart policy.
-5. **Verify Nginx responds** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` for HTTP 200 (up to 10 retries, 2s delay), delegated to `localhost`.
-6. **Report status** — Debug message confirms verification.
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine` and binds host port `8088` to container port `80` with `unless-stopped` restart policy.
+5. **Verify Nginx** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay until HTTP 200 is returned.
+6. **Report status** — `ansible.builtin.debug` outputs the verification result.
 
-### Inventory & SSH Connectivity
+### Reset Tool: `reset_sandbox.py`
 
-- **Inventory file:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml`
-- **Structure:** Standard YAML `all → children → sandbox / appliance` hierarchy.
-- **SSH key:** `/home/maynard/.ssh/id_ed25519_homelab`
-- **Connection:** SSH (not local). A prior mistake used `ansible_connection: local`, which risked executing tasks on `ai-master` instead of the Pi. This was corrected and the pattern verified with `ansible -i ... sandbox -m ping`.
+A dedicated tool (`lab-runner/tools/reset_sandbox.py`) provides a verified sandbox reset workflow:
 
-### Reset Sandbox Tool (`reset_sandbox.py`)
-
-A dedicated tool exists for resetting the sandbox to a clean state using its immutable overlayroot filesystem:
-
-1. **Locates the sandbox node** from the `homelab-iac` inventory (`~/homelab-iac/inventory.ini`).
-2. **Records boot timestamp** via `uptime -s` over SSH before reset.
-3. **Triggers a reboot** via Ansible.
-4. **Verifies boot timestamp change** after reboot to confirm the overlayroot reset took effect.
-
-This tool is gated behind a confirmation step in the mutating-tools pipeline (`reset_sandbox` was added to the confirmation gate per commit `e79e263`).
+- **Boot timestamp check:** SSHes to the sandbox and runs `uptime -s` to record the boot time before reset.
+- **Reboot via Ansible:** Invokes Ansible using `homelab-iac/inventory.ini` to trigger a node reboot.
+- **Boot timestamp verification:** After reboot, confirms the boot timestamp changed, proving the reset actually occurred.
+- **Confirmation gate:** The tool is registered in the mutating-tools confirmation gate, requiring explicit approval before execution.
 
 ### Data Flow Summary
 
 ```
-ai-master (control node)
+ai-master
   │
-  ├── SSH (id_ed25519_homelab) ──► sandbox-pi (192.168.1.99)
-  │         │
-  │         ├── Docker Engine (systemd: docker.service)
-  │         │       └── nginx_sandbox container (:8088 → :80)
-  │         │
-  │         └── overlayroot (immutable FS, reset via reboot)
+  ├── Ansible (SSH, key: id_ed25519_homelab)
+  │     └── sandbox_nginx.yml ──► sandbox (192.168.1.99)
+  │           ├── docker.io installed
+  │           ├── nginx_sandbox container started
+  │           └── port 8088 → 80 verified
   │
-  └── homelab-iac/
-        ├── inventory.ini (node registry)
-        ├── sandbox.yaml (hardware profile)
-        └── docs/LESSONS.md (engineering log)
+  └── reset_sandbox.py
+        ├── SSH uptime -s (before)
+        ├── Ansible reboot via inventory.ini
+        └── SSH uptime -s (after, verify change)
 ```
 
----
+### Key Ports on Sandbox
 
-## Lessons Learned (Key Entries)
-
-- **Port conflict on 8080:** A `python3` service occupies `0.0.0.0:8080`. Always check `ss -tlnp` before assigning container ports.
-- **Inventory syntax:** Use standard YAML group structure with explicit SSH connection — never `ansible_connection: local` for remote nodes.
-- **ARM64 images only:** All container images must have `linux/arm64` manifests.
+- **8088/tcp** — Nginx container (staging workload)
+- **8080/tcp** — Reserved by existing `python3` service (do not bind containers here)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:12 PM EST.*
