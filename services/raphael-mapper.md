@@ -41,28 +41,28 @@ The FastAPI app receives a tarball of a repository via file upload, extracts it,
 
 Uses Python's stdlib `ast` module to extract:
 
-- **Classes** — name, base classes, line range, and all methods (including `async` flag, argument names, and return annotations)
-- **Top-level functions** — name, arguments, return type, line range
-- **Route decorators** — detects `@app.get`, `@router.post`, etc. by matching HTTP method names (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`) and extracts the route path, method, router owner, and handler name
-- **Syntax errors** — if `ast.parse` fails, the error message and line number are captured rather than crashing
+- **Classes** — name, base classes, methods (with async flag, args, return type, line ranges)
+- **Top-level functions** — name, args, return type, async flag, line ranges
+- **Routes** — detects FastAPI-style decorators (`@app.get`, `@router.post`, etc.) and records HTTP method, path, router owner, handler name, and line number
+- **Syntax errors** — captures `SyntaxError` with line number and message instead of crashing
 
 ### `contract.py` — Cross-File Contract Verifier
 
-This is the service's differentiating feature. It cross-references parsed artifacts to find broken contracts:
+Builds a consistency report across the parsed repo:
 
-- **HTML ID ↔ JS DOM queries** — checks every `getElementById` / `#id` selector in JavaScript against IDs actually defined in HTML templates. Mismatches produce `MISSING_HTML_ID` warnings.
-- **JS fetch/EventSource ↔ FastAPI routes** — normalizes URLs (strips query params, replaces `${id}` templates with `{param}`), then matches against discovered Python route paths using regex. Unmatched calls produce `MISSING_API_ROUTE` warnings.
-- **Python syntax errors** — surfaces any files that failed to parse.
+- **HTML ID ↔ JS DOM queries** — flags any `getElementById` / `#id` selector in JavaScript that has no matching `id` in HTML templates (`MISSING_HTML_ID`)
+- **JS fetch/EventSource ↔ FastAPI routes** — normalizes URLs (strips query params, replaces `${...}` with `{param}`) and checks against defined Python routes, including parameterized route matching (`MISSING_API_ROUTE`)
+- **Python syntax errors** — surfaces any file that failed to parse (`PYTHON_SYNTAX_ERROR`)
 
-The `render_markdown` function then produces a single consolidated Markdown report with all warnings, Python modules (routes, classes, functions), and other parsed artifacts.
+Also provides `render_markdown()` to produce a human-readable Markdown summary of the full AST + contract report.
 
 ### `config_parser.py` — Config Key Map
 
 Handles `.json` and YAML-style config files:
 
-- **JSON** — parses the file and extracts top-level keys
-- **YAML/INI-style** — scans for top-level `key:` patterns at column zero, skipping comments and indented lines
-- Returns the file path, line count, and up to 40 top-level keys
+- **JSON** — parses and lists top-level keys
+- **YAML/INI-like** — scans for top-level `key:` lines (non-indented, non-comment), recording key name and line number
+- Returns file path, line count, and up to 40 top-level keys
 
 ---
 
@@ -70,34 +70,37 @@ Handles `.json` and YAML-style config files:
 
 ### Ansible Playbook (`deploy_mapper.yml`)
 
-The playbook targets `orin-nano` and runs with `become: true` (root). It executes these steps in order:
+The playbook runs against `orin-nano` with `become: true` and executes these steps in order:
 
-1. **Create system user** — ensures the `raphael` user exists as a system account with `/usr/sbin/nologin` and no home directory
+1. **Create system user** — ensures `raphael` exists as a system account with `/usr/sbin/nologin` and no home directory
 2. **Create install directory** — `/opt/raphael-mapper` owned by `raphael:raphael`, mode `0755`
-3. **Create Python venv** — runs `python3 -m venv` as the `raphael` user (idempotent via `creates` guard)
-4. **Install dependencies** — pip-installs all seven packages into the venv
-5. **Deploy app files** — copies from `files/raphael-mapper/` to `/opt/raphael-mapper/`, triggers a restart handler on change
-6. **Install systemd unit** — writes `/etc/systemd/system/raphael-mapper.service` with the uvicorn command, triggers reload + restart handlers
-7. **Enable and start** — activates the service at boot and starts it immediately
+3. **Create Python venv** — `python3 -m venv` inside the install dir, run as the `raphael` user
+4. **Install dependencies** — pip-installs all packages into the venv
+5. **Deploy app files** — copies from `files/raphael-mapper/` to `/opt/raphael-mapper/`, triggers restart handler on change
+6. **Install systemd unit** — writes `/etc/systemd/system/raphael-mapper.service`
+7. **Enable & start** — activates the service with `daemon_reload: true`
 
 ### Systemd Unit
 
-```
+```ini
+[Service]
+Type=simple
+User=raphael
+WorkingDirectory=/opt/raphael-mapper
 ExecStart=/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003
+Restart=always
+RestartSec=3
 ```
 
-- **Type:** `simple`
-- **User/Group:** `raphael`
-- **Restart policy:** `always` with 3-second delay
-- **Boot target:** `multi-user.target`
+The service binds to all interfaces on port **8003**, restarts automatically on failure with a 3-second backoff, and starts after `network.target`.
 
 ### Data Flow
 
-1. A client (Raphael's editing pipeline) sends a **tarball** of a repository via HTTP POST to `orin-nano:8003`
-2. `main.py` extracts the tarball, skips irrelevant directories, and hashes content for cache lookup
-3. Each file is dispatched by extension to `py_parser.py`, `contract.py`, or `config_parser.py`
-4. The contract verifier cross-references all parsed results
-5. A consolidated Markdown report is returned in the HTTP response — compact enough for LLM consumption
+1. Client POSTs a `.tar.gz` repo archive to the FastAPI endpoint
+2. `main.py` extracts the archive, hashes content, checks LRU cache
+3. Files are dispatched by extension: `.py` → `py_parser`, `.html` → BeautifulSoup, `.js` → tree-sitter, `.css` → tinycss2, `.json`/YAML → `config_parser`
+4. `contract.py` cross-references parsed results to detect broken contracts
+5. Structured JSON (or rendered Markdown) is returned to the caller
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:03 PM EST.*
