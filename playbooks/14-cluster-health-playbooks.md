@@ -33,86 +33,108 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Check disk usage | `df -h` | Filesystem capacity and free space |
 | Check memory usage | `free -h` | RAM and swap consumption |
 
-All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Each command's output is captured via `register` and displayed with a `debug` task for clean, readable console output.
+All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Each task registers its output and then uses the `debug` module to display it, making the playbook a clean, read-only diagnostic sweep.
 
-### `cluster_health.py`
+### `cluster_health.py` (Python Tool)
 
-Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and gathers key metrics concurrently, giving the operator a consolidated health snapshot.
+The primary health aggregation tool. It SSHes into every node listed in `inventory.json` and collects a structured health report. The output is parsed into a `health_map` dictionary keyed by hostname, giving the operator a single consolidated view of cluster-wide status.
 
-### `cluster_temps.py`
+### `cluster_temps.py` (Python Tool)
 
-Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes in `inventory.json`. Useful for spotting thermal issues before they cause throttling or hardware damage.
+Collects temperature sensor readings from each node via SSH. Results are parsed into a `temps_map` dictionary, enabling the operator to spot thermal issues before they cause throttling or hardware damage.
 
-### `check_docker.py`
+### `cluster_uptime.py` (Python Tool)
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. Recent output from a live run shows:
+Gathers uptime data from all nodes. The raw output is parsed line-by-line into an `uptime_map` dictionary (`hostname: uptime_string`), providing a quick glance at which nodes have recently rebooted or have been running longest.
 
-- **pihole** — Docker active, running `caddy:2-alpine`
-- **orin-nano** — Docker active, running `otterwiki:2` and `qdrant/qdrant:latest`
-- **sandbox** — Docker active, no running containers
-- **ai-master** — Docker active, no running containers
-- **agx-orin** — Docker active, no running containers
+### `check_docker.py` (Python Tool)
 
-### `cluster_uptime.py`
+Checks the Docker service status and lists running containers on all cluster nodes. Key behaviors:
 
-Reports uptime and 1-minute load average across all nodes in `inventory.json`. This is the quickest way to spot a node that recently rebooted or is under heavy load.
+- **Role-aware**: Nodes with `"docker": false` in `inventory.json` are skipped automatically.
+- **Probe command**: Runs `systemctl is-active docker` to check service state, then `docker ps` with a formatted table (ID, Names, Image, Status) if active.
+- **Concurrency**: Uses `ThreadPoolExecutor` to SSH into all nodes in parallel, keeping total runtime low.
+- **Timeouts**: 8-second command timeout, 3-second connect timeout per node.
 
-### `audit_node.py`
+### `audit_node.py` (Python Tool)
 
-Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. Use this when you need a deeper look at a single node's filesystem and configuration state.
+Performs a deeper audit of individual nodes, checking for failed services, disk pressure, and other diagnostic signals.
 
-### `discover_nodes.py`
+### `discover_nodes.py` (Python Tool)
 
-Scans the local LAN to discover SSH-accessible cluster nodes. It detects each node's OS, init system, hardware, RAM, GPU, and Docker status, then updates both `inventory.json` and `inventory.md` automatically. This is the tool that keeps the node inventory current as hardware changes.
+A LAN scanner that discovers new nodes on the network and populates `inventory.json`. This is the bootstrap tool — without it, the inventory is empty and other tools have no targets.
+
+### `inventory.json` (Node Inventory)
+
+The central JSON file at `~/lab-runner/inventory.json` that maps every cluster node by hostname, IP address, and role flags (e.g., `docker: true/false`). All Python tools read from this file to determine which nodes to probe.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook Execution
-
-The `cluster-health.yml` playbook lives in `homelab-iac/playbooks/` and targets `hosts: all`, meaning it runs against every host defined in `homelab-iac/inventory.ini`. It uses `gather_facts: yes` to collect basic system information before running its three diagnostic commands. Execution is manual — triggered by the operator via:
-
-```bash
-ansible-playbook -i inventory.ini playbooks/cluster-health.yml
-```
-
-No systemd timer or cron job drives this playbook; it is strictly on-demand.
-
-### Python Tool Suite (`lab-runner`)
-
-The Python tools in `lab-runner/tools/` share a common pattern:
-
-- **Inventory source**: All tools read from `~/lab-runner/inventory.json` (maintained by `discover_nodes.py`).
-- **Connection method**: SSH into each node using credentials and hostnames from the inventory.
-- **Concurrency**: Tools like `cluster_health.py` connect to multiple nodes in parallel for speed.
-- **Read-only guarantee**: All tools are designed to be non-mutating — they gather data but never change node state.
-
-### Recent Infrastructure Changes
-
-Per recent commits, several important updates affect the monitoring stack:
-
-- **`reset_sandbox` tool added** — A verified tool for immutable overlayroot resets, now gated behind the mutating-tools confirmation gate. It passes `homelab-iac/inventory.ini` and verifies boot timestamp changes after reset.
-- **Node rename** — `pi4-worker-01` has been renamed to `worker-01` across telemetry metadata, triage, and inventory files.
-- **Hang-watchdog wired in** — A 180-second background hang-watchdog is now integrated into task heartbeats and the ticket engine, improving detection of unresponsive nodes.
-- **`create_tool` hardening** — Fence/think stripping and syntax retry logic have been hardened for tool creation workflows.
-
-### Data Flow Summary
+### Data Flow Architecture
 
 ```
-LAN Scan → discover_nodes.py → inventory.json
-                                    ↓
-                    ┌───────────────┼───────────────┐
-                    ↓               ↓               ↓
-             cluster_health   cluster_temps    check_docker
-             cluster_uptime   audit_node
-                    ↓               ↓               ↓
-              Console Output / Operator Review
-
-homelab-iac/inventory.ini → cluster-health.yml → Console Output
+inventory.json
+      │
+      ▼
+┌─────────────────────────────────────┐
+│  lab-runner/tools/ (Python suite)   │
+│                                     │
+│  discover_nodes.py ──► inventory    │
+│  cluster_health.py ──► health_map   │
+│  cluster_temps.py ───► temps_map    │
+│  cluster_uptime.py ──► uptime_map   │
+│  check_docker.py ────► docker status│
+│  audit_node.py ──────► audit report │
+└─────────────────────────────────────┘
+      │
+      ▼
+  topology.py (aggregation layer)
+      │
+      ▼
+  render_svg() ──► visual dashboard
 ```
 
-The Ansible playbook and the Python tools operate independently — Ansible uses its own `inventory.ini`, while the Python suite uses `inventory.json`. Both ultimately serve the same purpose: giving the operator a clear, fast picture of cluster health without modifying any node.
+### `topology.py` — The Aggregation Layer
+
+`topology.py` is the orchestrator that ties the individual tools together. It:
+
+1. **Checks for `inventory.json`** — if missing, it renders a warning SVG prompting the operator to run node discovery first.
+2. **Calls registered tools** — it invokes `cluster_temps` and `cluster_uptime` (and others) from a `REGISTRY` dictionary, collecting raw output strings.
+3. **Parses and merges** — raw output is parsed into structured maps (`health_map`, `temps_map`, `uptime_map`) using `parse_sections()` and simple line-splitting logic.
+4. **Renders SVG** — the `render_svg()` function produces an SVG dashboard visualizing cluster state, suitable for embedding in web UIs or static reports.
+
+### Ansible vs. Python: When to Use Which
+
+| Aspect | Ansible Playbook | Python Tools |
+|--------|-----------------|--------------|
+| Use case | Quick ad-hoc check | Programmatic / automated |
+| Concurrency | Sequential per host | `ThreadPoolExecutor` (parallel) |
+| Output | Human-readable debug | Structured dicts + SVG |
+| Inventory | `inventory.ini` | `inventory.json` |
+| Role awareness | None (runs on all) | Yes (skips non-Docker nodes, etc.) |
+
+### SSH-Based Execution
+
+All Python tools use a shared `_exec` module providing `run_ssh()` and `spool_text()` helpers. Each tool constructs a shell probe command, sends it over SSH to each node's IP from `inventory.json`, and captures stdout. The `tag` parameter (e.g., `chk_docker_{host}`) enables logging and traceability.
+
+### Deployment
+
+- **Ansible playbook**: Lives in `homelab-iac/playbooks/` and is invoked manually via `ansible-playbook cluster-health.yml`. No systemd unit or cron — it is on-demand.
+- **Python tools**: Invoked programmatically by `lab-runner` or the operator. They are not standalone daemons; they run, collect data, and exit. The `topology.py` aggregation layer can be called to produce dashboards on demand.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:31 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **SSH** | Secure Shell | The transport protocol all Python tools use to remotely execute commands on cluster nodes. Without SSH access configured, no telemetry flows. |
+| **RAM** | Random Access Memory | `free -h` checks RAM and swap usage — a key early-warning signal for memory pressure before OOM kills occur. |
+| **SVG** | Scalable Vector Graphics | The output format of `render_svg()` — a resolution-independent image format ideal for dashboards that scale across screen sizes. |
+| **JSON** | JavaScript Object Notation | The format of `inventory.json`, the central node registry. All tools depend on this file being valid JSON with correct hostnames and IPs. |
+| **IaC** |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:34 AM EST.*
