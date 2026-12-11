@@ -22,81 +22,93 @@ Recent development has focused on four areas:
 | `_wiki_architect.py` | `lab-runner/tools/` | Loads subject manifest, optimizes wiki taxonomy |
 | `wiki_manage.py` | `lab-runner/tools/` | Low-level wiki CRUD (create, read, delete pages) |
 | `wiki_write.py` | `lab-runner/tools/` | Publishes new or updated wiki pages to OtterWiki |
-| `wiki_search.py` | `lab-runner/tools/` | Searches OtterWiki pages by keyword or semantic query |
-| `sync_rag.py` | `lab-runner/tools/` | Syncs wiki pages into the Qdrant vector store |
-| `capability_gate.py` | `lab-runner/` | Intent classifier; gates tool calls by safety policy |
+| `wiki_search.py` | `lab-runner/tools/` | Searches OtterWiki pages by keyword |
+| `sync_rag.py` | `lab-runner/` | Indexes wiki + repo content into Qdrant vector DB |
+| `capability_gate.py` | `lab-runner/` | Routes user intents to the correct tool; enforces safety |
 
 ---
 
-## What Each Service Does (Plain English)
+## What Each Service / Component Does
 
 ### `curate_wiki.py` — The Orchestrator
 
-This is the brain of the curation pipeline. When invoked with `{"action": "curate"}`, it:
+This is the top-level entry point. When the LLM receives a request like *"curate the wiki"*, the capability gate routes it here with `{"action": "curate"}`. The script then:
 
-1. Runs **subject discovery** — scanning Git history across all infrastructure repos to find topics that have changed or lack wiki coverage.
-2. **Synthesizes pages** using the LLM, ensuring every page includes a Learning Corner / TLA glossary.
-3. **Updates `home.md`** — the wiki homepage — to reflect new or revised subjects.
-4. **Re-indexes RAG** so the freshly written content is immediately searchable.
+1. **Discovers subjects** — scans Git history across infrastructure repos for recent commits.
+2. **Synthesizes pages** — builds prompts for the LLM, which generates or updates wiki pages complete with a Learning Corner / TLA glossary.
+3. **Updates `home.md`** — refreshes the wiki homepage to reflect new or changed pages.
+4. **Re-indexes RAG** — triggers `sync_rag` so the vector database stays current.
 
-It also tracks per-slug state (last curated timestamp, pending errors) so the background loop can resume where it left off.
+It also tracks per-subject state (last curated timestamp, pending status, last error) so the background loop can work through subjects methodically without re-processing the same topic.
 
 ### `_wiki_planner.py` — Prompt Builder & Change Detector
 
-Inspects recent Git commits, diffs, and file changes to build context-rich LLM prompts. It decides *what* needs updating and *what source material* to feed the model.
+This module inspects recent Git commits, diffs, and file changes to determine *what* needs updating. It constructs the LLM prompt with relevant context — including RAG search results — so the model has enough grounding to write accurate pages.
 
 ### `_wiki_architect.py` — Taxonomy Manager
 
-Loads the subject manifest (the canonical list of wiki topics) and optimizes the wiki's structure — ensuring pages are well-organized, non-redundant, and properly categorized.
+Loads the subject manifest (the list of all wiki topics) and helps optimize the wiki's structure — deciding which pages exist, how they're organized, and whether new subjects need to be created.
 
-### `wiki_write.py` & `wiki_manage.py` — Page CRUD
+### `wiki_manage.py` & `wiki_write.py` — CRUD & Publishing
 
-`wiki_write.py` publishes new or updated pages to OtterWiki. `wiki_manage.py` provides lower-level create, read, and delete operations. Both are registered as **mutating tools** in the capability gate, meaning they require explicit intent matching before execution.
+`wiki_manage.py` handles low-level operations: creating, reading, and deleting wiki pages on disk. `wiki_write.py` takes synthesized content and publishes it — writing the Markdown file and ensuring it lands in the correct OtterWiki directory.
 
-### `sync_rag.py` — Vector Store Sync
+### `wiki_search.py` — Keyword Lookup
 
-On every commit, this tool syncs OtterWiki pages into **Qdrant** (the vector database). Critically, it now also sends **deleted document paths** during incremental sync, ensuring stale embeddings are purged and the RAG index stays clean.
+Provides keyword-based search across existing OtterWiki pages, used both by the curation pipeline (to check for existing coverage) and by the LLM during conversation.
 
-### `capability_gate.py` — Safety Gate
+### `sync_rag.py` — Vector Index Sync
 
-Classifies user intent and matches it against the tool registry. It distinguishes between **read-only tools** (`read_file`, `repo_map`, `grep_repo`, `search_output`) and **mutating tools** (`wiki_write`, `wiki_manage`, `restart_service`, `update_topology_cfg`, `create_tool`, `save_skill`, `reset_sandbox`). The TOOL SAFETY INVARIANT ensures that mutating tools are only invoked when the intent classifier explicitly matches them — never as a side effect of a read-only request.
+After any wiki change, this script re-indexes content into **Qdrant**, the homelab's vector database. Recent commits added two important behaviors:
+
+- **Deleted-document path propagation**: when a wiki page is deleted, its path is sent to `sync_rag` so the stale vector entry is removed from Qdrant.
+- **OtterWiki inclusion**: OtterWiki is now explicitly included in every `sync_rag` run, ensuring the LLM always has fresh wiki context.
+
+### `capability_gate.py` — Intent Router & Safety Enforcer
+
+This module sits between the user (or LLM) and the tool registry. It:
+
+- Matches user intent to available tools via regex on the input text.
+- Classifies tools as **mutating** (write operations like `wiki_write`, `wiki_manage`, `restart_service`) vs. read-only (`read_file`, `repo_map`, `grep_repo`).
+- Enforces the **TOOL SAFETY INVARIANT** — the set of mutating tools is kept in sync with `harness_policy.MUTATING_TOOLS` so no unauthorized write operations slip through.
 
 ---
 
-## How It's Wired Together
+## How It Is Deployed & Wired Together
 
-### The Curation Flow
+### Data Flow
 
 ```
 Git Commits → _wiki_planner.py (detect changes)
-            → _wiki_architect.py (taxonomy check)
-            → LLM synthesis (Raphael persona)
+            → sync_rag.py (pull context from Qdrant)
+            → LLM (synthesize page via Raphael prompt)
             → wiki_write.py (publish to OtterWiki)
-            → sync_rag.py (index into Qdrant)
-            → curate_wiki.py (update state, re-index)
+            → sync_rag.py (re-index into Qdrant)
 ```
 
 ### The 4-Phase Harness State Machine
 
-The harness that drives tool execution has been refactored into four explicit phases:
+Recent refactoring extracted the curation logic into an explicit state machine:
 
-1. **PLAN** — Determine which tools to invoke based on user intent.
-2. **VALIDATE** — Check the plan against `harness_policy.MUTATING_TOOLS` and the TOOL SAFETY INVARIANT.
-3. **EXECUTE** — Run the approved tool calls.
-4. **UPDATE_STATE** — Record results, update tracking state, handle errors.
+1. **PLAN** — Determine what needs curation (which subjects, which pages).
+2. **VALIDATE** — Check safety invariants, confirm mutating tools are authorized.
+3. **EXECUTE** — Run the actual wiki synthesis and write operations.
+4. **UPDATE_STATE** — Record timestamps, clear errors, mark subjects as curated.
 
-This separation ensures that no mutating action can bypass validation.
+This separation makes the system more robust — a failure in EXECUTE won't leave state inconsistent because UPDATE_STATE only runs after successful completion.
 
 ### Watchdog & Ticket Hardening
 
-The watchdog now uses a **2-stage stall abort**: if a curation task stalls, it first attempts a soft retry, then escalates to a hard abort. The ticket engine deduplicates tickets (preventing duplicate alerts for the same issue), uses **max-seq IDs** (monotonically increasing identifiers to prevent collisions), and applies **secret redaction** to ensure no credentials leak into ticket text or wiki pages.
+The watchdog monitors for stalled curation runs. Recent hardening added:
 
-### RAG Sync Details
+- **2-stage stall abort**: a soft warning first, then a hard kill if the process remains stuck.
+- **Ticket dedup**: prevents duplicate tickets from being filed for the same issue.
+- **Max-seq IDs**: ensures ticket IDs are monotonically increasing.
+- **Secret redaction**: strips credentials and tokens from any logged output or ticket content.
 
-- `sync_rag` runs on every commit to OtterWiki.
-- It performs **incremental sync** — only changed or new documents are re-embedded.
-- Deleted document paths are now propagated, so Qdrant removes orphaned vectors.
-- The `rag_search` function stays inline when verified lessons match, avoiding unnecessary re-synthesis.
+### RAG Integration
+
+The `rag_search` function is kept inline when verified lessons match, avoiding unnecessary round-trips. The `sync_rag` pipeline runs on every commit to OtterWiki, ensuring the vector store never drifts from the canonical wiki content.
 
 ---
 
@@ -104,16 +116,14 @@ The watchdog now uses a **2-stage stall abort**: if a curation task stalls, it f
 
 | Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **RAG** | Retrieval-Augmented Generation | The core pattern: the LLM retrieves relevant wiki/docs from a vector store before generating, grounding its output in real lab data |
-| **LLM** | Large Language Model | The AI model (running on `agx-orin`) that synthesizes wiki pages from prompts and context |
-| **CRUD** | Create, Read, Update, Delete | The four basic operations `wiki_manage.py` provides for page lifecycle management |
-| **CI/CD** | Continuous Integration / Continuous Deployment | The commit-triggered sync pipeline is a form of CI — every Git push triggers RAG re-indexing |
-| **KV-cache** | Key-Value Cache | In LLM inference, caching attention keys/values across tokens; relevant because `agx-orin` handles heavy multi-file reasoning while smaller nodes (`orin-nano`, `z170n`) are limited to 8K context |
-| **TTL** | Time To Live | Used in caching and state tracking; the curation state tracks timestamps per slug to know when a page was last curated |
-| **OOM** | Out of Memory | A critical failure mode; the 2-stage stall abort helps prevent OOM conditions by killing stuck processes before they exhaust RAM |
-| **IaC** | Infrastructure as Code | The entire homelab (including wiki automation) is defined in Git repos, making it reproducible and auditable |
-| **PXE** | Preboot Execution Environment | Network boot protocol; relevant to how lab nodes are provisioned and why infrastructure repos track hardware configs |
-| **AST** | Abstract Syntax
+| **RAG** | Retrieval-Augmented Generation | The curation tools pull context from a RAG index (Qdrant) so the LLM writes grounded, accurate wiki pages instead of hallucinating. |
+| **LLM** | Large Language Model | The engine that synthesizes wiki content from prompts + RAG context. |
+| **CRUD** | Create, Read, Update, Delete | The four basic operations `wiki_manage.py` supports for page lifecycle management. |
+| **Git** | Git (version control) | The source of truth for change detection — commits trigger curation. |
+| **KV** | Key-Value | Used in state tracking (slug → timestamp mappings) within `curate_wiki.py`. |
+| **TTL** | Time-To-Live | Relevant to cache/state expiry in the curation loop's pending-subject tracking. |
+| **ID** | Identifier | Ticket IDs use max-seq to guarantee uniqueness and ordering. |
+| **API** | Application Programming Interface
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:53 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:39 PM EST.*
