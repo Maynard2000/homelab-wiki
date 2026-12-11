@@ -50,11 +50,13 @@ The `/etc/sudoers` file is patched to include `#includedir /etc/sudoers.d` so dr
 
 Three baseline services are enabled and started by the playbook:
 
-- **sshd** — SSH daemon for remote access
-- **acpid** — ACPI event daemon (power button handling)
-- **syslog** — System logging
+| Service | Purpose |
+|---|---|
+| `sshd` | Remote SSH access for management |
+| `acpid` | ACPI event daemon (power events) |
+| `syslog` | System logging |
 
-No application-level services are defined or detected. The `services` array in the node YAML is empty (`defined: []`, `detected: []`).
+No application-level services are defined or detected. The `services` list in the node YAML is empty (`defined: []`, `detected: []`).
 
 ---
 
@@ -62,33 +64,44 @@ No application-level services are defined or detected. The `services` array in t
 
 | Field | Value |
 |---|---|
-| Defined role | `diskless-alpine-node` |
-| Detected role | `diskless-alpine-node` |
-| Future role | `seaweedfs-volume` |
-| Drift | None |
+| **Defined Role** | `diskless-alpine-node` |
+| **Detected Role** | `diskless-alpine-node` |
+| **Future Role** | `seaweedfs-volume` |
+| **Drift** | None |
 
-The node is currently aligned with its defined intent — no drift between declared and observed state. Its future role as a **SeaweedFS volume** node would add distributed object storage capacity to the cluster, but no services or ports are provisioned for this yet.
+The node is currently aligned with its defined role—no drift between intent and reality. Its future role as a **SeaweedFS volume** node suggests it will eventually serve as a distributed storage target, leveraging its network connectivity and lightweight footprint.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Ansible Playbook
+### Provisioning Flow
 
-The playbook `appliance.yml` (in `~/homelab-iac/playbooks/`) targets `hosts: appliance` with `become: true` (root escalation). It performs four tasks:
-
-1. **Install packages** via `community.general.apk` (Alpine's package manager)
-2. **Patch `/etc/sudoers`** to include the `sudoers.d` drop-in directory
-3. **Deploy sudoers drop-in** at `/etc/sudoers.d/wheel` (mode `0440`, root-owned)
-4. **Enable & start OpenRC services** (`sshd`, `acpid`, `syslog`)
+1. **Inventory Registration:** The node is registered in `~/homelab-iac/inventory.json` with hostname `appliance` and IP `192.168.1.167`.
+2. **Ansible Playbook:** The file `appliance.yml` in `~/homelab-iac/playbooks/` targets `hosts: appliance` with `become: true` (root escalation).
+3. **Package Install:** Uses `community.general.apk` module to install packages via Alpine's `apk` package manager.
+4. **Sudo Hardening:** Drops a sudoers fragment into `/etc/sudoers.d/wheel` with `visudo -cf` validation.
+5. **Service Enable:** Loops over `sshd`, `acpid`, `syslog` to enable and start each via OpenRC.
 
 ### Network Wiring
 
-The node is reachable at `192.168.1.167` over SSH. It uses the standard homelab inventory (`~/homelab-iac/inventory.json`) for endpoint resolution. No service ports are exposed — the node is a pure infrastructure endpoint with no inbound service traffic beyond SSH.
+- The node is reachable at **192.168.1.167** on the default SSH port (defined in inventory).
+- It uses **eth0** as its sole active network interface at 1 Gb/s.
+- No firewall rules beyond baseline `iptables` are configured by the playbook.
 
 ### Data Flow
 
-Currently, `appliance` does not participate in any data flow. It is not registered in `profile_infra.yaml` as a service host, does not run any containers, and has no block devices mounted. Its diskless nature means it boots from network (PXE or similar) and runs entirely in RAM, making it fast to provision and easy to replace.
+Currently, `appliance` has **no inbound or outbound data flows** to other homelab services. It is an isolated utility node. When the future SeaweedFS role is activated, it will likely communicate with other cluster nodes for replication and volume serving.
+
+### Service Bringup SOP
+
+Per the homelab's standard operating procedure, any future service deployment on `appliance` would follow:
+
+1. Select node based on resource requirements
+2. Create service directory at `/opt/<service>`
+3. Deploy via Ansible playbook
+4. Start and enable using OpenRC
+5. Verify health, review logs, commit to `homelab-iac`
 
 ---
 
@@ -96,17 +109,20 @@ Currently, `appliance` does not participate in any data flow. It is not register
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **PXE** | Preboot Execution Environment | Protocol for diskless boot — `appliance` boots over the network with no local storage |
-| **ACPI** | Advanced Configuration and Power Interface | Standard for power management; `acpid` handles events like shutdown requests |
-| **NIC** | Network Interface Controller | Hardware network adapter; `appliance` uses eth0 at 1 Gb/s |
-| **MAC** | Media Access Control (address) | Unique hardware identifier for network interfaces |
-| **SSH** | Secure Shell | Encrypted remote access protocol; `sshd` is the only active service |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach — all config is declarative and version-controlled |
-| **OpenRC** | Open Run Command | Alpine's init system (lightweight alternative to systemd) |
-| **APK** | Alpine Package Keeper | Alpine's package manager (equivalent to apt/dnf) |
-| **Drift** | Configuration Drift | Difference between declared intent and observed reality; `appliance` has zero drift |
-| **SeaweedFS** | Seaweed File System | Distributed object/file store planned as a future role for this node |
-| **SOP** | Standard Operating Procedure | Documented process for bringing up services on nodes like this one |
+| **NIC** | Network Interface Card | The physical/virtual network adapter; `appliance` uses eth0 at 1 Gb/s |
+| **ACPI** | Advanced Configuration and Power Interface | Power management protocol; `acpid` handles events like power button |
+| **APK** | Alpine Package Keeper | Alpine Linux's package manager, used by the Ansible playbook |
+| **IaC** | Infrastructure as Code | The entire homelab is provisioned via Ansible playbooks in `homelab-iac` |
+| **SOP** | Standard Operating Procedure | Documented process for safely bringing up new services |
+| **SSH** | Secure Shell | Encrypted remote access protocol; `sshd` is the only network service running |
+| **MAC** | Media Access Control | Hardware-level network address unique to each NIC |
+| **PCI** | Peripheral Component Interconnect | Bus standard for expansion cards; none detected (diskless Pi) |
+| **Gb/s** | Gigabits per second | Network throughput unit; eth0 operates at 1 Gb/s |
+| **Drift** | Configuration Drift | Divergence between defined intent and detected reality; `appliance` has none |
+| **SeaweedFS** | Seaweed File System | Distributed storage system planned as the node's future role |
+| **OpenRC** | Open Run Control | Alpine's init system (alternative to systemd); manages service lifecycle |
+| **YAML** | Yet Another Markup Language | Config format used for inventory, profiles, and playbooks |
+| **Sudo** | Superuser Do | Privilege escalation tool; configured for passwordless use by `maynard` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:17 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:02 AM EST.*
