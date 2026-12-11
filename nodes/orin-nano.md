@@ -42,74 +42,56 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data directories.
-- **qdrant** — Vector similarity database; stores document embeddings for semantic search. Data lives at `/opt/raphael-rag/qdrant_storage`.
-- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantization). Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, etc.).
-- **raphael-rag** — RAG API server that queries Qdrant for relevant document chunks and assembles context for LLM prompts. Deployed via `migrate-tier0-to-orin-nano.yml` playbook.
-- **raphael-mapper** — AST Repo & Web Contract Mapper; deployed via `deploy_mapper.yml` playbook. Parses code repositories and web contracts into structured representations.
-- **otterwiki** — Lightweight wiki engine serving as the human-readable knowledge base. Recent commits show it is now included in `sync_rag` and synced to Qdrant on every commit.
-- **raphael-router** — Fast triage LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. Performs lightweight intent classification before routing requests to heavier tier-1 or tier-2 models.
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb). Serves synthesized audio on port 8880.
+- **qdrant** — Vector similarity database that stores and retrieves high-dimensional data efficiently, used for RAG.
+- **raphael-stt** — Speech-to-Text service that converts spoken language into text.
+- **raphael-rag** — Retrieval-Augmented Generation service that combines retrieval and generation to provide contextually relevant responses.
+- **raphael-mapper** — Maps and organizes data for efficient retrieval and processing.
+- **otterwiki** — A collaborative knowledge base that allows users to create, edit, and share documents.
+- **raphael-router** — Routes requests to the appropriate service based on the request type.
+- **raphael-tts** — Text-to-Speech service that converts text into spoken language.
 
-## Deployment & Wiring
+## Deployment and Wiring
 
-### Directory Layout
+### Ports
 
-All services are rooted under `/opt/` on the NVMe drive:
+- **nfs-server**: Exposes port 2049 for NFS file sharing.
+- **qdrant**: Exposes port 6333 for vector similarity database operations.
+- **raphael-stt**: Exposes port 8001 for speech-to-text requests.
+- **raphael-rag**: Exposes port 8002 for retrieval-augmented generation requests.
+- **raphael-mapper**: Exposes port 8003 for data mapping and organization.
+- **otterwiki**: Exposes port 8080 for web-based document management.
+- **raphael-router**: Exposes port 8085 for routing requests to other services.
+- **raphael-tts**: Exposes port 8880 for text-to-speech requests.
 
-- `/opt/raphael-multimodal/` — STT and TTS sidecars
-  - `stt/server.py` — faster-whisper FastAPI app
-  - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
-  - `venv/` — Isolated Python virtualenv with all dependencies
-- `/opt/raphael-rag/` — RAG stack
-  - `qdrant_storage/` — Qdrant vector data
-  - `cache/` — Embedding and retrieval cache
+### Systemd Units
 
-### Ansible Playbooks
+Each service is managed by a corresponding systemd unit file, which ensures the service starts automatically at boot and restarts if it fails.
 
-Two primary playbooks provision this node:
+### Playbooks
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Installs system audio dependencies (ffmpeg, libsndfile1), creates the directory structure, builds the Python venv, installs faster-whisper + kokoro-onnx + FastAPI, copies pre-staged Kokoro model files from ai-master, writes DSP parameters, and deploys the STT server script.
-2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano.
+Ansible playbooks are used to automate the deployment and configuration of services. For example, the `migrate-tier0-to-orin-nano.yml` playbook installs necessary dependencies, creates directory structures, and sets up Python virtual environments for the services.
 
-### Data Flow
+### Data Flows
 
-```
-Microphone → raphael-stt (:8001) → transcript → raphael-router (:8085)
-                                                      ↓
-                                              intent classification
-                                                      ↓
-                              tier-1 (maynard) or tier-2 (agx-orin) LLM
-                                                      ↓
-                                              response text
-                                                      ↓
-                              raphael-tts (:8880) → speaker output
-
-Document commit → otterwiki (:8080) → sync_rag → qdrant (:6333)
-                                                      ↑
-                              raphael-rag (:8002) ← semantic query
-```
-
-### Recent Changes (from Git)
-
-- **sync_rag now includes OtterWiki** — Every wiki commit triggers an incremental sync to Qdrant, keeping the vector store fresh.
-- **Deleted document paths sent during sync** — Ensures stale embeddings are pruned from Qdrant when documents are removed.
-- **4-phase state machine refactor** — The harness now uses PLAN→VALIDATE→EXECUTE→UPDATE_STATE phases for safer tool execution.
-- **2-stage stall abort + ticket dedup** — Watchdog improvements prevent hung operations and duplicate tickets.
-
-## Drift Status
-
-**None.** All eight defined services are detected as running. The `raphael-router` is confirmed loaded with `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. The node's defined and detected states are fully aligned.
+1. **Audio Input**: Audio data is captured by the Orin Nano's microphone.
+2. **STT Conversion**: The audio data is sent to the `raphael-stt` service, which converts it to text.
+3. **RAG Processing**: The text is then sent to the `raphael-rag` service, which retrieves relevant information from the Qdrant database and generates a response.
+4. **Mapper Integration**: The response is processed by the `raphael-mapper` service to organize and format the data.
+5. **Router Handling**: The formatted response is routed to the appropriate service based on the request type.
+6. **TTS Conversion**: If needed, the response is sent to the `raphael-tts` service, which converts it back to audio.
+7. **Output**: The final audio or text output is provided to the user.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA | Full Name | Why It Matters Here |
-|-----|-----------|---------------------|
-| **SoC** | System on a Chip | The Orin NX integrates CPU, GPU, and memory controller on one chip — key to the board's compact edge-AI form factor |
-| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; the 465 GB NVMe drive holds all model weights and vector data |
-| **NFS** | Network File System | Protocol for sharing storage over the network; lets other nodes access orin-nano's data |
-| **STT** | Speech-to-Text | Converts spoken audio into text; powered by faster-whisper on this node |
-| **TTS** | Text-to-Speech | Converts text back to audio; powered by Kokoro-82M ONNX on this node |
-| **RAG** | Retrieval-Augmented Generation | Technique that retrieves relevant documents before generating a response; or
+- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
+- **Qdrant**: A vector similarity database used for efficient data retrieval and storage.
+- **STT (Speech-to-Text)**: A technology that converts spoken language into text.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval and generation to provide contextually relevant responses.
+- **TTS (Text-to-Speech)**: A technology that converts text into spoken language.
+- **NVIDIA Jetson Orin NX**: A high-performance edge-AI processor designed for AI and machine learning applications.
+- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
+
+These components work together to create a robust homelab environment capable of handling audio input, text processing, and data retrieval, all managed through a centralized system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:38 AM EST.*
