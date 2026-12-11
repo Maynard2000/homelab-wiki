@@ -16,10 +16,20 @@ The suite lives as a directory tree under `~/lab-runner/`:
 | `~/lab-runner/tools/` | All individual tool modules |
 | `~/lab-runner/inventory.json` | Machine-readable cluster inventory |
 | `~/lab-runner/inventory.md` | Human-readable Markdown inventory |
-| `~/lab-runner/config.py` | Runner configuration |
+| `~/lab-runner/config.py` | Runner configuration (SSH keys, user) |
 | `~/lab-runner/tools/_wiki_guard.py` | Centralized path/Markdown linting & error recovery |
+| `~/lab-runner/tools/_wiki_planner.py` | Wiki page planning & IaC doc discovery |
+| `~/lab-runner/tools/code_audit_indexer.py` | Graph-augmented RAG code audit tool |
+| `~/lab-runner/history_budget.py` | History/token budget management |
 
-The orchestrator implements a **4-zone KV cache architecture** with thread lifecycle management, ensuring efficient context handling across multi-step tool invocations. The `create_tool` gate is context-aware: it only fires when the user explicitly asks to create, build, or make a new tool. The harness caps consecutive tool parse/lint errors at **2 retries** before aborting, preventing runaway loops.
+The orchestrator implements a **4-phase state machine** (recently refactored in commit `3b90bcc`):
+
+1. **PLAN** — Classify the incoming request and select the appropriate tool.
+2. **VALIDATE** — Check arguments, paths, and safety invariants before execution.
+3. **EXECUTE** — Run the tool's `run(**kwargs)` entry point.
+4. **UPDATE_STATE** — Record results, update context, and decide next steps.
+
+The `create_tool` gate is context-aware: it only fires when the user explicitly asks to create, build, or make a new tool. The harness caps consecutive tool parse/lint errors at **2 retries** before aborting, preventing runaway loops. A **TOOL SAFETY INVARIANT** (commit `f29edaa`) synchronizes the safety policy with `harness_policy.MUTATING_TOOLS`, ensuring destructive operations are gated.
 
 ---
 
@@ -30,81 +40,85 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 | Tool | What It Does |
 |------|--------------|
 | `audit_node` | Safe read-only baseline and disk audit on a target node |
-| `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health` | Fast read-only health check across all cluster nodes |
-| `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
-| `cluster_uptime` | Uptime and 1-minute load average across all nodes |
-| `read_inventory` | List all known machines, IPs, OS, hardware, RAM, GPUs |
-| `discover_nodes` | LAN scan to discover SSH-accessible nodes; updates inventory |
+| `check_docker` | Docker service status and resource usage |
+| `code_audit_indexer` | Audits a source file across cluster nodes, builds a symbol/import/reference graph, and returns ranked snippets and call-sites needed to patch it |
 
-### Knowledge & Web
+### Knowledge & Wiki
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
-| `web_search` | Search the public web for docs, releases, troubleshooting |
-| `wiki_read` | List or read Markdown pages on `wiki.home` |
-| `wiki_search` | Read-only keyword search across wiki pages |
+| `_wiki_planner` | Discovers IaC docs, service subjects, and node profiles to plan wiki page generation |
+| `_wiki_guard` | Lints Markdown, validates paths, and recovers from formatting errors |
+| `sync_rag` | Synchronizes wiki content (including OtterWiki) into the Qdrant vector store on every commit |
+| `rag_search` | Inline retrieval-augmented search when verified lessons match |
 
-### Persistence & Workflow
-
-| Tool | What It Does |
-|------|--------------|
-| `remember_fact` | Append a bullet point to `MEMORY.md` |
-| `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
-| `git_sync` | Stage, commit, and push changes in `raphael` or `homelab-iac` repos |
-
-### Provisioning & Mutation
+### Operations & Safety
 
 | Tool | What It Does |
 |------|--------------|
-| `create_tool` | Build a new tool module (only on explicit user request) |
-| `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
-| `reset_sandbox` | Immutable overlayroot reset via `homelab-iac` inventory |
+| `watchdog` | 2-stage stall abort with ticket dedup and max-seq IDs |
+| `tickets` | Ticket management with deduplication and secret redaction |
 
 ---
 
-## (3) How It Is Wired Together
+## (3) How It Is Deployed and Wired Together
 
-### Tool Interface Contract
+### Tool Module Interface
 
-Every tool module under `~/lab-runner/tools/` exposes three attributes:
+Every tool module follows a strict contract:
 
-- **`TOOL_NAME`** — unique string identifier (e.g., `"cluster_health"`)
-- **`TOOL_DESC`** — human-readable description used by the orchestrator for intent matching
-- **`run(**kwargs)`** — the entry point that executes the tool logic and returns a result string
+- **`TOOL_NAME`** — A unique string identifier (e.g., `"code_audit_indexer"`).
+- **`TOOL_DESC`** — A human-readable description including argument signatures.
+- **`run(**kwargs)`** — The entry point that executes the tool's logic.
 
-### Orchestrator & Dispatch Flow
+The orchestrator imports these modules dynamically, classifies the user's intent, and routes to the correct tool.
 
-1. **Intent classification** — incoming requests are matched against `TOOL_DESC` strings to select the correct tool.
-2. **`create_tool` gate** — hardened with fence/think stripping and syntax retry logic (commit `4cea7fc`); only fires on explicit "create/build/make a tool" requests.
-3. **Error cap** — consecutive parse/lint errors are capped at 2 retries before the harness aborts.
-4. **Thread lifecycle** — managed via the 4-zone KV cache to maintain context across multi-step invocations.
+### Remote Execution Model
 
-### Safety & Confirmation Gates
+Tools like `code_audit_indexer` execute commands on remote cluster nodes via SSH. The tool uses `SSH_KEY_PATH` and `SSH_USER` from `config.py` to authenticate. It is **strictly read-only**: only `find`, `grep`, `wc`, `awk`, and `sed` are executed remotely. Results are aggregated using `ThreadPoolExecutor` for parallel node coverage.
 
-- **`reset_sandbox`** (commit `e79e263`) is wired into the mutating-tools confirmation gate, requiring explicit user approval before execution.
-- It passes the `homelab-iac` `inventory.ini` and verifies a boot timestamp change post-reset (commit `3aa41d3`), ensuring the overlayroot reset actually took effect.
-- `reset_sandbox` leverages the immutable overlayroot pattern — the node's root filesystem is ephemeral, so a reset is a clean reboot to a known-good base image.
+### Graph-Augmented RAG Indexing
 
-### Background Watchdog
+The `code_audit_indexer` builds a **symbol/import/reference graph** over the source tree surrounding a target file. It returns only the ranked snippets and call-sites required to patch the file, minimizing context window usage. This is a graph-augmented approach to RAG — instead of flat vector similarity, it traverses dependency edges to find relevant code.
 
-A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a tool invocation exceeds 180 seconds without a heartbeat, the watchdog triggers and the task is flagged.
+### Wiki & RAG Sync Pipeline
 
-### Inventory as Single Source of Truth
+The `_wiki_planner` tool discovers documentation by scanning:
 
-`inventory.json` is the canonical machine list consumed by nearly every tool (`audit_node`, `cluster_health`, `discover_nodes`, `read_inventory`, etc.). The `discover_nodes` tool can repopulate it by scanning the LAN. The `homelab-iac` repository's `inventory.ini` is used by `reset_sandbox` for Ansible-style targeting.
+- `IAC_DIR / "docs"` for runbooks and operational guides
+- `profile_infra.yaml` for node definitions and service subjects
+- Service-specific subject directories
 
-### Git Integration
+On every commit, `sync_rag` pushes updated wiki content (including OtterWiki pages) into **Qdrant** (the vector database), keeping the RAG index current. Deleted document paths are sent during incremental sync to prevent stale entries.
 
-The `git_sync` tool supports two allowed repositories:
+### Safety & Hardening
 
-- **`raphael`** — the wiki and knowledge base
-- **`homelab-iac`** — infrastructure-as-code (playbooks, inventory, provisioning configs)
+Recent hardening (commit `dac8ccd`) added:
 
-### Node Naming
+- **2-stage stall abort** in the watchdog — detects both immediate hangs and gradual stalls
+- **Ticket dedup** — prevents duplicate tickets from repeated failures
+- **Max-seq IDs** — ensures ticket IDs are monotonically increasing
+- **Secret redaction** — strips credentials from log output and ticket bodies
 
-Per commit `da25942`, the node formerly named `pi4-worker-01` is now referenced as **`worker-01`** across telemetry metadata, triage logic, and inventory files.
+The **TOOL SAFETY INVARIANT** ensures that any tool classified as mutating in `harness_policy.MUTATING_TOOLS` requires explicit confirmation before execution.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:38 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **RAG** | Retrieval-Augmented Generation | The Lab Runner syncs wiki content into Qdrant so Raphael can retrieve relevant context before answering questions |
+| **SSH** | Secure Shell | All remote tool execution uses SSH to run read-only commands on cluster nodes |
+| **IaC** | Infrastructure as Code | The `_wiki_planner` scans IaC directories to discover documentation and node profiles |
+| **KV** | Key-Value | The orchestrator's cache architecture stores tool results as key-value pairs for efficient context reuse |
+| **YAML** | YAML Ain't Markup Language | Node profiles and service definitions are stored in `profile_infra.yaml` |
+| **API** | Application Programming Interface | Each tool exposes a standard `run(**kwargs)` interface — a simple API contract |
+| **ID** | Identifier | Tickets use max-seq IDs to ensure uniqueness and ordering |
+| **Qdrant** | Qdrant Vector DB | The vector database that stores embeddings for RAG search |
+| **State Machine** | Finite State Machine | The 4-phase execution model (PLAN→VALIDATE→EXECUTE→UPDATE_STATE) ensures predictable, safe tool dispatch |
+| **Dedup** | Deduplication | Prevents the same alert or failure from generating multiple tickets |
+| **Graph-Augmented RAG** | Graph-enhanced Retrieval-Augmented Generation | Instead of flat vector search, traverses symbol/import/reference graphs to find contextually relevant code snippets |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:41 AM EST.*
