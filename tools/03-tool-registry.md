@@ -27,9 +27,10 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force their respective tiers.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5-second timeout and `max_tokens: 6` to extract a single-word classification.
-4. **Default** — Falls back to STRATEGY if strategy triggers are found, otherwise CODE.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the tier.
+3. **Short-prompt heuristic** — ≤ 4 words with no known target → CHAT.
+4. **LLM fallback** — A 2.5-second-timeout call to `qwen2.5-3b-instruct` via `ROUTER_URL` classifies the prompt.
+5. **Default** — Falls back to STRATEGY if strategy keywords match, otherwise CODE.
 
 ---
 
@@ -39,69 +40,69 @@ Routing logic follows a strict cascade:
 
 | Tool | Purpose |
 |------|---------|
-| `cluster_health.py` | Role-aware health check across all nodes |
-| `cluster_temps.py` | CPU/GPU temperatures (°C) across cluster |
-| `cluster_uptime.py` | Uptime and 1-min load average |
-| `audit_node.py` | Read-only baseline + disk audit per node |
-| `check_docker.py` | Docker service + container status |
-| `inspect_docker.py` | SSH-based Docker inspection on target node |
-| `hardware_inventory.py` | Hardware specs from inventory.json |
-| `read_inventory.py` | List all cluster machines, IPs, OS, GPUs |
-| `discover_nodes.py` | Network discovery of cluster nodes |
+| `audit_node` | Read-only baseline/disk audit on a target node |
+| `check_docker` | Docker service status + running containers on all nodes |
+| `cluster_health` | Fast, role-aware health check across all nodes |
+| `cluster_temps` | CPU/GPU temperatures across cluster |
+| `cluster_uptime` | Uptime and 1-min load average across nodes |
+| `read_inventory` | List all cluster machines, IPs, OS, RAM, GPUs |
+| `discover_nodes` | Discover new nodes on the network |
+| `hardware_inventory` | Hardware specs for cluster nodes |
+| `inspect_docker` | Read-only Docker inspection on a specific node |
+| `du_disk_usage` | Disk usage analysis |
+| `update_topology_cfg` | Track/edit node services, mounts, alert thresholds |
 
 ### Code & Repository Operations
 
 | Tool | Purpose |
 |------|---------|
-| `grep_repo.py` | Regex search across homelab-iac or lab-runner |
-| `repo_map.py` | AST functions, routes, config keys of a repo |
-| `code_audit_indexer.py` | Graph-augmented RAG for file patching |
-| `scout_and_surgery.py` | Multi-file code surgery workflow |
-| `git_sync.py` | Stage, commit, tag, push (non-destructive) |
-| `read_file.py` | Read local text/YAML/Python files |
-| `read_output.py` | Read spooled command logs in `/tmp/raphael_out/` |
-| `search_output.py` | Search spooled output files |
+| `code_audit_indexer` | Graph-augmented RAG: index symbols/imports, return ranked snippets |
+| `grep_repo` | Regex search across `~/homelab-iac` or `~/lab-runner` |
+| `read_file` | Read local text/Markdown/YAML/Python files |
+| `repo_map` | Full file list, AST functions/routes, config keys |
+| `git_sync` | Stage, commit, tag, and push (refuses file deletions) |
+| `scout_and_surgery` | Multi-file code surgery |
+| `scan_source_directories` | Scan source trees for analysis |
+| `find_tool` | Locate tools in the registry |
+| `create_tool` | Scaffold a new tool module |
 
 ### Knowledge & Memory
 
 | Tool | Purpose |
 |------|---------|
-| `rag_search.py` | Vector search against Qdrant knowledge base |
-| `sync_rag.py` | Sync documents to RAG index (incl. OtterWiki) |
-| `remember_fact.py` | Persist a fact to long-term memory |
-| `search_history.py` | Search past conversation history |
-| `save_skill.py` | Append validated runbook to SKILLS.md |
+| `rag_search` | Query the vector store for relevant documents |
+| `sync_rag` | Sync documents (including OtterWiki) to Qdrant on every commit |
+| `remember_fact` | Persist a fact to long-term memory |
+| `search_history` | Search past conversation/tool history |
+| `save_skill` | Append a validated runbook to `SKILLS.md` |
 
 ### Wiki Management
 
 | Tool | Purpose |
 |------|---------|
-| `wiki_read.py` | List or read Markdown pages on wiki.home |
-| `wiki_write.py` | Create/update a page and commit to Git |
-| `wiki_search.py` | Search wiki pages |
-| `wiki_manage.py` | Move, delete, or trigger Qdrant re-index |
-| `curate_wiki.py` | Curate and organize wiki content |
+| `wiki_read` | List or read Markdown pages on `wiki.home` |
+| `wiki_write` | Create/update a page and commit to Git |
+| `wiki_manage` | Move, rename, delete pages or trigger re-index |
+| `wiki_search` | Search wiki content |
+| `curate_wiki` | Curate and organize wiki pages |
 
 ### Web & External
 
 | Tool | Purpose |
 |------|---------|
-| `web_search.py` | Public web search for docs/releases |
-| `fetch_url.py` | Extract readable text from an HTTP URL |
-| `vision_analyze.py` | Image analysis via Qwen2.5-VL-7B on agx-orin |
+| `web_search` | Public web search for docs/releases/troubleshooting |
+| `fetch_url` | Extract readable text from an HTTP/HTTPS URL |
+| `vision_analyze` | Analyze images via Qwen2.5-VL-7B on `agx-orin` |
 
-### Operations & Deployment
+### Service & Output Management
 
 | Tool | Purpose |
 |------|---------|
-| `restart_service.py` | Restart allowlisted services (requires confirmation) |
-| `reset_sandbox.py` | Reset sandbox environment |
-| `stage_netboot.py` | Stage PXE netboot for provisioning |
-| `update_topology_cfg.py` | Edit node roles, services, alert thresholds |
-| `du_disk_usage.py` | Disk usage analysis |
-| `scan_source_directories.py` | Scan source trees for patterns |
-| `create_tool.py` | Scaffold a new tool module |
-| `find_tool.py` | Locate tools by name/description |
+| `restart_service` | Restart allowlisted service (`raphael-web`) with confirmation |
+| `read_output` | Read spooled command logs from `/tmp/raphael_out/` |
+| `search_output` | Search spooled output logs |
+| `reset_sandbox` | Reset the sandbox environment |
+| `stage_netboot` | Stage network boot artifacts |
 
 ---
 
@@ -109,24 +110,24 @@ Routing logic follows a strict cascade:
 
 ### Control Plane (`ai-master`)
 
-The FastAPI app (`web.py`) binds to `127.0.0.1` on the configured `raphael_port`. It is deployed by `deploy_ai_master.yml` which installs the systemd unit, creates the virtual environment, and ensures the service starts at boot.
+The FastAPI app (`web.py`) is deployed via `deploy_ai_master.yml`. It binds to `127.0.0.1` on `raphael_port`, meaning only local processes (or a reverse proxy) can reach it. The systemd unit ensures crash recovery with a 3-second restart delay.
 
 ### TTS Pipeline (`thinkpad-p53`)
 
-Deployed via `deploy_raphael_tts_ubuntu.yml` to `thinkpad-p53`. Installs Piper TTS with the `en_US-amy-medium` voice model, plus `ffmpeg`, `yt-dlp`, and `espeak-ng` for audio processing. Runs from `/opt/raphael-tts`.
+Deployed by `deploy_raphael_tts_ubuntu.yml`, the TTS server runs on `thinkpad-p53` using **Piper** with the `en_US-amy-medium` voice model. Dependencies include `ffmpeg`, `espeak-ng`, and `yt-dlp`. The service installs to `/opt/raphael-tts` with the voice model in `/opt/piper`.
 
 ### AST Repo Mapper (`orin-nano`)
 
-Deployed via `deploy_mapper.yml` to `orin-nano` on port **8003**. Runs as a system service under the `raphael` user from `/opt/raphael-mapper`. Provides the `repo_map` tool's backend for AST analysis and web contract extraction.
+Deployed by `deploy_mapper.yml`, the `raphael-mapper` service runs on `orin-nano` at port **8003**. It provides AST-based repository analysis and web contract mapping. It runs under a dedicated `raphael` system user (nologin shell) with its own Python venv at `/opt/raphael-mapper`.
 
 ### Data Flow
 
-1. User message arrives at the FastAPI control plane.
-2. `router_triage.py` classifies the tier and selects the backend model.
-3. The model generates a response, potentially invoking one or more tools.
-4. Tool modules execute via SSH to cluster nodes or locally on `ai-master`.
-5. Results are spooled to `/tmp/raphael_out/` and returned to the model for synthesis.
-6. `sync_rag.py` indexes new/changed documents into Qdrant on every commit (including OtterWiki and deleted paths).
+1. User prompt arrives at the FastAPI control plane on `ai-master`.
+2. `router_triage.py` classifies the tier (CHAT/CODE/STRATEGY).
+3. The appropriate LLM backend processes the prompt and may invoke tools.
+4. Tools execute via SSH to cluster nodes, local file I/O, or HTTP calls to services like the mapper (port 8003) or TTS server.
+5. Results are spooled to `/tmp/raphael_out/` and returned to the user.
+6. `sync_rag` keeps Qdrant in sync with OtterWiki and document changes on every commit.
 
 ---
 
@@ -134,8 +135,7 @@ Deployed via `deploy_mapper.yml` to `orin-nano` on port **8003**. Runs as a syst
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | `repo_map.py` and `code_audit_indexer.py` parse Python ASTs to find functions, routes, and imports without executing code |
-| **RAG** | Retrieval-Augmented Generation | `rag_search.py` and `sync_rag.py` let Raphael query a vector database
+| **AST** | Abstract Syntax Tree | `
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:25 AM EST.*
