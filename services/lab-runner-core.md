@@ -41,81 +41,81 @@ The app mounts multiple **routers** that extend its surface area:
 - **`harness_router`** — proxy to the tool harness system
 - **`ui_version_router`** — tracks and serves UI version metadata
 - **`metrics_router`** — exposes internal metrics; a background `start_metrics_collector` task runs on startup
-- **`ticket_router`** — ticket engine for task tracking and workflow management
+- **`ticket_router`** — ticket creation and management via `ticket_routes`
+
+Additional modules wired into the app:
+
+- **`watchdog`** — background watchdog process (`start_watchdog`)
+- **`push_notify`** — Web Push notification support (subscribe, unsubscribe, send)
+- **`topology`** — renders network topology SVGs
+- **`telemetry_payload`** — builds topology JSON for dashboards
+
+### Context Window & Token Management
+
+The engine reads `CTX_LIMIT` from the environment (default **8192** tokens). Recent commits show active tuning:
+
+- `max_tokens` is **clamped dynamically** to fit within the 8K context window
+- `n_ctx=active_ctx_limit` is passed to `parse_llama_telemetry` so telemetry reflects the real context budget
+- Multi-hop tool loops are **gated to spool tools** to prevent runaway token consumption
+- KV-cache system prefix is **preserved** across turns, with `rolling_summary` synced and compaction run **asynchronously**
 
 ### Tool Registry & Execution
 
-The `tools` module maintains a **REGISTRY** of available tools. Key functions:
+Tools live in `/home/maynard/lab-runner/tools/`. The `REGISTRY` is loaded at startup via `build_system_prompt` and can be hot-reloaded with `reload_registry`. Pending tool invocations are staged in `.pending_tools/`. A recent commit nudges the model to **retry on tool argument validation errors**, improving reliability of tool calls.
 
-- `build_system_prompt` — assembles the LLM system prompt from registry metadata
-- `reload_registry` — hot-reloads tool definitions at runtime
+### Search & Parsing (`web_parser.py`)
 
-Tools live in `/home/maynard/lab-runner/tools`. Pending tool invocations are staged in `.pending_tools/`. Recent commits hardened the tool execution pipeline:
+A dedicated parsing module handles structured extraction from web content:
 
-- **`create_tool`** — fence/think stripping and syntax retry logic
-- **`reset_sandbox`** — verified immutable overlayroot reset tool, gated behind a mutating-tools confirmation gate; passes `homelab-iac` `inventory.ini` and verifies boot timestamp change post-reset
+- **HTML parsing** — extracts IDs, classes, data-attributes, script sources, and stylesheet links via BeautifulSoup
+- **CSS parsing** — pulls custom properties (`--vars`), class selectors, and ID selectors via `tinycss2`
+- **JS parsing** — uses `tree-sitter` with a JavaScript grammar to extract function declarations, DOM selectors, and fetch calls
 
-### Watchdog & Heartbeats
-
-A **180-second background hang-watchdog** (`start_watchdog`) is wired into task heartbeats and the ticket engine. If a task stops sending heartbeats within the window, the watchdog flags it — preventing silent hangs from stalling the orchestration loop.
-
-### Push Notifications
-
-The `push_notify` module manages Web Push subscriptions:
-
-- `get_public_key` — returns the VAPID public key
-- `save_subscription` / `remove_subscription` — manage browser push subscriptions
-- `send_push_async` — fires asynchronous push notifications to subscribed clients
-
-### Topology & Telemetry
-
-- `render_svg` (from `topology`) — renders the network topology as SVG
-- `build_topology_json` (from `telemetry_payload`) — builds structured topology data for dashboards
-
-### Web Parser (`web_parser.py`)
-
-A static-analysis module that parses HTML, CSS, and JavaScript source files to extract structural metadata:
-
-- **HTML** — extracts element IDs, classes, `data-*` attributes, script sources, and stylesheet links via `BeautifulSoup`
-- **CSS** — extracts custom properties (`--vars`), class selectors, and ID selectors via `tinycss2`
-- **JavaScript** — parses functions, DOM selectors, and fetch calls using `tree-sitter` with the JavaScript grammar
-
-This powers the code-aware tooling that lets the AI understand and reason about web codebases.
+A multi-token fallback in `search_output` handles compound patterns that single-token matching would miss.
 
 ### Chat Thread Storage
 
-Conversation threads are persisted to `chat_threads.json` (path configurable via `THREADS_STORE_PATH` env var). A thread lock (`THREADS_LOCK`) ensures safe concurrent access. History is capped at `MAX_HISTORY = 16` messages per thread. Context limit defaults to **8192 tokens** (`CTX_LIMIT` env var).
+Conversation threads are persisted to `chat_threads.json` (path configurable via `THREADS_STORE_PATH`). History is capped at **16 messages** (`MAX_HISTORY`) to stay within context limits. A thread-level lock (`THREADS_LOCK`) prevents concurrent write corruption.
 
 ---
 
 ## How It's Wired Together
 
-### Deployment Flow
+```
+User Browser
+    │
+    ▼  :8090
+┌──────────────────────────────────────┐
+│  FastAPI (web.py)                    │
+│  ├── profile_router                  │
+│  ├── harness_router ──► Tool Harness │
+│  ├── ticket_router                   │
+│  ├── ui_version_router               │
+│  ├── metrics_router                  │
+│  ├── push_notify                     │
+│  └── static/ (SPA, sw.js)           │
+│                                      │
+│  Background:                         │
+│  ├── start_metrics_collector         │
+│  ├── start_watchdog                  │
+│  └── async KV compaction             │
+└──────────────────────────────────────┘
+    │
+    ▼
+┌─────────────────────┐
+│  LLM Backend        │
+│  (llama.cpp / API)  │
+│  n_ctx = CTX_LIMIT  │
+└─────────────────────┘
+    │
+    ▼
+┌─────────────────────┐
+│  tools/ (REGISTRY)  │
+│  .pending_tools/    │
+└─────────────────────┘
+```
 
-1. **Ansible** (`ai-master.yml`) installs system packages, creates directories, sets up the Python venv, and deploys the lab-runner codebase.
-2. A **systemd user service** manages the FastAPI process lifecycle under the `maynard` user.
-3. On startup, `web.py` initializes the tool registry, starts the metrics collector, and launches the watchdog.
-
-### Data Flow
-
-- **User requests** hit FastAPI on port `8090`, routed to the appropriate handler (chat, wiki, metrics, tickets).
-- **Tool calls** are staged in `.pending_tools/`, executed via the harness proxy, and results fed back into the LLM context.
-- **Heartbeats** from running tasks are monitored by the watchdog; ticket state is updated accordingly.
-- **Push notifications** are sent asynchronously to subscribed browsers when tasks complete or require attention.
-
-### Key Environment Variables
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `CTX_LIMIT` | `8192` | LLM context window size |
-| `THREADS_STORE_PATH` | `chat_threads.json` | Thread persistence path |
-
-### Recent Changes (Git Log)
-
-- Renamed `pi4-worker-01` → `worker-01` across telemetry, triage, and inventory
-- Added `reset_sandbox` with confirmation gate and boot-timestamp verification
-- Hardened `create_tool` against malformed fence/think blocks
-- Wired 180s hang-watchdog into task heartbeats and ticket engine
+**Deployment flow:** Ansible playbook `ai-master.yml` → installs packages → creates directories → sets up Python venv → installs dependencies → configures systemd user service → starts the app on port **8090**. All configuration is idempotent and owned by user `maynard`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:32 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:21 PM EST.*
