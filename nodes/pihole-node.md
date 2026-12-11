@@ -53,57 +53,54 @@ Pi-hole acts as the network's DNS resolver. Every DNS query from any device on t
 | `raphael.home` | `192.168.1.2` |
 | `wiki.home` | `192.168.1.2` |
 
-- **Systemd unit:** `pihole-FTL.service` on port **53** (TCP/UDP), state: enabled and running.
-- Pi-hole v6 is configured to load drop-in configs from `/etc/dnsmasq.d` via `pihole-FTL --config misc.etc_dnsmasq_d true`.
+- **Systemd unit:** `pihole-FTL.service` on port **53** (TCP/UDP), state: enabled
+- Pi-hole v6 is configured to load drop-in configs from `/etc/dnsmasq.d/` via `pihole-FTL --config misc.etc_dnsmasq_d true`
 
 ### 2. dnsmasq Drop-in Configs — DHCP & PXE Boot
 
-Two custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two custom dnsmasq configuration files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP serving and PXE boot support:
-  - Matches BIOS (client-arch 0) and EFI x86_64 (client-arch 7, 9) boot requests.
-  - Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`) and excludes them from netboot.xyz.
-  - Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients.
-  - TFTP root is `/opt/infra/pxe`; PXE prompt set to "Raspberry Pi Boot".
-  - DHCP logging enabled.
+**`02-pxe.conf`** — PXE/TFTP boot server:
+- Matches BIOS (arch 0) and EFI x86_64 (arch 7/9) clients
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32:`, `e4:5f:01:`, `d8:3a:dd:`, `2c:cf:67:`) and excludes them from netboot
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients
+- TFTP root: `/opt/infra/pxe`
+- Enables TFTP with DHCP logging
 
-- **`05-raphael-dns.conf`** — Adds a local DNS override:
-  - `address=/raphael.home/192.168.1.2`
+**`05-raphael-dns.conf`** — Additional DNS routing:
+- Routes `raphael.home` to `192.168.1.2`
 
-### 3. autossh — SSH Tunnel to ai-master
+### 3. autossh — Persistent SSH Tunnel
 
-An autossh tunnel named **`raphael-tunnel`** maintains a persistent SSH connection to `ai-master` (`192.168.1.102`):
-
-- **Local port:** 8090
-- **Tunnel user:** `maynard`
-- **Purpose:** Provides access to the Raphael Web Runner service hosted on `ai-master`.
+An autossh tunnel named **`raphael-tunnel`** maintains a persistent SSH connection to `ai-master` (`192.168.1.102`), forwarding local port **8090** to the Raphael Web Runner. The tunnel runs under the `maynard` user account.
 
 ### 4. Caddy — Reverse Proxy
 
-Caddy is installed and running on port **80** (`caddy.service`). The directory structure is provisioned at:
+Caddy is configured as a reverse proxy with its data and config directories at:
+- `/opt/infra/caddy/data`
+- `/opt/infra/caddy/config`
 
-- `/opt/infra/caddy/` — root
-- `/opt/infra/caddy/data/` — certificate and runtime data
-- `/opt/infra/caddy/config/` — Caddyfile and config
+- **Systemd unit:** `caddy.service` on port **80**, state: enabled
 
-All owned by user `maynard`.
+### 5. Docker & Tailscale
 
-### 5. PXE/TFTP Infrastructure
-
-The `/opt/infra/pxe` directory serves as the TFTP root for network booting. The playbook downloads Alpine Linux netboot assets into this path.
-
-### 6. Docker & Tailscale
-
-- **Docker** (`docker.io` + `docker-compose`) is installed for containerized workloads.
-- **Tailscale** provides mesh VPN access, allowing remote reachability without port forwarding.
+- **Docker** (`docker.io` + `docker-compose`) provides container runtime capability
+- **Tailscale** provides mesh VPN connectivity for remote access
 
 ---
 
-## How It Is Deployed & Wired Together
+## Deployment & Wiring
 
-### Deployment Method
+### Ansible Playbook Flow
 
-The node is managed entirely through the Ansible playbook `homelab-iac/playbooks/pihole.yml`, targeting `hosts: pihole` with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
+The playbook `homelab-iac/playbooks/pihole.yml` targets `hosts: pihole` with `become: true` and pulls secrets from `vars/secrets.yml`. Execution order:
+
+1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams` with Cloudflare resolvers
+4. **Set local DNS hosts** — `pihole-FTL --config dns.hosts` with `.home` entries
+5. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, triggers `pihole-FTL` restart on change
+6. **Create directory structure** — `/opt/infra/`, `/opt/infra/caddy/`, `/opt/infra/caddy/data`, `/opt/infra/caddy/config`, `/opt/infra/pxe` (all owned by `maynard`)
 
 ### Key Ports & Data Flows
 
@@ -111,24 +108,17 @@ The node is managed entirely through the Ansible playbook `homelab-iac/playbooks
 |---------|------|----------|
 | Pi-hole FTL (DNS) | 53 | TCP/UDP |
 | Caddy (HTTP) | 80 | TCP |
-| Raphael tunnel | 8090 | TCP |
+| Raphael tunnel | 8090 | TCP (SSH fwd) |
 | TFTP (PXE) | 69 | UDP |
 
-### Directory Layout
+### Network Roles
 
-- `/opt/infra/` — base infra directory (owner: `maynard`)
-- `/opt/infra/caddy/` — reverse proxy config and data
-- `/opt/infra/pxe/` — PXE/TFTP boot files
+Per `profile_infra.yaml`, the node's defined and detected roles are:
+- **dns-sinkhole** — primary DNS for the LAN
+- **reverse-proxy** — Caddy fronting services
+- **pxe-boot-server** — netboot.xyz serving for bare-metal provisioning
 
-### Network Roles (from `profile_infra.yaml`)
-
-- **Defined roles:** dns-sinkhole, reverse-proxy, pxe-boot-server
-- **Detected roles:** dns-sinkhole, reverse-proxy, pxe-boot-server
-- **Services running:** `pihole-FTL` (port 53), `caddy` (port 80)
-
-### Recent Changes
-
-Recent commits have focused on tooling and telemetry rather than Pi-hole service changes: renaming `pi4-worker-01` to `worker-01` in inventory, adding a `reset_sandbox` tool for immutable overlayroot resets, and wiring a 180s background hang-watchdog into task heartbeats.
+The node is referenced in the inventory as the PXE/IaC role node, with its IP (`192.168.1.2`) used as the TFTP boot server address for all PXE clients on the network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:39 PM EST.*
