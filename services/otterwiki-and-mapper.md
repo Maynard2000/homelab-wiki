@@ -49,26 +49,24 @@ Other co-located services on the same host:
 
 ### How Content Gets Written
 
-Raphael writes wiki pages via the **`wiki_write`** tool. The flow:
+Raphael writes wiki pages via the **`wiki_write`** tool, which:
 
-1. **Input validation** — `lint_wiki_path()` sanitizes the page slug; `lint_markdown()` enforces a minimum of 10 characters.
-2. **Base64 encoding** — The Markdown body is base64-encoded to survive SSH transport safely.
-3. **Remote SSH execution** — A single shell command is sent over SSH to the wiki host:
-   - `mkdir -p` creates any subdirectories.
-   - `base64 -d` decodes and writes the `.md` file.
-   - `git add` + `git commit` (author: `Raphael <raphael@homelab.local>`) commits the change.
-4. **Result** — The page is live at `http://wiki.home/<path>` immediately.
+1. Lints the page path and Markdown body (minimum 10 chars).
+2. Base64-encodes the content and SSHes into the wiki host.
+3. Creates the directory, writes the file, stages it, and commits with author `Raphael <raphael@homelab.local>`.
+4. Returns the published URL (e.g., `http://wiki.home/services/otterwiki`).
 
-### Automated Curation (`curate_wiki`)
+### Auto-Curation Pipeline
 
-The **`curate_wiki`** tool runs a continuous low-priority loop that:
+The **`curate_wiki`** tool runs a continuous low-priority learner loop:
 
-- **Discovers new subjects** by diffing Git HEADs in `homelab-iac` and `lab-runner` repos (`git_changed_files`).
-- **Queries RAG** (`raphael-rag` on port `8002`) for relevant context snippets.
-- **Synthesizes pages** using the LLM (preferring `agx-orin`, falling back to `z170n` via health-check).
-- **Tracks state** in `~/.cache/raphael_wiki_state.json` — storing pending files, last-curated slugs, and a cursor for incremental processing.
-- **Respects user activity** — pauses curation when the user has active tasks (`is_user_busy()` checks `web.TASKS` and a 20-second idle window).
-- **Updates the home page** with a timestamped index of all curated subjects.
+- **State file:** `~/.cache/raphael_wiki_state.json` — tracks paused state, last IaC/runner SHA, pending files, and curated subjects.
+- **Discovery:** `_wiki_planner.py` diffs the last 15 commits in `homelab-iac` and `lab-runner` repos to find changed files, then synthesizes wiki subjects.
+- **RAG enrichment:** Queries `RAG_URL/search` (top-k=5) to pull relevant context from the vector store.
+- **LLM selection:** Probes `agx-orin` and `z170n` health endpoints; picks the first responsive node for synthesis.
+- **Remote page listing:** SSHes into the wiki host and runs `find` to enumerate existing `.md` pages (max depth 4).
+- **Home page update:** Regenerates the wiki index with timestamped tracks and subject links.
+- **User-busy guard:** Pauses curation if any active web task is running or the user was active within the last 20 seconds.
 
 ---
 
@@ -76,13 +74,7 @@ The **`curate_wiki`** tool runs a continuous low-priority loop that:
 
 ### What It Is
 
-A stateless FastAPI microservice that parses source code repositories on the fly. Instead of reading entire files (which can cost 10k+ tokens), the mapper produces compact structural summaries:
-
-- **AST (Abstract Syntax Tree)** — Python source parsed via the stdlib `ast` module (`parsers/py_parser.py`), extracting classes, functions, imports, and signatures.
-- **Web Contract Map** — Extracts API endpoint definitions and their expected request/response shapes.
-- **Config Key Map** — Surfaces configuration keys and their locations across files.
-
-This enables Raphael's **Scout & Surgeon** code-editing pipeline to inspect multi-file projects using ~1.5k–3k tokens.
+A stateless FastAPI microservice that parses source code repositories on the fly. Instead of reading entire files (which burns tokens), Raphael's **Scout & Surgeon** pipeline calls the mapper to get a compact structural summary: ~1.5k–3k tokens per file.
 
 ### Deployment Details
 
@@ -95,29 +87,30 @@ This enables Raphael's **Scout & Surgeon** code-editing pipeline to inspect mult
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 
-### How It Fits Into the Data Flow
+### Supported Parsers
 
-1. **Raphael's tool layer** calls `raphael-mapper` via HTTP on `192.168.1.116:8003`.
-2. The mapper parses the requested repo/file and returns a structured summary.
-3. The summary is injected into the LLM prompt, replacing full file contents — dramatically reducing token usage.
-4. The mapper is **stateless**: no database, no cache. Each request is independent.
+1. **Python** (`parsers/py_parser.py` via stdlib `ast`): Extracts classes, functions, imports, and decorators into a structured AST summary.
+2. **Web Contract Map**: Parses route definitions and API contracts.
+3. **Config Key Map**: Extracts configuration keys and their values from config files.
+
+### Data Flow
+
+```
+Raphael (lab-runner)
+  → HTTP POST to agx-orin:8003
+    → raphael-mapper parses target file
+      → Returns compact AST/contract summary (~1.5k–3k tokens)
+        → Raphael uses summary for code-editing decisions
+```
 
 ---
 
-## Co-Located Service Map (Wiki Host)
+## How They Wire Together
 
-All services below are detected as `running` on the same host:
-
-| Service | Port | State |
-| :--- | :--- | :--- |
-| `otterwiki` | `8080` | running |
-| `raphael-mapper` | `8003` | running |
-| `raphael-router` | `8085` | running |
-| `raphael-tts` | `8880` | running |
-| `raphael-stt` | `8001` | running |
-| `raphael-rag` | `8002` | running |
-| `qdrant` | `6333` | running |
-| `nfs-server` | `2049` | running |
+- **OtterWiki** is the human-readable output layer — all documentation, deep-dives, and runbooks live here as Markdown.
+- **`raphael-mapper`** is the code-intelligence input layer — it feeds structural code summaries back to Raphael's reasoning pipeline.
+- **RAG sync** (recent commits `aafa184`, `dfe0085`): OtterWiki content is now included in `sync_rag`, meaning wiki pages are indexed into the vector store on every commit. Deleted document paths are sent during incremental sync to keep the index clean.
+- **Qdrant** (port `6333`) on `sandbox` (`192.168.1.99`) serves as the vector store backing RAG search.
 
 ---
 
@@ -125,12 +118,15 @@ All services below are detected as `running` on the same host:
 
 | TLA / Term | Full Name | Why It Matters Here |
 | :--- | :--- | :--- |
-| **AST** | Abstract Syntax Tree | The core output of `raphael-mapper`. A tree representation of source code structure — lets Raphael understand code without reading every line. |
-| **API** | Application Programming Interface | The HTTP interface `raphael-mapper` exposes; also the "Web Contract Map" it extracts from repos. |
-| **CLI** | Command-Line Interface | The `git` commands executed remotely via SSH during wiki writes. |
-| **Docker** | — | Container runtime hosting OtterWiki; provides isolation from the host OS. |
-| **FastAPI** | — | The Python web framework powering `raphael-mapper`; chosen for async support and auto-generated docs. |
-| **Git** | — | Version control for both the wiki content and the IaC/runner repos; every wiki write produces a commit
+| **AST** | Abstract Syntax Tree | `raphael-mapper` parses code into ASTs to produce token-efficient summaries instead of full file reads. |
+| **RAG** | Retrieval-Augmented Generation | Wiki pages are synced into the vector store so Raphael can retrieve relevant docs during reasoning. |
+| **KV-cache** | Key-Value Cache | Caches attention key/value pairs during LLM inference; relevant to why token-efficient inputs (via mapper) reduce memory pressure. |
+| **SHA** | Secure Hash Algorithm | Git commit SHAs are tracked in `curate_wiki` state to detect new changes since last curation pass. |
+| **TTS** | Text-to-Speech | `raphael-tts.service` (port `8880`) is co-located; converts text responses to audio. |
+| **STT** | Speech-to-Text | `raphael-stt.service` (port `8001`) transcribes voice input. |
+| **IaC** | Infrastructure as Code | The `homelab-iac` repo contains Ansible playbooks that deploy and configure all services. |
+| **venv** | Virtual Environment | `raphael-mapper` runs in an isolated Python venv to avoid dependency conflicts. |
+| **setgid** | Set Group ID | The `2775
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:39 AM EST.*
