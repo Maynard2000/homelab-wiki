@@ -31,58 +31,75 @@ Raphael's voice training pipeline fine-tunes TTS models to produce the **Great S
 
 `run_sage_finetune.py` executes a **5-step pipeline** against eight verified Great Sage voice clips (IDs 0008–0161):
 
-1. **Dataset prep** — Each source clip is isolated via UVR-MDX-NET (vocal separation), then re-processed through `ffmpeg`: highpass at 80 Hz, resampled to 32 kHz mono PCM S16LE. A `train.list` file maps each WAV to its transcript and language code.
-2. **Phoneme & BERT feature extraction** — Uses `chinese-roberta-wwm-ext-large` for BERT embeddings and `chinese-hubert-base` for HuBERT features. These capture linguistic and prosodic structure.
-3. **SoVITS (s2) training** — Fine-tunes the semantic-to-acoustic model (`s2G2333k.pth` / `s2D2333k.pth`) in FP32 mode (`is_half=False`) to fit the Great Sage timbre.
-4. **GPT (s1) training** — Fine-tunes the autoregressive token model (`s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`) for prosody and pacing.
-5. **Weight export** — Final `.pth` and `.ckpt` files are copied to `/opt/gpt-sovits/custom_weights/` with a backup of the previous generation in `backup_prev/`.
+1. **Dataset prep** — Each source clip from `/opt/raphael-tts-dataset/isolated/` is processed through `ffmpeg` (highpass at 80 Hz, resampled to 32 kHz mono PCM S16LE) and written to `train_sage/wavs/`. A `train.list` manifest maps each WAV to its transcript.
+2. **Phoneme & BERT feature extraction** — Uses `chinese-roberta-wwm-ext-large` for BERT embeddings and `chinese-hubert-base` for HuBERT features.
+3. **SoVITS (s2) fine-tuning** — Trains the acoustic model from pretrained `s2G2333k.pth` / `s2D2333k.pth` checkpoints in FP32 (no half-precision on ARM).
+4. **GPT (s1) fine-tuning** — Trains the duration/pitch predictor from `s1bert25hz-5kh-longer` checkpoint.
+5. **Weight export** — Final `.pth` and `.ckpt` files are copied to `/opt/gpt-sovits/custom_weights/`.
 
-The Ansible playbook `finetune-gpt-sovits.yml` orchestrates this end-to-end: it **stops** `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory, runs the training script asynchronously (1800 s timeout, 15 s poll), then **restarts** both services and waits for port **9880** to open.
+The Ansible playbook `finetune-gpt-sovits.yml` orchestrates this by:
+- Stopping `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory
+- Running the pipeline asynchronously (30-minute timeout, 15-second poll)
+- Restarting both services and waiting for port **9880** to open
 
-### Nightly Quality Evaluation & Re-Training (`nightly_tts_trainer.py`)
+### Nightly Quality Evaluation (`nightly_tts_trainer.py`)
 
-This script runs on a nightly schedule and performs a closed-loop quality cycle:
+A standalone Python script that runs on a schedule to:
 
-- **Synthesis** — Sends three benchmark prompts (e.g., *"Notice, power distribution across all cluster nodes is stable…"*) to the GPT-SoVITS backend on `127.0.0.1:9880` with `top_k=5`, `top_p=0.85`, `temperature=0.6`.
-- **MFCC scoring** — Extracts 20-bin MFCC profiles (mean + std, L2-normalized) from both the reference clip and each candidate output using `librosa`. Cosine similarity against the reference determines quality.
-- **State tracking** — Writes results to `state.json` and appends to `history.jsonl` in `/opt/raphael-tts-dataset/nightly_eval/`. If quality drops below threshold, it triggers a re-training run.
+- **Synthesize benchmark prompts** — Three canonical Great Sage phrases are sent to the local GPT-SoVITS backend at `127.0.0.1:9880`
+- **Score output quality** — Extracts 20-dimensional MFCC profiles (mean + std = 40-dim vector) from both reference and candidate WAVs using `librosa`, then computes cosine similarity
+- **Track history** — Appends results to `nightly_eval/history.jsonl` and maintains current state in `state.json`
+- **Trigger re-training** — If quality drops below threshold, backs up current weights to `backup_prev/` and re-runs the fine-tune pipeline
 
 ### Piper Training (z170n)
 
-The `deploy_raphael_train_z170n.yml` playbook sets up a full Piper training environment:
+The `deploy_raphael_train_z170n.yml` playbook sets up a complete Piper training environment:
 
-- Installs system dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`).
-- Clones the `rhasspy/piper` repo and creates a Python venv with the full ML stack: PyTorch, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`.
-- Builds the `monotonic_align` Cython extension required by VITS-based Piper training.
-- Downloads the `en_US-amy-medium` checkpoint from Hugging Face as a transfer-learning base.
-- Deploys `run_training.sh`, a wrapper that **pauses llama-server** during training to avoid GPU memory contention, then resumes it afterward.
+- Installs system dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`, build tools)
+- Clones the `rhasspy/piper` repository and installs `piper-train` with the `monotonic_align` Cython extension
+- Downloads the `en_US-amy-medium` base checkpoint from Hugging Face for transfer learning
+- Installs the full ML stack: PyTorch, `librosa`, `demucs` (vocal separation), `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`
+- Deploys `run_training.sh`, which **pauses `llama-server`** during training to reclaim GPU VRAM, then resumes it afterward
 
 ### Multimodal Voice Pipeline (Frontend)
 
-Per `VOICE_PIPELINE.md`, Raphael uses a **two-hop acoustic synthesis pipeline**:
+Per `VOICE_PIPELINE.md`, the production speech path uses a **two-hop acoustic synthesis** approach:
 
-- Responses open with one of **10 canonical markers** (`Notice.`, `Answer.`, `Affirmative.`, etc.), each pre-generated as a WAV with 65% F0 pitch flattening (via `parselmouth`), RVC v2 conversion, and Whisper `word_end` trimming.
-- Openers are served from `/static/openers/` at **0 ms latency**, followed by a **380 ms cadence pause**.
-- The spoken body is synthesized by the fine-tuned backend model.
-- Achieved **0.645 ECAPA-TDNN cosine similarity** against the 68-clip verified English dub centroid.
+- Responses open with one of 10 canonical markers (`Notice.`, `Answer.`, `Confirmed.`, etc.) served as pre-cached WAV files from `/static/openers/`
+- Openers are processed with 65% F0 pitch-contour flattening (via `parselmouth`), RVC v2 conversion, and Whisper `word_end` trimming
+- The spoken body is generated by the fine-tuned model and appended after a 380 ms cadence pause
+- Achieves **0.645 ECAPA-TDNN cosine similarity** against the 68-clip verified English dub centroid
 
 ---
 
-## 3. How It's Deployed & Wired Together
-
-### Ports & Services
-
-| Service | Port | Host |
-|---|---|---|
-| GPT-SoVITS backend | 9880 | `orin-nano` |
-| TTS synthesis (ONNX) | 8880 | `worker-01` (`192.168.1.196`) |
-
-- **`raphael-tts`** and **`gpt-sovits-backend`** are systemd units on `orin-nano`. The Ansible playbook stops them before training and restarts them after, using `ansible.builtin.systemd` and `ansible.builtin.wait_for` (120 s timeout on port 9880).
-- On `z170n`, `run_training.sh` wraps the Piper training run with a llama-server pause/resume cycle to prevent OOM on the shared GTX 1080 Ti.
+## 3. How It's Wired Together
 
 ### Data Flow
 
-1. **Source audio** → UVR-MDX-NET vocal isolation → `/opt/raphael-tts
+```
+Source anime clips
+  → UVR-MDX-NET vocal isolation → /opt/raphael-tts-dataset/isolated/
+  → ffmpeg trim/resample → train_sage/wavs/
+  → GPT-SoVITS 5-step pipeline → custom_weights/
+  → gpt-sovits-backend (port 9880) serves inference
+  → nightly_tts_trainer.py evaluates quality
+  → re-triggers pipeline if degraded
+```
+
+### Key Ports & Services
+
+- **Port 9880** — GPT-SoVITS inference backend on `orin-nano` (systemd: `gpt-sovits-backend`)
+- **Port 8880** — ONNX TTS synthesis on `worker-01` (`192.168.1.196`)
+- **systemd: `raphael-tts`** — Frontend TTS service on `orin-nano`, stopped during training
+
+### Ansible Orchestration
+
+| Playbook | Target | Role |
+|---|---|---|
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stop services → run pipeline → restart |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper env setup + base checkpoint |
+
+Both playbooks run under `become: true` (root), with training tasks dropping to
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:59 AM EST.*
