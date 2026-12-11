@@ -47,34 +47,90 @@ Other co-located services on the same host:
 - **`raphael-router.service`** — port `8085`, enabled
 - **`raphael-tts.service`** — port `8880`, enabled
 
-## RAG Knowledge Hits
+### How Content Gets Written
 
-## Canonical Git Files
+Raphael writes wiki pages via the **`wiki_write`** tool, which:
 
-### wiki_write.py
-This script handles the creation or update of Markdown pages in the OtterWiki repository. It ensures that the page path and content are valid, encodes the content in base64, and commits the changes to the Git repository.
+1. Validates the page path and lints the Markdown body (minimum 10 chars).
+2. Base64-encodes the content and SSHes into the wiki host.
+3. Creates the directory, writes the file, then runs `git add` + `git commit` as user `Raphael <raphael@homelab.local>`.
+4. Returns the live URL: `http://wiki.home/<page-slug>`.
 
-### curate_wiki.py
-This script is responsible for discovering new wiki subjects, curating pages with TLA/concept learning sections, and inspecting/reorganizing the wiki topology. It uses various helper functions to interact with the OtterWiki repository and other services.
+### Automated Curation (`curate_wiki`)
 
-### _wiki_planner.py
-This module includes functions for reading files, interacting with Git repositories, and selecting LLM URLs. It is used by other scripts to perform tasks related to the OtterWiki repository and the homelab's infrastructure.
+The **`curate_wiki`** tool runs a continuous low-priority loop that:
+
+- **Discovers** new subjects by diffing Git commits in `homelab-iac` and `lab-runner` repos (tracked via SHA cursors in `~/.cache/raphael_wiki_state.json`).
+- **Synthesizes** page subjects using LLM calls (health-checked against `agx-orin` first, falling back to `z170n`).
+- **Queries RAG** (`raphael-rag` on port `8002`) for grounding context before writing.
+- **Publishes** pages via `wiki_write` and updates the wiki home page with a timestamped index.
+- **Respects user activity** — pauses curation when active tasks are detected or the user has been active within the last 20 seconds.
+
+---
+
+## `raphael-mapper` (AST Repo Mapper)
+
+### What It Is
+
+A stateless FastAPI microservice that parses source code on the fly into structured representations, enabling the **Scout & Surgeon** code-editing pipeline to inspect multi-file projects using ~1.5k–3k tokens instead of reading entire files.
+
+### Deployment Details
+
+| Aspect | Detail |
+| :--- | :--- |
+| **Target Host** | `agx-orin` (`192.168.1.116`) |
+| **Port** | `8003` |
+| **Install Directory** | `/opt/raphael-mapper` (isolated Python `venv`) |
+| **System User** | `raphael` (unprivileged, `nologin`) |
+| **Systemd Unit** | `raphael-mapper.service` |
+| **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
+
+### Supported Parsers
+
+1. **Python** (`parsers/py_parser.py` via stdlib `ast`): Extracts classes, functions, imports, and decorators into a compact AST summary.
+2. **Web Contract Map**: Parses route definitions and API contracts.
+3. **Config Key Map**: Extracts configuration keys and their values from YAML/INI files.
+
+### Data Flow
+
+```
+Source Repo → raphael-mapper (port 8003) → AST/Contract/Config JSON
+                ↓
+        Scout & Surgeon pipeline uses compact output
+        (~1.5k–3k tokens vs. full-file reads)
+```
+
+The mapper is **stateless** — it receives a repo path or file content, parses it, and returns structured JSON. No database or persistent state is required.
+
+---
+
+## How They Wire Together
+
+| Service | Port | Host |
+| :--- | :--- | :--- |
+| OtterWiki | `8080` | `wiki host` |
+| `raphael-mapper` | `8003` | `agx-orin` (`192.168.1.116`) |
+| `raphael-rag` | `8002` | `sandbox` (`192.168.1.99`) |
+| `raphael-router` | `8085` | `wiki host` |
+| `raphael-tts` | `8880` | `wiki host` |
+
+**Key integrations:**
+
+- **`curate_wiki`** queries `raphael-rag` (port `8002`) for grounding context, then writes to OtterWiki via SSH.
+- **`_wiki_planner.py`** uses Python's `ast` module to introspect tool files in `lab-runner/tools/`, extracting `TOOL_NAME`, `TOOL_DESC`, and function signatures — the same AST technique `raphael-mapper` uses at scale.
+- **RAG sync** (`sync_rag`) includes OtterWiki content and syncs to Qdrant on every commit, keeping the vector store current with documentation changes.
+- **LLM health-checking** in `_wiki_planner.py` probes `agx-orin` and `z170n` health endpoints before selecting an inference target.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A Dockerized Markdown wiki serving as the homelab's documentation layer.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **Web Contract Map:** A map of web contracts, likely used for API documentation.
-- **Config Key Map:** A map of configuration keys, used for managing configuration settings.
-- **TLA:** Three-Letter Acronym, a common convention for acronyms in technical writing.
-- **LLM:** Large Language Model, a type of deep learning model that can understand and generate human-like text.
-- **Git:** A distributed version control system for tracking changes in source code during software development.
-- **Docker:** A platform that uses OS-level virtualization to package and run applications inside software containers.
-- **systemd:** A system and service manager for Linux operating systems.
-- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **Base64:** A binary-to-text encoding scheme that represents binary data in an ASCII string format by translating it into a radix-64 representation.
-
-These terms and concepts are essential for understanding the architecture and functionality of the homelab's services.
+| TLA / Term | Full Name | Why It Matters Here |
+| :--- | :--- | :--- |
+| **AST** | Abstract Syntax Tree | A tree representation of source code structure. `raphael-mapper` parses repos into ASTs so Raphael can understand code without reading full files — saving tokens and context window space. |
+| **RAG** | Retrieval-Augmented Generation | A technique where an LLM retrieves relevant documents before generating a response. `curate_wiki` queries `raphael-rag` to ground wiki pages in actual homelab data. |
+| **TTS** | Text-to-Speech | Converts text to audio. `raphael-tts` (port `8880`) provides voice output for homelab interactions. |
+| **STT** | Speech-to-Text | Converts audio to text. `raphael-stt` (
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:27 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:13 PM EST.*
