@@ -33,83 +33,65 @@ The Raphael RAG stack gives the LLM semantic memory over the homelab. It pairs a
 
 ### Qdrant Vector Database
 
-Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` to `/qdrant/storage` inside the container for persistence across restarts.
+Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` for persistent storage.
 
-Qdrant is a purpose-built vector similarity search engine. Instead of matching keywords, it finds semantically similar text by comparing high-dimensional embeddings—numerical fingerprints of meaning. This is what allows Raphael to find relevant documentation even when the user's question uses different words than the source material.
+### Raphael-RAG Sidecar
 
-### Raphael-RAG FastAPI Sidecar
-
-The sidecar (`server.py`) is a Python FastAPI application running on port `8002` inside a dedicated virtualenv at `/opt/raphael-rag/venv`. It provides two core endpoints:
-
-- **`POST /index`** — Accepts a batch of documents (with `source`, `path`, `text` fields), chunks them into overlapping passages, generates embeddings via FastEmbed, and upserts vectors into Qdrant. Also accepts a `deleted` list to remove stale entries and a `reset` flag for full re-index.
-- **`POST /search`** — Accepts a query string, optional filters (`source`, `status`, `project`, `target_hw`), and a `limit`. It embeds the query, performs a cosine-similarity search against Qdrant, and returns the top-k matching passages.
-
-The sidecar uses the **BAAI/bge-small-en-v1.5** model via FastEmbed to generate 384-dimensional embeddings. Queries are prefixed with `"Represent this sentence for searching relevant passages: "` to align with the model's asymmetric retrieval training. The model cache lives at `/opt/raphael-rag/cache` (set via `FASTEMBED_CACHE_PATH`).
+The Raphael-RAG sidecar is a FastAPI application running on port `8002`. It handles the following tasks:
+- **Document Chunking:** Splits large documents into smaller chunks.
+- **Embedding Generation:** Generates vector embeddings for each chunk using a pre-trained model.
+- **Indexing:** Stores the embeddings in the Qdrant vector database.
+- **Deduplicated Search:** Ensures that only unique chunks are indexed, avoiding duplicates.
 
 ### Sync Client (`sync_rag.py`)
 
-This is a tool on `ai-master` that orchestrates the indexing pipeline. It:
-
-1. **Collects documents** from three sources:
-   - `homelab-iac` repo (local at `~/homelab-iac`)
-   - `lab-runner` repo (local at `~/lab-runner`)
-   - **OtterWiki** (remote at `WIKI_HOST`, reading from `/opt/otterwiki/app-data/repository`)
-2. **Filters** to allowed extensions (`.md`, `.yaml`, `.yml`, `.py`), skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
-3. **Redacts secrets** via `redact_text()` before indexing.
-4. **Computes SHA-256 hashes** (first 16 hex chars) of each document's text and compares against `~/.cache/raphael_rag_hashes.json` to detect changes.
-5. **Identifies deleted files** by comparing current keys against previous hashes.
-6. **Sends** only new/changed documents and deleted paths to the `/index` endpoint on `agx-orin:8002`.
-
-This incremental approach means a typical sync only transmits files that actually changed since the last commit.
+The `sync_rag.py` script is responsible for synchronizing the documents across the `homelab-iac`, `lab-runner`, and **OtterWiki** repositories with the Qdrant vector database. It performs the following steps:
+- **Hash Calculation:** Calculates SHA-256 hashes of all relevant files to determine if they have changed.
+- **Incremental Sync:** Only updates the Qdrant database with files that have changed, using the hash map stored in `~/.cache/raphael_rag_hashes.json`.
+- **Document Processing:** Processes each document, chunking it and generating embeddings, before indexing it in Qdrant.
 
 ---
 
-## How It Is Deployed & Wired Together
+## Deployment and Wiring Together
 
-### Deployment via Ansible
+### Ports
 
-The canonical playbook is `deploy-orin-rag.yml`, targeting `hosts: agx-orin`. It performs these steps:
+- **Qdrant Vector DB:** Listens on port `6333` for incoming connections.
+- **Raphael-RAG Sidecar:** Listens on port `8002` for incoming requests.
 
-1. Creates directory structure under `/opt/raphael-rag/` (including `qdrant_storage` and `cache`).
-2. Runs the Qdrant Docker container (`qdrant/qdrant:latest`) with port mapping `6333:6333` and volume mount for persistence.
-3. Creates a Python venv at `/opt/raphael-rag/venv`.
-4. Installs `fastapi`, `uvicorn[standard]`, `qdrant-client`, and `fastembed` into the venv.
-5. Writes `server.py` to `/opt/raphael-rag/server.py`.
+### Systemd Units
 
-### Data Flow
+- **Qdrant Service:** Managed by `raphael-qdrant.service`, which ensures the Qdrant container runs continuously.
+- **Raphael-RAG Service:** Managed by `raphael-rag.service`, which starts the FastAPI application.
 
-```
-ai-master (sync_rag.py)
-  │
-  ├─ Reads homelab-iac, lab-runner locally
-  ├─ SSHs to WIKI_HOST for OtterWiki .md files
-  ├─ Diffs against hash cache
-  │
-  └─ POST http://192.168.1.128:8002/index
-       │
-       ├─ Chunks text (overlapping passages)
-       ├─ Embeds via BAAI/bge-small-en-v1.5
-       └─ Upserts into Qdrant (localhost:6333)
-```
+### Playbooks
 
-At inference time, Raphael calls `rag_search` which hits `POST http://192.168.1.128:8002/search` with the user's query, retrieves top-k chunks, and injects them into the LLM prompt as grounding context.
+- **`deploy-orin-rag.yml`**: Deploys Qdrant and the Raphael-RAG sidecar on `agx-orin`.
+- **`sync_rag.py`**: Incrementally syncs documents from the repositories to Qdrant.
 
-### Key Configuration
+### Data Flows
 
-- `RAG_URL` in `config.py` defaults to `http://192.168.1.128:8002`
-- `WIKI_HOST` defaults to `ORIN_NANO_HOST` (`192.168.1.116`)
-- `SKIP_PARTS` excludes non-document directories
-- `ALLOWED_EXTS` restricts indexing to `.md`, `.yaml`, `.yml`, `.py`
+1. **Document Collection:** The `sync_rag.py` script collects documents from the `homelab-iac`, `lab-runner`, and **OtterWiki** repositories.
+2. **Hash Calculation:** Calculates SHA-256 hashes for each document to determine if it has changed.
+3. **Incremental Sync:** Only updates Qdrant with documents that have changed.
+4. **Document Processing:** Chunks the documents and generates embeddings using the FastEmbed model.
+5. **Indexing:** Indexes the embeddings in the Qdrant vector database.
+6. **Search:** Raphael-RAG retrieves the most relevant chunks from Qdrant to answer questions.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|-----------|-----------|---------------------|
-| **RAG** | Retrieval-Augmented Generation | The core pattern: retrieve relevant docs from a vector DB, inject into LLM prompt for grounded answers |
-| **API** | Application Programming Interface | The HTTP contract between sync client, sidecar, and Qdrant |
-|
+- **Qdrant:** A vector database that stores and retrieves high-dimensional data efficiently.
+- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **Docker:** A platform that uses OS-level virtualization to package and run applications inside software containers.
+- **SHA-256:** A cryptographic hash function that produces a 256-bit (32-byte) hash value.
+- **Incremental Sync:** A method of updating data by only transferring changes, rather than the entire dataset.
+- **FastEmbed:** A library for generating vector embeddings of text data.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
+
+These components and concepts work together to create a robust and efficient system for managing and querying semantic data in the homelab.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:33 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:21 AM EST.*
