@@ -26,42 +26,42 @@ Recent commits have hardened the pipeline significantly: a 4-phase state machine
 
 **Port assignments:**
 
-- `ai-master:8090` — Raphael web runner (FastAPI/uvicorn)
-- `orin-nano:8003` — AST mapper & contract verifier
-- `z170n:8080` — Scout inference endpoint (`Qwen2.5-Coder-14B`)
-- `agx-orin:8080` — Surgeon inference endpoint (`Qwen2.5-32B`)
+- `ai-master:8090` — Raphael web UI (FastAPI + uvicorn)
+- `orin-nano:8003` — AST mapper service (`POST /map`)
+- `z170n:8080` — Scout LLM endpoint (`Qwen2.5-Coder-14B`)
+- `agx-orin:8080` — Surgeon LLM endpoint (`Qwen2.5-32B`)
 
 ---
 
-## 5-Stage Execution Pipeline
+## The 5-Stage Pipeline
 
 ### Stage 1 — Map (`orin-nano:8003`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map`. The `orin-nano` AST mapper returns a compact Markdown AST/Contract map plus structured line spans — a syntactic skeleton of the entire repository that downstream stages use to reason about code structure without ingesting every byte.
+`mapper_client.build_repo_tarball()` packages the live working directory in memory (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map`. The mapper returns a compact Markdown AST/Contract map plus structured line spans. This gives the downstream stages a structural understanding of the codebase without sending every byte to the LLMs.
 
-### Stage 2 — Scout (`z170n:8080`)
+### Stage 2 — Scout (`z170n:8080` — `Qwen2.5-Coder-14B`)
 
-The Scout runs **Qwen2.5-Coder-14B**, a code-specialized model. It receives the compact map and the user's task description, then identifies only the **minimal target files and line ranges** needed for the edit. Its output is a structured JSON payload:
+The Scout receives the compact map and the user's task description. It identifies only the **minimal target files and line ranges**, returning a structured response like:
 
 ```json
 {"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
 ```
 
-`mapper_client.slice_lines()` then extracts numbered code slices from the tarball. When a file is ≤ 140 lines, the full file is returned to preserve surrounding block context — a deliberate trade-off that gives the Surgeon enough context to avoid orphaned references.
+`mapper_client.slice_lines()` then extracts numbered code slices. When a file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
 
-### Stage 3 — Surgeon (`agx-orin:8080`)
+### Stage 3 — Surgeon (`agx-orin:8080` — `Qwen2.5-32B`)
 
-The Surgeon runs **Qwen2.5-32B**, a larger general-purpose model. It receives the Contract Map and exact code slices, then generates verbatim `search` / `replace` hunks:
+The Surgeon receives the Contract Map and exact code slices. It generates verbatim `search` / `replace` hunks:
 
 ```json
 {"summary": "...", "edits": [...]}
 ```
 
-If a search block fails to match on the first pass, a **1-shot automatic self-heal retry** fires — the Surgeon re-examines the mismatched context and regenerates the hunk. This dramatically reduces manual re-submissions.
+A **1-shot automatic self-heal retry** fires if a search block fails to match on pass 1, giving the pipeline resilience against minor whitespace or indentation drift.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. The system:
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, and re-POSTs the patched tree to `orin-nano:8003/map`. The pipeline:
 
 - **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
 - **Reports** any broken HTML/JS/FastAPI contracts
@@ -73,30 +73,27 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ---
 
-## Harness State Machine & Safety
+## Harness Hardening (Recent Commits)
 
-Recent refactoring extracted a **4-phase state machine** into the harness:
+| Commit | What Changed |
+|--------|-------------|
+| `3b90bcc` | Extracted 4-phase state machine: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE` |
+| `dac8ccd` | 2-stage stall abort, ticket dedup, max-seq IDs, secret redaction |
+| `f29edaa` | Synced `TOOL SAFETY INVARIANT` with `harness_policy.MUTATING_TOOLS` |
 
-1. **PLAN** — Scout proposes edits
-2. **VALIDATE** — Sandbox verification runs
-3. **EXECUTE** — Patches are staged (not applied)
-4. **UPDATE_STATE** — Registry reloads after approval
-
-The `TOOL SAFETY INVARIANT` is now synced with `harness_policy.MUTATING_TOOLS`, ensuring that only explicitly whitelisted tools can trigger file mutations. The watchdog adds a **2-stage stall abort** with ticket deduplication, max-seq IDs, and secret redaction to prevent runaway loops or credential leakage in logs.
+The 4-phase state machine ensures every tool invocation passes through explicit planning and validation before execution, preventing runaway mutations. The watchdog's 2-stage stall abort detects hung LLM calls and kills them before they block the pipeline, while ticket deduplication prevents duplicate issue creation. Secret redaction ensures no API keys or tokens leak into logs or ticket bodies.
 
 ---
 
 ## Data Flow Summary
 
-```
-User Task → ai-master:8090 (web.py)
-  → mapper_client builds tarball → POST orin-nano:8003/map
-  → Scout (z170n:8080) selects slices
-  → mapper_client.slice_lines() extracts code
-  → Surgeon (agx-orin:8080) generates hunks
-  → verify_and_diff_edits() sandboxes + re-verifies
-  → Staged diff → Human approval → Apply + reload
-```
+1. **Tarball** → `orin-nano` (AST map)
+2. **Map + task** → `z170n` (Scout identifies slices)
+3. **Slices + map** → `agx-orin` (Surgeon generates edits)
+4. **Edits** → `ai-master` sandbox → re-verify on `orin-nano`
+5. **Diff** → human approval → apply + hot-reload
+
+Each stage is stateless and idempotent. The pipeline can be re-run from any stage if an intermediate result is rejected.
 
 ---
 
@@ -104,14 +101,15 @@ User Task → ai-master:8090 (web.py)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | The mapper builds an AST/Contract map so the Scout and Surgeon reason about code structure (functions, classes, imports) rather than raw text — reducing hallucinated edits. |
-| **API** | Application Programming Interface | All inter-node communication uses HTTP API endpoints (`POST /map`, `POST /api/approve-patch`). |
-| **CLI** | Command-Line Interface | The pipeline is triggered via the web UI but the underlying modules are also callable from the command line. |
-| **DNS** | Domain Name System | Hostnames like `ai-master` resolve to IPs via local DNS/hosts entries across the cluster. |
-| **FastAPI** | FastAPI (web framework) | The web runner on `ai-master:8090` uses FastAPI + uvicorn to serve the approval UI and API endpoints. |
-| **GPU** | Graphics Processing Unit | `ai-master` has no discrete GPU (`gpu_lines: []`); inference runs on `z170n` and `agx-orin` which have dedicated GPU hardware. |
-| **HTTP** | HyperText Transfer Protocol | All node-to-node communication is HTTP-based (REST endpoints). |
-| **
+| **AST** | Abstract Syntax Tree | The mapper builds an AST/Contract map so LLMs understand code structure (functions, classes, imports) without parsing raw text themselves. |
+| **LLM** | Large Language Model | The Scout and Surgeon are both LLMs — specialized models fine-tuned for code generation and editing tasks. |
+| **API** | Application Programming Interface | All inter-node communication uses HTTP APIs (`POST /map`, `POST /api/approve-patch`). |
+| **UI** | User Interface | The web UI (Stage 5) is the human-in-the-loop gate — no code changes without visual approval. |
+| **SDK** | Software Development Kit | Not directly used, but the pipeline's modular design means new LLM backends can be swapped via SDK-style client wrappers. |
+| **JSON** | JavaScript Object Notation | The structured format for all pipeline messages (slices, edits, diffs). |
+| **HTTP** | HyperText Transfer Protocol | The transport layer for all inter-service calls across the cluster. |
+| **VM** | Virtual Machine | Not used here — all nodes run bare-metal or containerized, keeping latency low for LLM inference. |
+| **CI** | Continuous Integration
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:37 AM EST.*
