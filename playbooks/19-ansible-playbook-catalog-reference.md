@@ -43,80 +43,72 @@ The repository also includes **mutating tools** (e.g., `reset_sandbox`) gated be
 
 **Key actions:**
 
-- Creates and configures a systemd service `raphael-vision.service` at `/etc/systemd/system/raphael-vision.service` (mode `0644`).
+- Creates a systemd service `raphael-vision.service` at `/etc/systemd/system/raphael-vision.service` (mode `0644`).
 - The vision sidecar runs **Qwen2.5-VL-7B** via `llama-server` with the following configuration:
   - **Model:** `qwen2.5-vl-7b/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf`
   - **Multimodal projection:** `mmproj-F16.gguf`
-  - **GPU offload:** `-ngl 99` (all layers)
-  - **Context:** 8192 tokens, quantized KV cache (`q8_0`)
+  - **GPU layers:** `-ngl 99` (full offload)
+  - **Context:** 8192 tokens, quantized KV cache (`-ctk q8_0`, `-ctv q8_0`)
   - **Flash attention:** enabled (`-fa on`)
   - **Runtime cap:** `RuntimeMaxSec=3600` (1 hour)
   - **User:** `maynard`
-- The service requires `raphael-vision.socket` and starts after `network.target`.
-- Reloads systemd after deploying the unit file.
+- Service is socket-activated (`Requires=raphael-vision.socket`) and enabled via `multi-user.target`.
+- Reloads systemd after unit creation.
 
 ---
 
-### 3. `deploy-orin-llm.yml`
-
-**What it does:** Builds and deploys a CUDA-accelerated `llama-server` running a 32B parameter model on the AGX Orin.
-
----
-
-### 4. `deploy-gpt-sovits.yml`
+### 3. `deploy-gpt-sovits.yml`
 
 **What it does:** Deploys the GPT-SoVITS v2/v3 text-to-speech engine on `orin-nano`.
 
 ---
 
-### 5. `finetune-gpt-sovits.yml`
+### 4. `finetune-gpt-sovits.yml`
 
-**What it does:** Fine-tunes GPT-SoVITS v2 on provided voice clips on `orin-nano`.
+**What it does:** Fine-tunes GPT-SoVITS v2 on custom voice clips on `orin-nano`.
 
 ---
 
-### 6. `deploy_raphael_harvester.yml`
+### 5. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker node(s) for data collection and harvester pipelines.
+**What it does:** Creates dataset staging directories on worker node(s) for data collection pipelines.
+
+---
+
+### 6. `deploy-orin-llm.yml`
+
+**What it does:** Builds and deploys a CUDA-accelerated `llama-server` running a 32B parameter model on the AGX Orin.
 
 ---
 
 ## Mutating Tools & Safety Gates
 
-Recent commits have hardened the repository's mutating tools:
+Recent commits have hardened the repository's mutating operations:
 
 - **`reset_sandbox`** — A verified tool for immutable overlayroot resets. It is gated behind a **confirmation mechanism** (commit `e79e263`) and passes the `homelab-iac` `inventory.ini` to verify boot timestamp changes after execution (commit `3aa41d3`).
 - **`create_tool`** — Fence/think stripping and syntax retry logic has been hardened (commit `4cea7fc`) to prevent malformed tool invocations.
 
 ---
 
-## Hang-Watchdog & Resilience
+## Resilience: Hang-Watchdog
 
-A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a task exceeds 180 seconds without a heartbeat, the watchdog triggers, preventing stalled deployments from blocking the pipeline.
+A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a task exceeds 180 seconds without a heartbeat signal, the watchdog triggers escalation through the ticket system.
 
 ---
 
 ## Infrastructure Profile (`profile_infra.yaml`)
 
-The `profile_infra.yaml` file defines node roles, services, and drift detection. Key entries from the available data:
+The `profile_infra.yaml` file defines node roles and service expectations:
 
-| Node | Role | Key Service |
-|---|---|---|
-| `ai-master` | control-plane, ansible-orchestrator | `raphael-web` (port `8090`) |
-| `pihole` | (registered) | DNS / ad-blocking |
-
-**`ai-master` details:**
-
-- **Service:** `raphael-web.service` on port `8090`, state `enabled` and `running`.
-- **Accelerator:** none (CPU-only orchestration node).
-- **Drift:** none — defined state matches detected state.
-- **Roles:** `control-plane` and `ansible-orchestrator` (both defined and detected).
+- **AI Master node** roles: `control-plane`, `ansible-orchestrator`
+- **Services defined:** `raphael-web` on port `8090` via `raphael-web.service` (state: enabled, running)
+- **Pi-hole** is registered with its own endpoint configuration (IP, SSH port, FQDN)
 
 ---
 
 ## Naming Conventions
 
-Per commit `da25942`, the former `pi4-worker-01` has been renamed to **`worker-01`** across telemetry metadata, triage, and inventory files. Any references to `pi4-worker-01` in older documentation or scripts are stale and should be updated.
+Per commit `da25942`, the former `pi4-worker-01` has been renamed to **`worker-01`** across telemetry metadata, triage, and inventory files.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:24 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:41 PM EST.*
