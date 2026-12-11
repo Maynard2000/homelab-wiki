@@ -37,26 +37,26 @@ Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-
 
 ### Raphael-RAG FastAPI Sidecar
 
-The sidecar (`server.py`) is a Python FastAPI application served via Uvicorn on port `8002`. It exposes two primary endpoints:
+The sidecar (`server.py`) is a Python FastAPI application served by Uvicorn on port `8002`. It provides two main endpoints:
 
-- **`POST /index`** — Accepts a batch of documents (with optional `deleted` list and `reset` flag), chunks them, generates embeddings via **FastEmbed** using the `BAAI/bge-small-en-v1.5` model, and upserts vectors into Qdrant.
-- **`POST /search`** — Accepts a query string, optional filters (`source`, `status`, `project`, `target_hw`), and a `limit` (default 5). It embeds the query (prefixed with `"Represent this sentence for searching relevant passages: "`), performs a cosine-similarity search in Qdrant, and returns the top-k matching chunks.
+- **`POST /index`** — Accepts a batch of documents (with optional deletions and a `reset` flag), chunks them, generates embeddings via FastEmbed, and upserts vectors into Qdrant.
+- **`POST /search`** — Accepts a query string, embeds it, performs a cosine-similarity search against Qdrant, and returns the top-k matching chunks with source metadata.
 
-The sidecar also provides a `GET /health` endpoint for liveness checks.
+The embedding model is **`BAAI/bge-small-en-v1.5`**, a lightweight 384-dimension model cached at `/opt/raphael-rag/cache`. A query prefix (`"Represent this sentence for searching relevant passages: "`) is prepended to search queries for better retrieval accuracy.
 
 ### Sync Client (`sync_rag.py`)
 
-This is a tool on `ai-master` that orchestrates the indexing pipeline. It:
+This tool runs on `ai-master` and orchestrates the full indexing pipeline:
 
 1. **Collects documents** from three sources:
    - `homelab-iac` repo (local `~/homelab-iac`)
    - `lab-runner` repo (local `~/lab-runner`)
-   - **OtterWiki** (remote, via SSH to `WIKI_HOST` at `/opt/otterwiki/app-data/repository`)
-2. **Filters** to allowed extensions (`.md`, `.yaml`, `.yml`, `.py`), skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` directories.
+   - **OtterWiki** (remote SSH to `WIKI_HOST`, reads `/opt/otterwiki/app-data/repository` for `.md` files)
+2. **Filters** by allowed extensions (`.md`, `.yaml`, `.yml`, `.py`) and skips directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
 3. **Redacts secrets** via `redact_text()` before indexing.
-4. **Computes SHA-256 hashes** per document and compares against `~/.cache/raphael_rag_hashes.json` to identify only changed or new files.
-5. **Detects deletions** by diffing stale keys (present in previous hash cache but absent from current collection).
-6. **POSTs** the delta (new/changed docs + deleted paths) to `RAG_URL/index` on `agx-orin:8002`.
+4. **Computes SHA-256 hashes** and compares against `~/.cache/raphael_rag_hashes.json` to identify only changed or new files.
+5. **Detects deletions** by comparing stale keys (present in old hash cache but absent from current collection).
+6. **POSTs** the delta (new/changed docs + deleted paths) to the sidecar's `/index` endpoint.
 
 ---
 
@@ -67,8 +67,8 @@ This is a tool on `ai-master` that orchestrates the indexing pipeline. It:
 The playbook `deploy-orin-rag.yml` (targeting `hosts: agx-orin`) performs these steps:
 
 1. Creates directory structure under `/opt/raphael-rag/` (including `qdrant_storage` and `cache`).
-2. Runs the Qdrant Docker container (`qdrant/qdrant:latest`) with port mapping `6333:6333` and volume mount for persistent storage.
-3. Creates a Python virtualenv at `/opt/raphael-rag/venv`.
+2. Runs the Qdrant Docker container (`qdrant/qdrant:latest`) with port mapping `6333:6333` and a bind-mount for persistent storage.
+3. Creates a Python venv at `/opt/raphael-rag/venv`.
 4. Installs `fastapi`, `uvicorn[standard]`, `qdrant-client`, and `fastembed` into the venv.
 5. Writes `server.py` to `/opt/raphael-rag/server.py`.
 
@@ -77,47 +77,44 @@ The playbook `deploy-orin-rag.yml` (targeting `hosts: agx-orin`) performs these 
 ```
 ai-master (sync_rag.py)
   │
-  ├─ Reads ~/homelab-iac/**/*.md,*.yaml,*.yml,*.py
-  ├─ Reads ~/lab-runner/**/*.md,*.yaml,*.yml,*.py
+  ├─ reads ~/homelab-iac/**/*.md,*.yaml,*.py
+  ├─ reads ~/lab-runner/**/*.md,*.yaml,*.py
   ├─ SSH → WIKI_HOST → reads /opt/otterwiki/app-data/repository/**/*.md
   │
-  ├─ SHA-256 diff against ~/.cache/raphael_rag_hashes.json
-  │
   └─ POST http://192.168.1.128:8002/index
-       │
-       ▼
-  agx-orin:8002 (Raphael-RAG Sidecar)
-       │
-       ├─ Chunks documents (500 tokens, 150 overlap)
-       ├─ Embeds via FastEmbed (bge-small-en-v1.5, 384-dim)
-       └─ Upserts vectors → localhost:6333 (Qdrant)
-       
+        │
+        ▼
+  agx-orin:8002 (Raphael-RAG sidecar)
+        │
+        ├─ chunks text (1000 chars, 150 overlap)
+        ├─ embeds via FastEmbed (bge-small-en-v1.5, 384-dim)
+        └─ upserts → localhost:6333 (Qdrant)
+        
   Inference time:
-  Raphael calls POST http://192.168.1.128:8002/search
-       │
-       ├─ Embeds query with BGE prefix
-       ├─ Cosine similarity search in Qdrant
-       └─ Returns top-k chunks → injected into LLM prompt
+  ai-master → POST http://192.168.1.128:8002/search
+        │
+        ▼
+  agx-orin:8002 → embeds query → cosine search → returns top-k chunks
 ```
 
-### Key Ports & Connections
+### Key Configuration
 
-- **`agx-orin:6333`** — Qdrant REST API (internal; sidecar connects via `localhost:6333`)
-- **`agx-orin:8002`** — Raphael-RAG FastAPI sidecar (external; called by `ai-master` and inference tools)
-- **`ai-master` → `agx-orin:8002`** — Index sync and search requests over LAN
-
-### Recent Changes (from Git)
-
-- **OtterWiki inclusion**: `sync_rag.py` now collects wiki docs via SSH and includes them in every sync cycle.
-- **Deleted document handling**: The sync client sends deleted file paths to the sidecar, which removes stale vectors from Qdrant.
-- **Incremental sync**: SHA-256 hash comparison ensures only changed files are re-embedded, reducing GPU/CPU load on `agx-orin`.
+- `config.py` sets `RAG_URL = os.getenv("RAG_URL", "http://192.168.1.128:8002")`
+- `WIKI_HOST` defaults to `ORIN_NANO_HOST` (`192.168.1.116`) for OtterWiki document retrieval
+- The sidecar connects to Qdrant via `http://localhost:6333` (same host, no network hop)
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
-|-----------|
+|-----------|-----------|---------------------|
+| **RAG** | Retrieval-Augmented Generation | Lets the LLM ground answers in real homelab docs instead of hallucinating |
+| **API** | Application Programming Interface | The HTTP contract between sync client, sidecar, and Qdrant |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used to detect file changes for incremental sync (avoids re-indexing unchanged files) |
+| **SSH** | Secure Shell | Protocol used to remotely read OtterWiki files from `WIKI_HOST` |
+| **TLS** | Transport Layer Security | Not used internally (localhost), but relevant if exposing Qdrant externally |
+| **KV-cache
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:07 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:54 PM EST.*
