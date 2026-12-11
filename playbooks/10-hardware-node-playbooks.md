@@ -26,60 +26,75 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 ### Raspberry Pi 4 Nodes
 
 - **`pihole` (`192.168.1.2`)** — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1800 MHz, a small 7.4 GB mmcblk0 card, and no zram configured. Used for testing playbooks, services, and configurations before promoting them to production nodes.
-- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance. Runs `dnsmasq`, `iptables`, and a minimal package set. Designed as a network utility node (DNS/DHCP/firewall). Uses `bcmgenet` on `eth0` at 1000 Mb/s. Also has a USB gadget interface (`usb0`) driven by `configfs-gadget.pi4_appliance` and a `wlan0` radio (`brcmfmac`), both currently down.
+- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1800 MHz (currently scaling at 1000 MHz / 56%). Has a small 7.4 GB mmcblk0 card and no active zram. Used for testing playbooks, services, and configurations before promoting them to production nodes.
+- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Runs a minimal package set managed via `apk` (Alpine's package manager).
 
 ### NVIDIA Jetson Node
 
-- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. The Jetson AGX Orin Developer Kit packs 12× Cortex-A78AE cores at 2201 MHz and an integrated Orin GPU (nvgpu driver, version 540.4.0). This is the most powerful node in the fleet and handles GPU-accelerated workloads.
+- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. NVIDIA Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (nvgpu driver 540.4.0). This is the most powerful node in the fleet and handles GPU-accelerated workloads.
 
 ---
 
 ## Hardware Inventory Files
 
-Each YAML file under `homelab-iac/hardware/` captures a structured snapshot of the node's hardware, probed at boot or on-demand:
+Each YAML file under `homelab-iac/hardware/` captures a structured snapshot of the node's hardware:
 
 | Field | Purpose |
 |---|---|
 | `system` | Vendor, board model, BIOS version/date |
 | `cpu_lines` | Architecture, core count, clock speeds |
 | `gpu_lines` | GPU model and driver version |
-| `block_devices` | Storage devices, sizes, type |
+| `block_devices` | Storage devices, sizes, interfaces |
 | `nic_lines` | Network interfaces, MAC, speed, driver |
 | `probed_utc` | Timestamp of last hardware probe |
 
-These files feed into `profile_infra.yaml`, which maps each node to its **roles** (e.g., `control-plane`, `ansible-orchestrator`), **services** (e.g., `raphael-web` on port `8090`), and **status** (active/drift detection). The profile system compares defined vs. detected state to surface configuration drift.
+These files are consumed by Ansible's dynamic inventory and by `profile_infra.yaml`, which maps each node to its defined roles, services, and status. The profile system tracks **defined vs. detected** state and flags **drift** when they diverge.
 
 ---
 
-## Provisioning Playbooks
+## The Appliance Provisioning Playbook
 
-### Appliance Playbook (`appliance.yml`)
+The `appliance.yml` playbook is the canonical example of how nodes are provisioned. It targets the `appliance` host with `become: true` (root escalation) and performs these steps:
 
-The `appliance` node is provisioned via an Ansible playbook targeting Alpine Linux. Key steps:
+1. **Install baseline packages** via `community.general.apk` — includes `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `openssl`, `python3`, `sudo`, and others.
+2. **Configure sudoers** — ensures `/etc/sudoers.d` is included, then writes a drop-in file granting passwordless sudo to user `maynard` and the `wheel` group.
+3. **Enable essential OpenRC services** — `sshd`, `acpid`, and `syslog` are set to `enabled: true` and `state: started`.
 
-1. **Baseline packages** — Installs `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `openssl`, `python3`, `sudo`, and related tooling via `community.general.apk`.
-2. **Sudoers configuration** — Ensures `/etc/sudoers.d` is included and grants passwordless sudo to user `maynard` and the `wheel` group.
-3. **OpenRC services** — Enables and starts `sshd`, `acpid`, and `syslog` as the baseline service set.
+### Key Details
 
-The playbook uses `become: true` (privilege escalation) and targets the `appliance` host group.
+- **OS:** Alpine Linux (uses `apk` package manager and OpenRC init system, not systemd).
+- **User:** `maynard` is the primary admin account with NOPASSWD sudo.
+- **Services managed:** `sshd` (remote access), `acpid` (power button events), `syslog` (logging).
+- **Network:** `eth0` is up at 1000 Mb/s via `bcmgenet` driver. `usb0` and `wlan0` are down.
 
-### Profile-Driven Orchestration
+---
 
-The `profile_infra.yaml` file defines each node's expected state:
+## Profile Infrastructure (`profile_infra.yaml`)
 
-- **Roles**: `control-plane` and `ansible-orchestrator` are assigned to the orchestrator node.
-- **Services**: `raphael-web` is defined on port `8090` with a systemd unit (`raphael-web.service`), expected to be `enabled` and `running`.
-- **Drift detection**: The profile compares `defined` vs. `detected` state. Current drift is reported as `none` across all tracked nodes.
+The `profile_infra.yaml` file acts as a **declarative registry** of each node's expected state. For each node it defines:
+
+- **Endpoint** — IP address, SSH port, FQDN (pulled from inventory variables).
+- **Hardware specs** — model, RAM, accelerator, OS, init system, Docker availability.
+- **Roles** — split into `defined` (intended), `detected` (actual), and `future` (planned).
+- **Services** — name, port, systemd unit, and state (enabled/running).
+- **Status** — tracks `defined`, `detected`, and `future` states plus a `drift` field.
+
+For example, the `ai-master` profile shows:
+- **Roles:** `control-plane`, `ansible-orchestrator`
+- **Service:** `raphael-web` on port `8090` via `raphael-web.service` (enabled, running)
+- **Drift:** `none` — defined state matches detected state
+
+This profile-driven approach means Ansible playbooks can compare desired vs. actual state and alert on drift.
 
 ---
 
 ## How It All Wires Together
 
-1. **Hardware probing** populates YAML files in `homelab-iac/hardware/`.
-2. **`profile_infra.yaml`** references these files via `${INVENTORY.<node>.<field>` variables, mapping hardware to roles and services.
-3. **Ansible playbooks** (like `appliance.yml`) target specific host groups and enforce desired state.
-4. **Drift detection** in the profile layer flags any divergence between defined and detected configurations.
+1. **Hardware probe** collects raw specs → writes YAML files to `homelab-iac/hardware/`.
+2. **Ansible inventory** reads those YAML files to know which hosts exist and their properties.
+3. **`profile_infra.yaml`** declares expected roles, services, and status per node.
+4. **Playbooks** (like `appliance.yml`) target specific hosts and enforce configuration.
+5. **Drift detection** compares `defined` vs. `detected` state in profiles to catch configuration creep.
 
 ---
 
@@ -87,13 +102,7 @@ The `profile_infra.yaml` file defines each node's expected state:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **NIC** | Network Interface Card | Each node's `nic_lines` capture NIC details (MAC, speed, driver) for inventory tracking. |
-| **YAML** | Yet Another Markup Language | All hardware inventories and Ansible configs use YAML as the data format. |
-| **BIOS** | Basic Input/Output System | Firmware version tracked in `agx-orin.yaml` (`bios_version: 36.4.7`). |
-| **NUMA** | Non-Uniform Memory Access | CPU topology detail in `cpu_lines`; relevant for performance tuning on multi-core nodes. |
-| **MAC** | Media Access Control | Hardware address listed per NIC; used for DHCP reservations and network identification. |
-| **DHCP** | Dynamic Host Configuration Protocol | `dnsmasq` on `appliance` can serve DHCP alongside DNS. |
-| **DNS** | Domain Name System | Core function of
+| **
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:02 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:46 AM EST.*
