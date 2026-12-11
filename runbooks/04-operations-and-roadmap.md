@@ -37,13 +37,13 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 2. **Prepare Directory** — Create the service directory on the node (e.g., `/opt/<service>`).
 3. **Deploy Service** — Use Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`.
 4. **Start Service** — Enable via the appropriate init system (`systemd` on most nodes; `OpenRC` on Alpine-based `appliance-pi`).
-5. **Verify Service** — Check status and logs.
+5. **Verify Service** — Check service status and logs to confirm it is running correctly.
 
 ### Verification & Rollback
 
-- **Health Check:** Run a health check to confirm the service is functioning.
+- **Health Check:** Run a health check command to verify the service is functioning.
 - **Logs:** Review service logs for errors or warnings.
-- **Rollback:** If issues are found, rollback the service deployment and troubleshoot.
+- **Rollback:** If issues are found, roll back the deployment and troubleshoot.
 
 ### Post-Deployment Hygiene
 
@@ -57,62 +57,59 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
 
-### 5-Stage Execution Pipeline
+### 3-Tier Execution Pipeline
 
-| Stage | Node | What Happens |
+| Stage | Node (`IP`) | Function |
 |---|---|---|
-| 1 — Map | `orin-nano` (`192.168.1.116:8003`) | Packages repo, streams to `POST /map`, returns AST/contract map |
-| 2 — Scout | `z170n` (`192.168.1.103:8080`) | Identifies minimal target files and line ranges |
-| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Generates verbatim search/replace hunks |
-| 4 — Verify | `ai-master` → `orin-nano` | Applies edits in `/tmp`, re-maps, rejects syntax errors |
-| 5 — Approve | `ai-master` (web UI) | Human reviews diff; files updated only after approval |
+| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target file identification |
+| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
 
-**Key details:**
+**Stage 1 — Map (`orin-nano`):** `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns a compact Markdown AST/Contract map with structured line spans.
 
-- Stage 2 uses `Qwen2.5-Coder-14B` on `z170n` to identify minimal slices. Files ≤ 140 lines are returned in full to preserve context.
-- Stage 3 uses `Qwen2.5-32B` on `agx-orin` with a 1-shot automatic self-heal retry if a search block fails to match.
-- Stage 4 writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
-- Stage 5 renders the diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`), followed by automatic `reload_registry()` hot-reloading.
+**Stage 2 — Scout (`z170n`, `Qwen2.5-Coder-14B`):** Receives the compact map and user task. Identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (returning full files when ≤ 140 lines to preserve context).
 
----
+**Stage 3 — Surgeon (`agx-orin`, `Qwen2.5-32B`):** Receives the Contract Map and exact code slices. Generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
 
-## Sandbox Deployment Lessons
+**Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`):** `verify_and_diff_edits()` copies the repo into `/tmp/raphael_surgery_*`, applies edits using whitespace-tolerant span matching, and re-POSTs the patched tree to `orin-nano:8003/map`. Rejects any patch introducing a `PYTHON_SYNTAX_ERROR`. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
 
-Key lessons from container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`):
-
-- **ARM64 images only** on `sandbox-pi` — always verify container images support `linux/arm64`.
-- **Avoid port `8080`** on `sandbox-pi` — a `python3` service already binds `0.0.0.0:8080`. Use `8088` or higher.
-- **`appliance-pi` runs Alpine** — use `community.general.apk` and `ansible.builtin.service` (OpenRC, not systemd).
-- **SSH inventory precedence** — stale `host_vars` files can override `hosts.yml`; always audit both before running playbooks.
-- **Docker module** — use `community.docker.docker_container`, not `ansible.builtin.docker_container`.
-- **Ticket hygiene** — resolved tickets must be marked `"closed"` in `tickets.json` for accurate tracking.
+**Stage 5 — Human Approval Gate:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
 
 ---
 
-## RAG-Enhanced Lesson System
+## Harness 4-Phase State Machine
 
-Raphael maintains a persistent engineering log (`LESSONS.md`) that feeds into the Qdrant RAG index. Recent commits show:
+Recent refactoring (`3b90bcc`) extracted a deterministic 4-phase state machine governing all tool execution:
 
-- **Incremental sync** now sends deleted document paths during `sync_rag` to keep the index clean.
-- **OtterWiki** is included in `sync_rag` and Qdrant is synced on every commit.
-- **Inline `rag_search`** is kept when verified lessons match, reducing redundant lookups.
+1. **PLAN** — Analyze the request and determine required actions.
+2. **VALIDATE** — Check tool safety invariants against `harness_policy.MUTATING_TOOLS` (commit `f29edaa`).
+3. **EXECUTE** — Run the approved tool calls.
+4. **UPDATE_STATE** — Persist results, update ticket state, and sync.
+
+The watchdog now implements a **2-stage stall abort** with ticket deduplication, max-seq IDs, and secret redaction (commit `dac8ccd`).
 
 ---
 
-## Future Projects & Planned Migrations
+## RAG & Knowledge Sync
+
+Recent commits ensure the RAG pipeline stays current:
+
+- **OtterWiki inclusion:** `sync_rag` now includes OtterWiki content and syncs Qdrant on every commit (`aafa184`).
+- **Deleted document paths:** Incremental `sync_rag` sends deleted document paths to Qdrant for proper index cleanup (`dfe0085`).
+- **Inline search:** `rag_search` stays inline when verified lessons match (`c3af6f0`).
+
+---
+
+## Future Projects
 
 ### Migrate OtterWiki
 
-A documented runbook exists for migrating OtterWiki between nodes:
+A planned migration with four steps:
 
-1. Stop the container on the source node (`docker-compose down`).
-2. Sync data with `rsync -aHAX --numeric-ids` to the target node.
-3. Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `pihole.yml`.
-4. Verify with `--check --diff`, then apply playbooks and confirm `http://wiki.home` loads correctly.
-
-### Flux-Resilient Hardware Standard
-
-A standing rule: never hardcode mutable hardware state (RAM size, DIMMs, GPU model, `/dev/sd*` paths, NIC names) in `profile_infra.yaml`, Ansible playbooks, or systemd units. Keep `profile_infra.yaml` declarative for roles and intended services only.
+1. **Stop Container** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source node.
+2. **Sync Data** — `rsync -aHAX --numeric-ids` the `/opt/otterwiki/app-data/` directory to the target node.
+3. **Update Playbooks** — Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `pihole.yml`. Verify with `--check --diff`.
+4. **Verify & Clean Up** — Confirm `http://wiki.home` loads correctly, then decommission the old host.
 
 ---
 
@@ -120,8 +117,8 @@ A standing rule: never hardcode mutable hardware state (RAM size, DIMMs, GPU mod
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **SOP** | Standard Operating Procedure | The Service Bringup SOP ensures repeatable, safe deployments across all nodes |
-| **AST** | Abstract Syntax Tree | The Scout & Surge
+| **SOP** | Standard Operating Procedure | The Service Bringup SOP ensures consistent, repeatable deployments across all nodes |
+| **AST** | Abstract Syntax Tree | The Map stage parses code into ASTs so
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:58 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:43 AM EST.*
