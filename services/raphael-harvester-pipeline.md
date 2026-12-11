@@ -34,88 +34,97 @@ The Raphael Harvester Pipeline is an automated, multi-stage system for collectin
 
 ### Harvester & Slicer (`worker-01`)
 
-The harvester reads `sources.txt`, which maps each source video URL to one or more `MM:SS-MM:SS` time ranges. It downloads only the specified segments (not full videos), then runs ffmpeg's silence detection to slice each segment into individual clips at natural pause boundaries. This produces a directory of short, speech-only audio files ready for curation.
+The harvester reads `sources.txt`, which maps each source video URL to one or more `MM:SS-MM:SS` time ranges. It downloads only the specified segments (not full videos), then runs ffmpeg's silence detection to slice each segment into individual utterance-length clips. The result is a flat directory of short audio files ready for curation.
 
-The `sources.txt` manifest is generated inline by the Ansible playbook using base64-encoded URLs (decoded at deploy time) paired with hand-curated time ranges. Example entries from the playbook:
+The `sources.txt` manifest is generated inline by the deploy playbook using base64-encoded URLs (decoded at deploy time) paired with hand-curated time ranges. Example entries from the playbook:
 
-- **EP1** — multiple ranges across the episode (e.g., `00:03:25-00:04:45`, `00:09:40-00:11:45`)
-- **S2 Clip** — a single short clip (`00:00:00-00:02:15`)
-- **EP2** — one long range (`00:01:30-00:08:30`)
-- **S1 Full** — five ranges spanning a full episode
+- **EP1** — multiple short ranges (e.g., `00:03:25-00:04:45`)
+- **S2 Clip** — single range `00:00:00-00:02:15`
+- **EP2** — one long range `00:01:30-00:08:30`
+- **S1 Full** — five ranges spanning the full episode
 
-The harvester is **incremental**: it tracks what it has already downloaded and only fetches new segments on subsequent runs, avoiding redundant work.
+### Curation Scripts (`orin-nano`)
 
-### Curation Pipeline (`orin-nano`)
+The curation pipeline on `orin-nano` takes the raw sliced clips and performs quality filtering:
 
-Once raw clips exist, the curation scripts on `orin-nano` perform quality filtering and preparation:
-
-- **`curate_refs.py`** — the main curation script that isolates the Great Sage voice track, applies denoising, normalizes loudness, and runs STT (speech-to-text) to generate reference transcripts.
-- **`filter_pure_sage.py`** — a regex-based filter that scans transcripts and keeps only lines where the Great Sage is the sole speaker, discarding multi-character or narrator segments.
+- **`curate_refs.py`** — the main curation script that isolates the Great Sage voice track, applies denoising, and normalizes audio levels for TTS training readiness.
+- **`filter_pure_sage.py`** — a regex-based dialogue filter that identifies and retains only lines spoken by the Great Sage character, discarding other speakers.
 
 ### Inspection Playbook (Control Node)
 
-The `inspect-tts-env.yml` playbook runs from the control node and uses `ansible.builtin.fetch` to pull `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` into `/tmp/orin-tts-inspect/` locally. This allows review and version-control diffing without SSH-ing into the node.
+The `inspect-tts-env.yml` playbook runs from the control node and uses `ansible.builtin.fetch` to pull `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` into `/tmp/orin-tts-inspect/` on the control node. This allows review and diff-checking of the curation scripts without SSH-ing into `orin-nano` directly.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment Flow
+### Deployment via Ansible
 
-1. **`deploy_raphael_harvester.yml`** targets `worker-01` (configurable via `target_worker` variable, defaults to `worker-01`). It runs with `become: true` (root privileges) under the `maynard` user context.
-2. The playbook creates the directory tree (`/opt/raphael-tts/`, `/opt/raphael-tts/dataset/`) with `0755` permissions owned by `maynard`.
-3. Source URLs are stored as base64-encoded strings in playbook variables (`ep1_url_b64`, `ep2_url_b64`, `s1_full_url_b64`, `raphael_s2_clip_b64`) and decoded at runtime.
-4. The `sources.txt` manifest is written inline via a heredoc (`INNER_EOF`), pairing each decoded URL with its time ranges.
-5. The `harvest_dataset.py` script is deployed to `/opt/raphael-tts/scripts/`.
+The entire pipeline is deployed through `homelab-iac/playbooks/deploy_raphael_harvester.yml`:
+
+- **Target host:** `worker-01` (configurable via `target_worker` variable)
+- **Privilege escalation:** `become: true` (runs as root)
+- **User context:** Files are owned by `maynard` (or `ansible_user`)
+
+**Deployment steps:**
+
+1. Creates dataset staging directories (`/opt/raphael-tts/` and `/opt/raphael-tts/dataset/`) with `0755` permissions.
+2. Generates `sources.txt` inline using a heredoc (`INNER_EOF`), writing URL-to-timerange mappings.
+3. Deploys `harvest_dataset.py` — the incremental batch harvester and ffmpeg silence-slicer script.
 
 ### Data Flow
 
 ```
-sources.txt → harvest_dataset.py → raw clips in dataset/
-                                         ↓
-                              (manual or scripted transfer)
-                                         ↓
-              orin-nano: curate_refs.py → filtered, normalized WAVs + transcripts
-                                         ↓
-              filter_pure_sage.py → Great Sage-only dialogue lines
-                                         ↓
-                              Piper TTS training dataset
+sources.txt (URL + time ranges)
+        │
+        ▼
+harvest_dataset.py (worker-01)
+  • Downloads segments via yt-dlp/ffmpeg
+  • Silence-detects and slices into clips
+        │
+        ▼
+/opt/raphael-tts/dataset/ (raw clips)
+        │
+        ▼  [transfer to orin-nano]
+        │
+curate_refs.py (orin-nano)
+  • Voice isolation, denoise, normalize
+        │
+        ▼
+filter_pure_sage.py (orin-nano)
+  • Regex filter: Great Sage dialogue only
+        │
+        ▼
+Training-ready audio → Piper TTS dataset
 ```
 
-### Key Playbook Variables
+### Inspection & Review
 
-| Variable | Value | Role |
-|----------|-------|------|
-| `raphael_user` | `maynard` | File ownership |
-| `raphael_dir` | `/opt/raphael-tts` | Root working dir |
-| `dataset_dir` | `/opt/raphael-tts/dataset` | Clip staging |
-| `dataset_root` | `/opt/raphael-tts-dataset` | Curation workspace (orin-nano) |
-| `fetch_dir` | `/tmp/orin-tts-inspect` | Local inspection copy |
+The `inspect-tts-env.yml` playbook provides a pull-based review mechanism:
 
-### Recent Pipeline Changes
-
-Recent commits show the pipeline integrating with the broader homelab RAG (Retrieval-Augmented Generation) system:
-
-- **`sync_rag`** now includes OtterWiki and sends deleted document paths during incremental syncs, keeping the vector store in Qdrant current.
-- **Qdrant sync** runs on every commit, ensuring the knowledge base stays fresh.
-- The harness uses a **4-phase state machine** (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) for safe tool execution, with a tool safety invariant synced against `harness_policy.MUTATING_TOOLS`.
+- **Host:** `orin-nano`
+- **Fetched files:** `curate_refs.py`, `filter_pure_sage.py`
+- **Destination:** `/tmp/orin-tts-inspect/` (flat, on control node)
+- **Facts:** `gather_facts: false` (lightweight, no fact-gathering overhead)
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | The end goal — training a Piper TTS voice model for the Great Sage character |
-| **STT** | Speech-to-Text | Used in curation to generate transcripts from audio clips for filtering |
-| **RAG** | Retrieval-Augmented Generation | The pipeline feeds curated data into the homelab's RAG knowledge base via `sync_rag` |
-| **IaC** | Infrastructure as Code | Entire pipeline is deployed via Ansible playbooks in `homelab-iac` |
-| **ffmpeg** | Fast Forward Moving Picture Experts Group | The audio tool used for silence detection and clip slicing |
-| **WAV** | Waveform Audio File Format | Standard uncompressed audio format for TTS training inputs |
-| **KV-cache** | Key-Value Cache | Referenced in harness state management; stores intermediate results between pipeline phases |
-| **OOM** | Out of Memory | Relevant when processing large audio batches on resource-constrained nodes like `orin-nano` |
-| **TTL** | Time to Live | Governs cache expiry in the RAG sync pipeline to prevent stale entries |
-| **Heredoc** | Here Document | Bash syntax used in the playbook to write `sources.txt
+|-----------|-----------|---------------------|
+| TTS | Text-to-Speech | The end goal — Piper TTS model trained on curated Great Sage audio |
+| STT | Speech-to-Text | Used in curation to verify transcript alignment of clips |
+| IaC | Infrastructure as Code | The pipeline is fully declarative via Ansible playbooks in `homelab-iac` |
+| ffmpeg | Free (formerly Fast) Media Manager | Core tool for downloading segments and silence-based slicing |
+| MM:SS | Minutes:Seconds | Timestamp format used in `sources.txt` to define clip ranges |
+| regex | Regular Expression | Pattern-matching used by `filter_pure_sage.py` to isolate Great Sage dialogue |
+| b64 | Base64 Encoding | Source URLs are stored base64-encoded in the playbook for obfuscation |
+| heredoc | Here-Document | Shell technique used inline in the playbook to generate `sources.txt` |
+| fetch | Ansible Fetch Module | Pulls files from a remote host to the control node for inspection |
+| OOM | Out of Memory | Relevant when processing long audio segments — slicing prevents memory pressure |
+
+**Why this matters:** The pipeline demonstrates a complete IaC-driven ML data preparation workflow — from raw source material to training-ready dataset — with zero manual SSH steps. Every stage is reproducible, version-controlled, and inspectable from the control node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:10 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:56 PM EST.*
