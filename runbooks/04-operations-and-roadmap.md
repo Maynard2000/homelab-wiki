@@ -43,7 +43,7 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 - **Health Check:** Run a health check command to verify the service is functioning.
 - **Logs:** Review service logs for errors or warnings.
-- **Rollback:** If issues are found, roll back the deployment and troubleshoot.
+- **Rollback:** If issues arise, roll back the deployment and troubleshoot.
 
 ### Post-Deployment Hygiene
 
@@ -55,23 +55,23 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 ## Scout & Surgeon AST Code-Editing Pipeline
 
-The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
+The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) enables Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
 
 ### 3-Tier Execution Pipeline
 
 | Stage | Node (`IP`) | Function |
 |---|---|---|
 | Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Target file identification |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target file slicing |
 | Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
 
-**Stage 1 — Map (`orin-nano`):** `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns a compact Markdown AST/Contract map with structured line spans.
+**Stage 1 — Map (`orin-nano`):** `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. The node returns a compact Markdown AST/Contract map with structured line spans.
 
-**Stage 2 — Scout (`z170n`, `Qwen2.5-Coder-14B`):** Receives the compact map and user task. Identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (returning full files when ≤ 140 lines to preserve context).
+**Stage 2 — Scout (`z170n`):** Receives the map and user task. Identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (returning full files when ≤ 140 lines to preserve context).
 
-**Stage 3 — Surgeon (`agx-orin`, `Qwen2.5-32B`):** Receives the Contract Map and exact code slices. Generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
+**Stage 3 — Surgeon (`agx-orin`):** Receives the Contract Map and exact code slices. Generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
 
-**Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`):** `verify_and_diff_edits()` copies the repo into `/tmp/raphael_surgery_*`, applies edits using whitespace-tolerant span matching, and re-POSTs the patched tree to `orin-nano:8003/map`. Rejects any patch introducing a `PYTHON_SYNTAX_ERROR`. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+**Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`):** `verify_and_diff_edits()` copies the repo into `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, and re-POSTs the patched tree to `orin-nano:8003/map`. Rejects patches introducing `PYTHON_SYNTAX_ERROR`. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
 
 **Stage 5 — Human Approval Gate:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
 
@@ -81,22 +81,22 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.
 
 Recent refactoring (`3b90bcc`) extracted a deterministic 4-phase state machine governing all tool execution:
 
-1. **PLAN** — Analyze the request and determine required actions.
-2. **VALIDATE** — Check tool safety invariants against `harness_policy.MUTATING_TOOLS` (commit `f29edaa`).
+1. **PLAN** — Determine which tools to invoke.
+2. **VALIDATE** — Check tool safety invariants against `harness_policy.MUTATING_TOOLS`.
 3. **EXECUTE** — Run the approved tool calls.
-4. **UPDATE_STATE** — Persist results, update ticket state, and sync.
+4. **UPDATE_STATE** — Persist results, close tickets, sync state.
 
-The watchdog now implements a **2-stage stall abort** with ticket deduplication, max-seq IDs, and secret redaction (commit `dac8ccd`).
+The watchdog now implements a **2-stage stall abort** with ticket deduplication, max-seq IDs, and secret redaction (`dac8ccd`).
 
 ---
 
-## RAG & Knowledge Sync
+## RAG-Enhanced Lesson System
 
-Recent commits ensure the RAG pipeline stays current:
+Lessons learned are persisted in `LESSONS.md` and indexed into Qdrant for retrieval-augmented generation. Recent commits ensure:
 
-- **OtterWiki inclusion:** `sync_rag` now includes OtterWiki content and syncs Qdrant on every commit (`aafa184`).
-- **Deleted document paths:** Incremental `sync_rag` sends deleted document paths to Qdrant for proper index cleanup (`dfe0085`).
-- **Inline search:** `rag_search` stays inline when verified lessons match (`c3af6f0`).
+- **OtterWiki** is included in `sync_rag` and Qdrant is synced on every commit (`aafa184`).
+- **Deleted document paths** are sent during incremental `sync_rag` to keep the index clean (`dfe0085`).
+- `rag_search` stays inline when verified lessons match (`c3af6f0`).
 
 ---
 
@@ -104,21 +104,21 @@ Recent commits ensure the RAG pipeline stays current:
 
 ### Migrate OtterWiki
 
-A planned migration with four steps:
-
-1. **Stop Container** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source node.
-2. **Sync Data** — `rsync -aHAX --numeric-ids` the `/opt/otterwiki/app-data/` directory to the target node.
-3. **Update Playbooks** — Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `pihole.yml`. Verify with `--check --diff`.
-4. **Verify & Clean Up** — Confirm `http://wiki.home` loads correctly, then decommission the old host.
+1. **Stop Container:** `docker-compose -f /opt/otterwiki/docker-compose.yml down` on source node.
+2. **Sync Data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`.
+3. **Update Playbooks:** Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and upstream IP in `pihole.yml`. Verify with `ansible-playbook --check --diff`.
+4. **Verify & Clean Up:** Confirm `http://wiki.home` loads correctly, then decommission old host.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
+| TLA / Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **SOP** | Standard Operating Procedure | The Service Bringup SOP ensures consistent, repeatable deployments across all nodes |
-| **AST** | Abstract Syntax Tree | The Map stage parses code into ASTs so
+| **SOP** | Standard Operating Procedure | Ensures repeatable, safe service deployments |
+| **AST** | Abstract Syntax Tree | Structural code representation used by the Map stage for contract verification |
+| **RAG** | Retrieval-Augmented Generation | Lets Raphael query Qdrant for relevant lessons before answering |
+| **IaC** | Infrastructure as Code | Ansible playbooks in `homelab
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:43 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:28 AM EST.*
