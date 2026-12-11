@@ -16,73 +16,91 @@ The architecture promotes five core principles:
 
 ## Node Roles & Hardware Topology
 
-| Node (`hostname` / `IP`) | Hardware | RAM | Role |
+| Node (`hostname` (`IP`)) | Hardware | RAM | Role |
 |:---|:---|:---|:---|
 | `ai-master` (`192.168.1.102`) | i5-8500T, no GPU | 15 GB | Control Plane |
 | `orin-nano` (`192.168.1.116`) | Jetson Orin NX, Orin GPU | 15.3 GB | Tier-0: Sensory & Memory |
 | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti | 15.1 GB | Tier-1: Fast Tactician |
 | `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, Orin GPU | 30 GB | Tier-2: Deep Strategist |
-| `pihole` (`192.168.1.2`) | Raspberry Pi 4B v1.1 | 3.7 GB | DNS / Ad-blocking |
-| `sandbox` (`192.168.1.99`) | Raspberry Pi 4B v1.5 | 3.7 GB | Experimentation |
-| `appliance` (`192.168.1.167`) | Raspberry Pi 4B v1.5 | 7.6 GB | Utility / Appliance |
-| `worker-01` (`192.168.1.196`) | Raspberry Pi 4B v1.1 | 3.7 GB | General Worker |
+| `pihole` (`192.168.1.2`) | Raspberry Pi 4B, no GPU | 3.7 GB | DNS / Ad-blocking |
+| `sandbox` (`192.168.1.99`) | Raspberry Pi 4B, no GPU | 3.7 GB | Experimentation |
+| `appliance` (`192.168.1.167`) | Raspberry Pi 4B, no GPU | 7.6 GB | Edge Appliance |
+| `worker-01` (`192.168.1.196`) | Raspberry Pi 4B, no GPU | 3.7 GB | General Worker |
 
 ---
 
-## Service & Port Map
+## The 3-Tier Inference Architecture
 
-### `agx-orin` (`192.168.1.128`) — Tier-2 Deep Strategist
+Each tier runs a dedicated `llama-server` instance serving a specific model class, isolated on its own hardware:
 
-- **llama-server** — port `8080`, unit `llama-server.service`. Runs `Qwen4-35B-A3B-UD-IQ4_XS` (35B MoE reasoning model). Handles complex multi-file code surgery and architectural planning.
-- **raphael-rag** — port `8002`, unit `raphael-rag.service`. Semantic RAG search endpoint for document retrieval and knowledge grounding.
-- **qdrant** — port `6333`, unit `qdrant.service`. Vector database backing the RAG pipeline.
+### Tier-0 — Sensory & Memory (`orin-nano`)
 
-### `maynard-Z170N-Gaming-5` (`192.168.1.103`) — Tier-1 Fast Tactician
+- **Model:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port `8085` (router/triage)
+- **Services:** STT (port `8001`), TTS (port `8880`), Mapper (port `8003`)
+- **Purpose:** Handles voice transcription, speech synthesis, router triage, and context mapping. Lightweight enough to run real-time audio pipelines without blocking inference.
 
-- **llama-server** — port `8080`. Runs `qwen2.5-coder-7b` on the GTX 1080 Ti's discrete VRAM. Delivers high-token-rate responses for everyday queries and tool loops.
+### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
 
-### `orin-nano` (`192.168.1.116`) — Tier-0 Sensory & Memory
+- **Model:** `qwen2.5-coder-7b` on port `8080`
+- **Hardware:** GTX 1080 Ti discrete VRAM (11 GB)
+- **Purpose:** High-speed code generation and tactical queries. Dedicated discrete VRAM means zero contention with other workloads.
 
-- **Router** — port `8085`. Lightweight routing layer (`ROUTER_URL`) that dispatches requests to the appropriate inference tier.
-- **STT** — port `8001`. Voice transcription endpoint (`/v1/audio/transcriptions`).
-- **TTS** — port `8880`. Speech synthesis endpoint (`/v1/audio/speech`).
-- **Mapper** — port `8003`. Network/service discovery mapper.
-- **Model** — `Qwen2.5-3B-Instruct-Q4_K_M.gguf` for lightweight local tasks.
+### Tier-2 — Deep Strategist (`agx-orin`)
 
-### `ai-master` (`192.168.1.102`) — Control Plane
-
-- Runs the Raphael orchestrator (Python/FastAPI). No heavy model weights or vector DBs.
-- Default local LLM endpoint: `127.0.0.1:8080` (configurable via `LLM_HOST`/`LLM_PORT`).
-- PXE HTTP service on port `8081` for network boot provisioning.
+- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` on port `8080`
+- **Services:** Qdrant vector DB (port `6333`), Raphael-RAG (port `8002`)
+- **Purpose:** Complex multi-step planning, architectural reasoning, and RAG-augmented deep analysis. 30 GB unified memory accommodates the 35B MoE model.
 
 ---
 
-## How It's Wired Together
+## Control Plane (`ai-master`)
 
-### Configuration Flow
+The `ai-master` node runs **no model weights**. It hosts:
 
-`config.py` is the single source of truth for all endpoint URLs. It reads from `.env` and falls back to hardcoded defaults. Key data flows:
+- **Raphael Runner** — Python/FastAPI orchestrator with a 4-phase state machine: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`
+- **Router Triage** — classifies incoming queries and dispatches to the correct tier
+- **Tool Registry** — manages available tools and their invocation schemas
+- **Wiki Planner** — auto-generates and curates documentation pages
 
-1. **User query** arrives at `ai-master`'s FastAPI orchestrator.
-2. The **router** on `orin-nano:8085` classifies complexity and routes to the right tier.
-3. Simple queries → `maynard-Z170N-Gaming-5:8080` (fast 7B coder).
-4. Complex planning → `agx-orin:8080` (35B reasoning model).
-5. RAG-augmented queries hit `agx-orin:8002` → Qdrant `6333` for vector search.
-6. Voice input → `orin-nano:8001` (STT) → orchestrator → TTS `orin-nano:8880` for spoken output.
-
-### Deployment & IaC
-
-All worker services are managed via **Ansible playbooks** in `~/homelab-iac`. The `profile_infra.yaml` file defines each node's roles, services, and expected state using a three-state model:
-
-- **Defined** — operator-authored intent (authoritative).
-- **Detected** — machine-observed reality (read-only, refreshed by discovery).
-- **Future** — planned work (excluded from drift calculations).
-
-Each node's `status.drift` field reports `none` when defined and detected states match. Services run as **systemd units** (or openrc on Alpine-based Pi nodes), and `inventory.json` is the live discovery snapshot updated via periodic probing.
-
-### Recent Changes
-
-Recent commits tightened context-window handling (`n_ctx=active_ctx_limit` passed to telemetry parsing), clamped `max_tokens` dynamically for 8K context, gated multi-hop loops to spool tools, and added cross-repo zero-match fallback to `grep_repo`. Model identifiers in `config.py` now explicitly track each node's loaded GGUF path for accurate routing.
+Configuration flows through `config.py` and `.env`, with all service URLs resolved from environment variables pointing to the appropriate tier endpoints.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:29 PM EST.*
+
+## Data Flow & Wiring
+
+1. **User query** arrives at `ai-master` control plane
+2. **Router triage** (`orin-nano:8085`) classifies complexity
+3. **Fast-path queries** (OOM, incidents, lessons) route directly to `rag_search`
+4. **Simple tactical queries** → `maynard-Z170N:8080` (Tier-1)
+5. **Deep reasoning** → `agx-orin:8080` (Tier-2)
+6. **RAG pipeline** queries Qdrant (`agx-orin:6333`) via `raphael-rag` (`agx-orin:8002`)
+7. **Voice I/O** handled entirely on `orin-nano` (STT `:8001`, TTS `:8880`)
+
+All nodes communicate over the LAN via HTTP. SSH key-based auth (`SSH_USER`, `SSH_KEY_PATH`) enables Ansible provisioning from the control plane.
+
+---
+
+## Deployment & IaC
+
+- **Ansible playbooks** in `~/homelab-iac` define all services declaratively
+- **`profile_infra.yaml`** tracks defined vs. detected state per node, with drift detection
+- **`inventory.json`** is the machine-observed source of truth, refreshed by discovery
+- **systemd units** manage all services (`qdrant.service`, `llama-server.service`, `raphael-rag.service`)
+- **Git commits** trigger `sync_rag` and Qdrant re-indexing, keeping semantic search current
+
+---
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Meaning | Why It Matters Here |
+|:---|:---|:---|
+| IaC | Infrastructure as Code | All node provisioning is declarative via Ansible YAML—no manual SSH config |
+| RAG | Retrieval-Augmented Generation | Qdrant + raphael-rag give the LLM access to indexed homelab knowledge |
+| STT | Speech-to-Text | Voice transcription runs on orin-nano (`:8001`) |
+| TTS | Text-to-Speech | Speech synthesis runs on orin-nano (`:8880`) |
+| MoE | Mixture of Experts | Qwen4-35B-A3B uses MoE architecture—only 3B active params despite 35B total |
+| OOM | Out of Memory | Fast-path routing catches OOM queries for instant incident response |
+|
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:40 PM EST.*
