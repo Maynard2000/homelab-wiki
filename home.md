@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 08:18 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 08:21 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -93,7 +93,7 @@
 | Operational Runbooks & Future Roadmap | [`runbooks/04-operations-and-roadmap`](/runbooks/04-operations-and-roadmap) | 2026-12-11 07:28 AM EST |
 | Lessons Learned & Future Roadmap | [`docs/07-lessons-and-future-projects`](/docs/07-lessons-and-future-projects) | 2026-12-11 08:15 AM EST |
 | Service Bring-Up Standard Operating Procedure | [`docs/08-service-bringup-sop`](/docs/08-service-bringup-sop) | 2026-12-11 08:18 AM EST |
-| Scout & Surgeon AST Code-Editing Workflow | [`docs/09-scout-and-surgeon-workflow`](/docs/09-scout-and-surgeon-workflow) | 2026-12-11 04:37 AM EST |
+| Scout & Surgeon AST Code-Editing Workflow | [`docs/09-scout-and-surgeon-workflow`](/docs/09-scout-and-surgeon-workflow) | 2026-12-11 08:21 AM EST |
 | OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-11 04:39 AM EST |
 | TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-11 04:59 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-11 05:08 AM EST |
