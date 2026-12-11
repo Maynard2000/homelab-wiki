@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 05:25 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 05:27 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -96,7 +96,7 @@
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-11 05:16 PM EST |
 | Raphael Mapper Contract & Orchestration | [`services/raphael-mapper-contract`](/services/raphael-mapper-contract) | 2026-12-11 05:22 PM EST |
 | SAGE Dataset Filtering & Finetuning Pipeline | [`services/sage-dataset-pipeline`](/services/sage-dataset-pipeline) | 2026-12-11 05:25 PM EST |
-| Nightly TTS Trainer Service | [`services/nightly-tts-trainer`](/services/nightly-tts-trainer) | 2026-12-11 01:42 PM EST |
+| Nightly TTS Trainer Service | [`services/nightly-tts-trainer`](/services/nightly-tts-trainer) | 2026-12-11 05:27 PM EST |
 | Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | 2026-12-11 01:45 PM EST |
 | Raphael Train Scripts & Fine-Tuning | [`services/raphael-train-scripts`](/services/raphael-train-scripts) | 2026-12-11 01:48 PM EST |
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-11 01:50 PM EST |
