@@ -48,37 +48,44 @@ Port `8080` was originally attempted but failed with `address already in use` be
 
 ### Ansible Playbook: `sandbox_nginx.yml`
 
-The entire sandbox setup is codified in a single Ansible playbook targeting the `sandbox` host group. Here's the task flow:
+The entire sandbox setup is codified in a single Ansible playbook. Here is the task flow:
 
 1. **Install Docker** — `ansible.builtin.package` ensures `docker.io` is present with `update_cache: true`.
 2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
 3. **Start Docker service** — `ansible.builtin.service` sets `docker` to `started` and `enabled: true` (systemd unit).
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, maps port `8088:80`, and sets `restart_policy: unless-stopped`.
+4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, maps `8088:80`, and sets `restart_policy: unless-stopped`.
 5. **Verify HTTP response** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay until HTTP 200 is returned.
 6. **Report status** — `ansible.builtin.debug` prints the final verification message.
 
 ### Inventory & Connection
 
-The Ansible inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. It uses a standard YAML structure (`all → children → sandbox / appliance`) with `ansible_connection: ssh` and the SSH key at `/home/maynard/.ssh/id_ed25519`. An early mistake used `ansible_connection: local`, which would have executed tasks on `ai-master` instead of the remote Pi — this was caught and corrected.
+The inventory file lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. It uses a standard YAML structure (`all → children → sandbox / appliance`) with `ansible_connection: ssh` and the SSH key at `/home/maynard/.ssh/id_ed25519`. An early mistake used `ansible_connection: local`, which would have run tasks on `ai-master` instead of the Pi — this was caught and corrected.
 
 ### Data Flow Summary
 
 ```
 ai-master (Ansible control node)
-  │  SSH (id_ed25519)
+  │  SSH (ed25519 key)
   ▼
 sandbox (192.168.1.99)
   ├── systemd: docker.service (enabled, started)
+  ├── group: docker → user maynard
   └── container: nginx_sandbox
-        └── port 8088 → 80 (nginx:alpine)
+        └── 0.0.0.0:8088 → container:80 (nginx:alpine)
 ```
 
-### Lessons Learned (from `LESSONS.md`)
+### Relationship to Other Nodes
 
-- **Always verify `ansible_connection` is SSH** before running playbooks against `.99` — never `local`.
-- **ARM64 image check:** Every container image must support `linux/arm64` or it will fail to pull/run.
-- **Port conflicts:** Check for existing listeners (`ss -tlnp`) before assigning host ports. Port `8080` was already occupied by a `python3` process.
-- **Hardware inventory is declarative:** `~/homelab-iac/hardware/sandbox.yaml` is the sole source of truth for hardware specs. Playbooks should use `ansible_facts` and capability checks rather than hardcoding hardware assumptions.
+The lessons-learned file (`LESSONS.md`) also references `appliance-pi` (`192.168.1.167`), an Alpine Linux node using `apk` + OpenRC (no systemd). The sandbox is where patterns are tested first; appliance-pi receives hardened, proven deployments. Both nodes share the same Ansible inventory structure but differ in package managers and init systems.
+
+---
+
+## Key Lessons & Gotchas
+
+- **ARM64 image compatibility** — Always verify `linux/arm64` support before pulling images. The Pi 4 cannot run `amd64`-only images.
+- **Port conflicts** — Port `8080` is occupied by a `python3` process on the sandbox. Always check `ss -tlnp` before assigning host ports.
+- **SSH vs. local connection** — Inventory must specify `ansible_connection: ssh` for remote nodes. Using `local` silently executes on the control node.
+- **Hardware inventory is declarative** — `~/homelab-iac/hardware/<node>.yaml` is the sole source of truth for hardware specs. Keep `profile_infra.yaml` for roles and intended services only.
 
 ---
 
@@ -86,18 +93,21 @@ sandbox (192.168.1.99)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The sandbox is provisioned entirely via Ansible playbooks and YAML inventories — no manual SSH configuration. |
-| **SSH** | Secure Shell | The protocol used by `ai-master` to remotely execute Ansible tasks on the sandbox node. |
-| **YAML** | Yet Another Markup Language | The format for Ansible inventories, playbooks, and hardware inventory files. |
-| **ARM64 / aarch64** | 64-bit ARM Architecture | The Pi 4's CPU architecture; container images must be built for this platform. |
-| **eMMC** | embedded MultiMediaCard | The 7.4 GB onboard flash storage on the Raspberry Pi. |
-| **zram** | Compressed RAM Swap | Provides swap space in compressed memory, reducing I/O on the slow eMMC. |
-| **NIC** | Network Interface Card | The `eth0` (wired) and `wlan0` (wireless) network interfaces on the Pi. |
-| **HTTP** | HyperText Transfer Protocol | Used by the verification task to confirm Nginx is responding on port 8088. |
-| **RAG** | Retrieval-Augmented Generation | Referenced in recent commits (`sync_rag`, `sync Qdrant`) — the sandbox node's lessons feed into the RAG pipeline. |
-| **systemd** | System Daemon | The init system on Raspberry Pi OS that manages the Docker service lifecycle. |
-| **NUMA** | Non-Uniform Memory Access | A CPU memory architecture detail probed in the hardware inventory (node0/node1). |
-| **MAC** | Media Access Control | The unique hardware address of each network interface, used for DHCP reservations. |
+| **IaC** | Infrastructure as Code | The sandbox is provisioned entirely through Ansible playbooks and YAML inventories — no manual SSH configuration. |
+| **SSH** | Secure Shell | The protocol used by `ai-master` to remotely manage the sandbox over the LAN. |
+| **YAML** | Yet Another Markup Language | The format for Ansible playbooks, inventories, and hardware inventory files. |
+| **eMMC** | embedded MultiMediaCard | The 7.4 GB onboard flash storage on the Raspberry Pi 4. |
+| **NUMA** | Non-Uniform Memory Access | The Pi 4's CPU topology exposes two NUMA nodes; relevant for performance tuning. |
+| **MAC** | Media Access Control | Unique hardware address for each network interface (`eth0`, `wlan0`). |
+| **TLA** | Three-Letter Acronym | This glossary section itself — a convention for demystifying jargon. |
+| **HTTP** | HyperText Transfer Protocol | The protocol used to verify the Nginx container responds with status 200. |
+| **RAG** | Retrieval-Augmented Generation | The homelab's knowledge pipeline; lessons learned on the sandbox feed into RAG sync. |
+| **KV** | Key-Value | Refers to key-value pair storage patterns used in inventory and configuration files. |
+| **PXE** | Preboot Execution Environment | Not used on sandbox, but relevant to other homelab nodes for network booting. |
+| **OOM** | Out of Memory | A risk on the Pi 4's limited RAM; compressed swap (`zram0`) helps mitigate it. |
+| **TTL** | Time to Live | DNS/cache expiry concept; also applies to container restart policies and retry logic. |
+| **AST** | Abstract Syntax Tree | Used internally by Ansible to parse playbooks before execution. |
+| **MoE** | Mixture of Experts | An AI model architecture
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:30 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:16 PM EST.*
