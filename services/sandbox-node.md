@@ -51,41 +51,44 @@ Port `8080` was originally attempted but failed with `address already in use` be
 The entire sandbox setup is codified in a single Ansible playbook. Here is the task flow:
 
 1. **Ensure Docker is installed** — Uses `ansible.builtin.package` to install `docker.io` with `update_cache: true`.
-2. **Add user to docker group** — `ansible.builtin.user` appends `maynard` to the `docker` group.
-3. **Start Docker service** — `ansible.builtin.service` starts and enables the `docker` systemd unit.
-4. **Run Nginx container** — `community.docker.docker_container` pulls `nginx:alpine`, maps port `8088→80`, and sets `restart_policy: unless-stopped`.
-5. **Verify Nginx responds** — `ansible.builtin.uri` polls `http://192.168.1.99:8088` up to 10 times (2-second delay) expecting HTTP 200. This task runs with `delegate_to: localhost` so the check originates from `ai-master`, not the sandbox itself.
-6. **Report status** — A debug message confirms the verification result.
+2. **Add user to docker group** — Appends `maynard` to the `docker` group via `ansible.builtin.user`.
+3. **Start Docker service** — Enables and starts the `docker` systemd unit via `ansible.builtin.service`.
+4. **Run Nginx container** — Uses `community.docker.docker_container` to pull `nginx:alpine`, bind port `8088:80`, and set `restart_policy: unless-stopped`.
+5. **Verify Nginx responds** — A `delegate_to: localhost` task hits `http://192.168.1.99:8088` from the control node (`ai-master`), retrying up to 10 times with a 2-second delay, expecting HTTP 200.
+6. **Report status** — Outputs the verification result via `ansible.builtin.debug`.
 
 ### Inventory & Connection
 
-The sandbox inventory lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. It uses a standard YAML structure (`all → children → sandbox / appliance`) with `ansible_connection: ssh` and the SSH key at `/home/maynard/.ssh/id_ed25519`. An earlier version mistakenly used `ansible_connection: local`, which would have run tasks on `ai-master` instead of the remote Pi — this was caught and fixed.
+The inventory file lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. It uses a standard YAML structure (`all → children → sandbox / appliance`) with `ansible_connection: ssh` and the SSH key at `/home/maynard/.ssh/id_ed25519`. An earlier version mistakenly used `ansible_connection: local`, which would have executed tasks on `ai-master` instead of the remote Pi — this was caught and corrected.
 
 ### Data Flow Summary
 
 ```
-ai-master (Ansible control node)
+ai-master (control node)
   │
-  ├── SSH (port 22) ──► sandbox (192.168.1.99)
-  │                        ├── docker.service (systemd)
-  │                        └── nginx_sandbox container
-  │                              └── :8088 → :80 (Nginx)
+  ├─ SSH (id_ed25519) ──► sandbox (192.168.1.99)
+  │                          ├─ docker.io (systemd)
+  │                          ├─ nginx_sandbox container
+  │                          │    └─ :8088 → :80
+  │                          └─ python3 (:8080, pre-existing)
   │
-  └── HTTP (port 8088) ──► verification probe (delegate_to: localhost)
+  └─ HTTP verify ──► http://192.168.1.99:8088
 ```
 
-### Hardware Inventory File
+The verification step runs **from** `ai-master` (not from the sandbox itself), confirming that the container is reachable over the LAN, not just localhost.
 
-The canonical hardware spec is stored in `~/homelab-iac/hardware/sandbox.yaml`. This file is the **sole source of truth** for hardware details — it is probed and updated automatically (last probe: `2026-12-10T06:30:42Z`). Playbooks should remain hardware-agnostic, using `ansible_facts` and capability checks rather than hardcoding specs.
+### Relationship to Other Nodes
+
+The lessons-learned file references a second target node, `appliance-pi` (`192.168.1.167`), running Alpine Linux with OpenRC (no systemd). The sandbox is where you prototype; `appliance-pi` is where hardened, tested configurations get deployed. The two nodes share the same Ansible inventory but require different package managers (`apt` vs `apk`) and service managers (`systemd` vs `OpenRC`).
 
 ---
 
-## Lessons Learned & Gotchas
+## Key Lessons & Gotchas
 
-- **ARM64 image compatibility:** Always verify that container images publish `linux/arm64` manifests before deploying to this node.
-- **Port conflicts:** A `python3` service occupies port `8080`. Check for existing listeners before assigning new host ports.
-- **SSH connection:** Always confirm `ansible_connection` is set to `ssh` (never `local`) before running playbooks against `192.168.1.99`.
-- **Companion node:** The `appliance-pi` (`192.168.1.167`) runs Alpine Linux with OpenRC (no systemd). Playbooks targeting that node must use `community.general.apk` and `ansible.builtin.service` with OpenRC semantics — do not reuse sandbox playbooks directly.
+- **ARM64 image compatibility** — Always verify that a container image publishes `linux/arm64` manifests before deploying to sandbox.
+- **Port conflicts** — Port `8080` is occupied by a pre-existing `python3` service. Check `ss -tlnp` before assigning new port bindings.
+- **SSH connection** — Never let `ansible_connection` default to `local` when targeting `192.168.1.99`; always confirm it is set to `ssh`.
+- **Hardware inventory** — `~/homelab-iac/hardware/sandbox.yaml` is the sole source of truth for hardware specs. Keep `profile_infra.yaml` declarative for roles and intended services only.
 
 ---
 
@@ -93,16 +96,17 @@ The canonical hardware spec is stored in `~/homelab-iac/hardware/sandbox.yaml`. 
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **ARM64 / aarch64** | 64-bit ARM architecture | The Pi 4 uses ARM64, not x86. Container images must have matching architecture builds or they won't run. |
-| **eMMC** | embedded MultiMediaCard | The Pi's onboard flash storage (7.4 GB here). Limited space means you must be selective about images. |
-| **MAC** | Media Access Control | A unique hardware address for each network interface, used for DHCP reservations and network identification. |
-| **SSH** | Secure Shell | The protocol Ansible uses to remotely execute tasks on the sandbox over the network. |
-| **YAML** | Yet Another Markup Language | The format used for Ansible inventories, playbooks, and hardware inventory files. |
-| **IaC** | Infrastructure as Code | The practice of defining server and container configs in version-controlled files (playbooks, YAML) rather than manual setup. |
-| **NUMA** | Non-Uniform Memory Access | A memory architecture concept; the Pi 4 reports two NUMA nodes but in practice shares memory uniformly on this SoC. |
-| **SoC** | System on a Chip | The Raspberry Pi 4's BCM2711 chip integrates CPU, GPU, network, and I/O on a single die. |
-| **HTTP** | HyperText Transfer Protocol | The protocol used by the verification task to confirm Nginx is responding with a 200 status code. |
-| **systemd** | System Daemon | The init system and service manager on Raspberry Pi OS; Docker runs as a systemd unit that starts on boot. |
+| **ARM64 / aarch64** | 64-bit ARM architecture | The Pi 4 uses ARM64, so container images must have `linux/arm64` builds — x86-only images will fail. |
+| **eMMC** | embedded MultiMediaCard | The Pi's onboard 7.4 GB storage (`mmcblk0`). Limited space means you must be selective about images. |
+| **SSH** | Secure Shell | The protocol Ansible uses to remotely execute tasks on the sandbox over the LAN. |
+| **YAML** | Yet Another Markup Language | The format for Ansible inventories, playbooks, and hardware inventory files. |
+| **HTTP** | HyperText Transfer Protocol | Used in the verification step to confirm Nginx is responding with status 200. |
+| **IaC** | Infrastructure as Code | The entire sandbox setup is defined in version-controlled Ansible playbooks, not manual commands. |
+| **NUMA** | Non-Uniform Memory Access | Listed in CPU topology; the Pi 4 reports two NUMA nodes, relevant for performance tuning. |
+| **MAC** | Media Access Control | Hardware address of each NIC, used for DHCP reservations and network identification. |
+| **NIC** | Network Interface Card | `eth0` (wired, active) and `wlan0` (wireless, down) are the two network interfaces. |
+| **zram** | Compressed RAM block device | Provides compressed swap in memory, extending the Pi's limited RAM without wearing out eMMC. |
+| **systemd** | System and Service Manager | The init system on
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:13 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:58 AM EST.*
