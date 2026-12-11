@@ -17,7 +17,7 @@ The following tools are registered and available to the agent harness:
 | Tool | Purpose |
 |------|---------|
 | `audit_node` | Read-only baseline & disk audit on a target node |
-| `check_docker` | Docker service status + running containers on all nodes |
+| `inspect_docker` | Read-only Docker inspection over SSH on a target node |
 | `cluster_health` | Fast read-only health check across all nodes |
 | `cluster_temps` | CPU & GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-min load average across all nodes |
@@ -26,85 +26,95 @@ The following tools are registered and available to the agent harness:
 | `fetch_url` | Fetch and extract readable plain text from a URL |
 | `read_inventory` | Read and return the current cluster inventory state |
 | `reset_sandbox` | Immutable overlayroot reset with boot-timestamp verification |
-| `scan_source_directories` | Deep file scan of source repos with content hashing |
+| `code_audit_indexer` | Audit a source file across cluster nodes |
 
 ---
 
-## What Each Tool Does (Plain English)
+## Tool Details
 
-- **`audit_node`** — Connects via SSH to a single target node from `inventory.json` and runs a safe, read-only battery of checks: disk usage, package versions, service states, and kernel info. Returns a structured JSON report.
+### `inspect_docker`
 
-- **`check_docker`** — Queries Docker service status and lists running containers across all cluster nodes. Provides a fleet-wide container overview without mutating any state.
+This tool performs read-only Docker inspection over SSH on a specific cluster node. It resolves the target hostname against `~/lab-runner/inventory.json`, validates container names with a strict regex (`^[A-Za-z-z0-9_.-]+$`), and returns structured JSON output.
 
-- **`cluster_health`** — A fast, read-only health sweep across every node. Checks reachability, load, memory pressure, and key service status in a single pass.
+**Arguments:**
+- `hostname` (required) — target node from inventory
+- `container` (optional) — omit unless user names a specific container
+- `tail` (optional, default 50) — recent log lines if container is specified
 
-- **`cluster_temps`** — Reads CPU and GPU thermal sensors (°C) from all nodes. Useful for spotting thermal throttling or fan failures before they cause outages.
+### `code_audit_indexer`
 
-- **`cluster_uptime`** — Reports uptime and 1-minute load average for every node. Quick way to spot a reboot or a spike.
+Audits a source file across cluster nodes, building an index of code references and dependencies. Useful for understanding how services are wired together across the fleet.
 
-- **`create_tool`** — Scaffolds a new tool file with boilerplate (TOOL_NAME, TOOL_DESC, argument parsing). Only invoked on explicit user request — never autonomously.
+### `reset_sandbox`
 
-- **`discover_nodes`** — Performs a LAN scan for SSH-accessible hosts and updates `inventory.json` with any newly found nodes.
-
-- **`fetch_url`** — Fetches a URL and extracts readable plain text (strips HTML/JS). Used for documentation lookups and web-based diagnostics.
-
-- **`read_inventory`** — Returns the current contents of `inventory.json` — the canonical node registry the agent uses to resolve hostnames to IPs and SSH credentials.
-
-- **`reset_sandbox`** — Performs an immutable overlayroot reset on a target node, then verifies the reset by checking the boot timestamp. Ensures a clean slate after experiments.
-
-- **`scan_source_directories`** — Deep file scan of source repositories with content hashing. Builds an index used by the RAG pipeline for code-aware search.
+Performs an immutable overlayroot reset with boot-timestamp verification. This is a mutating tool — it's governed by the `harness_policy.MUTATING_TOOLS` safety invariant, meaning it requires explicit validation in the VALIDATE phase before execution.
 
 ---
 
-## How It's Wired Together
+## The 4-Phase State Machine
 
-### Tool Execution Flow
+Every tool invocation passes through four phases:
 
-Every tool invocation passes through the **4-phase state machine**:
+1. **PLAN** — The LLM proposes a tool call with arguments
+2. **VALIDATE** — Safety checks run; mutating tools are checked against `harness_policy.MUTATING_TOOLS`; arguments are validated against tool schemas
+3. **EXECUTE** — The tool runs (SSH commands, local operations, etc.)
+4. **UPDATE_STATE** — Results are logged, inventory may be updated, and the agent receives the output for the next reasoning cycle
 
-1. **PLAN** — The LLM selects a tool and arguments based on the user's request.
-2. **VALIDATE** — Arguments are checked against the tool's schema and safety policy (`harness_policy.MUTATING_TOOLS` defines which tools can mutate state).
-3. **EXECUTE** — The tool runs (SSH commands, local file reads, etc.) with a retry cap and timeout.
-4. **UPDATE_STATE** — Results are logged, inventory may be updated, and the next planning cycle begins.
+This architecture ensures no tool fires without a safety gate, and every action is traceable.
 
-### SSH & Inventory
+---
 
-Tools like `audit_node`, `check_docker`, and `reset_sandbox` resolve target hostnames from `inventory.json` (located at `~/lab-runner/inventory.json`). Each node entry contains the hostname, IP address, and SSH connection details. The `_resolve_node()` helper in each tool module looks up the hostname and raises a `ValueError` if not found.
+## Supporting Infrastructure
 
-### Safety Invariants
+### Inventory Resolution
 
-The `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS` — a whitelist of tools permitted to make changes. Read-only tools (like `cluster_health` and `check_docker`) are always safe to auto-invoke. Mutating tools (like `reset_sandbox`) require explicit user confirmation.
+Tools like `inspect_docker` resolve hostnames from `~/lab-runner/inventory.json`. The `_wiki_planner.py` module reads `profile_infra.yaml` from the IaC directory to enumerate nodes, sanitizing hostnames to alphanumeric characters and hyphens for safe use.
+
+### RAG Sync Pipeline
+
+Recent commits show the RAG (Retrieval-Augmented Generation) pipeline now:
+- Includes **OtterWiki** in `sync_rag`
+- Syncs **Qdrant** vector store on every commit
+- Sends deleted document paths during incremental sync
+- Keeps `rag_search` inline when verified lessons match
 
 ### Watchdog & Ticket Engine
 
-A **180-second background hang-watchdog** monitors task heartbeats. If a task stalls beyond the threshold, a 2-stage abort sequence fires. The **ticket dedup** system prevents duplicate service tickets by using max-sequence IDs and secret redaction to avoid leaking credentials into ticket bodies.
+- A **180-second background hang-watchdog** monitors task heartbeats and triggers a 2-stage stall abort
+- The **ticket engine** handles root-cause service tickets with deduplication, max-sequence IDs, and secret redaction
 
-### RAG Sync
+---
 
-The `sync_rag` pipeline runs on every commit, syncing documents to Qdrant (vector DB) and OtterWiki. Deleted document paths are sent during incremental sync to keep the index clean.
+## Safety Invariants
+
+The `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS`. Any tool that modifies state (like `reset_sandbox` or `create_tool`) must pass through the VALIDATE phase with explicit policy checks. Read-only tools (`audit_node`, `cluster_health`, `inspect_docker`, etc.) can execute more freely but still follow the full state machine cycle.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **LLM** | Large Language Model | The AI brain that selects and invokes Lab-Runner tools |
-| **SSH** | Secure Shell | Protocol used by tools to remotely execute commands on cluster nodes |
-| **RAG** | Retrieval-Augmented Generation | Pipeline that indexes docs/code into a vector DB so the LLM can search them |
-| **KV-cache** | Key-Value Cache | 4-zone architecture that stores LLM attention state for faster inference |
-| **JSON** | JavaScript Object Notation | Format for `inventory.json` and tool output reports |
-| **LAN** | Local Area Network | The network `discover_nodes` scans to find new cluster machines |
-| **IaC** | Infrastructure as Code | The `IAC_DIR` referenced in the planner for runbook discovery |
-| **API** | Application Programming Interface | How tools expose their functions to the agent harness |
-| **DB** | Database | Qdrant vector DB used by the RAG sync pipeline |
+| TLA / Term | Meaning | Why It Matters Here |
+|------------|---------|---------------------|
+| **LLM** | Large Language Model | The AI agent that reasons about and invokes tools |
+| **SSH** | Secure Shell | Protocol used to execute commands on remote cluster nodes |
+| **RAG** | Retrieval-Augmented Generation | Pipeline that indexes docs into a vector DB so the agent can search them |
+| **KV** | Key-Value | The 4-zone KV cache stores context efficiently for the LLM |
+| **IaC** | Infrastructure as Code | The `IAC_DIR` contains YAML profiles and docs that define cluster state |
+| **LAN** | Local Area Network | `discover_nodes` scans the LAN to find new SSH-accessible machines |
+| **JSON** | JavaScript Object Notation | Format for inventory files and tool output |
+| **YAML** | YAML Ain't Markup Language | Config format for `profile_infra.yaml` node definitions |
+| **API** | Application Programming Interface | Tools expose structured interfaces the LLM can call |
+| **CPU** | Central Processing Unit | Monitored by `cluster_temps` and `cluster_uptime` |
+| **GPU** | Graphics Processing Unit | Temperature monitoring on `agx-orin` and other GPU nodes |
+| **OOM** | Out of Memory | A failure mode the watchdog helps detect via stalled heartbeats |
+| **TTL** | Time to Live | Relevant to cache entries and watchdog timeout windows |
 
 **Key Concepts:**
 
-- **4-Phase State Machine** — Every tool call goes through PLAN → VALIDATE → EXECUTE → UPDATE_STATE, preventing unvalidated mutations.
-- **Overlayroot** — A read-only base filesystem with a writable overlay layer; `reset_sandbox` discards the overlay for a clean state.
-- **Heartbeat Watchdog** — A background timer that aborts stalled tasks after 180 seconds to prevent infinite hangs.
-- **Ticket Dedup** — Logic that prevents the same root-cause issue from generating duplicate service tickets.
+- **Overlayroot** — A read-only root filesystem with a writable overlay layer; `reset_sandbox` discards the overlay to return to a known-good state.
+- **State Machine** — A finite sequence of phases (PLAN→VALIDATE→EXECUTE→UPDATE_STATE) that every action must follow, preventing uncontrolled tool execution.
+- **Heartbeat** — A periodic signal from a running task; if absent for 180 seconds, the watchdog triggers abort logic.
+- **Deduplication** — The ticket engine won't create duplicate tickets for the same root cause, preventing alert fatigue.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:12 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:56 AM EST.*
