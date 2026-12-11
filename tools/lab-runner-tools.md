@@ -35,13 +35,13 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 | `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
 | `cluster_uptime` | Uptime and 1-minute load average across all nodes |
 | `read_inventory` | List all known machines, IPs, OS, hardware, RAM, GPUs |
-| `discover_nodes` | LAN scan for SSH-accessible nodes; updates inventory |
+| `discover_nodes` | LAN scan to discover SSH-accessible nodes; updates inventory |
 
 ### Knowledge & Web
 
 | Tool | What It Does |
 |------|--------------|
-| `fetch_url` | Fetch and extract readable plain text from a URL |
+| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
 | `web_search` | Search the public web for docs, releases, troubleshooting |
 | `wiki_read` | List or read Markdown pages on `wiki.home` |
 | `wiki_search` | Read-only keyword search across wiki pages |
@@ -52,13 +52,13 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 |------|--------------|
 | `remember_fact` | Append a bullet point to `MEMORY.md` |
 | `save_skill` | Append a validated runbook/workflow to `SKILLS.md` |
-| `git_sync` | Stage, commit, and push in `raphael` or `homelab-iac` repos |
+| `git_sync` | Stage, commit, and push changes in `raphael` or `homelab-iac` repos |
 
 ### Provisioning & Mutation
 
 | Tool | What It Does |
 |------|--------------|
-| `create_tool` | Build a new tool module (explicit user request only) |
+| `create_tool` | Build a new tool module (only on explicit user request) |
 | `stage_netboot` | Stage a hands-free netboot profile on the PXE server |
 | `reset_sandbox` | Immutable overlayroot reset via `homelab-iac` inventory |
 
@@ -66,39 +66,45 @@ The orchestrator implements a **4-zone KV cache architecture** with thread lifec
 
 ## (3) How It Is Wired Together
 
-### Tool Dispatch Flow
+### Tool Interface Contract
 
-1. **Request arrives** → orchestrator classifies intent against `TOOL_NAME` / `TOOL_DESC` strings.
-2. **`create_tool` gate** → only fires on explicit "create/build/make a tool" phrasing; otherwise bypassed.
-3. **`run(**kwargs)`** → matched tool executes in a managed thread; results stream back to the orchestrator.
-4. **Error fence** → `create_tool` strips fence/think tokens and retries syntax up to 2 times before aborting.
+Every tool module under `~/lab-runner/tools/` exposes three attributes:
 
-### Inventory as Single Source of Truth
+- **`TOOL_NAME`** — unique string identifier (e.g., `"cluster_health"`)
+- **`TOOL_DESC`** — human-readable description used by the orchestrator for intent matching
+- **`run(**kwargs)`** — the entry point that executes the tool logic and returns a result string
 
-All cluster-aware tools (`audit_node`, `cluster_health`, `check_docker`, `cluster_temps`, `cluster_uptime`, `discover_nodes`) read from `~/lab-runner/inventory.json`. The `discover_nodes` tool refreshes this file by scanning the LAN for SSH-accessible hosts, detecting OS, init system, hardware, RAM, GPU, and Docker status, then writing both `inventory.json` and `inventory.md`.
+### Orchestrator & Dispatch Flow
 
-### `reset_sandbox` — Mutation Safety
+1. **Intent classification** — incoming requests are matched against `TOOL_DESC` strings to select the correct tool.
+2. **`create_tool` gate** — hardened with fence/think stripping and syntax retry logic (commit `4cea7fc`); only fires on explicit "create/build/make a tool" requests.
+3. **Error cap** — consecutive parse/lint errors are capped at 2 retries before the harness aborts.
+4. **Thread lifecycle** — managed via the 4-zone KV cache to maintain context across multi-step invocations.
 
-Recent commits hardened `reset_sandbox`:
+### Safety & Confirmation Gates
 
-- It passes the `homelab-iac` `inventory.ini` to identify target nodes.
-- It verifies the boot timestamp changed after the overlayroot reset, confirming the operation succeeded.
-- It is gated behind the **mutating_tools confirmation gate**, requiring explicit user approval before execution.
+- **`reset_sandbox`** (commit `e79e263`) is wired into the mutating-tools confirmation gate, requiring explicit user approval before execution.
+- It passes the `homelab-iac` `inventory.ini` and verifies a boot timestamp change post-reset (commit `3aa41d3`), ensuring the overlayroot reset actually took effect.
+- `reset_sandbox` leverages the immutable overlayroot pattern — the node's root filesystem is ephemeral, so a reset is a clean reboot to a known-good base image.
 
 ### Background Watchdog
 
-A **180-second hang-watchdog** runs in the background, wired into task heartbeats and the ticket engine. If a tool invocation exceeds 180 seconds without a heartbeat, the watchdog flags it and escalates through the ticket system.
+A **180-second background hang-watchdog** is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a tool invocation exceeds 180 seconds without a heartbeat, the watchdog triggers and the task is flagged.
+
+### Inventory as Single Source of Truth
+
+`inventory.json` is the canonical machine list consumed by nearly every tool (`audit_node`, `cluster_health`, `discover_nodes`, `read_inventory`, etc.). The `discover_nodes` tool can repopulate it by scanning the LAN. The `homelab-iac` repository's `inventory.ini` is used by `reset_sandbox` for Ansible-style targeting.
 
 ### Git Integration
 
-The `git_sync` tool manages two allowed repositories:
+The `git_sync` tool supports two allowed repositories:
 
-- **`raphael`** — the AI assistant's own workspace (wiki, memory, skills).
-- **`homelab-iac`** — infrastructure-as-code repo containing Ansible playbooks, inventory files, and provisioning configs.
+- **`raphael`** — the wiki and knowledge base
+- **`homelab-iac`** — infrastructure-as-code (playbooks, inventory, provisioning configs)
 
-### Node Naming Convention
+### Node Naming
 
-Per recent commit `da25942`, the former `pi4-worker-01` has been renamed to **`worker-01`** across telemetry metadata, triage logic, and inventory files. All references now use the simplified hostname.
+Per commit `da25942`, the node formerly named `pi4-worker-01` is now referenced as **`worker-01`** across telemetry metadata, triage logic, and inventory files.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:38 PM EST.*
