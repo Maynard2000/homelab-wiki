@@ -24,79 +24,94 @@ The `classify_tier()` function uses a cascading decision chain:
 2. **Prompt length** — ≥ 601 characters → STRATEGY
 3. **Strategy keyword triggers** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd" → STRATEGY
 4. **Short-prompt heuristic** — ≤ 4 words with no known target identifiers (hostnames like `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, or file extensions `.py`, `.yml`, `.md`, `.json`) → CHAT
-5. **Tool keyword triggers** — "hardware", "ram", "status", "scan", "check", "restart", "deploy", "git", "wiki", "rag", "service", "node", "gpu", etc. → CODE
-6. **LLM fallback** — If none of the above match, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for the first occurrence of CHAT, CODE, or STRATEGY.
-7. **Default** — Falls back to STRATEGY if strategy triggers exist, otherwise CODE.
+5. **Tool keyword triggers** — "hardware", "ram", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "log", "restart", "deploy", "git", "service", "node", "gpu", "list" → CODE
+6. **LLM fallback** — Sends the prompt (truncated to 500 chars) to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens: 6`, `temperature: 0.0`. Parses the single-word response.
+7. **Final fallback** — If the LLM call fails, defaults to STRATEGY if strategy triggers are present, otherwise CODE.
 
 ---
 
 ## 2. Capability Gate (`capability_gate.py`)
 
-After tier assignment, the **capability gate** determines whether the user's request can actually be fulfilled with the tools currently available. It classifies intent into one of three outcomes:
+After tier assignment, the **capability gate** determines whether the request needs live tools or is purely reasoning. It returns a structured JSON verdict:
 
-- **REASONING** — Purely conceptual; no live cluster data, file scan, or tool needed.
-- **ACTION_AVAILABLE** — The request needs live data AND a matching tool exists in the registry.
-- **ACTION_MISSING** — The request requires an action no registered tool can perform.
+- **REASONING** — No live cluster data needed; the model can answer from its own weights.
+- **ACTION_AVAILABLE** — The request requires scanning, auditing, reading files, or checking live state, AND a matching tool exists in `REGISTRY`.
+- **ACTION_MISSING** — The user commands an action no registered tool can perform.
 
-### How It Works
+### Key Behaviors
 
-1. **Fast-path keyword checks** — Hard-coded cues for tool creation (`"create a tool"`, `"build a tool"`) and wiki curation (`"curate the wiki"`) are matched first, bypassing the LLM call entirely.
-2. **Candidate tool selection** (`_top_candidates`) — A lightweight TF-style scorer matches prompt words (and prior context words) against tool names and descriptions in `REGISTRY`. The top *k=8* tools are selected as candidates.
-3. **LLM classification** — The prompt plus candidate tool list is sent to the router model (fetched dynamically from `/models`, defaulting to `qwen2.5-3b-instruct`). The model returns strict JSON with `intent`, `matched_tools`, `mutating` (boolean), and `missing_capability`.
-4. **Mutation flag** — `mutating: true` is set only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit. This flag gates whether a confirmation step is required before execution.
+- **Fast-path RAG routing**: If the prompt contains keywords like "lesson", "oom", "incident", "root cause", or "status=9", the gate immediately routes to `rag_search`, `read_file`, and `grep_repo` tools—bypassing the LLM classification call entirely.
+- **Tool candidate scoring** (`_top_candidates`): Uses stem-matching against the tool registry. Current-prompt words score 3× in tool names, 2× in descriptions; context words score 1×. Top 8 candidates are passed to the gate LLM.
+- **Mutation detection**: Sets `mutating: true` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit.
+- **Create-tool flow**: Detects "make a tool" / "create a tool" cues and confirmation patterns from previous assistant messages to handle multi-turn tool scaffolding.
 
-### Tier-Aware Tool Scoping
-
-Recent commits (`b841af6`, `885434c`, `e83714b`) introduced **lean scoped tools** to reduce prefill latency and RAM pressure on memory-constrained nodes:
-
-- **64K context nodes** (e.g., `agx-orin` at 32768 tokens) receive the **static full tool prefix**.
-- **8K context nodes** receive **lean core_ro scoping**—a reduced tool set that fits within the smaller context window.
-- The `find_tool` meta-tool is included in the capability gate's base scoping so the model can discover tools even in lean mode.
+The gate calls the router's model (discovered via `/models` endpoint, defaults to `qwen2.5-3b-instruct`) with a structured prompt requesting strict JSON output.
 
 ---
 
 ## 3. Context Budget Manager (`history_budget.py`)
 
-The context budget manager ensures conversation history fits within the model's active context window without exceeding token limits.
+Long conversations exceed model context windows. The budget manager solves this with a **rolling summary + recent-message packing** strategy:
 
-### Key Functions
-
-- **`est_tokens(text)`** — Estimates token count as `len(text) // 3` (a fast heuristic avoiding a full tokenizer).
-- **`pack_history_for_ctx(thread, active_ctx_limit)`** — Allocates **32% of the active context limit** to history. It packs a rolling summary (if present) first, then fills backward from the most recent messages until the budget is exhausted.
-- **`compact_overflow_summary(existing_summary, overflow_msgs)`** — When messages drop out of the active window, the last 8 overflow messages are summarized by `qwen2.5-3b-instruct` into a concise bullet summary under 180 words. This preserves key technical decisions, hostnames, file paths, and outcomes.
-
-The `CTX_LIMIT` environment variable (default `8192`) sets the base context window. The `agx-orin` node has been synced to `active_ctx_limit: 32768` (commit `b28c9f1`), giving it 4× the history budget.
+- **Budget allocation**: 32% of `CTX_LIMIT` (default 8192 tokens → ~2621 tokens for history) is allocated to conversation history.
+- **Token estimation**: `est_tokens()` uses a simple heuristic: `len(text) // 3`.
+- **Packing** (`pack_history_for_ctx`): Starts with the rolling summary as a system message, then fills backward from the most recent messages until the budget is exhausted.
+- **Overflow compaction** (`compact_overflow_summary`): When messages drop out of the active window, the last 8 overflow messages are sent to `qwen2.5-3b-instruct` to merge into a concise bullet summary (≤ 180 words), preserving hostnames, file paths, and technical decisions.
 
 ---
 
-## 4. RAG Indexing Pipeline (`sync_rag.py`)
+## 4. RAG Indexing Pipeline (`tools/sync_rag.py`)
 
-The RAG pipeline keeps the vector store grounded in canonical Git sources.
+The RAG pipeline keeps a **Qdrant** vector database current with the homelab's documentation. It runs on every commit (via a background post-commit hook) and supports both full resets and incremental updates.
 
-### Data Flow
+### Data Sources
 
-1. **Source collection** — Scans `~/homelab-iac` and `~/lab-runner` for `.md`, `.yaml`, `.yml`, `.py` files, skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
-2. **Change detection** — Each file's SHA-256 hash (first 16 chars) is compared against a local cache at `~/.cache/raphael_rag_hashes.json`. Only changed or new files are re-indexed.
-3. **Batch upsert** — Changed documents are sent in batches of 15 to the Qdrant RAG index endpoint (`{RAG_URL}/index`) via POST. The first batch includes `reset: true` when a full rebuild is requested.
-4. **Cache update** — After successful sync, the hash cache is written back to disk.
+| Source | Location | Content |
+|--------|----------|---------|
+| homelab-iac | `~/homelab-iac` | `.md`, `.yaml`, `.yml`, `.py` files |
+| lab-runner | `~/lab-runner` | `.md`, `.yaml`, `.yml`, `.py` files |
+| OtterWiki | `wiki.home` (remote SSH) | All `.md` files in `/opt/otterwiki/app-data/repository` |
+
+### Incremental Sync Logic
+
+1. Collects all eligible documents from each source, redacting secrets via `redact_text()`.
+2. Computes a SHA-256 hash (first 16 chars) per document.
+3. Compares against `~/.cache/raphael_rag_hashes.json` from the previous run.
+4. Only changed or new documents are sent to the Qdrant `/index` endpoint for re-embedding.
+5. Skips directories: `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`.
+
+### Wiki Collection
+
+OtterWiki content is fetched over SSH from `WIKI_HOST`, executing a Python one-liner that walks the repository and outputs JSON. This ensures wiki pages are indexed alongside IaC and runner code.
 
 ---
 
-## 5. Wiring in `web.py`
-
-All four subsystems are imported and orchestrated in the FastAPI application (`web.py`):
+## 5. Wiring & Data Flow
 
 ```
-from router_triage import classify_tier
-from capability_gate import evaluate_capability_gate
-from history_budget import pack_history_for_ctx, compact_overflow_summary
+User Prompt
+    │
+    ▼
+router_triage.classify_tier()  ──►  CHAT / CODE / STRATEGY
+    │
+    ▼
+capability_gate.evaluate_capability_gate()  ──►  REASONING / ACTION_AVAILABLE / ACTION_MISSING
+    │
+    ▼
+history_budget.pack_history_for_ctx()  ──►  Packed message array within token budget
+    │
+    ▼
+Model Inference (tier-appropriate model via ROUTER_URL)
+    │
+    ▼
+Tool Execution (if ACTION_AVAILABLE) ──► Response to User
 ```
 
-The request flow is: **incoming prompt → `classify_tier()` → `evaluate_capability_gate()` → `pack_history_for_ctx()` → model inference → response**. The `sync_rag` tool is registered in the tool registry and invoked on demand or via scheduled curation.
+All components run inside the **FastAPI** web server (`web.py`) on port **8090**. The `CTX_LIMIT` environment variable (default `8192`) controls the context window. The `ROUTER_URL` config points to the local inference router that fronts all model tiers.
 
 ---
 
-## Learning Corner: Acronyms (TLAs) & Key
+## Learning Corner
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:18 PM EST.*
