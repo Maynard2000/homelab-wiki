@@ -62,16 +62,16 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.
 | Stage | Node (`IP`) | Function |
 |---|---|---|
 | Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Target file slicing |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target slice ID |
 | Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
 
-**Stage 1 — Map (`orin-nano`):** `mapper_client.build_repo_tarball()` packages the live working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. The node returns a compact Markdown AST/Contract map with structured line spans.
+**Stage 1 — Map (`orin-nano`):** `mapper_client.build_repo_tarball()` packages the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns a compact Markdown AST/Contract map with structured line spans.
 
-**Stage 2 — Scout (`z170n`):** Receives the map and user task. Identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (returning full files when ≤ 140 lines to preserve context).
+**Stage 2 — Scout (`z170n`):** Receives the map and user task. Identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines).
 
-**Stage 3 — Surgeon (`agx-orin`):** Receives the Contract Map and exact code slices. Generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
+**Stage 3 — Surgeon (`agx-orin`):** Receives the Contract Map and code slices. Generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
 
-**Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`):** `verify_and_diff_edits()` copies the repo into `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, and re-POSTs the patched tree to `orin-nano:8003/map`. Rejects patches introducing `PYTHON_SYNTAX_ERROR`. Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+**Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`):** `verify_and_diff_edits()` copies the repo to `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, re-POSTs to `orin-nano:8003/map`, and rejects patches introducing `PYTHON_SYNTAX_ERROR`. Writes verified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
 
 **Stage 5 — Human Approval Gate:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
 
@@ -81,21 +81,19 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.
 
 Recent refactoring (`3b90bcc`) extracted a deterministic 4-phase state machine governing all tool execution:
 
-1. **PLAN** — Determine which tools to invoke.
-2. **VALIDATE** — Check tool safety invariants against `harness_policy.MUTATING_TOOLS`.
-3. **EXECUTE** — Run the approved tool calls.
-4. **UPDATE_STATE** — Persist results, close tickets, sync state.
+1. **PLAN** — Determine which tool(s) to invoke.
+2. **VALIDATE** — Check inputs against safety invariants (e.g., `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`).
+3. **EXECUTE** — Run the tool with spooled output and secret redaction.
+4. **UPDATE_STATE** — Persist results, close tickets, update lesson logs.
 
 The watchdog now implements a **2-stage stall abort** with ticket deduplication, max-seq IDs, and secret redaction (`dac8ccd`).
 
 ---
 
-## RAG-Enhanced Lesson System
+## RAG & Knowledge Sync
 
-Lessons learned are persisted in `LESSONS.md` and indexed into Qdrant for retrieval-augmented generation. Recent commits ensure:
-
-- **OtterWiki** is included in `sync_rag` and Qdrant is synced on every commit (`aafa184`).
-- **Deleted document paths** are sent during incremental `sync_rag` to keep the index clean (`dfe0085`).
+- `sync_rag` now includes **OtterWiki** content and syncs **Qdrant** on every commit (`aafa184`).
+- Deleted document paths are sent during incremental sync (`dfe0085`).
 - `rag_search` stays inline when verified lessons match (`c3af6f0`).
 
 ---
@@ -116,9 +114,10 @@ Lessons learned are persisted in `LESSONS.md` and indexed into Qdrant for retrie
 | TLA / Term | Meaning | Why It Matters Here |
 |---|---|---|
 | **SOP** | Standard Operating Procedure | Ensures repeatable, safe service deployments |
-| **AST** | Abstract Syntax Tree | Structural code representation used by the Map stage for contract verification |
-| **RAG** | Retrieval-Augmented Generation | Lets Raphael query Qdrant for relevant lessons before answering |
-| **IaC** | Infrastructure as Code | Ansible playbooks in `homelab
+| **AST** | Abstract Syntax Tree | Structural code representation used by the Map stage to understand file layout |
+| **RAG** | Retrieval-Augmented Generation | Lets Raphael query Qdrant for relevant docs/lessons before answering |
+| **IaC** | Infrastructure as Code | All node configs live in `homelab-iac` as Ansible playbooks |
+| **VRAM** | Video RAM | GPU memory budget constrains which LLM tiers
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:28 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:12 AM EST.*
