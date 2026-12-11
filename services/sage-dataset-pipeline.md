@@ -33,81 +33,80 @@ This pipeline builds a custom voice model for **Great Sage** (Raphael's persona 
 
 ### Stage A: Raw Audio Filtering (`filter_pure_sage.py`)
 
-This script scans every `.wav` in `/opt/raphael-tts-dataset/raw/` and decides whether it sounds like Great Sage or not.
+This script scans every `.wav` in `/opt/raphael-tts-dataset/raw/` and keeps only clips that sound like Great Sage:
 
-1. **Duration gate** — clips shorter than 2.2 s or longer than 12.0 s are skipped immediately.
-2. **Transcription** — each surviving clip is run through **Faster Whisper** (`small.en` model, CPU, int8 quantisation) with word-level timestamps and VAD filtering.
-3. **Regex classification** — the transcript is tested against two regexes:
-   - `SAGE_START_RE` — matches Great Sage's signature opening phrases ("Notice…", "Answer…", "Confirmed…", "Analysis…", "Warning…", etc.).
-   - `RIMURU_NOISE_RE` — rejects clips containing Rimuru-voice filler ("gonna", "dude", "awesome", "heck", etc.).
-4. **Vocal separation** — matched clips are passed through **UVR-MDX-NET-Inst_HQ_3** (via the `audio-separator` library) to strip background music/effects, keeping only the vocal stem.
-5. **Audio cleaning** — each isolated vocal is processed with **ffmpeg**:
-   - `highpass=f=85` — removes sub-bass rumble
-   - `afftdn=nf=-25` — FFT-based denoise
-   - `loudnorm=I=-16:TP=-1.5:LRA=7` — EBU R128 loudness normalisation
-   - Output: 32 kHz, mono, 16-bit PCM WAV
-6. **Manifest** — all curated clips are written to `pure_sage_manifest.json` with source path, duration, and transcript.
+1. **Duration gate** — discards clips shorter than 2.2 s or longer than 12.0 s.
+2. **STT transcription** — runs **Faster-Whisper** (`small.en`, CPU int8) with word-level timestamps and VAD filtering to get a text transcript.
+3. **Regex persona match** — two regexes do the heavy lifting:
+   - `SAGE_START_RE` — the transcript must *start* with a Great Sage signature phrase ("Notice", "Answer", "Confirmed", "Analysis", "Warning", etc.).
+   - `RIMURU_NOISE_RE` — the transcript must *not* contain casual/human filler ("gonna", "dude", "awesome", "heck", etc.).
+4. **Vocal separation** — matched clips are passed through **UVR-MDX-NET-Inst_HQ_3** (via the `audio-separator` library) to strip background music/noise, keeping only the vocal stem.
+5. **Audio cleaning** — `ffmpeg` applies a highpass at 85 Hz, FFT denoise (`afftdn`), and loudness normalization (`loudnorm I=-16:TP=-1.5:LRA=7`), then resamples to 32 kHz mono PCM s16le.
+6. **Manifest** — writes `pure_sage_manifest.json` with file paths, durations, and transcripts.
 
 ### Stage B: Dataset Mining & Alignment (`mine_and_align_sage.py`)
 
-Deployed via the `mine-sage-dataset.yml` Ansible playbook. This script performs a stricter pass:
+Deployed and executed via the **`mine-sage-dataset.yml`** Ansible playbook. This script:
 
-- Targets a known set of **anchor clip IDs** (`0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`) — verified Great Sage lines.
-- Produces `verified_sage_dataset.json` and `sage_train.list` in the training directory.
-- Aligns transcripts precisely to audio segments for training fidelity.
+- Targets a curated set of **anchor clip IDs** (`0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`) — known Great Sage lines.
+- Performs strict transcript alignment against expected reference text.
+- Outputs `verified_sage_dataset.json` and `sage_train.list` into `/opt/raphael-tts-dataset/train_sage/`.
 
-The Ansible playbook copies the script to the Orin Nano and runs it inside the dataset venv, then prints the mining summary.
+The Ansible playbook copies the script to the Orin Nano, runs it with the dataset venv, and prints the mining summary.
 
 ### Stage C: Finetuning (`run_sage_finetune.py`)
 
-This script drives the full GPT-SoVITS v2 finetuning loop in five steps:
+This script orchestrates the full GPT-SoVITS v2 finetuning in five steps:
 
-1. **Prepare wavs** — copies anchor clips from `isolated/` into `train_sage/wavs/`, applies `highpass=f=80`, resamples to 32 kHz mono, and writes `train.list` in GPT-SoVITS format (`path|exp_name|language|text`).
-2. **Extract phonemes & BERT features** — runs the S2 feature extraction pipeline using the Chinese RoBERTa text encoder and HuBERT audio encoder.
-3. **Finetune S2 generator** — trains the S2 generator (`s2G2333k.pth` as starting point) with the S2 discriminator (`s2D2333k.pth`) for adversarial training.
-4. **Finetune S1 BERT** — trains the S1 BERT model (`s1bert25hz` checkpoint) to learn the pitch/duration/energy predictions for the target voice.
-5. **Export weights** — saves final checkpoints to `/opt/gpt-sovits/custom_weights/`.
+1. **Prepare wavs** — copies anchor clips from `isolated/` into `train_sage/wavs/`, applies highpass at 80 Hz, resamples to 32 kHz mono, and writes `train.list` (pipe-delimited: path | experiment name | language | reference text).
+2. **Extract phonemes & BERT features** — runs the GPT-SoVITS preprocessing pipeline with the Chinese RoBERTa text encoder and HuBERT audio encoder.
+3. **Finetune S1** — trains the BERT-based semantic token predictor.
+4. **Finetune S2** — trains the VITS-based generator (with discriminator) using the S2 config (`configs/s2.json`).
+5. **Export weights** — saves finetuned checkpoints to `/opt/gpt-sovits/custom_weights/`.
 
-All steps run with `CUDA_VISIBLE_DEVICES=0` (GPU 0 on the Orin Nano), full precision (`is_half=False`), and `PYTHONPATH` set to include both the repo root and `GPT_SoVITS/`.
+All steps run with `PYTHONPATH` set to include both the repo root and `GPT_SoVITS/`, using the dedicated GPT-SoVITS venv.
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Wired Together
 
-### Ansible Orchestration
+### Ansible Playbooks
 
-| Playbook | Target Host | What It Does |
-|----------|-------------|--------------|
-| `mine-sage-dataset.yml` | `orin-nano` | Copies & runs `mine_and_align_sage.py` |
-| `inspect-tts-env.yml` | `orin-nano` | Fetches `curate_refs.py` and `filter_pure_sage.py` for inspection |
+| Playbook | Target Host | Action |
+|----------|-------------|--------|
+| `mine-sage-dataset.yml` | `orin-nano` | Copy + run `mine_and_align_sage.py` |
+| `inspect-tts-env.yml` | `orin-nano` | Fetch `curate_refs.py` & `filter_pure_sage.py` to control node |
 
 ### Data Flow
 
 ```
 raw/*.wav
   │
-  ▼  filter_pure_sage.py (Whisper + regex + UVR + ffmpeg)
-  │
-  ├── isolated/*(Vocals)*.wav     ← intermediate stems
-  ├── pure_sage/sage_*.wav        ← cleaned clips
-  └── pure_sage/pure_sage_manifest.json
+  ▼  filter_pure_sage.py (Whisper STT + regex + UVR + ffmpeg)
+pure_sage/sage_*.wav  +  pure_sage_manifest.json
   │
   ▼  mine_and_align_sage.py (anchor alignment)
+train_sage/verified_sage_dataset.json  +  sage_train.list
   │
-  ├── train_sage/verified_sage_dataset.json
-  └── train_sage/sage_train.list
-  │
-  ▼  run_sage_finetune.py (GPT-SoVITS v2 training)
-  │
-  ├── train_sage/wavs/sage_*.wav  ← final training wavs
-  ├── train_sage/train.list       ← GPT-SoVITS training manifest
-  ├── train_sage/logs/raphael_sage/  ← training logs & checkpoints
-  └── /opt/gpt-sovits/custom_weights/  ← exported model
+  ▼  run_sage_finetune.py (GPT-SoVITS v2 5-step finetune)
+custom_weights/  (exported .pth checkpoints)
 ```
 
-### Key Dependencies
+### Key Technical Details
 
-- **Faster Whisper** (`small.en`, int8 on CPU) — used only during filtering, not training
+- **Two separate Python venvs** isolate dataset tooling (Whisper, audio-separator, numpy) from the finetuning stack (PyTorch, GPT-SoVITS internals).
+- **`ffmpeg`** is called as a subprocess for all audio resampling and normalization — no Python audio library overhead.
+- **Faster-Whisper** runs on CPU with int8 quantization, suitable for the Orin Nano's ARM GPU constraints.
+- **UVR-MDX-NET-Inst_HQ_3** is an ONNX model loaded via the `audio-separator` library for high-quality vocal isolation.
+- The finetuning script hardcodes eight anchor clips with their exact reference transcripts, ensuring the model learns precise Great Sage phrasing.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:39 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | The end goal —
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:25 PM EST.*
