@@ -28,107 +28,103 @@ Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
 2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force a tier.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5 s timeout and `max_tokens: 6`. The model returns a single tier word.
-4. **Default** — On timeout or failure, falls back to STRATEGY if strategy keywords exist, otherwise CODE.
+3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5-second timeout and `max_tokens: 6` to classify it.
+4. **Default** — Falls back to STRATEGY if strategy keywords exist, otherwise CODE.
 
 ---
 
-## Tool Catalogue
+## Tool Categories
 
 ### Infrastructure & Cluster Monitoring
 
 | Tool | Purpose |
 |------|---------|
 | `audit_node` | Read-only baseline/disk audit on a target node |
-| `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health` | Role-aware health check across all nodes |
-| `cluster_temps` | CPU/GPU temperatures across cluster |
-| `cluster_uptime` | Uptime and 1-min load average across nodes |
-| `discover_nodes` | LAN scan to discover SSH-accessible nodes, refresh inventory |
-| `du_disk_usage` | Sorted disk usage per directory on each node |
-| `hardware_inventory` | Read or re-probe hardware specs (RAM, GPU, NICs, SSD) |
-| `inspect_docker` | Read-only Docker inspection on a specific node |
-| `read_inventory` | List all cluster machines, IPs, OS, hardware from inventory.json |
+| `check_docker` | Docker service status + running containers across cluster |
+| `cluster_health` | Fast role-aware health check across all nodes |
+| `cluster_temps` | CPU/GPU temperatures in °C across all nodes |
+| `cluster_uptime` | Uptime and 1-minute load average across all nodes |
+| `read_inventory` | List all cluster machines, IPs, OS, hardware from `inventory.json` |
+| `hardware_inventory` | Hardware spec discovery |
+| `discover_nodes` | Discover new nodes on the network |
+| `inspect_docker` | Read-only Docker inspection over SSH on a target node |
+| `du_disk_usage` | Disk usage reporting |
+| `update_topology_cfg` | Track/add/remove node services, mounts, alert thresholds |
 
 ### Code & Repository Operations
 
 | Tool | Purpose |
 |------|---------|
-| `code_audit_indexer` | AST-index a source file, return ranked snippets/call-sites |
+| `code_audit_indexer` | Graph-augmented RAG indexing of source files for patching |
 | `grep_repo` | Regex search across `~/homelab-iac` or `~/lab-runner` |
-| `read_file` | Read a local text/Markdown/YAML/Python file |
 | `repo_map` | Full file list, AST functions/routes, config keys of a repo |
-| `scout_and_surgery` | Map repo → scout targets → draft multi-file patches |
-| `git_sync` | Stage, commit, tag, and push in raphael or homelab-iac |
-| `create_tool` | Draft a new tool and stage it for approval |
+| `git_sync` | Non-destructive stage, commit, tag, and push |
+| `read_file` | Read a local text/Markdown/YAML/Python file |
+| `read_output` | Read line ranges from spooled logs in `/tmp/raphael_out/` |
+| `search_output` | Search spooled command output |
+| `scout_and_surgery` | Multi-file code surgery workflow |
+| `scan_source_directories` | Scan source trees for patterns |
+| `create_tool` | Scaffold a new tool module |
 
-### Knowledge & Memory
+### Knowledge & Wiki Management
 
 | Tool | Purpose |
 |------|---------|
-| `rag_search` | Semantic vector search across playbooks/docs in Qdrant |
-| `sync_rag` | Rebuild or incrementally update the Qdrant RAG index |
-| `search_history` | Search past chat threads for prior decisions/topics |
-| `remember_fact` | Stage a learned inference into profile_user.yaml |
-| `save_skill` | Append a validated runbook to SKILLS.md |
-| `wiki_read` | List or read Markdown pages in wiki.home |
-| `wiki_write` | Create/update a wiki page and commit to Git |
-| `wiki_search` | Keyword search across all .md pages in OtterWiki |
+| `rag_search` | Semantic vector search across playbooks/docs/OtterWiki via Qdrant on `orin-nano` |
+| `sync_rag` | Trigger Qdrant RAG re-index |
+| `wiki_read` | List or read Markdown pages on wiki.home |
+| `wiki_write` | Create/update a Markdown page and commit to Git |
+| `wiki_search` | Search wiki pages |
 | `wiki_manage` | Move/rename/delete wiki pages or trigger re-index |
+| `curate_wiki` | On-demand subject discovery and wiki curation with TLA Learning Corner |
+| `remember_fact` | Persist a fact for future recall |
+| `save_skill` | Append a validated runbook to `SKILLS.md` |
+| `search_history` | Search past conversation/tool history |
 
-### Output & Spooled Logs
-
-| Tool | Purpose |
-|------|---------|
-| `read_output` | Read a line range from `/tmp/raphael_out/` |
-| `search_output` | Search a spooled log for a specific symbol/error |
-
-### Web & Vision
+### Web & External
 
 | Tool | Purpose |
 |------|---------|
-| `fetch_url` | Fetch readable plain text from an HTTP/HTTPS URL |
-| `web_search` | Search the public web for docs/releases/troubleshooting |
-| `vision_analyze` | Analyze images via Qwen2.5-VL-7B on agx-orin |
+| `web_search` | Public web search for docs, releases, troubleshooting |
+| `fetch_url` | Fetch and extract readable text from an HTTP/HTTPS URL |
+| `vision_analyze` | Analyze images via Qwen2.5-VL-7B on `agx-orin` |
 
-### Service & Topology Management
+### Service & System Control
 
 | Tool | Purpose |
 |------|---------|
-| `restart_service` | Restart allowlisted service (`raphael-web`) after patches |
-| `update_topology_cfg` | Track node services, mounts, alert thresholds |
-| `reset_sandbox` | Reset sandbox environment |
-| `stage_netboot` | Stage netboot configuration |
-| `scan_source_directories` | Scan source directories for audit |
+| `restart_service` | Restart allowlisted services (e.g., `raphael-web`) after confirmation |
+| `reset_sandbox` | Reset the sandbox environment |
+| `stage_netboot` | Stage network boot configurations |
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Playbooks
+The entire tool registry is deployed via the `ai-master.yml` Ansible playbook:
 
-| Playbook | Role |
-|----------|------|
-| `ai-master.yml` | Deploys `raphael.service`, disables Hermes/SkillClaw |
-| `deploy_raphael_tts_ubuntu.yml` | Installs TTS stack (Piper, espeak-ng, yt-dlp) |
-| `migrate-raphael-voice.yml` | Migrates voice model config to ONNX export |
+- **Service unit**: `raphael.service` (user-level systemd, `scope: user`)
+- **Runtime**: `uvicorn` serving `web:app` on `127.0.0.1:{{ raphael_port }}`
+- **Virtual environment**: `{{ runner_dir }}/.venv/`
+- **User**: `ctrl_user` with `XDG_RUNTIME_DIR=/run/user/1000`
+- **Restart policy**: `Restart=always`, `RestartSec=3`
+- **Boot**: Enabled via `default.target`
 
-### Data Flow
-
-1. User prompt arrives at the FastAPI app (`web:app`) on `127.0.0.1:{{ raphael_port }}`.
-2. `router_triage.py` classifies the tier (CHAT/CODE/STRATEGY).
-3. The appropriate backend model (3B local, 14B on z170n, or 32B on agx-orin) processes the prompt and may invoke tools.
-4. Tools execute via SSH to cluster nodes, local file I/O, or HTTP calls to Qdrant/wiki services.
-5. Spooled outputs land in `/tmp/raphael_out/` for large results, readable via `read_output`/`search_output`.
-6. Git commits are pushed via `git_sync`; wiki changes commit to the OtterWiki repo on sandbox.
-
-### Recent Changes (from commits)
-
-- `grep_repo.py` gained cross-repo zero-match fallback and repo tags.
-- `max_tokens` is now clamped dynamically for 8K context windows.
-- Multi-hop tool loops are gated to spool tools only.
-- KV-cache system prefix is preserved; rolling summary syncs and compaction runs async.
-- `n_ctx=active_ctx_limit` is passed to `parse_llama_telemetry`.
+The TTS (text-to-speech) subsystem is deployed separately via `deploy_raphael_tts_ubuntu.yml`, which installs `espeak-ng`, `yt-dlp`, and Piper TTS with GPU-accelerated ONNX runtime (`onnxruntime-gpu`) in its own virtualenv under `{{ piper_dir }}/venv`. Voice models are stored in `{{ piper_dir }}/voices/` and configuration is exported as `raphael.onnx.json`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:26 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Meaning | Why It Matters |
+|------|---------|----------------|
+| **AST** | Abstract Syntax Tree | `repo_map` parses Python ASTs to map functions/routes without executing code |
+| **RAG** | Retrieval-Augmented Generation | `rag_search` and `code_audit_indexer` use vector search to ground LLM answers in real repo data |
+| **TTS** | Text-to-Speech | Piper TTS gives Raphael a voice; deployed via dedicated Ansible playbook |
+| **STT** | Speech-to-Text | Complements TTS for voice interaction pipelines |
+| **KV-cache** | Key-Value Cache | Caches attention keys/values during LLM inference to speed up multi-turn conversations |
+| **MoE** | Mixture of Experts | Architecture pattern where only a subset of model parameters activate per token, enabling larger models with lower compute |
+| **OOM** | Out of Memory | Critical failure mode when GPU/R
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:40 PM EST.*
