@@ -2,7 +2,7 @@
 
 ## Overview
 
-`sandbox` is a dedicated staging and CI experimentation node in the homelab. It serves as a safe playground for prototyping containers, testing Ansible playbooks, and validating configurations before promoting them to production nodes like `agx-orin` or `maynard-Z170N-Gaming-5`. Its defining feature is an **immutable root filesystem** backed by `overlayroot`—every reboot wipes all changes, making it ideal for disposable, reproducible experiments.
+`sandbox` is a dedicated staging and experimentation node in the homelab. It serves as a safe playground for prototyping containers, testing Ansible playbooks, and validating configurations before promoting them to production nodes like `agx-orin` or `maynard-Z170N-Gaming-5`. Its defining feature is an **immutable root filesystem** backed by `overlayroot`—every reboot wipes all changes, making it ideal for disposable, reproducible experiments.
 
 ---
 
@@ -43,102 +43,104 @@ The `sandbox-immutable.yml` playbook configures the node's root filesystem as a 
 - **Package:** `overlayroot` (installed via apt)
 - **Config:** `/etc/overlayroot.conf` sets `overlayroot="tmpfs:size=1536m"`
 - **Initramfs:** Rebuilt with `update-initramfs -u` so the overlay hook activates at boot
-- **Reset:** A simple reboot restores the node to its clean base image
+- **To update base OS:** Run with `-e overlay_mode=disabled`, reboot, patch, then re-enable
 
-**Persisting changes:** To make a change survive reboots, you must use `overlayroot-chroot` to write into the underlying base image (see services below).
+**Persisting changes across reboots** requires writing inside the overlay's base layer using `overlayroot-chroot`:
+
+```bash
+overlayroot-chroot /bin/bash -c 'systemctl enable docker.service smbd.service'
+```
+
+This is how `enable_sandbox_services.yml` ensures Docker and Samba survive reboots.
 
 ---
 
-## USB SSD Setup
+## Persistent Storage: USB SSD
 
-The `setup_sandbox_ssd.yml` playbook provisions an external USB SSD for persistent storage:
+Because the root filesystem is ephemeral, persistent data lives on a USB-attached SSD mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles this:
 
-- **Device:** `/dev/sda1` formatted as ext4 with label `ee-ssd` (nodiscard for USB longevity)
-- **Mount point:** `/mnt/ssd` with `defaults,noatime,nofail`
-- **Persistence:** The fstab entry is written into the base image via `overlayroot-chroot` so it survives reboots
+| Step | Detail |
+|------|--------|
+| Format | `/dev/sda1` → ext4, label `ee-ssd`, `nodiscard` |
+| Mount | `/mnt/ssd` with `defaults,noatime,nofail` |
+| Persist | fstab entry written via `overlayroot-chroot` |
 
-A companion playbook `fix_sandbox_usb_quirk.yml` adds `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` to force the ASMedia USB bridge into USB mass-storage mode, then reboots to apply.
+A companion playbook `fix_sandbox_usb_quirk.yml` adds `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` to ensure the ASMedia USB bridge is recognized reliably, followed by an automatic reboot.
 
 ---
 
 ## Deployed Services
 
-### Docker & Samba (Persistent)
+### Docker & Samba (`enable_sandbox_services.yml`)
 
-The `enable_sandbox_services.yml` playbook enables Docker and Samba inside the read-only rootfs using `overlayroot-chroot`, then starts both services:
+Enables `docker.service` and `smbd.service` inside the persistent base layer, then starts them immediately. Docker is used for container experiments; Samba provides file sharing.
 
-- **Docker** (`docker.service`) — container runtime
-- **Samba** (`smbd.service`) — file sharing daemon
+### EE Kanban Workspace (`deploy_ee_kanban_sandbox.yml`)
 
-### EE Kanban Web Server
+Deploys an authenticated Samba share and a static web server for Kanban board HTML:
 
-The `deploy_ee_kanban_sandbox.yml` playbook sets up two components:
+- **Samba share:** `[ee-workspace]` at `/srv/ee-workspace`, writable by user `maynard` only
+- **Web server:** systemd unit `ee-kanban-web.service` running `python3 -m http.server 8088` from `/srv/ee-workspace/web`
+- **Port:** `8088` (HTTP)
 
-- **Samba share** `[ee-workspace]` at `/srv/ee-workspace`, authenticated for user `maynard`
-- **Static web server** via a systemd unit `ee-kanban-web.service` running `python3 -m http.server` on port **8088**, serving from `/srv/ee-workspace/web`
+### Nginx Container (`sandbox_nginx.yml`)
 
-### Nginx Container
+A lightweight Nginx test deployment:
 
-The `sandbox_nginx.yml` playbook deploys an Nginx container (`nginx:alpine`) with host port **8088** mapped to container port **80**. It also ensures Docker is installed, adds user `maynard` to the `docker` group, and verifies the container responds with HTTP 200.
+- **Image:** `nginx:alpine` (ARM64-compatible)
+- **Container name:** `nginx_sandbox`
+- **Port mapping:** host `8088` → container `80`
+- **Restart policy:** `unless-stopped`
+- **Verification:** Ansible polls `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
 
-> **Note:** Both the Kanban web server and Nginx container target port 8088—they cannot run simultaneously.
+### EE Kanban via Docker Compose (`enable_sandbox_services.yml`)
+
+After Docker is enabled, the playbook runs `docker compose up -d` from `/mnt/ssd/ee-kanban` to launch the Kanban stack as containers on the persistent SSD.
 
 ---
 
-## Ansible Playbook Inventory
+## Playbook Inventory
 
 | Playbook | Purpose |
 |----------|---------|
 | `sandbox-immutable.yml` | Configure tmpfs overlayroot |
 | `setup_sandbox_ssd.yml` | Format & mount USB SSD |
 | `fix_sandbox_usb_quirk.yml` | USB quirk + reboot |
-| `enable_sandbox_services.yml` | Enable Docker & Samba persistently |
-| `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web |
-| `sandbox_nginx.yml` | Nginx container deployment |
-
-All playbooks target `hosts: sandbox` with `become: true` (sudo).
+| `enable_sandbox_services.yml` | Docker, Samba, Kanban compose |
+| `deploy_ee_kanban_sandbox.yml` | Samba share + web service |
+| `sandbox_nginx.yml` | Nginx container test |
 
 ---
 
-## Data Flow & Wiring
+## Data Flow Summary
 
 ```
-[Operator Workstation]
-        │ SSH (Ansible)
-        ▼
-  sandbox (192.168.1.99)
-        │
-        ├── overlayroot (tmpfs 1536m) ← ephemeral root
-        ├── /mnt/ssd (USB SSD, ext4)  ← persistent data
-        │       └── ee-kanban/ (docker compose)
-        ├── :8088 → Kanban web OR Nginx container
-        └── Samba :445 → /srv/ee-workspace
+USB SSD (/mnt/ssd) ──► Docker Compose stacks (ee-kanban)
+                     ──► Persistent project files
+eMMC (root)         ──► tmpfs overlay (wiped on reboot)
+                     ──► Base OS + overlayroot-chroot edits
+Network (eth0)      ──► :8088 HTTP (Nginx or Kanban web)
+                     ──► Samba (smbd) file share
 ```
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Meaning | Why It Matters Here |
-|------|---------|---------------------|
-| **CI** | Continuous Integration | Sandbox validates configs before production |
-| **IaC** | Infrastructure as Code | All sandbox configs live in `homelab-iac` repo |
-| **SSD** | Solid-State Drive | External USB SSD provides persistent storage |
-| **USB** | Universal Serial Bus | SSD connects via USB; quirk fix needed for ASMedia bridge |
-| **eMMC** | Embedded MultiMediaCard | Internal 7.4G flash storage on the Pi |
-| **RAM** | Random-Access Memory | overlayroot uses RAM for the writable layer |
-| **tmpfs** | Temporary File System | In-memory filesystem used as the overlay |
-| **fstab** | File System Table | Linux mount config; persisted via overlayroot-chroot |
-| **PID** | Process ID | Not directly used, but systemd units track processes |
-| **SMB** | Server Message Block | Protocol behind Samba file sharing |
-| **ARM64** | 64-bit ARM architecture | Pi 4 is aarch64; container images must match |
-| **NUMA** | Non-Uniform Memory Access | Pi 4 reports 2 NUMA nodes (firmware artifact) |
-| **ZRAM** | Compressed RAM block device | Swap compression; listed in block devices |
-| **NIC** | Network Interface Card | eth0 at 1 Gb/s is the primary network path |
-| **SSH** | Secure Shell | Ansible connects to sandbox via SSH |
-| **YAML** | Yet Another Markup Language | Config/playbook format used throughout |
-| **ext4** | Fourth Extended File System | SSD filesystem format |
-| **HTTP** | HyperText Transfer Protocol | Web server and health checks use HTTP |
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **CI** | Continuous Integration | Sandbox validates configs before production promotion |
+| **IaC** | Infrastructure as Code | All sandbox configs are Ansible playbooks in `homelab-iac` |
+| **SSD** | Solid-State Drive | USB SSD provides persistent storage on an otherwise ephemeral node |
+| **eMMC** | embedded MultiMediaCard | The Pi's onboard 7.4G flash storage (base OS lives here) |
+| **tmpfs** | Temporary File System | RAM-backed filesystem used by overlayroot for writable layer |
+| **fstab** | File System Table | `/etc/fstab` defines mounts at boot; must be persisted via `overlayroot-chroot` |
+| **HTTP** | HyperText Transfer Protocol | Web serving on port 8088 for Kanban and Nginx tests |
+| **NUMA** | Non-Uniform Memory Access | Listed in CPU topology; Pi 4 has two NUMA nodes (limited relevance) |
+| **ARM64** | 64-bit ARM Architecture | All container images must support `linux/arm64` on this node |
+| **SMB** | Server Message Block | Protocol used by Samba (`smbd`) for file sharing |
+| **ext4** | Fourth Extended Filesystem | File system format applied to the USB SSD |
+| **initramfs** | Initial RAM Filesystem | Must be rebuilt after overlayroot install so the hook activates at boot |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:32 PM EST.*
