@@ -26,7 +26,7 @@ The Voice Optimization Playbooks are Ansible-driven automation tools that deploy
 - **FastAPI service** — Wraps the model in two endpoints:
   - `GET /health` — returns engine status, active voice, and DSP config.
   - `POST /v1/audio/speech` — accepts a JSON body with `input` (text), `voice` (default `af_aoede`), and `response_format` (default `wav`), then returns synthesized audio bytes.
-- **DSP layer** — After the model generates left/right channels, a peak-normalization step ensures no channel exceeds 96% amplitude (preventing clipping). Audio is clipped to `[-1.0, 1.0]`, converted to 16-bit signed integers, and returned as raw PCM bytes.
+- **DSP layer** — After the model generates left/right channels, a peak-normalization step ensures no channel exceeds 96% amplitude (preventing clipping). Audio is clipped to `[-1.0, 1.0]`, then scaled to 16-bit integer PCM (`× 32767`) and returned as raw bytes.
 - **ffmpeg** — Used in the training playbook (`deploy_raphael_train_z170n.yml`) for audio encoding and format conversion during model fine-tuning workflows.
 
 ---
@@ -37,23 +37,16 @@ The Voice Optimization Playbooks are Ansible-driven automation tools that deploy
 
 | Playbook | Target | Purpose |
 |----------|--------|---------|
-| `deploy-orin-kokoro.yml` | Jetson AGX Orin | Full TTS stack deploy |
-| `deploy_raphael_train_z170n.yml` | z170n node | Training pipeline |
+| `deploy-orin-kokoro.yml` | Jetson AGX Orin | Deploy Kokoro-82M + FastAPI TTS service |
+| `deploy_raphael_train_z170n.yml` | Z170N node | Training workflows with ffmpeg post-processing |
 
-### Data Flow (Inference)
+### Data Flow
 
-1. **Client** sends `POST /v1/audio/speech` with JSON payload:
-   ```json
-   { "input": "Hello world", "voice": "af_aoede", "response_format": "wav" }
-   ```
-2. **FastAPI** routes to the `synthesize()` handler, which calls `get_engine()` to retrieve the loaded Kokoro-82M model instance.
-3. **Model** generates raw left/right float arrays representing the stereo waveform.
-4. **DSP normalization** runs:
-   - Computes `peak = max(|left|, |right|)` (with epsilon `1e-6` to avoid division by zero).
-   - If `peak > 0.96`, scales both channels by `0.96 / peak`.
-   - Clips both channels to `[-1.0, 1.0]`.
-   - Stacks into a stereo array, multiplies by `32767.0`, casts to `int16`, and serializes to bytes.
-5. **Response** returns the raw PCM audio bytes to the client.
+1. **Client request** → `POST /v1/audio/speech` with JSON payload (`input`, `voice`, `response_format`).
+2. **FastAPI handler** → calls `get_engine()` to load or retrieve the Kokoro-82M model instance.
+3. **Model inference** → generates left and right audio channels as NumPy float arrays.
+4. **DSP normalization** → computes `np.max(np.abs(channel))` for each channel; if peak > 0.96, scales both channels by `0.96 / peak`.
+5. **Output encoding** → clips to `[-1.0, 1.0]`, stacks into stereo, multiplies by 32767, casts to `int16`, and returns raw bytes.
 
 ### Health Check
 
@@ -68,20 +61,32 @@ The Voice Optimization Playbooks are Ansible-driven automation tools that deploy
 }
 ```
 
-This allows monitoring tools or the lab-runner to verify the engine is loaded and responsive before dispatching synthesis requests.
+This endpoint serves as a liveness probe and quick reference for the active voice and DSP settings.
 
 ### Training Pipeline
 
-The `deploy_raphael_train_z170n.yml` playbook invokes `ffmpeg` via `subprocess.run()` to handle audio preprocessing—format conversion, resampling, or slicing—before feeding training data into the model fine-tuning loop.
+The `deploy_raphael_train_z170n.yml` playbook invokes `ffmpeg` via `subprocess.run()` for audio encoding tasks during training data preparation and model fine-tuning on the Z170N node.
 
 ---
 
-## Key Design Decisions
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Local-only inference** — No cloud TTS APIs; all synthesis runs on the Orin's GPU for privacy and latency.
-- **Peak normalization at 96%** — Leaves headroom to prevent inter-sample clipping on downstream DACs without requiring a full limiter.
-- **Single-model architecture** — One Kokoro instance is loaded at startup; no model hot-swapping or multi-voice routing is configured.
-- **Default voice `af_aoede`** — Hardcoded as the default in the `SpeechRequest` Pydantic model; callers can override via the `voice` field.
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | The core capability — converts written text into spoken audio locally, no cloud needed |
+| **DSP** | Digital Signal Processing | The normalization and clipping logic that ensures clean, non-clipping audio output |
+| **API** | Application Programming Interface | The HTTP interface (FastAPI) that lets other services request speech synthesis |
+| **PCM** | Pulse-Code Modulation | The raw digital audio format (16-bit int) returned by the service |
+| **WAV** | Waveform Audio File Format | The default response format — a standard uncompressed audio container |
+| **GPU** | Graphics Processing Unit | The Orin's GPU accelerates Kokoro-82M inference for low-latency synthesis |
+| **JSON** | JavaScript Object Notation | The request/response format for the FastAPI endpoints |
+| **IaC** | Infrastructure as Code | Ansible playbooks are the IaC layer — declarative, version-controlled deploys |
+
+**Key Concepts:**
+
+- **Peak normalization** — Scaling audio so the loudest sample hits 96% of maximum amplitude. This prevents distortion while maximizing volume without clipping.
+- **Stereo stacking** — Combining left and right channels into a single interleaved array (`np.stack(..., axis=-1)`) for proper two-channel audio output.
+- **Voice identifier** — The default voice `af_aoede` selects a specific speaker profile within Kokoro-82M's model weights.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:56 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:47 PM EST.*
