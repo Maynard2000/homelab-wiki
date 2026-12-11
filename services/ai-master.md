@@ -11,12 +11,23 @@ The **AI Master Node** (`ai-master` / `192.168.1.102`) is the **stateless contro
 | Node | `ai-master` (`192.168.1.102`) |
 | Model | Lenovo ThinkCentre 10T8S2BC00 |
 | CPU | Intel i5-8500T @ 2.10 GHz (6C/6T) |
-| Memory | 16 GB DDR4-2666 (1 of 2 slots) |
+| Memory | 16 GB DDR4-2666 (1 of 2 slots populated) |
 | Storage | 238.5 GB NVMe (Lenovo 2280S) |
 | Network | eno1 @ 1000 Mb/s (Intel I219-V) |
 | GPU | None (Intel UHD 630 iGPU only) |
 
 No discrete GPU means all LLM inference is offloaded to worker nodes such as `maynard-Z170N-Gaming-5` (GTX 1080 Ti, Tier-1 Fast Tactician) or `agx-orin` (Tier-2 Deep Strategist).
+
+## Cluster Role
+
+Per `ARCHITECTURE.md`, the homelab assigns each node a role slot. The AI Master Node is the **Control Plane**:
+
+| Node / Role | Hostname | Primary Responsibilities |
+|-------------|----------|--------------------------|
+| Control Plane | `ai-master` (`192.168.1.102`) | Raphael web app, Ansible controller |
+| Sensory & RAG Hub | `orin-nano` | Fast triage router, STT/TTS, Qdrant + RAG, OtterWiki, NFS |
+| Tier-1 Fast Tactician | `maynard-Z170N-Gaming-5` | Bare-metal GPU inference (`llama-server`) |
+| Tier-2 Deep Strategist | `agx-orin` | High-context deep reasoning, Qdrant/RAG mirror |
 
 ## What's Installed & Configured
 
@@ -32,94 +43,86 @@ The core service is **Raphael**, a Python web application serving as the homelab
 - **Dynamic LLM node routing** with mode-aware Auto routing
 - **Autonomous root-cause service ticket engine** with ticket dedup and max-seq IDs
 - **2-stage stall abort watchdog** for hung tool executions
-- **Secret redaction** in logs and ticket output
-- **RAG knowledge sync** (`sync_rag`) including OtterWiki and incremental deleted-document path tracking
-- **Tool Safety Invariant** synced with `harness_policy.MUTATING_TOOLS`
+- **Tool Safety Invariant** synced with `harness_policy.MUTATING_TOOLS` to prevent unauthorized mutations
+- **Incremental RAG sync** that sends deleted document paths and includes OtterWiki content
 
-### Key Python Dependencies (Pinned)
+### Key Python Dependencies
 
-From `ai-master-requirements.txt`:
+From `ai-master-requirements.txt` (pinned versions):
 
-- **FastAPI 0.165.0** + **Uvicorn 0.55.0** — async web framework and ASGI server
-- **OpenAI 3.61.0** — client library for LLM API calls
-- **Pydantic 2.14.4** — data validation and settings
-- **PyWebPush 2.5.0** + **Py-VAPID 1.9.6** — browser push notification delivery
-- **HTTPX2 2.17.0** — async HTTP client for downstream node communication
-- **DDGS 9.16.1** — DuckDuckGo search integration
-- **Cryptography 51.0.1** — VAPID key handling and TLS
-- **LXML 6.2.1** — HTML/XML parsing for web content extraction
+| Package | Purpose |
+|---------|---------|
+| `fastapi` + `uvicorn` | Web framework + ASGI server |
+| `openai` | OpenAI-compatible client for routing to GPU workers |
+| `pywebpush` + `py-vapid` | Browser push notification delivery |
+| `httpx2` / `aiohttp` | Async HTTP for inter-node communication |
+| `pydantic` | Request/response schema validation |
+| `ddgs` | DuckDuckGo search integration |
+| `lxml` | HTML parsing for web scraping tools |
+| `opentelemetry-api` | Observability / distributed tracing hooks |
+| `cryptography` | Encryption primitives (VAPID keys, etc.) |
 
-## How It's Deployed & Wired Together
+## Deployment & Wiring
 
-### Ansible Deployment (`deploy_ai_master.yml`)
+### Ansible Playbook: `deploy_ai_master.yml`
 
-The node is provisioned via an Ansible playbook targeting the `control` host group:
+The entire control plane is provisioned via a single Ansible playbook targeting the `control` host group. Here's the deployment flow:
 
-1. **Base packages** — installs `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
-2. **Virtual environment** — creates `~/lab-runner/.venv`
-3. **Dependencies** — copies pinned `requirements.txt` and installs into the venv
-4. **Systemd unit** — deploys a **user-level** systemd service (`raphael-web.service`)
-5. **State drop-in** — adds `THREADS_STORE_PATH` environment variable and `TimeoutStopSec=3`
-6. **Linger** — enables `loginctl enable-linger` so the user service survives reboots without login
+1. **Install base packages** — `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
+2. **Create Python venv** at `~/lab-runner/.venv`
+3. **Copy pinned `requirements.txt`** and install all dependencies into the venv
+4. **Deploy systemd user unit** (`raphael-web.service`) that runs:
+   ```
+   uvicorn web:app --host <loopback-ip> --port 8090
+   ```
+5. **Deploy state drop-in** (`state.conf`) setting `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and `TimeoutStopSec=3`
+6. **Enable linger** (`loginctl enable-linger`) so the user systemd service survives reboots without an active login session
+7. **Reload + enable** the service
 
-### Service Configuration
+### Service Details
 
 | Setting | Value |
 |---------|-------|
-| Service unit | `raphael-web.service` (user scope) |
-| ExecStart | `uvicorn web:app --host <loopback> --port 8090` |
+| Unit name | `raphael-web.service` (user scope) |
+| Listen address | Loopback IP, port `8090` |
 | Working directory | `~/lab-runner` |
 | Restart policy | `always`, 3-second delay |
-| State path | `/mnt/raphael-state/chat_threads.json` |
-| Port | **8090** |
+| State file | `/mnt/raphael-state/chat_threads.json` |
 
-### Data Flow Architecture
+### Data Flow
 
 ```
-User Browser / API Client
-        │
-        ▼
-  ai-master:8090 (Raphael / Uvicorn)
-        │
-        ├──► OpenAI-compatible routing ──► maynard-Z170N-Gaming-5:8080 (Tier-1, llama-server)
-        │                              ──► agx-orin (Tier-2, llama-server)
-        │
-        ├──► RAG search ──► orin-nano (Qdrant + raphael-rag)
-        │
-        ├──► Web Push ──► Browser (VAPID-signed notifications)
-        │
-        └──► Tool execution ──► Cluster nodes (Ansible/SSH)
+User Browser
+    │
+    ▼
+ai-master:8090 (Raphael / Uvicorn)
+    │
+    ├──► orin-nano (RAG search, STT/TTS, triage routing)
+    ├──► maynard-Z170N:8080 (Tier-1 inference, Qwen2.5-Coder-14B)
+    └──► agx-orin (Tier-2 deep reasoning)
 ```
 
-### Cluster Role Summary
+Raphael receives user requests, decides which inference tier to route to based on task complexity, dispatches tool calls through its 4-phase state machine, and pushes results back via HTTP responses or Web Push notifications.
 
-| Node / Role | Hostname | Primary Responsibilities |
-|-------------|----------|--------------------------|
-| Control Plane | `ai-master` (`192.168.1.102`) | Raphael web app, Ansible controller |
-| Sensory & RAG Hub | `orin-nano` | Fast triage router, STT/TTS, Qdrant, OtterWiki, NFS |
-| Tier-1 Fast Tactician | `maynard-Z170N-Gaming-5` | Bare-metal GPU inference (llama-server, port 8080) |
-| Tier-2 Deep Strategist | `agx-orin` | High-context deep reasoning, Qdrant/RAG mirror |
+### RAG Integration
 
-### Recent Hardening & Refactors
+Recent commits show the RAG pipeline is actively maintained:
 
-- **4-phase state machine** extracted into the harness: PLAN → VALIDATE → EXECUTE → UPDATE_STATE
-- **2-stage stall abort watchdog** prevents hung tool executions from blocking indefinitely
-- **Ticket dedup + max-seq IDs** ensure the service ticket engine doesn't create duplicate alerts
-- **Secret redaction** strips credentials from logs and ticket bodies
-- **Tool Safety Invariant** synced with `harness_policy.MUTATING_TOOLS` to prevent unauthorized mutations
-- **RAG sync** now includes OtterWiki and sends deleted document paths during incremental sync
+- `sync_rag` now sends **deleted document paths** during incremental syncs (preventing stale knowledge)
+- **OtterWiki** content is included in `sync_rag` and synced to Qdrant on every commit
+- `rag_search` stays inline when verified lessons match (avoiding unnecessary round-trips)
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **API** | Application Programming Interface | Raphael exposes an OpenAI-compatible API so any client can route LLM requests through it |
-| **ASGI** | Asynchronous Server Gateway Interface | Uvicorn serves Raphael as an ASGI app, enabling async request handling |
-| **CPU** | Central Processing Unit | The i5-8500T handles orchestration only—no inference |
-| **DDR4** | Double Data Rate 4 SDRAM | Memory type; 16 GB is sufficient for stateless orchestration |
-| **GPU** | Graphics Processing Unit | Absent on this node; all GPU work is offloaded to workers |
-| **HTTPX** | HTTP client (async extension of HTTP) | Used for non-blocking calls to downstream inference nodes |
-| **IaC** | Infrastructure as Code | Ansible playbooks (`deploy_ai_master.yml`) define the entire node setup declaratively |
+| Term | Full Name | Why It Matters Here |
+|------|-----------|---------------------|
+| **RAG** | Retrieval-Augmented Generation | Raphael queries a vector DB (Qdrant) to ground LLM responses in homelab-specific knowledge before generating answers. |
+| **API** | Application Programming Interface | Raphael exposes an OpenAI-compatible API so any client can use the cluster's inference power. |
+| **ASGI** | Asynchronous Server Gateway Interface | The Python standard that lets Uvicorn serve FastAPI apps with async/await concurrency. |
+| **VAPID** | Voluntary Application Server Identification | Keys used to authenticate Web Push notifications sent from Raphael to browsers. |
+| **NVMe** | Non-Volatile Memory Express | Fast SSD protocol; the AI Master's 238 GB NVMe drive ensures quick I/O for state and logs. |
+| **iGPU** | Integrated Graphics Processing Unit | The Intel UHD 630 built into the CPU—useless for LLM inference, hence the need for GPU workers. |
+| **STT** | Speech-to-Text | Hosted on `orin-nano`; converts voice input to text for Raphael's
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:35 AM EST.*
