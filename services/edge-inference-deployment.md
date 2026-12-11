@@ -34,21 +34,21 @@ Key runtime flags from the systemd unit:
 - `--load-mode mmap` — memory-mapped model loading
 - `--spec-type draft-mtp --spec-draft-n-max 2` — speculative decoding with a draft multi-token prediction head
 - `--parallel 1 --slots --metrics` — single-slot with metrics endpoint
-- `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0` — sampling parameters
+- `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0` — sampling parameters tuned for creative/strategic output
 
-The unit runs as user `maynard`, depends on `network-online.target` and `jetson-clocks.service`, and auto-restarts after 5 seconds on failure.
+The service runs as user `maynard`, depends on `network-online.target` and `jetson-clocks.service` (to ensure GPU clocks are pinned before inference starts), and auto-restarts on failure with a 5-second backoff.
 
 ### STT Sidecar — Speech-to-Text
 
-A FastAPI server wrapping **faster-whisper** with the `small.en` model at `int8` precision. It exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint on port `8001`, accepting audio file uploads and returning transcribed text. A `/health` endpoint is available for monitoring.
+A **faster-whisper** server running the `small.en` model at `int8` precision. It exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint on port `8001`, accepting audio file uploads and returning transcribed text. Built on FastAPI + Uvicorn, it lives in an isolated Python venv at `/opt/raphael-multimodal/venv`.
 
 ### TTS Sidecar — Text-to-Speech
 
-A **piper-tts** server on port `8880` for speech synthesis. Voices are stored under `/opt/raphael-multimodal/tts/voices/`. Runs inside the same isolated Python venv as the STT sidecar.
+A **piper-tts** server on port `8880` that converts text to speech audio. It uses ONNX Runtime for inference and stores voice models under `/opt/raphael-multimodal/tts/voices/`. Like STT, it runs in the same shared venv.
 
 ### Vision Model — On-Demand Multimodal
 
-**Qwen2.5-VL-7B-Instruct** (Q4_K_M quantization) with its `mmproj-F16.gguf` projection file, served on port `8082`. This enables image understanding and multimodal reasoning at the edge. Models are downloaded from Hugging Face (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) into `/opt/models/qwen2.5-vl-7b/`.
+**Qwen2.5-VL-7B** (Q4_K_M quantization) with its `mmproj-F16.gguf` projection file, served on port `8082`. This handles image understanding and multimodal prompts. The model is downloaded from Hugging Face (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) and stored at `/opt/models/qwen2.5-vl-7b/`.
 
 ---
 
@@ -56,27 +56,25 @@ A **piper-tts** server on port `8880` for speech synthesis. Voices are stored un
 
 ### Ansible Playbooks
 
-Two playbooks manage the Orin:
+Two primary playbooks manage the Orin:
 
-- **`deploy-agx-llamacpp-qwen4.yml`** — installs the llama.cpp build, writes the systemd unit for the core LLM server, and configures model paths and bind addresses via variables.
-- **`deploy-orin-multimodal.yml`** — installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv at `/opt/raphael-multimodal/venv`, installs `faster-whisper`, `piper-tts`, `FastAPI`, `uvicorn`, and `onnxruntime`, downloads the vision model GGUF files, and writes the STT/TTS server scripts.
-
-### Directory Layout
-
-- `/opt/llama.cpp/build/bin/llama-server` — core inference binary
-- `/opt/raphael-multimodal/` — multimodal sidecar root
-- `/opt/raphael-multimodal/stt/server.py` — STT FastAPI app
-- `/opt/raphael-multimodal/tts/` — TTS app and voices
-- `/opt/models/qwen2.5-vl-7b/` — vision model GGUF files
+- **`deploy-agx-llamacpp-qwen4.yml`** — installs the llama.cpp binary, writes the systemd unit, and starts the core inference server.
+- **`deploy-orin-multimodal.yml`** — installs system dependencies (`ffmpeg`, `libsndfile1`), creates the venv, installs Python packages (`faster-whisper`, `piper-tts`, `onnxruntime`, `soundfile`), downloads the vision model, and writes the STT/TTS server scripts.
 
 ### Data Flow
 
-1. **Audio input** → STT sidecar (`:8001`) transcribes to text
-2. **Text** → llama-server (`:8080`) generates LLM response
-3. **Response text** → TTS sidecar (`:8880`) synthesizes speech output
-4. **Image input** → Vision model (`:8082`) provides multimodal understanding
+```
+User Request → API Gateway → agx-orin:8080 (llama-server)
+                              agx-orin:8001 (STT)
+                              agx-orin:8880 (TTS)
+                              agx-orin:8082 (Vision)
+```
 
-All services expose OpenAI-compatible or REST APIs, allowing upstream orchestrators to route requests without custom client code.
+All services bind to `0.0.0.0` on their respective ports, making them reachable from other cluster nodes. The RAG sync pipeline (`sync_rag`) keeps Qdrant vector stores updated on every commit, ensuring the inference context is grounded in current documentation.
+
+### Systemd & Dependencies
+
+The llama-server unit explicitly waits for `jetson-clocks.service` to complete, ensuring the GPU is clocked to maximum performance before any inference requests arrive. The multimodal sidecars run as separate processes managed within the same venv, started via their own service units or process managers.
 
 ---
 
@@ -84,20 +82,20 @@ All services expose OpenAI-compatible or REST APIs, allowing upstream orchestrat
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU programming platform; enables llama.cpp to offload all layers to the Orin's GPU |
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp for efficient loading |
-| **KV-cache** | Key-Value Cache | Stores attention key/value tensors during inference; quantized here to `q8_0` to save memory |
-| **STT** | Speech-to-Text | Converts audio to text; handled by the faster-whisper sidecar |
-| **TTS** | Text-to-Speech | Converts text to audio output; handled by piper-tts |
-| **MTP** | Multi-Token Prediction | Speculative decoding technique where a draft head predicts multiple tokens ahead |
-| **IaC** | Infrastructure as Code | Ansible playbooks define the entire Orin setup declaratively |
-| **API** | Application Programming Interface | All services expose HTTP APIs for programmatic access |
-| **GGML** | GGML Machine Learning Library | The underlying tensor library in llama.cpp that GGUF models use |
-| **ONNX** | Open Neural Network Exchange | Runtime used by piper-tts for efficient model inference |
-| **eMMC** | Embedded MultiMediaCard | The Orin's 128 GB onboard storage for models and binaries |
-| **TPU** | Tensor Processing Unit | The Orin's dedicated AI accelerator hardware |
-| **FFMPEG** | Fast Forward MPEG | Audio/video processing library required by the STT sidecar |
-| **Venv** | Virtual Environment | Isolated Python environment preventing dependency conflicts between sidecars |
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp; enables efficient loading on edge hardware |
+| **KV-cache** | Key-Value Cache | Stores attention keys/values during inference; quantized to `q8_0` here to save memory on the 12 GB Orin |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; enables hardware-accelerated inference on the Orin |
+| **STT** | Speech-to-Text | Converts audio input to text; the faster-whisper sidecar handles this on-device |
+| **TTS** | Text-to-Speech | Converts text output to spoken audio; piper-tts provides low-latency synthesis |
+| **MTP** | Multi-Token Prediction | A speculative decoding technique where a draft head predicts multiple tokens ahead, improving throughput |
+| **ONNX** | Open Neural Network Exchange | An open model format; piper-tts uses ONNX Runtime for portable, optimized TTS inference |
+| **IaC** | Infrastructure as Code | Ansible playbooks define the entire Orin setup declaratively — reproducible, version-controlled |
+| **RAG** | Retrieval-Augmented Generation | The sync pipeline keeps vector DBs current so inference is grounded in live documentation |
+| **GGML** | GGML Machine Learning Library | The underlying tensor library in llama.cpp that GGUF models are built upon |
+| **API** | Application Programming Interface | All services expose HTTP APIs (OpenAI-compatible) for programmatic access |
+| **eMMC** | Embedded MultiMediaCard | The 128 GB onboard flash storage on the Jetson; models must fit within this budget |
+| **TPU** | Tensor Processing Unit | The Orin's dedicated AI accelerator hardware for neural network workloads |
+| **FFmpeg** | Fast Forward Motion Picture Experts Group | Audio/video processing library required by the STT pipeline for format conversion |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:31 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:16 AM EST.*
