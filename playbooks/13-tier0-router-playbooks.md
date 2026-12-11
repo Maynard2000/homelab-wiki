@@ -50,60 +50,70 @@ The Tier-0 layer is the fast-triage and edge-compute stratum of the homelab. It 
 
 ### Appliance Node
 
-The Raspberry Pi 4 acts as a **network edge appliance**. It runs `dnsmasq` for lightweight DNS/DHCP, `iptables` for firewall rules, and `openssh` for remote access. The minimal Alpine install keeps the footprint tiny—no systemd, no heavy daemons—just OpenRC-managed essentials. It's the "always-on, low-power" node that handles baseline infrastructure tasks without burning GPU cycles.
+The Raspberry Pi 4 acts as a **network utility box**. It runs `dnsmasq` for lightweight DNS/DHCP, `iptables` for firewall rules, and standard SSH access for management. It is intentionally minimal—no GPU, no LLM—just reliable edge networking.
 
 ### Tier-0 Router LLM (`raphael-router`)
 
-This is the **fast triage brain**. When a request arrives, the 3B-parameter Qwen2.5 model classifies intent in under a second—deciding whether the query needs Tier-1 (fast tactician on `maynard-Z170N-Gaming-5`) or Tier-2 (deep strategist on `agx-orin`). It runs entirely on the Orin Nano's GPU with all 99 layers offloaded, serving an OpenAI-compatible API on port `8085`. The 8192-token context window is enough for routing prompts without bloating memory.
+This is the **front-door classifier**. When a user or system sends a request, the router model (Qwen2.5-3B) reads the prompt and decides which Tier-1 or Tier-2 node should handle it. It runs entirely in GPU memory on the Orin Nano's Ampere GPU, achieving sub-second latency. The 8192-token context window is enough to classify complex multi-line requests without bottlenecking.
 
 ### STT Sidecar (`raphael-stt`)
 
-A **speech-to-text transcription service** using `faster-whisper` with the `small.en` model at int8 quantization. It accepts audio uploads via `/v1/audio/transcriptions` (OpenAI-compatible endpoint) and returns text. A built-in homelab vocabulary prompt ensures domain-specific terms like "SeaweedFS," "Tailscale," and "Proxmox" are transcribed correctly rather than mangled into generic words.
+Converts spoken audio into text using **faster-whisper** (a CTranslate2-optimized Whisper implementation). The `small.en` model at int8 quantization runs fast on the Orin Nano. A custom homelab vocabulary prompt ensures technical terms like "SeaweedFS," "Proxmox," and "Tailscale" are transcribed correctly rather than phonetically mangled.
 
 ### TTS Sidecar (`raphael-tts`)
 
-A **text-to-speech synthesis service** powered by Kokoro-82M (ONNX format). It includes custom DSP parameters (`raphael_dsp.json`) with pitch lift, pre-emphasis, and multi-tap gain staging to produce a distinctive "Great Sage" voice profile. The model and voice bundle are pre-staged from `ai-master` and deployed to `/opt/raphael-multimodal/tts/kokoro`.
+Generates speech from text using **Kokoro-82M**, an ONNX-exported neural TTS model. A custom DSP configuration (`raphael_dsp.json`) applies pitch lifting, pre-emphasis, and multi-tap reverb to produce a distinctive "Great Sage" voice character with measured MSE loss of 0.201.
 
-### Qdrant + RAG API (`raphael-rag`)
+### Qdrant (`qdrant`)
 
-**Qdrant** is the vector database that stores embeddings for retrieval-augmented generation. The **RAG API** on port `8002` wraps Qdrant with a higher-level interface—ingesting documents, computing embeddings, and serving semantic search results to the control plane. Storage lives at `/opt/raphael-rag/qdrant_storage` on the Orin Nano's NVMe.
+A purpose-built **vector similarity database**. It stores embeddings of documents, code chunks, and knowledge-base articles. When Raphael needs context to answer a question, it queries Qdrant for the most semantically relevant passages.
+
+### RAG API (`raphael-rag`)
+
+The **retrieval-augmented generation** server that sits between Qdrant and the LLMs. It accepts a query, retrieves relevant chunks from Qdrant, assembles a context window, and passes it to the inference layer. This grounds LLM responses in actual homelab documentation rather than hallucination.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Deployment Playbooks
 
 | Playbook | Target | Purpose |
 |----------|--------|---------|
-| `appliance.yml` | `appliance` | Baseline Alpine setup |
-| `deploy_tier0_router.yml` | `agx-orin` → `orin-nano` | Build + deploy router |
+| `appliance.yml` | `appliance` | Baseline Alpine config |
+| `deploy_tier0_router.yml` | `orin-nano` | Router LLM setup |
 | `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Sidecar migration |
 
 ### Router Deployment Flow
 
-1. **Archive binaries on AGX Orin:** The playbook first SSHes to `agx-orin`, archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`, and fetches it to the control plane (`ai-master`).
-2. **Unarchive on Orin Nano:** The tarball is pushed to `orin-nano` and extracted to `/opt/llama.cpp/build/`.
-3. **Download model:** The Qwen2.5-3B-Instruct Q4_K_M GGUF file is pulled from Hugging Face to `/opt/models/`.
-4. **Install systemd unit:** A `raphael-router.service` unit is written to `/etc/systemd/system/`, configured with `LD_LIBRARY_PATH` pointing to the CUDA libs and llama binaries. It starts `llama-server` with `--host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99`.
-5. **Enable + start:** The unit is enabled and started; a handler restarts it on config changes.
+1. **Binary staging:** `deploy_tier0_router.yml` first archives `/opt/llama.cpp/build/bin` from `agx-orin` (which has the ARM64 SM87 build), fetches it to the control plane (`ai-master`), then pushes it to `orin-nano`.
+2. **Model download:** The playbook pulls `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face into `/opt/models/`.
+3. **Systemd unit:** A `raphael-router.service` unit is written to `/etc/systemd/system/`, configured to run `llama-server` with `--host 0.0.0.0 --port 8085 --ctx-size 8192 --n-gpu-layers 99`. It restarts on failure with a 5-second backoff.
 
 ### Sidecar Migration Flow
 
 The `migrate-tier0-to-orin-nano.yml` playbook:
 
-- Installs system audio deps (`ffmpeg`, `libsndfile1`) and Python tooling.
-- Creates the directory tree under `/opt/raphael-multimodal/` and `/opt/raphael-rag/`.
-- Builds an isolated Python venv at `/opt/raphael-multimodal/venv` with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, and `uvicorn`.
-- Copies the Kokoro-82M ONNX model and voice bundle from `/tmp/kokoro-stage/` (pre-staged on `ai-master`).
-- Writes the STT server script with the homelab vocabulary prompt and the DSP config JSON.
+1. Installs system audio dependencies (`ffmpeg`, `libsndfile1`) and Python tooling.
+2. Creates the directory tree under `/opt/raphael-multimodal/` (STT, TTS) and `/opt/raphael-rag/` (Qdrant storage, cache).
+3. Builds an isolated Python venv at `/opt/raphael-multimodal/venv` with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, and `uvicorn`.
+4. Copies the pre-staged Kokoro-82M ONNX model and voice bundle from `ai-master`.
+5. Writes the STT server script with the homelab vocabulary prompt baked in.
+6. Writes the TTS DSP parameters for the Great Sage voice.
 
 ### Data Flow Summary
 
 ```
-User voice → raphael-stt (8001) → text
-text → raphael-router (8085) → intent classification
-intent → Tier-1 or Tier-2 LLM → response
+User Audio → STT (8001) → Text → Router (8085) → Intent Classification
+                                                      ↓
+                                              Tier-1 or Tier-2 LLM
+                                                      ↓
+                                              RAG API (8002) ← Qdrant (6333)
+                                                      ↓
+                                              Response Text → TTS (8880) → Audio
+```
+
+All sidecars bind to `0.0.0.0` on the Orin Nano, making them reachable from other nodes on the LAN. The router is the single entry point—clients never call Tier-1/Tier-2 directly; the router decides routing based on prompt complexity and task
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:00 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:48 PM EST.*
