@@ -33,11 +33,11 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Check disk usage | `df -h` | Filesystem capacity and free space |
 | Check memory usage | `free -h` | RAM and swap consumption |
 
-All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Each command's output is registered and displayed via `debug` messages for clear, readable reporting.
+All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Each command's output is captured via `register` and displayed with a `debug` task for clean, readable console output.
 
 ### `cluster_health.py`
 
-Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node via SSH and gathers key metrics concurrently, providing a consolidated health snapshot.
+Runs a fast, read-only health check across all discovered cluster nodes listed in `inventory.json`. It connects to each node over SSH and gathers key metrics concurrently, giving the operator a consolidated health snapshot.
 
 ### `cluster_temps.py`
 
@@ -45,50 +45,74 @@ Reports CPU and GPU temperatures in Celsius across all discovered cluster nodes 
 
 ### `check_docker.py`
 
-Checks the status of the Docker service and lists running containers on all cluster nodes. For example, it can confirm that `pihole` is running a `caddy:2-alpine` container, or that `orin-nano` is running `otterwiki` and `qdrant`.
+Checks the status of the Docker service and lists running containers on all cluster nodes. Recent output from a live run shows:
+
+- **pihole** — Docker active, running `caddy:2-alpine`
+- **orin-nano** — Docker active, running `otterwiki:2` and `qdrant/qdrant:latest`
+- **sandbox** — Docker active, no running containers
+- **ai-master** — Docker active, no running containers
+- **agx-orin** — Docker active, no running containers
 
 ### `cluster_uptime.py`
 
-Reports uptime and 1-minute load average across all nodes in `inventory.json`. This gives a quick view of which nodes recently rebooted and which are under load.
+Reports uptime and 1-minute load average across all nodes in `inventory.json`. This is the quickest way to spot a node that recently rebooted or is under heavy load.
 
 ### `audit_node.py`
 
-Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. It provides a deeper per-node inspection compared to the cluster-wide tools.
+Runs a safe, read-only baseline and disk audit on a target node from `inventory.json`. Use this when you need a deeper look at a single node's filesystem and configuration state.
 
 ### `discover_nodes.py`
 
-Scans the local LAN to discover SSH-accessible cluster nodes, detects their OS, init system, hardware, RAM, GPU, and Docker status, then updates `inventory.json` and `inventory.md`. This is the tool that keeps the node inventory current.
+Scans the local LAN to discover SSH-accessible cluster nodes. It detects each node's OS, init system, hardware, RAM, GPU, and Docker status, then updates both `inventory.json` and `inventory.md` automatically. This is the tool that keeps the node inventory current as hardware changes.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Inventory-Driven Architecture
+### Ansible Playbook Execution
 
-All Python tools share a single source of truth: **`inventory.json`** in `~/lab-runner/`. This file is populated and maintained by `discover_nodes.py`, which performs LAN scanning to find nodes. The Ansible playbook uses a separate but equivalent inventory at `homelab-iac/inventory.ini`.
+The `cluster-health.yml` playbook lives in `homelab-iac/playbooks/` and targets `hosts: all`, meaning it runs against every host defined in `homelab-iac/inventory.ini`. It uses `gather_facts: yes` to collect basic system information before running its three diagnostic commands. Execution is manual — triggered by the operator via:
 
-### Data Flow
+```bash
+ansible-playbook -i inventory.ini playbooks/cluster-health.yml
+```
 
-- **`discover_nodes.py`** → scans LAN → writes `inventory.json`
-- **`cluster_health.py`**, **`cluster_temps.py`**, **`check_docker.py`**, **`cluster_uptime.py`** → read `inventory.json` → SSH to each node → collect metrics → print results
-- **`audit_node.py`** → reads `inventory.json` → SSH to a single target node → deep audit
-- **`cluster-health.yml`** → reads `inventory.ini` → SSH to all hosts → runs `uptime`, `df -h`, `free -h`
+No systemd timer or cron job drives this playbook; it is strictly on-demand.
 
-### Recent Changes
+### Python Tool Suite (`lab-runner`)
 
-Recent commits have focused on hardening and expanding the tool suite:
+The Python tools in `lab-runner/tools/` share a common pattern:
 
-- **`reset_sandbox`** was added as a verified tool for immutable overlayroot resets, wired into the mutating-tools confirmation gate and passing `homelab-iac` inventory with boot timestamp verification.
-- **`create_tool`** received hardened fence/think stripping and syntax retry logic.
-- **`pi4-worker-01`** was renamed to **`worker-01`** in telemetry metadata, triage, and inventory.
-- A **180-second background hang-watchdog** was wired into task heartbeats and the ticket engine.
+- **Inventory source**: All tools read from `~/lab-runner/inventory.json` (maintained by `discover_nodes.py`).
+- **Connection method**: SSH into each node using credentials and hostnames from the inventory.
+- **Concurrency**: Tools like `cluster_health.py` connect to multiple nodes in parallel for speed.
+- **Read-only guarantee**: All tools are designed to be non-mutating — they gather data but never change node state.
 
-### Key Design Principles
+### Recent Infrastructure Changes
 
-- All cluster tools are **read-only** — they never modify node state.
-- Tools operate **concurrently** across nodes for speed.
-- The Ansible playbook is a lightweight complement for quick ad-hoc checks without needing the Python tool suite.
-- Node discovery is automated via LAN scanning, keeping the inventory self-maintaining.
+Per recent commits, several important updates affect the monitoring stack:
+
+- **`reset_sandbox` tool added** — A verified tool for immutable overlayroot resets, now gated behind the mutating-tools confirmation gate. It passes `homelab-iac/inventory.ini` and verifies boot timestamp changes after reset.
+- **Node rename** — `pi4-worker-01` has been renamed to `worker-01` across telemetry metadata, triage, and inventory files.
+- **Hang-watchdog wired in** — A 180-second background hang-watchdog is now integrated into task heartbeats and the ticket engine, improving detection of unresponsive nodes.
+- **`create_tool` hardening** — Fence/think stripping and syntax retry logic have been hardened for tool creation workflows.
+
+### Data Flow Summary
+
+```
+LAN Scan → discover_nodes.py → inventory.json
+                                    ↓
+                    ┌───────────────┼───────────────┐
+                    ↓               ↓               ↓
+             cluster_health   cluster_temps    check_docker
+             cluster_uptime   audit_node
+                    ↓               ↓               ↓
+              Console Output / Operator Review
+
+homelab-iac/inventory.ini → cluster-health.yml → Console Output
+```
+
+The Ansible playbook and the Python tools operate independently — Ansible uses its own `inventory.ini`, while the Python suite uses `inventory.json`. Both ultimately serve the same purpose: giving the operator a clear, fast picture of cluster health without modifying any node.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:19 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:31 PM EST.*
