@@ -43,50 +43,73 @@ The `sandbox-immutable.yml` playbook configures the node's root filesystem as a 
 - **Package:** `overlayroot` (installed via apt)
 - **Config:** `/etc/overlayroot.conf` sets `overlayroot="tmpfs:size=1536m"`
 - **Initramfs:** Rebuilt with `update-initramfs -u` so the overlay hook activates at boot
-- **Reset:** Rebooting the node returns it to a clean base image state
-- **Maintenance:** To patch the base OS, run the playbook with `-e overlay_mode=disabled`, reboot, apply updates, then re-enable the overlay
+- **Reset:** Simply reboot to discard all changes and return to the clean base image
+- **Update base OS:** Run the playbook with `-e overlay_mode=disabled`, reboot, patch the base image, then re-enable
 
 ---
 
-## Deployed Playbooks
+## Deployed Services & Playbooks
 
-### sandbox-immutable.yml
+### Nginx Container (`sandbox_nginx.yml`)
 
-Configures the tmpfs overlay described above. Three tasks run in sequence:
+A lightweight Nginx reverse-proxy container is deployed for testing web-serving configurations:
 
-1. Install the `overlayroot` package via `apt`
-2. Write `/etc/overlayroot.conf` with `overlayroot="tmpfs:size=1536m"` and `overlayroot_cfgdisk="disabled"`
-3. Rebuild initramfs (only if config changed and not in check mode)
+- **Image:** `nginx:alpine` (ARM64-compatible)
+- **Port mapping:** Host `8088` → Container `80`
+- **Container name:** `nginx_sandbox`
+- **Restart policy:** `unless-stopped`
+- **Verification:** Ansible waits for HTTP 200 on `http://192.168.1.99:8088` with up to 10 retries (2s delay)
 
-### sandbox_nginx.yml
+The playbook also ensures Docker is installed (`docker.io`), adds user `maynard` to the `docker` group, and enables the Docker systemd service.
 
-Deploys a containerized Nginx instance for HTTP testing:
+### No Persistent Services
 
-| Setting | Value |
-|---------|-------|
-| Container | `nginx_sandbox` |
-| Image | `nginx:alpine` |
-| Host port | `8088` → container port `80` |
-| Restart policy | `unless-stopped` |
+Unlike production nodes (`agx-orin` runs Qdrant on `:6333`, raphael-rag on `:8002`, llama-server on `:8080`), `sandbox` has **zero formally defined services** in `profile_infra.yaml`. Everything deployed here is ephemeral by design.
 
-**Task flow:**
+---
 
-1. Ensure `docker.io` is installed
-2. Add user `maynard` to the `docker` group
-3. Start and enable the Docker service
-4. Pull and run the Nginx container on port 8088
-5. Poll `http://192.168.1.99:8088` until HTTP 200 (10 retries, 2s delay)
-6. Report verification status
+## Ansible Inventory & Connection
+
+From lessons learned:
+
+- **Inventory path:** `~/homelab-iac/inventories/sandbox/hosts.yml`
+- **Connection:** Must use `ansible_connection: ssh` (never `local`) when targeting `192.168.1.99`
+- **User:** `maynard`
+- **Privilege escalation:** `become: true` (sudo) for system-level tasks
 
 ---
 
 ## Data Flow & Wiring
 
-The sandbox has **no persistent services** registered in `profile_infra.yaml`. It does not run `llama-server`, `qdrant`, or `raphael-rag`. Instead, it functions as a transient test bed:
+```
+[Operator Workstation]
+        │
+        │ SSH (port 22)
+        ▼
+[sandbox 192.168.1.99]
+        │
+        ├── overlayroot (tmpfs 1536m) — all writes ephemeral
+        │
+        ├── Docker Engine
+        │       └── nginx_sandbox (:8088 → :80)
+        │
+        └── Ansible target (playbooks run FROM control node)
+```
 
-- **Ansible → sandbox:** Playbooks are pushed from the `homelab-iac` repo over SSH
-- **Docker containers:** Ephemeral workloads run on ports like 8088, wiped on reboot
-- **No inbound dependencies:** Other nodes do not call sandbox for inference or data
+The sandbox is **never a source of truth**. It receives playbooks from the `homelab-iac` repo, executes them, and the results are validated before promotion to production nodes.
+
+---
+
+## Recent Git Activity
+
+Recent commits touching sandbox-related tooling include:
+
+- **Harness refactoring:** 4-phase state machine (PLAN→VALIDATE→EXECUTE→UPDATE_STATE)
+- **Watchdog hardening:** 2-stage stall abort, ticket dedup, secret redaction
+- **RAG sync:** OtterWiki included in `sync_rag`, Qdrant synced on every commit
+- **Tool safety:** `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`
+
+These changes affect the AI harness that orchestrates deployments *to* sandbox, not the node's own configuration.
 
 ---
 
@@ -94,17 +117,19 @@ The sandbox has **no persistent services** registered in `profile_infra.yaml`. I
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **CI** | Continuous Integration | Sandbox validates playbooks before production promotion |
-| **eMMC** | embedded MultiMediaCard | The 7.4G flash storage on the Pi 4; overlayroot protects it from wear |
-| **IaC** | Infrastructure as Code | All sandbox config lives in version-controlled Ansible playbooks |
-| **NUMA** | Non-Uniform Memory Access | Pi 4 reports two NUMA nodes; relevant for CPU affinity tuning |
-| **RAM** | Random-Access Memory | The tmpfs overlay writes to RAM, making the root filesystem volatile |
-| **SSH** | Secure Shell | The transport used by Ansible to reach sandbox at 192.168.1.99 |
-| **tmpfs** | Temporary File System | A RAM-backed filesystem; overlayroot uses it to capture all writes |
-| **YAML** | Yet Another Markup Language | Format of all IaC files (`profile_infra.yaml`, `sandbox.yaml`) |
-| **zram** | Compressed RAM block device | Provides swap in RAM; listed in block devices alongside eMMC |
-| **Initramfs** | Initial RAM Filesystem | Rebuilt so the overlayroot hook loads early in the boot process |
-| **Drift** | Configuration Drift | Sandbox shows zero drift—defined state matches detected state |
+| **CI** | Continuous Integration | Sandbox is the `ci-sandbox`—validates changes before production |
+| **IaC** | Infrastructure as Code | All sandbox config lives in `homelab-iac` repo playbooks |
+| **SSH** | Secure Shell | The only way Ansible connects to sandbox (`ansible_connection: ssh`) |
+| **RAM** | Random-Access Memory | tmpfs overlay uses RAM; writes vanish on power loss |
+| **eMMC** | Embedded MultiMediaCard | The 7.4G onboard flash storage (read-only base image) |
+| **NUMA** | Non-Uniform Memory Access | Listed in CPU topology; Pi 4 has 2 NUMA nodes (0-3) |
+| **HTTP** | HyperText Transfer Protocol | Nginx container verified via HTTP 200 response |
+| **YAML** | YAML Ain't Markup Language | Config format for all playbooks and inventory files |
+| **RAG** | Retrieval-Augmented Generation | Recent commits sync RAG data; sandbox tests these pipelines |
+| **tmpfs** | Temporary File System | In-memory filesystem used by overlayroot for the writable layer |
+| **initramfs** | Initial RAM Filesystem | Must be rebuilt after overlayroot config change so the hook loads at boot |
+| **Drift** | Configuration Drift | Sandbox shows `drift: none`—defined state matches detected state |
+| **SOP** | Standard Operating Procedure | Service bringup runbook applies to sandbox experiments |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:29 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:15 AM EST.*
