@@ -46,56 +46,58 @@ Three systemd services are defined, enabled, and confirmed running:
 
 **What each service does:**
 
-- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA GPU acceleration. It currently serves the **Qwen4-35B-A3B-UD-IQ4_XS** model (a quantized GGUF file split across two shards). The model is loaded at port `8080` and bound to `0.0.0.0`, making it reachable from other nodes on the LAN. The context window is set to **65,536 tokens**, enabling high-context deep reasoning tasks.
+- **llama-server** — Runs the primary LLM inference workload using llama.cpp compiled with CUDA support. It currently serves the **Qwen4-35B-A3B-UD-IQ4_XS** model (a 35-billion-parameter Mixture-of-Experts model quantised to IQ4_XS, split across two GGUF shards). The server binds to `0.0.0.0:8080` with a 65,536-token context window, making it the homelab's deep-reasoning engine for high-context strategic tasks.
 
-- **qdrant** — A vector database that stores document embeddings for semantic search. It listens on port `6333` and serves as the retrieval backbone for the RAG pipeline. When documents are synced (including OtterWiki pages), their embeddings are upserted into Qdrant so that downstream queries can find relevant context.
+- **qdrant** — A vector database that stores and indexes embeddings for semantic search. Port `6333` is the standard Qdrant HTTP API. It acts as the retrieval backbone for the RAG pipeline, enabling the node to mirror and serve vector search results alongside the control plane.
 
-- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service on port `8002`. It orchestrates document ingestion, incremental sync (including deletion of removed document paths), and semantic search. Recent commits show it now includes OtterWiki in `sync_rag` and syncs Qdrant on every commit, keeping the knowledge base fresh.
+- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service on port `8002`. It orchestrates document ingestion, embedding, and retrieval-augmented prompting. Recent commits show it now includes **OtterWiki** in its sync scope, sends deleted document paths during incremental sync, and keeps `rag_search` inline when verified lessons match—improving both freshness and latency.
 
 ---
 
-## Deployment & Wiring
+## Deployment & Configuration
 
 ### Ansible Playbooks
 
 Two key playbooks manage this node:
 
 1. **`setup-agx-orin.yml`** — Baseline provisioning:
-   - Configures passwordless sudo for user `maynard`
-   - Sets static IP `192.168.1.128/24` on `eno1` via `nmcli` (gateway `192.168.1.1`, DNS `192.168.1.2` + `1.1.1.1`)
-   - Installs build toolchain (`cmake`, `build-essential`, `python3-venv`, `git`, `curl`, `htop`, `tmux`)
-   - Configures CUDA environment variables in `/etc/profile.d/cuda.sh`
-   - Sets Jetson power mode to **MAXN** (mode 0) and creates a `jetson-clocks.service` to lock clocks at maximum on every boot
+   - Configures passwordless sudo for the `maynard` user
+   - Sets a static IPv4 address (`192.168.1.128/24`, gateway `192.168.1.1`, DNS `192.168.1.2` and `1.1.1.1`) on interface `eno1` via `nmcli`
+   - Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+   - Configures CUDA environment variables (`PATH`, `LD_LIBRARY_PATH`) in `/etc/profile.d/cuda.sh`
+   - Sets Jetson power mode to **MAXN** (mode 0) and creates a `jetson-clocks.service` systemd unit to lock clocks at maximum performance on every boot
    - Ensures Docker is started and enabled
 
 2. **`tune-agx-architect.yml`** — Role-specific tuning:
-   - Re-applies `nvpmodel -m 0` and `jetson_clocks` for sustained performance
+   - Locks `nvpmodel` to mode 0 and runs `jetson_clocks` for sustained peak performance
    - Deploys the `llama-server.service` systemd unit pointing to the Qwen4-35B model at `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-   - Binds to `0.0.0.0:8080` with a 65,536-token context window
-
-### Data Flow
-
-```
-User Query → raphael-rag (:8002)
-                │
-                ├─► qdrant (:6333) — semantic vector search
-                │         ▲
-                │         │ (embeddings upserted via sync_rag)
-                │         │
-                └─► llama-server (:8080) — LLM inference
-                          with retrieved context injected
-```
-
-Documents are synced incrementally (including deletions) from the IaC repo and OtterWiki. Each commit triggers a Qdrant sync, ensuring the vector store stays current. The RAG service then retrieves relevant chunks from Qdrant and passes them as context to llama-server for grounded generation.
+   - Binds the inference server to `0.0.0.0:8080` with a 65,536-token context window
+   - Runs as the `maynard` service user
 
 ### Systemd Units
 
 | Unit | Purpose |
 |------|---------|
-| `jetson-clocks.service` | Oneshot: locks CPU/GPU clocks to max at boot |
-| `llama-server.service` | Long-running: CUDA inference server |
-| `qdrant.service` | Long-running: vector database |
-| `raphael-rag.service` | Long-running: RAG orchestration API |
+| `jetson-clocks.service` | Oneshot at boot; locks CPU/GPU clocks to max |
+| `llama-server.service` | CUDA inference server (Qwen4-35B Architect) |
+| `qdrant.service` | Vector database |
+| `raphael-rag.service` | RAG pipeline orchestrator |
+
+### Data Flow
+
+The node participates in a layered AI architecture:
+
+1. **Inference requests** arrive at `llama-server` on port `8080` from the control plane or other tier-1 nodes.
+2. **RAG queries** hit `raphael-rag` on port `8002`, which retrieves relevant context from `qdrant` on port `6333`.
+3. **Document sync** runs incrementally—recent commits show deleted document paths are now propagated, and OtterWiki content is synced on every commit, keeping the vector store fresh.
+4. The harness uses a **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) for orchestrating multi-step tasks, with recent hardening adding 2-stage stall abort, ticket deduplication, max-sequence IDs, and secret redaction.
+
+---
+
+## Future Plans
+
+- **vision-inference** — A vision model service (on-demand) will be added for image/video understanding tasks.
+- **ml-offload** — General ML workloads will be offloaded to this node's GPU when tier-1 nodes are saturated.
 
 ---
 
@@ -103,15 +105,10 @@ Documents are synced incrementally (including deletions) from the IaC repo and O
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **LLM** | Large Language Model | The core workload — Qwen4-35B runs on this node for deep reasoning tasks |
-| **RAG** | Retrieval-Augmented Generation | Combines vector search with LLM generation to ground answers in real documents |
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp for efficient inference |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform enabling accelerated inference on the Orin GPU |
-| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; the Fanxiang S501 NVMe drive holds models and data |
-| **eMMC** | Embedded MultiMediaCard | Onboard flash storage (59.3 GB) used for OS and boot partitions |
-| **IaC** | Infrastructure as Code | Ansible playbooks declaratively manage this node's entire configuration |
-| **PXE** | Preboot Execution Environment | Network boot protocol used by other homelab workers (not this node directly) |
-| **DNS** | Domain Name System | Configured to use Pi-hole (`192.168.1.2`) as primary resolver |
+| **LLM** | Large Language Model | The core workload—Qwen4-35B runs on this node for deep reasoning tasks |
+| **RAG** | Retrieval-Augmented Generation | Combines LLM generation with retrieved context from Qdrant; `raphael-rag` orchestrates this |
+| **GGUF** | GPT-Generated Unified Format | The model file format used by llama.cpp; the Qwen4-35B model is split into GGUF shards |
+| **MoE** | Mixture of Experts | Qwen4-35B-A3B uses MoE architecture
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:00 AM EST.*
