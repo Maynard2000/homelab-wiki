@@ -26,68 +26,46 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 ### Raspberry Pi 4 Nodes
 
 - **`pihole` (`192.168.1.2`)** — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 cores clocked up to 1800 MHz. Currently running at 56% CPU scaling (1000 MHz). Has a small 7.4 GB mmcblk0 card with zram0 allocated at 0 B. Used for testing playbooks, services, and configurations before promoting them to other nodes.
-- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Runs a minimal package set managed via `apk` (Alpine's package manager). NICs: `eth0` (up, 1000 Mb/s, `bcmgenet`), `usb0` (down, `configfs-gadget.pi4_appliance`), and `wlan0` (down, `brcmfmac`).
+- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 cores clocked up to 1800 MHz. Currently running at 56% CPU scaling (1000 MHz). Has a small 7.4 GB mmcblk0 card with zram0 allocated at 0 B (swap disabled or unused).
+- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Equipped with `dnsmasq`, `iptables`, and a USB gadget interface (`usb0` via `configfs-gadget.pi4_appliance`) for appliance-style network bridging.
 
 ### NVIDIA Jetson Node
 
-- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. NVIDIA Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (nvgpu driver, version 540.4.0). BIOS version 36.4.7. This is the most powerful node in the fleet and handles GPU-accelerated workloads.
+- **`agx-orin` (`192.168.1.128`)** — AI/ML inference and orchestration node. Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (driver `nvgpu`, version 540.4.0). Runs the `raphael-web` service on port **8090** as a systemd unit (`raphael-web.service`), fulfilling roles of **control-plane** and **ansible-orchestrator**.
 
 ---
 
-## Hardware Inventory Files
+## Provisioning Architecture
 
-Each YAML file under `homelab-iac/hardware/` captures a structured snapshot of the node's hardware:
+### Hardware Inventory Files
 
-| Field | Purpose |
-|---|---|
-| `system` | Vendor, board model, BIOS version/date |
-| `cpu_lines` | Architecture, core count, clock speeds, NUMA topology |
-| `gpu_lines` | GPU model and driver version (if present) |
-| `block_devices` | Storage devices, sizes, rotation type |
-| `nic_lines` | Network interfaces, state, speed, MAC, driver |
-| `probed_utc` | Timestamp of last hardware probe |
+Each node's hardware YAML (e.g., `pihole.yaml`, `sandbox.yaml`, `appliance.yaml`, `agx-orin.yaml`) is auto-probed and stores:
 
-These files are consumed by `profile_infra.yaml`, which maps each node to its registered endpoint (IP, SSH port, FQDN), hardware specs, defined roles, and running services. For example, `pihole` is registered with its endpoint details pulled from inventory variables (`${INVENTORY.pihole.ip}`, `${INVENTORY.pihole.ssh_port}`, `${INVENTORY.pihole.fqdn}`).
+- **System info** — vendor, board model, BIOS version/date
+- **CPU topology** — architecture, core count, clock speeds, NUMA layout
+- **GPU lines** — GPU model and driver info (only `agx-orin` has a GPU)
+- **Block devices** — storage devices, sizes, and rotation type
+- **NIC lines** — interface state, speed, MAC address, and kernel driver
+- **Probe timestamp** — `probed_utc` for freshness tracking
 
----
+These files feed into `profile_infra.yaml`, which uses variable interpolation (e.g., `${INVENTORY.pihole.ip}`) to build a unified infrastructure profile consumed by Ansible.
 
-## Provisioning Playbooks
+### Ansible Playbooks
 
-### Appliance Playbook (`appliance.yml`)
+The `appliance.yml` playbook demonstrates the provisioning pattern:
 
-The `appliance` node is provisioned via an Ansible playbook that targets `hosts: appliance` with `become: true` (root escalation). Key details:
+- **Package management** — Uses `community.general.apk` to install baseline packages (bash, curl, dnsmasq, git, iptables, openssh, python3, etc.)
+- **User & sudo configuration** — Creates user `maynard` with passwordless sudo via `/etc/sudoers.d/wheel`
+- **Service management** — Enables and starts OpenRC services (`sshd`, `acpid`, `syslog`)
 
-**User & Sudo Configuration:**
-- Creates/configures user `maynard` with passwordless sudo via `/etc/sudoers.d/wheel`
-- The `wheel` group also gets passwordless sudo
-- `Defaults:maynard !requiretty` ensures Ansible tasks run without TTY requirements
-- Sudoers file is validated with `visudo -cf %s` before applying
+The `agx-orin` node runs `raphael-web.service` on port 8090 and is registered in `profile_infra.yaml` with defined roles (`control-plane`, `ansible-orchestrator`) and zero drift between defined and detected state.
 
-**Packages Installed (via `community.general.apk`):**
-- Core: `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv`
-- Networking: `dnsmasq`, `iptables`, `openssh`, `openssh-client`, `openssl`
-- System: `dosfstools`, `e2fsprogs`, `sudo`
+### Data Flow
 
-**Services Enabled (via OpenRC):**
-- `sshd` — SSH daemon for remote access
-- `acpid` — ACPI event daemon (power button handling)
-- `syslog` — System logging
-
-> **Important:** The appliance runs **Alpine Linux** with **OpenRC** (not systemd). This is why the playbook uses `ansible.builtin.service` with OpenRC-style service names rather than systemd units.
-
-### Other Nodes
-
-The `pihole`, `sandbox`, and `agx-orin` nodes are provisioned through their own playbooks (not shown in the current canonical files). The `profile_infra.yaml` confirms that `pihole` is registered and active, with its endpoint and hardware specs wired into the inventory system.
-
----
-
-## How It All Wires Together
-
-1. **Hardware probing** generates YAML files in `homelab-iac/hardware/` with live specs from each node.
-2. **`profile_infra.yaml`** consumes these hardware files and maps each node to its roles, services, and status (defined vs. detected vs. drift).
-3. **Ansible playbooks** (like `appliance.yml`) target nodes by hostname from the inventory, apply packages, configure users, and enable services.
-4. **Drift detection** is built in: `profile_infra.yaml` tracks `defined` vs. `detected` state for services and roles, flagging any divergence.
+1. Hardware probe scripts populate `homelab-iac/hardware/*.yaml`
+2. `profile_infra.yaml` interpolates inventory variables into a unified profile
+3. Ansible playbooks target nodes by hostname, applying packages, services, and configuration
+4. systemd units (e.g., `raphael-web.service`) run persistent services on provisioned nodes
 
 ---
 
@@ -95,8 +73,20 @@ The `pihole`, `sandbox`, and `agx-orin` nodes are provisioned through their own 
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **NIC** | Network Interface Card | Each node's `nic_lines` capture NIC state, speed, MAC, and driver—critical for network troubleshooting |
-| **NUMA
+| **NIC** | Network Interface Card | Each node's NIC details (driver, speed, MAC) are probed and stored for network troubleshooting |
+| **NUMA** | Non-Uniform Memory Access | CPU topology detail; all homelab nodes are single-NUMA, simplifying scheduling |
+| **YAML** | YAML Ain't Markup Language | Hardware inventory and Ansible configs use YAML for human-readable structure |
+| **ZRAM** | Compressed RAM Block Device | `pihole` uses 2 GB zram swap to extend limited physical RAM |
+| **MAC** | Media Access Control | Unique hardware address per NIC, captured during probing for inventory tracking |
+| **BIOS** | Basic Input/Output System | Firmware version tracked on `agx-orin` (36.4.7) for compatibility auditing |
+| **GPU** | Graphics Processing Unit | `agx-orin` has an Orin GPU for AI inference workloads |
+| **SSH** | Secure Shell | Remote access protocol; `sshd` is enabled on all provisioned nodes |
+| **DNS** | Domain Name System | `pihole` acts as a DNS sinkhole; `appliance` runs `dnsmasq` for local DNS |
+| **IaC** | Infrastructure as Code | The entire `homelab-iac` repo treats hardware specs and playbooks as version-controlled code |
+| **ML** | Machine Learning | `agx-orin` serves as the AI/ML inference node with GPU acceleration |
+| **PID** | Process IDentifier | systemd units like `raphael-web.service` manage process lifecycle |
+| **RAM** | Random Access Memory | Core hardware spec tracked in every inventory file |
+| **CPU** | Central Processing Unit | Core count and clock speed define
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:20 PM EST.*
