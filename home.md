@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 11:35 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 11:38 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -16,10 +16,9 @@
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Service Deep-Dive: Qdrant Vector DB & raphael-rag | [`services/qdrant-rag`](/services/qdrant-rag) | 2026-12-11 11:21 AM EST |
-| Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-11 09:14 AM EST |
-| Raphael Voice Pipeline – End-to-End Voice Orchestration | [`services/raphael-voice-pipeline`](/services/raphael-voice-pipeline) | 2026-12-11 09:17 AM EST |
-| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-11 09:08 AM EST |
-| Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-11 10:46 AM EST |
+| Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-11 08:38 AM EST |
+| Autonomous Voice Optimizer | [`services/autonomous-voice-optimizer`](/services/autonomous-voice-optimizer) | 2026-12-11 08:41 AM EST |
+| TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-11 08:43 AM EST |
 | Service Deep-Dive: Speech-to-Text (STT) & Text-to-Speech (TTS) | [`services/voice-stt-tts`](/services/voice-stt-tts) | 2026-12-11 11:24 AM EST |
 
 ## Nodes
@@ -29,7 +28,7 @@
 | :--- | :--- | :--- |
 | Node Deep-Dive: agx-orin | [`nodes/agx-orin`](/nodes/agx-orin) | 2026-12-11 11:32 AM EST |
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-11 11:35 AM EST |
-| Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-11 07:51 AM EST |
+| Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-11 11:38 AM EST |
 | Node Deep-Dive: ai-master | [`nodes/ai-master`](/nodes/ai-master) | 2026-12-11 07:53 AM EST |
 | Node Deep-Dive: pihole | [`nodes/pihole`](/nodes/pihole) | 2026-12-11 07:56 AM EST |
 | Node Deep-Dive: sandbox | [`nodes/sandbox`](/nodes/sandbox) | 2026-12-11 07:59 AM EST |
@@ -38,7 +37,7 @@
 | Node Deep-Dive: pi4-worker-01 | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-11 08:07 AM EST |
 
 ## Playbooks
-*Playbooks for deployment and management.*
+*Playbooks for various deployment and automation tasks.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -62,7 +61,7 @@
 | Voice Optimization Playbooks | [`playbooks/voice-optimization-playbooks`](/playbooks/voice-optimization-playbooks) | 2026-12-11 10:57 AM EST |
 
 ## Tools
-*Tools and utilities for system management.*
+*Tools and utilities for various tasks.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
@@ -82,12 +81,12 @@
 | Scout & Surgeon AST Code-Editing Workflow | [`docs/09-scout-and-surgeon-workflow`](/docs/09-scout-and-surgeon-workflow) | 2026-12-11 08:21 AM EST |
 | OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-11 08:24 AM EST |
 | Raphael Mapper Service | [`services/raphael-mapper`](/services/raphael-mapper) | 2026-12-11 08:35 AM EST |
-| Raphael RAG Server | [`services/raphael-rag-server`](/services/raphael-rag-server) | 2026-12-11 08:38 AM EST |
-| Autonomous Voice Optimizer | [`services/autonomous-voice-optimizer`](/services/autonomous-voice-optimizer) | 2026-12-11 08:41 AM EST |
-| TTS Adapter Server | [`services/tts-adapter-server`](/services/tts-adapter-server) | 2026-12-11 08:43 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-11 08:52 AM EST |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-11 08:54 AM EST |
+| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-11 09:08 AM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-11 09:11 AM EST |
+| Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-11 09:14 AM EST |
+| Raphael Voice Pipeline – End-to-End Voice Orchestration | [`services/raphael-voice-pipeline`](/services/raphael-voice-pipeline) | 2026-12-11 09:17 AM EST |
 | Raphael Harvester Pipeline – Data Collection and Curation Flow | [`services/raphael-harvester-pipeline`](/services/raphael-harvester-pipeline) | 2026-12-11 09:22 AM EST |
 | Raphael Train & Nightly TTS Training Pipeline | [`services/raphael-train-pipeline`](/services/raphael-train-pipeline) | 2026-12-11 09:25 AM EST |
 | Raphael Mapper Parser Architecture | [`services/raphael-mapper-parsers`](/services/raphael-mapper-parsers) | 2026-12-11 09:28 AM EST |
@@ -114,5 +113,6 @@
 | Lab-Runner Core Engine | [`services/lab-runner-core`](/services/lab-runner-core) | 2026-12-11 10:38 AM EST |
 | Lab-Runner Tool Catalog | [`services/lab-runner-tools-catalog`](/services/lab-runner-tools-catalog) | 2026-12-11 10:41 AM EST |
 | Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-11 10:43 AM EST |
+| Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-11 10:46 AM EST |
 | Voice Optimization Service | [`services/voice-optimization`](/services/voice-optimization) | 2026-12-11 10:52 AM EST |
 | Voice Optimization Node | [`nodes/voice-optimization-node`](/nodes/voice-optimization-node) | 2026-12-11 11:00 AM EST |
