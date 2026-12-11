@@ -40,86 +40,96 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node's service lists in `profile_infra.yaml` are all empty:
+Currently, **no services are defined or detected** on `worker-01`. The node's service lists in `profile_infra.yaml` are empty:
 
-- **Defined:** `[]`
-- **Detected:** `[]`
-- **Future:** `[]`
+```yaml
+services:
+  defined: []
+  detected: []
+  future: []
+```
 
-This is by design. The node's role as a diskless worker means it does not host persistent services. Instead, it is available for task dispatch and sandbox execution when needed.
+This is by design. As a diskless worker, `worker-01` does not run persistent daemons. Any workloads executed on this node are ephemeral and managed externally through Ansible playbooks or orchestration tooling.
 
-## Telemetry & Discovery
+## Deployment & Management
 
-The node is registered in the homelab inventory and participates in telemetry collection. The `telemetry_payload.py` script builds a topology JSON by reading the inventory and merging node metadata. For `worker-01`, the telemetry metadata defaults to:
+### Infrastructure as Code
 
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** `[]` (empty, consistent with no defined services)
+`worker-01` is fully managed through the `homelab-iac` repository. Its configuration lives in:
 
-The node's hardware profile was probed on `2026-12-06T08:51:43Z`, confirming its current state.
+- **Inventory:** `~/homelab-iac/inventory.ini` (IP, SSH port, FQDN)
+- **Node YAML:** `worker-01.yaml` (hardware specs, probed telemetry)
+- **Profile:** `profile_infra.yaml` (roles, services, status)
 
-## Deployment & Wiring
+All endpoint variables use the `${INVENTORY.worker-01.*}` pattern, ensuring no hardcoded values leak into configs.
 
-### How It's Managed
+### Service Bringup SOP
 
-`worker-01` is managed through the `homelab-iac` repository. Its configuration lives in:
+If a service is ever deployed to `worker-01`, the standard operating procedure from `homelab-iac/docs/runbooks/service-bringup-sop.md` applies:
 
-- **Node YAML:** `worker-01.yaml` — hardware specs, probed data
-- **Profile entry:** `profile_infra.yaml` — role, services, status, drift tracking
+1. **Select Node:** Confirm `worker-01` is the target (role: `diskless-alpine-worker`).
+2. **Prepare Directory:** Create the service directory (e.g., `/opt/<service>`).
+3. **Deploy Service:** Use Ansible playbooks (e.g., `~/homelab-iac/playbooks/<service>.yml`).
+4. **Start Service:** Enable via OpenRC (Alpine's init system, not systemd).
+5. **Verify Service:** Check status and logs.
 
-### State Semantics
+### Telemetry Integration
 
-The homelab uses a three-state model for tracking node configuration:
+The `lab-runner/telemetry_payload.py` script collects telemetry from all registered nodes, including `worker-01`. It merges node metadata (role badge, purpose, expected services) and builds a topology JSON for monitoring. Since `worker-01` has no defined services, its `expected_services` list remains empty.
 
-- **Defined:** Operator-authored intent; authoritative.
-- **Detected:** Machine-observed reality; read-only, refreshed by discovery.
-- **Future:** Planned work; excluded from drift calculations.
+## Data Flow
 
-For `worker-01`, all three states show `active` with **drift: none**, meaning the node's actual state matches its intended configuration perfectly.
+```
+[Ansible Control Node]
+        |
+        v (SSH)
+[worker-01 @ 192.168.1.196]
+        |
+        v (ephemeral execution)
+[Task completes → reboot wipes state]
+```
 
-### Service Bringup (When Needed)
+No persistent data flows exist. Any output must be exfiltrated externally before reboot.
 
-If services are ever deployed to `worker-01`, the standard operating procedure from `service-bringup-sop.md` applies:
+## Status & Drift
 
-1. Select the node (`worker-01` is listed as a valid target)
-2. Create the service directory on the node (e.g., `/opt/<service>`)
-3. Deploy via Ansible playbooks (`~/homelab-iac/playbooks/<service>.yml`)
-4. Start and enable using OpenRC (this node uses OpenRC, not systemd)
-5. Verify via health check and logs
-
-### Network Integration
-
-The node connects via `eth0` at 1000 Mb/s. All service endpoints and ports resolve through inventory variables—no hardcoded addresses. This means if `worker-01` ever hosts a service, its port bindings will be defined in the inventory and referenced via `${INVENTORY.worker-01.*}` variables.
-
-## Current Status Summary
-
-| Attribute | Value |
+| Field | Value |
 |---|---|
-| Registered | `true` |
-| Status (defined) | `active` |
-| Status (detected) | `active` |
-| Drift | `none` |
-| Loaded models | None |
-| Services running | None |
+| Defined Status | active |
+| Detected Status | active |
+| Drift | none |
+| Loaded Models | [] |
 
-`worker-01` is a clean, stateless node ready for task dispatch. Its diskless Alpine configuration ensures it always boots to a known-good state, making it reliable for ephemeral workloads.
+The node is healthy and matches its defined intent. No drift detected.
+
+## Future Plans
+
+The `future` role `seaweedfs-volume` suggests `worker-01` may eventually host a distributed storage volume. However, this conflicts with the diskless/ephemeral design—SeaweedFS volumes require persistent block storage. This future role may need re-evaluation or the node may need hardware changes (e.g., attaching an SSD).
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
+| TLA/Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The entire homelab, including `worker-01`, is defined in Git (`homelab-iac`). No manual config—everything is version-controlled and reproducible. |
-| **RAM** | Random Access Memory | `worker-01`'s root filesystem lives in RAM via overlayroot. This is why it's stateless—no writes persist across reboots. |
-| **NIC** | Network Interface Card | The `bcmgenet` driver on `eth0` provides the node's 1000 Mb/s network connectivity. |
-| **SOP** | Standard Operating Procedure | The `service-bringup-sop.md` runbook defines the exact steps for deploying services to any node, including `worker-01`. |
-| **YAML** | Yet Another Markup Language | Node configs (`worker-01.yaml`, `profile_infra.yaml`) use YAML for human-readable, structured configuration. |
-| **JSON** | JavaScript Object Notation | Telemetry topology is built as JSON by `telemetry_payload.py` for machine consumption. |
-| **Drift** | Configuration Drift | The gap between "defined" (intended) and "detected" (actual) state. `worker-01` has zero drift—perfect alignment. |
-| **OpenRC** | Open Run Command | The init system on Alpine Linux (as opposed to systemd on other nodes). Services are managed differently. |
-| **Ansible** | Ansible (automation tool) | Playbooks in `homelab-iac` handle service deployment across nodes, including future deployments to `worker-01`. |
-| **MAC** | Media Access Control | The unique hardware address (`dc:a6:32:4e:56:be`) identifying `worker-01` on the local network. |
-| **GPU** | Graphics Processing Unit | Not present on `worker-01`—this node handles no AI/ML inference workloads. |
-| **PCI** | Peripheral Component Interconnect | No PCI devices detected, consistent with the Pi 4's integrated-only architecture. |
+| **IaC** | Infrastructure as Code | `worker-01` is fully defined in `homelab-iac`—no manual config. |
+| **SOP** | Standard Operating Procedure | The service bringup SOP ensures consistent deployment if services are ever added. |
+| **SSH** | Secure Shell | The only remote access method to `worker-01` (port from inventory). |
+| **FQDN** | Fully Qualified Domain Name | Resolved via inventory variables, not hardcoded. |
+| **NIC** | Network Interface Card | `eth0` with `bcmgenet` driver—standard Pi 4 Ethernet. |
+| **RAM** | Random Access Memory | Overlayroot uses RAM as the root filesystem—hence stateless. |
+| **GPU** | Graphics Processing Unit | None detected—consistent with Pi 4's lack of discrete GPU. |
+| **PCI** | Peripheral Component Interconnect | No PCI devices—Pi uses SoC-integrated peripherals. |
+| **SoC** | System on Chip | Pi 4's BCM2711—CPU, GPU, NIC all on one chip. |
+| **JSON** | JavaScript Object Notation | Telemetry topology is built as JSON for monitoring. |
+| **YAML** | YAML Ain't Markup Language | Node configs and profiles use YAML for human readability. |
+| **MAC** | Media Access Control | Hardware address `dc:a6:32:4e:56:be`—unique identifier for DHCP/static assignment. |
+
+**Key Concept: Overlayroot**  
+Overlayroot is a Linux kernel feature that mounts a read-only root filesystem and layers a writable RAM-based overlay on top. All writes go to RAM and vanish on reboot. This is why `worker-01` is "diskless"—it doesn't need an SD card or SSD for the root filesystem, reducing failure points and enabling instant clean-slate recovery.
+
+**Key Concept: Drift**  
+In IaC, "drift" means the actual state of a node differs from its defined intent. `worker-01` has `drift: none`, meaning it matches its profile exactly.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:20 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:04 AM EST.*
