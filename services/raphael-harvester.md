@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Raphael Harvester Service** is a batch data-collection pipeline deployed on the homelab's Alpine worker node (`worker-01`). Its job is to download specific segments from YouTube videos, slice them into individual WAV clips using silence detection, and stage them as a training dataset for the **Raphael Piper TTS** voice model. It is entirely provisioned and managed through an Ansible playbook—no manual setup is required on the worker.
+The **Raphael Harvester Service** is a batch data-collection pipeline deployed on the homelab's Alpine worker node. Its job is to download specific segments from YouTube videos, slice them into individual WAV clips using silence detection, and stage them as a training dataset for the **Raphael Piper TTS** voice model. It is entirely provisioned and managed through an Ansible playbook—no manual setup is required on the worker.
 
 ---
 
@@ -26,72 +26,68 @@ All files and directories are owned by `raphael_user` (defaults to `maynard`, th
 
 ### `sources.txt` — The Source Manifest
 
-A simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook generates this file from base64-encoded URL variables (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`), decodes them at deploy time, and writes the resolved URLs into the manifest.
-
-The current manifest covers four source videos from the "English Dub Great Sage / Raphael" series with carefully selected time ranges totaling roughly 30+ minutes of speech.
+A simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook generates this file from base64-encoded URL variables (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`), decoding them at deploy time and writing the expanded manifest via a heredoc.
 
 ### `harvest_dataset.py` — The Harvester Script
 
-A Python 3 script that performs three jobs in sequence:
+A self-contained Python 3 script that:
 
-- **Parse**: Reads `sources.txt`, splits each line on `|` to extract the URL and its time ranges.
-- **Download**: Invokes `yt-dlp` (via `subprocess`) to pull each specified segment from YouTube into the `raw/` directory.
-- **Slice**: Uses `ffmpeg` silence detection to chop each raw audio file into individual WAV clips, writing them to `wavs/` with sequential names like `raphael_0001.wav`, `raphael_0002.wav`, etc.
+1. **Parses** `sources.txt` into a list of `(url, [ranges])` tuples.
+2. **Downloads** each specified segment from YouTube (via `yt-dlp` or similar invoked through `subprocess`).
+3. **Slices** the downloaded audio into individual clips using ffmpeg silence detection.
+4. **Numbers** output clips sequentially (`raphael_0001.wav`, `raphael_0002.wav`, …) by scanning existing files in the `wavs/` directory.
+5. **Logs** completed work to `.sliced_raw.log` so re-runs are incremental—already-processed raw files are skipped.
 
-The script is **incremental**—it maintains a `.sliced_raw.log` file to track which raw segments have already been processed, and it computes the next clip index by scanning existing `raphael_*.wav` files in the output directory. This means you can re-run it safely without duplicating work.
+The script accepts `argparse` flags for dry-run or selective execution.
 
-### Directory Layout
+### `.sliced_raw.log` — The Idempotency Guard
 
-```
-/opt/raphael-tts/
-├── dataset/
-│   ├── raw/          ← downloaded audio segments
-│   ├── wavs/         ← final sliced clips (training input)
-│   ├── sources.txt   ← URL + time-range manifest
-│   └── .sliced_raw.log  ← idempotency tracker
-└── scripts/
-    └── harvest_dataset.py
-```
+A simple newline-delimited log of raw filenames already processed. On each run the script checks this log before downloading or slicing, making the pipeline safe to re-run without duplicating work.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment via Ansible
-
-The playbook `deploy_raphael_harvester.yml` targets `worker-01` (configurable via the `target_worker` variable) and runs with `become: true` (root privileges). It executes four tasks in order:
-
-1. **Create directories** — Ensures `dataset/`, `dataset/raw/`, and `dataset/wavs/` exist with correct ownership and `0755` permissions.
-2. **Populate `sources.txt`** — Decodes the four base64 URL variables, writes the manifest with resolved URLs and hardcoded time ranges.
-3. **Deploy `harvest_dataset.py`** — Copies the inline Python script to `/opt/raphael-tts/scripts/` with executable permissions.
-4. *(Implicit)* The script is then run manually or via cron to begin harvesting.
-
-### Data Flow
+### Deployment Flow
 
 ```
-YouTube URLs (base64 vars)
-        │
-        ▼
-  sources.txt ──► harvest_dataset.py
-                        │
-              ┌─────────┴─────────┐
-              ▼                   ▼
-         yt-dlp              ffmpeg
-       (download)        (silence slice)
-              │                   │
-              ▼                   ▼
-         raw/*.audio  ──►  wavs/raphael_NNNN.wav
-                                    │
-                                    ▼
-                          Piper TTS Training
+Ansible Control Node
+  └─ playbook: deploy_raphael_harvester.yml
+       ├─ Task 1: Create directories (dataset/, raw/, wavs/)
+       ├─ Task 2: Decode base64 URLs → write sources.txt
+       └─ Task 3: Copy harvest_dataset.py to /opt/raphael-tts/scripts/
 ```
 
-### Key Design Decisions
+The playbook targets `worker-01` by default (overridable via `target_worker` inventory variable) and runs with `become: true` (root privileges) to write under `/opt/`.
 
-- **Base64 encoding of URLs** in playbook variables avoids shell-escaping issues with `?` and `=` characters in YouTube URLs.
-- **Incremental processing** via the done log and sequential clip indexing means the pipeline is idempotent and resumable.
-- **No systemd unit or network port** — this is a batch job, not a persistent service. It runs on-demand and exits.
-- **No external dependencies beyond `yt-dlp` and `ffmpeg`**, both of which must be pre-installed on the Alpine worker.
+### Data Flow at Runtime
+
+```
+sources.txt
+    │
+    ▼
+harvest_dataset.py ──► downloads segments ──► /opt/raphael-tts/dataset/raw/
+    │                                              │
+    │   ffmpeg silence detection                  │
+    ▼                                              ▼
+raphael_NNNN.wav  ◄────────────────────── sliced clips
+    │
+    ▼
+/opt/raphael-tts/dataset/wavs/  ──► consumed by Piper TTS training
+```
+
+### Key Variables (Playbook)
+
+| Variable | Default / Value |
+|---|---|
+| `target_worker` | `worker-01` |
+| `raphael_user` | `maynard` (from `ansible_user`) |
+| `raphael_dir` | `/opt/raphael-tts` |
+| `dataset_dir` | `/opt/raphael-tts/dataset` |
+
+### No Systemd Unit or Persistent Service
+
+This is a **batch pipeline**, not a daemon. It is invoked manually or via cron on the worker node. There is no systemd unit file—execution is on-demand.
 
 ---
 
@@ -99,14 +95,16 @@ YouTube URLs (base64 vars)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The end goal—these WAV clips train a voice model that gives Raphael its spoken personality. |
+| **TTS** | Text-to-Speech | The end goal—these WAV clips train the Piper voice model so Raphael can speak. |
 | **IaC** | Infrastructure as Code | The entire harvester is defined in an Ansible playbook, making it reproducible and version-controlled. |
-| **WAV** | Waveform Audio File Format | The output format for TTS training clips; uncompressed and universally supported by ML tooling. |
-| **CLI** | Command-Line Interface | `yt-dlp` and `ffmpeg` are invoked as CLI subprocesses from the Python script. |
-| **YAML** | Yet Another Markup Language | The syntax used for the Ansible playbook and its variable definitions. |
-| **B64** | Base64 Encoding | URLs are stored as base64 strings in playbook vars to avoid shell-escaping problems. |
-| **Idempotent** | — | The script can be re-run safely; already-processed segments are skipped via the done log. |
-| **Batch Job** | — | A one-shot task that runs to completion and exits, as opposed to a long-running daemon/service. |
+| **WAV** | Waveform Audio File Format | The uncompressed audio format required for high-quality TTS training data. |
+| **CLI** | Command-Line Interface | The harvester script is invoked from the command line with argparse flags. |
+| **URL** | Uniform Resource Locator | Each source line references a YouTube URL to identify the video to download. |
+| **HH:MM:SS** | Hours:Minutes:Seconds | The timestamp format used in `sources.txt` to define precise segment boundaries. |
+| **B64** | Base64 Encoding | YouTube URLs are stored base64-encoded in playbook variables to avoid shell-escaping issues. |
+| **Idempotent** | (adj.) | The `.sliced_raw.log` ensures re-running the script doesn't duplicate work—a core IaC principle. |
+| **Batch Pipeline** | — | A one-shot data processing job (not a long-running service), typical in ML data prep workflows. |
+| **Silence Detection** | — | An ffmpeg technique that finds pauses in audio to automatically split continuous recordings into individual utterances. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:08 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:56 PM EST.*
