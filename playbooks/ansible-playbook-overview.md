@@ -29,15 +29,15 @@ The **sole source of truth for hardware specs** (CPU, GPU, disk UUIDs, etc.). Pl
 Every playbook must pass a **multi-stage gate** before execution. The gate runs checks sequentially and fails fast on the first error:
 
 1. **yamllint** — Enforces YAML formatting (max line length 140 characters).
-2. **ansible-lint** — Runs community best-practice linting against the playbook.
-3. **syntax-check** — Invokes `ansible-playbook --syntax-check` against the inventory to catch structural errors.
-4. **check-diff** *(optional)* — Runs `ansible-playbook --check --diff` to preview changes without applying them.
+2. **ansible-lint** — Runs community best-practice checks against the playbook.
+3. **syntax-check** — Invokes `ansible-playbook --syntax-check` against the live inventory to confirm variable resolution and role references are valid.
+4. **check-diff** *(optional)* — Runs `ansible-playbook --check --diff` for a dry-run that shows exactly what would change without applying anything.
 
-If any stage returns a non-zero exit code, the gate halts and returns the first 25 lines of output from the failing stage. This prevents broken playbooks from ever touching a live node.
+If any stage returns a non-zero exit code, the gate halts and prints the first 25 lines of output so you can diagnose the failure immediately.
 
 ### Playbooks (`~/homelab-iac/playbooks/<service>.yml`)
 
-Each service gets its own playbook file. These are the executable Ansible scripts that actually configure nodes — installing packages, writing config files, managing systemd units, and so on.
+Each service gets its own playbook. These are the actual execution units — they install packages, render config files, manage systemd units, and wire services together. Playbooks pull hardware facts from the hardware inventory and role assignments from `profile_infra.yaml`.
 
 ---
 
@@ -45,41 +45,44 @@ Each service gets its own playbook file. These are the executable Ansible script
 
 ### Service Bring-Up SOP
 
-The standard operating procedure for deploying a new service follows a clear sequence:
+The standard operating procedure for deploying a new service follows a strict sequence:
 
-1. **Select the target node** (e.g., `orin`, `appliance`, `worker-01`).
-2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** — Run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start and enable** — Ensure the service is started and enabled using the appropriate init system (systemd or OpenRC).
-5. **Verify** — Check service status and logs to confirm it is running correctly.
+1. **Select the target node** (e.g., `orin`, `appliance`, `worker-01`) based on workload requirements.
+2. **Prepare the directory** — create the service directory on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** — run the corresponding playbook (`~/homelab-iac/playbooks/<service>.yml`).
+4. **Start and enable** — ensure the service is running under the appropriate init system (systemd or OpenRC).
+5. **Verify** — check service status and logs to confirm healthy operation.
+
+### Verification and Rollback
+
+- **Health check:** Run a service-specific health check command.
+- **Logs:** Review service logs for errors or warnings.
+- **Rollback:** If issues arise, revert the deployment and troubleshoot before retrying.
 
 ### Post-Deployment Hygiene
 
 After a successful deployment:
 
-- **Git commit** the changes to the `homelab-iac` repository.
-- **Update the wiki** — Link the runbook in `home.md` and update the services documentation.
-
-### Verification and Rollback
-
-- **Health check** — Run a health check command to verify the service is functioning.
-- **Logs** — Review service logs for errors or warnings.
-- **Rollback** — If issues are found, roll back the deployment and troubleshoot.
+- **Git commit** all changes to the `homelab-iac` repository.
+- **Update the wiki** — link the runbook in `home.md` and update the services page.
 
 ### Data Flow Summary
 
 ```
-profile_infra.yaml  ──declares──▶  which roles/services per node
-hardware/*.yaml     ──supplies──▶  hardware specs (CPU, GPU, disks)
-         │                                │
-         ▼                                ▼
-   playbooks/<service>.yml  ◀──reads from──┘
-         │
-         ▼
-   iac_gate.py  ──validates──▶  yamllint → ansible-lint → syntax-check → check-diff
-         │
-         ▼ (all pass)
-   ansible-playbook  ──executes──▶  target node
+profile_infra.yaml  ──►  role assignments per node
+hardware/*.yaml     ──►  hardware facts (CPU, GPU, disks)
+                              │
+                              ▼
+              ~/homelab-iac/playbooks/<service>.yml
+                              │
+                              ▼
+                    iac_gate.py (validate)
+                              │
+                              ▼
+                  ansible-playbook execution
+                              │
+                              ▼
+              target node: /opt/<service> + systemd unit
 ```
 
 ---
@@ -88,18 +91,17 @@ hardware/*.yaml     ──supplies──▶  hardware specs (CPU, GPU, disks)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | Ansible playbooks *are* IaC — all node configuration is declarative, version-controlled, and reproducible. |
-| **YAML** | YAML Ain't Markup Language | The config format for inventories, hardware specs, and playbooks. yamllint enforces consistency. |
-| **SOP** | Standard Operating Procedure | The service bring-up process follows a documented SOP to ensure nothing is skipped. |
-| **UUID** | Universally Unique Identifier | Disk UUIDs in hardware inventory files ensure playbooks mount the correct drives even if device names change. |
-| **CI** | Continuous Integration | The `iac_gate.py` pipeline acts as a local CI gate — every playbook is linted and syntax-checked before execution. |
-| **GPU** | Graphics Processing Unit | Hardware inventory files track GPU specs so playbooks can configure CUDA or display roles correctly. |
-| **CPU** | Central Processing Unit | Tracked in hardware inventory to tailor playbooks (e.g., worker nodes vs. edge appliances). |
-| **OpenRC** | OpenRC Init System | An alternative init system to systemd; some nodes use it, so playbooks must handle both. |
-| **systemd** | Systemd Init System | The primary service manager on most homelab nodes; playbooks create and enable systemd units. |
-| **Lint** | Linting (static analysis) | Automated code-quality checks. yamllint and ansible-lint catch formatting and best-practice issues before runtime. |
-| **Diff** | Difference | The `--diff` flag in check mode shows exactly what would change, enabling safe review before applying. |
-| **RAG** | Retrieval-Augmented Generation | Referenced in recent commits — `sync_rag` keeps the knowledge base current with playbook and wiki changes. |
+| **IaC** | Infrastructure as Code | The entire homelab is defined in version-controlled YAML — no manual server config. Ansible is the IaC engine. |
+| **YAML** | YAML Ain't Markup Language | The configuration format used for playbooks, inventories, and hardware specs. Human-readable but whitespace-sensitive. |
+| **SOP** | Standard Operating Procedure | The documented step-by-step process for bringing up a new service safely. |
+| **UUID** | Universally Unique Identifier | Used in hardware inventory to identify disks unambiguously, even if device names change on reboot. |
+| **GPU** | Graphics Processing Unit | Declared in hardware inventory; playbooks reference it for AI/ML workloads on capable nodes. |
+| **CPU** | Central Processing Unit | Hardware spec tracked per node to inform scheduling and role assignment. |
+| **CI** | Continuous Integration | The `iac_gate.py` acts as a local CI gate — every playbook change is validated before it can run. |
+| **Dry-run** | Check + Diff mode | `ansible-playbook --check --diff` shows proposed changes without applying them, preventing accidental misconfigurations. |
+| **Fail-fast** | Early exit on first error | The validation pipeline stops at the first failing check, saving time and making diagnosis clearer. |
+| **systemd** | System Daemon | The init system on most homelab nodes; playbooks create and enable systemd units for each service. |
+| **OpenRC** | Open Run Control | An alternative init system used on some nodes (e.g., Alpine-based appliances) where systemd is not available. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:45 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:30 AM EST.*
