@@ -33,70 +33,70 @@ A straightforward diagnostic playbook that runs against **all hosts** in the Ans
 | Check disk usage | `df -h` | Filesystem capacity and free space |
 | Check memory usage | `free -h` | RAM and swap consumption |
 
-All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Each command's output is captured via `register` and displayed using the `debug` module.
-
-### `cluster_health.py` (Python Tool)
-
-The primary health-check tool in `lab-runner`. It runs SSH probes against every node listed in `inventory.json` and returns structured health data. The results are parsed into a `health_map` dictionary keyed by hostname, making it easy to spot anomalies across the cluster.
-
-### `cluster_temps.py` (Python Tool)
-
-Collects temperature sensor readings from all cluster nodes via SSH. Results are parsed into a `temps_map` dictionary. This is critical for detecting thermal throttling or fan failures on the physical hardware.
-
-### `cluster_uptime.py` (Python Tool)
-
-Gathers uptime data from each node. The output is parsed line-by-line into an `uptime_map` dictionary (split on `:` to separate hostname from value). This provides a quick view of which nodes have recently rebooted or are still stable.
+All tasks are marked `changed_when: false` — they are purely informational and never alter system state. Results are captured via `register` and displayed with `debug` modules.
 
 ### `check_docker.py` (Python Tool)
 
-Checks the Docker service status and lists running containers on all cluster nodes. Key behaviors:
+Checks the Docker daemon status and lists running containers across all cluster nodes. It:
 
-- **Role-aware**: Nodes with `"docker": false` in `inventory.json` are skipped entirely — no SSH connection is attempted.
-- **Probe command**: Runs `systemctl is-active docker` to check service state, then if active, runs `docker ps` with a formatted table output showing container ID, name, image, and status.
-- **Concurrency**: Uses `ThreadPoolExecutor` for parallel SSH execution across nodes.
-- **Timeouts**: 8-second command timeout, 3-second connect timeout per node.
+- Reads `inventory.json` to discover nodes with `docker: true`
+- SSHes into each node and runs a probe command that checks `systemctl is-active docker`
+- If Docker is active, runs `docker ps` to list container ID, name, image, and status
+- Uses `ThreadPoolExecutor` for concurrent execution across nodes
+- Skips nodes where `docker` is not flagged in the inventory
 
-### `audit_node.py` (Python Tool)
+### `cluster_temps.py` (Python Tool)
 
-Performs a deeper audit of a single node — typically used for troubleshooting specific issues rather than cluster-wide sweeps.
+Queries temperature sensors across cluster nodes via SSH. Results are parsed into a structured map by `topology.py` for aggregation and display.
 
-### `discover_nodes.py` (Python Tool)
+### `cluster_uptime.py` (Python Tool)
 
-A LAN scanner that discovers new nodes on the network and populates `inventory.json`. This is the bootstrap tool — without it, other tools have no node list to work with.
+Collects uptime data from all nodes via SSH. Output is parsed line-by-line into a `host: value` map for programmatic consumption.
+
+### `topology.py` (Aggregator)
+
+The central orchestrator that calls registered tools (`cluster_temps`, `cluster_uptime`, health checks) and merges their raw output into structured maps. It also provides an `render_svg()` function that generates a visual SVG status dashboard — falling back to a notice if `inventory.json` is missing.
 
 ---
 
-## 3. How It Is Deployed and Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Data Flow Architecture
+### Data Flow
 
 ```
-inventory.json ──► lab-runner tools (SSH probes)
-                        │
-                        ▼
-                   topology.py ──► render_svg()
-                        │
-                        ▼
-                   Health Dashboard (SVG)
+inventory.json
+      │
+      ▼
+┌─────────────────────────────┐
+│  lab-runner tool registry   │
+│  (topology.py dispatches)   │
+└─────────┬───────────────────┘
+          │ SSH (concurrent)
+          ▼
+   ┌──────────────┐
+   │  Cluster Nodes │
+   │  (uptime, df,  │
+   │   free, temps, │
+   │   docker ps)   │
+   └──────────────┘
+          │
+          ▼
+   Parsed maps → SVG render / CLI output
 ```
 
-1. **`inventory.json`** is the single source of truth for node discovery. Each entry contains `hostname`, `ip`, and role flags like `docker`.
-2. **Individual tools** (`cluster_health.py`, `cluster_temps.py`, `cluster_uptime.py`, `check_docker.py`) each SSH into nodes and return raw text output.
-3. **`topology.py`** orchestrates the tools via a `REGISTRY` dictionary, calling each tool's function and parsing results into structured maps (`health_map`, `temps_map`, `uptime_map`).
-4. **`render_svg()`** generates an SVG dashboard from the collected data. If `inventory.json` is missing, it renders a warning message instead.
+### Key Wiring Details
 
-### Ansible vs. Python Tools
+- **SSH execution**: All Python tools use a shared `_exec.py` module providing `run_ssh()` with configurable timeouts (8s command, 3s connect) and tagging for logging
+- **Inventory source**: `inventory.json` is the single source of truth for node hostnames, IPs, and role flags (`docker`, etc.)
+- **Concurrency**: `ThreadPoolExecutor` fans out SSH probes to all nodes in parallel, keeping total wall-clock time low
+- **Ansible path**: `cluster-health.yml` uses standard Ansible SSH transport against `inventory.ini` — independent of the Python tooling but serves the same diagnostic purpose for manual/operator use
+- **SVG rendering**: `topology.py` reads `inventory.json` and tool output to produce a lightweight SVG dashboard without requiring a web server
 
-| Aspect | Ansible Playbook | Python Tools |
-|--------|-----------------|--------------|
-| Use case | Ad-hoc manual checks | Automated/programmatic |
-| Concurrency | Sequential (default) | ThreadPoolExecutor |
-| Output | Human-readable text | Structured dicts/SVG |
-| Inventory | `inventory.ini` | `inventory.json` |
+### Recent Hardening (from commits)
 
-### SSH Execution Layer
-
-All Python tools share a common `_exec` module providing `run_ssh()` and `spool_text()`. This standardizes connection handling, timeouts, and output capture across every probe tool.
+- **2-stage stall abort** in watchdog logic prevents hung SSH sessions from blocking the entire health sweep
+- **Ticket dedup and max-seq IDs** ensure health alerts don't flood downstream ticketing
+- **Secret redaction** strips sensitive values from health output before logging or display
 
 ---
 
@@ -104,16 +104,22 @@ All Python tools share a common `_exec` module providing `run_ssh()` and `spool_
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **SSH** | Secure Shell | The transport protocol used by all Python tools to remotely execute commands on cluster nodes |
-| **SVG** | Scalable Vector Graphics | The output format for the health dashboard rendered by `topology.py` |
-| **RAM** | Random Access Memory | Monitored via `free -h` to detect memory pressure before OOM kills occur |
-| **OOM** | Out of Memory | The failure state that memory monitoring aims to prevent |
-| **JSON** | JavaScript Object Notation | The format of `inventory.json`, the node registry that all tools depend on |
-| **IaC** | Infrastructure as Code | The Ansible playbook lives in `homelab-iac/`, treating infrastructure checks as version-controlled code |
-| **LAN** | Local Area Network | The network scope that `discover_nodes.py` scans to find new nodes |
-| **API** | Application Programming Interface | The `REGISTRY` pattern in `topology.py` acts as an internal API, mapping tool names to callable functions |
+| **SSH** | Secure Shell | The transport protocol all Python tools use to reach nodes remotely |
+| **SVG** | Scalable Vector Graphics | Lightweight visual format for the status dashboard rendered by `topology.py` |
+| **RAM** | Random Access Memory | Monitored via `free -h` to detect memory pressure |
+| **JSON** | JavaScript Object Notation | Format of `inventory.json`, the node registry |
+| **CLI** | Command-Line Interface | How operators invoke Ansible playbooks and Python tools directly |
+| **IaC** | Infrastructure as Code | Ansible playbooks live in `homelab-iac/`, version-controlled and repeatable |
+| **API** | Application Programming Interface | The tool registry pattern in `topology.py` exposes tools as callable functions |
+| **TLA** | Three-Letter Acronym | Short-form shorthand for technical terms (meta!) |
 
-**Key Concept — Role-Aware Probing**: Not every node runs every service. The `docker` flag in `inventory.json` lets `check_docker.py` skip nodes that don't run containers, avoiding false-positive alerts and wasted SSH connections. This pattern of conditional probing based on node roles is fundamental to scaling monitoring in heterogeneous clusters.
+**Key Concepts:**
+
+- **`changed_when: false`** — An Ansible directive that tells the engine a task is read-only, preventing it from being flagged as a "change" in idempotency reports.
+- **`register`** — Ansible keyword that captures a task's stdout into a variable for later use.
+- **`ThreadPoolExecutor`** — Python's standard library for running tasks concurrently across threads, enabling parallel SSH probes.
+- **Tool Registry** — A dictionary mapping tool names to their callable functions, allowing `topology.py` to dynamically invoke health checks without hardcoding imports.
+- **Stall Abort** — A watchdog pattern where a two-stage timeout (connect timeout + command timeout) prevents a single unresponsive node from blocking the entire health sweep.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:03 AM EST.*
