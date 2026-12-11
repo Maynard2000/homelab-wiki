@@ -33,53 +33,44 @@ The playbook `deploy_tier0_router.yml` is a two-phase deployment:
 - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`).
 - Unarchives the precompiled binaries into `/opt/llama.cpp/build/`.
 - Downloads the `Qwen2.5-3B-Instruct-Q4_K_M.gguf` model from Hugging Face into `/opt/models/`.
-- Installs and enables a systemd unit `raphael-router.service` that runs `llama-server` on port **8085** with `--ctx-size 8192` and `--n-gpu-layers 99` (full GPU offload).
+- Installs and enables `raphael-router.service` — a systemd unit that runs `llama-server` on port **8085** with `--ctx-size 8192` and `--n-gpu-layers 99` (full GPU offload).
 
 ---
 
-## 2. What Each Service Does in Plain English
+## 2. What Each Service Does (Plain English)
 
-| Component | Host | Role |
+| Node | Service | Purpose |
 |---|---|---|
-| `tailscaled` (hardened) | `pihole` (`192.168.1.2`) | Advertises LAN subnet over Tailscale mesh |
-| `raphael-router.service` | `orin-nano` | Fast local LLM for triage/routing |
+| `pihole` (`192.168.1.2`) | `tailscaled` + sysctl | Routes LAN traffic over Tailscale mesh |
+| `orin-nano` | `raphael-router.service` | Fast local LLM for triage/routing |
+| `agx-orin` | (source only) | Builds ARM64 llama.cpp binaries |
 
-**Tailscale Subnet Routing (Pi-hole):** Without this, devices on the LAN (`192.168.1.0/24`) are only reachable if you're physically on the network. By enabling IP forwarding and advertising the subnet, any Tailscale-connected device anywhere in the world can reach Pi-hole, Jellyfin, Immich, and every other LAN service via their Tailscale IPs. The `--accept-dns=false` flag is critical — Pi-hole is the homelab's DNS authority (upstreaming to `1.1.1.1` and `1.0.0.1`), and Tailscale must not hijack that role.
+**Pi-hole Tailscale hardening:** Without IP forwarding, the Pi-hole box can't act as a subnet router — it would drop packets arriving on the Tailscale interface destined for LAN hosts. The sysctl settings turn it into a proper router. The `ExecStartPost` drop-in ensures route advertisement survives reboots and `tailscaled` restarts, so remote devices always reach `192.168.1.0/24` through the mesh.
 
-**Tier-0 Router LLM (Orin Nano):** This is a lightweight Qwen2.5-3B model served via `llama-server`. It acts as a fast triage brain — routing incoming requests, classifying tasks, or making quick decisions without the latency of calling a larger cloud model. The Q4_K_M quantization keeps the model small enough for edge hardware while the `--n-gpu-layers 99` flag ensures all layers run on the GPU for maximum throughput.
+**Raphael Tier-0 Router:** This is a lightweight Qwen2.5-3B model running on the Orin Nano's GPU. It handles fast triage decisions — classifying incoming requests, routing them to the right downstream service, or answering simple queries without hitting a larger model. Port 8085 exposes an OpenAI-compatible API. The `--n-gpu-layers 99` flag forces all layers onto the GPU for minimal latency.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It's Wired Together
 
 ### Ports & Endpoints
 
-| Service | Port | Protocol |
-|---|---|---|
-| `llama-server` (raphael-router) | 8085 | HTTP |
-| Tailscale mesh | 41641 | UDP |
+- **Pi-hole Tailscale:** No new ports opened — Tailscale uses WireGuard (UDP 41641) internally. The subnet route `192.168.1.0/24` is advertised to the coordination server.
+- **Orin Nano Router LLM:** `llama-server` listens on `0.0.0.0:8085`. Accessible via Tailscale from any mesh node.
 
 ### Systemd Units
 
-- **`tailscaled.service.d/advertise-routes.conf`** — drop-in on Pi-hole; fires `ExecStartPost` after `tailscaled` starts to advertise `192.168.1.0/24`.
-- **`raphael-router.service`** — runs on `orin-nano` as user `maynard`, working directory `/opt/llama.cpp/build/bin`, with `LD_LIBRARY_PATH` set to include CUDA libraries. Restarts automatically on failure (`RestartSec=5`).
+- `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` — drop-in on Pi-hole, triggers `tailscale up` after daemon start.
+- `/etc/systemd/system/raphael-router.service` — full unit on Orin Nano, runs as user `maynard`, restarts on failure with 5-second backoff.
 
 ### Data Flow
 
-1. **Remote access path:** External device → Tailscale coordination server → Pi-hole (subnet router) → any LAN host at `192.168.1.x`.
-2. **LLM triage path:** Incoming request → `orin-nano:8085` → Qwen2.5-3B inference → routing decision returned.
+1. Remote device connects via Tailscale → hits Pi-hole subnet router → reaches any LAN host.
+2. Homelab services send triage requests to `orin-nano:8085` → Qwen2.5-3B classifies/routes → response returned in <1s.
 
-### Ansible Playbook Structure
+### Health Monitoring
 
-- `harden-tailscale-router.yml` — single play, `hosts: pihole`, `become: true`. Uses `ansible.posix.sysctl` for kernel params and `ansible.builtin.copy` for the systemd drop-in. Handler reloads systemd on change.
-- `deploy_tier0_router.yml` — two plays: first targets `agx-orin` to archive and fetch binaries; second targets `orin-nano` with `become: true` to deploy, download the model, and enable the service. Handler restarts `raphael-router.service` on change.
-
-### Key Variables
-
-- `lan_subnet: "192.168.1.0/24"` — the subnet advertised over Tailscale.
-- `router_port: 8085` — port for the Tier-0 LLM endpoint.
-- `model_file: Qwen2.5-3B-Instruct-Q4_K_M.gguf` — the quantized model artifact.
-- `llama_dir: /opt/llama.cpp` — installation root on `orin-nano`.
+The `cluster_health.py` tool checks Tailscale status on Pi-hole. If the subnet route drops or `tailscaled` becomes unhealthy, it fires a Pushover alert: *"pihole subnet route 192.168.1.0/24 dropped or tailscaled unhealthy."*
 
 ---
 
@@ -87,15 +78,19 @@ The playbook `deploy_tier0_router.yml` is a two-phase deployment:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **LLM** | Large Language Model | The Qwen2.5-3B model serves as a fast triage brain for routing decisions |
-| **GGUF** | GPT-Generated Unified Format | The file format for quantized models that `llama.cpp` can load efficiently |
-| **Q4_K_M** | 4-bit K-quant Medium | Quantization level — compresses the model to ~4 bits per weight, trading minimal accuracy for massive size/speed gains |
-| **SM87** | Streaming Multiprocessor architecture 8.7 | Refers to the GPU compute capability of the Orin Nano's GPU; binaries are compiled specifically for this architecture |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; `LD_LIBRARY_PATH` includes CUDA libs so `llama-server` can offload to GPU |
-| **DNS** | Domain Name System | Pi-hole is the homelab's DNS server; `--accept-dns=false` prevents Tailscale from overriding it |
-| **VPN** | Virtual Private Network | Tailscale creates an encrypted mesh VPN connecting all homelab devices regardless of physical location |
-| **sysctl** | System Control | Linux kernel parameter interface; used here to enable IP forwarding at the kernel level |
-| **systemd** | System Daemon |
+| **LLM** | Large Language Model | The Qwen2.5-3B model powering fast triage on Orin Nano |
+| **GGUF** | GPT-Generated Unified Format | Model file format used by llama.cpp; quantized for edge deployment |
+| **IaC** | Infrastructure as Code | Both deployments are declarative Ansible playbooks in `homelab-iac` |
+| **sysctl** | System Control | Kernel parameter tuning; enables IP forwarding for routing |
+| **VPN** | Virtual Private Network | Tailscale provides encrypted mesh VPN connectivity |
+| **LAN** | Local Area Network | The `192.168.1.0/24` subnet being advertised over Tailscale |
+| **GPU** | Graphics Processing Unit | Orin Nano uses GPU acceleration (`--n-gpu-layers 99`) for fast inference |
+| **ARM64** | 64-bit ARM Architecture | Orin Nano's CPU architecture; binaries compiled specifically for SM87 |
+| **CIDR** | Classless Inter-Domain Routing | `/24` notation defining the 256-host LAN subnet |
+| **DNS** | Domain Name System | Pi-hole's DNS role protected by `--accept-dns=false` |
+| **API** | Application Programming Interface | `llama-server` exposes an HTTP API on port 8085 |
+| **KV-cache** | Key-Value Cache | GPU memory used to store attention keys/values; `--ctx-size 8192` limits this |
+| **SM87** | Streaming Multiprocessor 8.7 | NVIDIA GPU compute capability of the Orin Nano's GPU |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:17 AM EST.*
