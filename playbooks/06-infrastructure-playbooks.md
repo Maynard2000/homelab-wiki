@@ -25,26 +25,27 @@ Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before th
 
 ### Tailscale Subnet Router
 The playbook `harden-tailscale-router.yml` persists Tailscale subnet routing on the Pi-hole node. It:
+
 - Sets `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding` to `1` via `/etc/sysctl.d/99-tailscale.conf`
-- Creates a systemd drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` to enforce route advertisement on every `tailscaled` start
-- Advertises the LAN subnet `192.168.1.0/24` so Tailscale devices can reach local services
+- Creates a systemd drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` that enforces `--advertise-routes` on every `tailscaled` start, ensuring the LAN subnet `192.168.1.0/24` is always broadcast to the tailnet
 
 ### Alpine Appliance
-A minimal edge node configured via `appliance.yml`. Installs baseline packages (`dnsmasq`, `iptables`, `openssh`, `python3`, `git`, `curl`, `openssl`, `sudo`) using `community.general.apk`. Configures passwordless sudo for user `maynard` and the `wheel` group. Enables essential OpenRC services: `sshd`, `acpid`, `syslog`.
+The `appliance.yml` playbook provisions a minimal Alpine Linux edge node. It installs a curated package list (`dnsmasq`, `iptables`, `openssh`, `python3`, `git`, `curl`, `openssl`, `py3-pip`, `py3-virtualenv`, etc.), configures passwordless sudo for user `maynard` and the `wheel` group, and enables essential OpenRC services (`sshd`, `acpid`, `syslog`). This node acts as a lightweight network utility — DNS caching via dnsmasq, firewall rules via iptables, and a remote-access point via SSH.
 
-### z170n — Piper Voice Training Pipeline
-Deployed via `deploy_raphael_train_z170n.yml`. Sets up a full ML training environment at `/opt/raphael-train/`:
-- **System deps**: `ffmpeg`, `espeak-ng`, `libsndfile1`, `python3-venv`, `build-essential`
-- **Python venv** at `/opt/raphael-train/.venv` with: `numpy`, `scipy`, `soundfile`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`
-- **Piper repo** cloned from `github.com/rhasspy/piper.git` into `/opt/raphael-train/piper`
-- **Base checkpoint**: `en_US-amy-medium` downloaded for transfer learning
-- **Runner script** (`run_training.sh`) that pauses `llama-server` during training to free GPU memory
+### z170n — LLM Inference & Piper Voice Training
+The `deploy_raphael_train_z170n.yml` playbook sets up the full Piper voice-model training pipeline on the GPU node:
+
+- **System deps:** `ffmpeg`, `espeak-ng`, `libsndfile1`, `python3-venv`, `build-essential`
+- **Python venv** at `/opt/raphael-train/.venv` with ML stack: `numpy`, `scipy`, `soundfile`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`
+- **Piper repo** cloned from `github.com/rhasspy/piper` into `/opt/raphael-train/piper`
+- **Base checkpoint** (`en_US-amy-medium`, epoch 1999, step 164000) downloaded for transfer learning
+- **Training wrapper** (`run_training.sh`) that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward
 
 ### OtterWiki
-A self-hosted wiki running via Docker Compose at `/opt/otterwiki/docker-compose.yml`. Application data lives in `/opt/otterwiki/app-data/`. OtterWiki content is synced into the RAG pipeline on every commit (see `sync_rag` automation). Migration between nodes uses `rsync -aHAX --numeric-ids` to preserve container UIDs.
+A self-hosted wiki running via Docker Compose at `/opt/otterwiki/docker-compose.yml`. Application data lives in `/opt/otterwiki/app-data/`. OtterWiki content is synced into the RAG pipeline on every commit (see recent commit `aafa184`), making wiki pages searchable by the AI assistant. Migration between nodes is documented in `migrate-otterwiki.md`: stop the container, `rsync -aHAX --numeric-ids` the app-data directory, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify `http://wiki.home` loads correctly.
 
 ### Cluster Health
-The `cluster-health.yml` playbook runs against all hosts (`hosts: all`). It checks system uptime, disk usage (`df -h`), and memory usage (`free -h`), displaying results via `debug` output. This provides a quick baseline observability snapshot across the entire fleet.
+The `cluster-health.yml` playbook runs against `hosts: all` and collects uptime (`uptime`), disk usage (`df -h`), and memory usage (`free -h`), displaying results via `debug` tasks. This provides a quick, zero-dependency observability snapshot across every node.
 
 ---
 
@@ -52,35 +53,33 @@ The `cluster-health.yml` playbook runs against all hosts (`hosts: all`). It chec
 
 ### Deployment Flow
 
-1. **Inventory**: `inventory.ini` maps hostnames to IPs and groups
-2. **Hardware profiles**: `hardware/*.yaml` describe node capabilities
-3. **Playbooks**: Targeted YAML files in `~/homelab-iac/playbooks/` (e.g., `pihole.yml`, `otterwiki.yml`, `appliance.yml`)
-4. **Dry-run verification**: `ansible-playbook -i inventory.ini playbook.yml --check --diff`
-5. **Apply**: Remove `--check` to execute idempotently
+1. **Inventory & Hardware Profiles** — `inventory.ini` maps hostnames to IPs; `hardware/*.yaml` files describe node capabilities (GPU, RAM, disk).
+2. **Playbook Execution** — Run `ansible-playbook -i ~/homelab-iac/inventory.ini playbooks/<name>.yml`. Use `--check --diff` for dry runs.
+3. **Idempotency** — Every task uses `creates:`, `state: present`, or conditional checks so re-runs are safe.
 
-### Key Playbook Files
+### Key Ports & Data Flows
 
-| Playbook | Target | Function |
+- **Pi-hole (port 53):** DNS queries from all LAN devices route here; blocked domains return `0.0.0.0`
+- **Tailscale (UDP 41641):** WireGuard-based mesh VPN; subnet router advertises `192.168.1.0/24`
+- **OtterWiki (port 80 via Docker):** Served at `http://wiki.home`; content synced to Qdrant vector DB for RAG search
+- **llama-server (z170n):** Local LLM inference endpoint; training pipeline pauses it to reclaim GPU memory
+
+### Systemd & Service Units
+
+| Service | Unit / Mechanism | Node |
 |---|---|---|
-| `pihole.yml` | pihole | DNS sinkhole + Docker stack |
-| `otterwiki.yml` | otterwiki node | Wiki container deployment |
-| `appliance.yml` | appliance | Alpine edge node baseline |
-| `harden-tailscale-router.yml` | pihole | Subnet routing persistence |
-| `deploy_raphael_train_z170n.yml` | z170n | ML training environment |
-| `cluster-health.yml` | all | Fleet observability check |
+| `pihole-FTL` | systemd | Pi-hole |
+| `tailscaled` | systemd + drop-in `advertise-routes.conf` | Pi-hole |
+| `sshd`, `acpid`, `syslog` | OpenRC | Appliance |
+| Docker Compose (OtterWiki) | Docker daemon | OtterWiki node |
+| `llama-server` | manual/script | z170n |
 
-### Data Flows
+### Recent Hardening & Refactors
 
-- **OtterWiki → RAG**: On every Git commit, `sync_rag` ingests OtterWiki pages into Qdrant vector store
-- **z170n GPU sharing**: `run_training.sh` pauses `llama-server` during Piper training, then resumes it afterward
-- **Tailscale → LAN**: Pi-hole advertises `192.168.1.0/24` routes, allowing remote Tailscale clients to reach local services
-- **Appliance → Network**: `dnsmasq` + `iptables` provide lightweight DNS/DHCP and firewall rules at the edge
-
-### systemd & Service Management
-
-- **Pi-hole**: `pihole-FTL` runs as a systemd service; `tailscaled` has a drop-in override for route advertisement
-- **Appliance**: OpenRC manages `sshd`, `acpid`, `syslog` (Alpine uses OpenRC, not systemd)
-- **z170n**: Training runs via shell scripts; `llama-server` managed separately
+- **Watchdog & Tickets:** 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction (`dac8ccd`)
+- **Harness State Machine:** Refactored to a 4-phase model — PLAN → VALIDATE → EXECUTE → UPDATE_STATE (`3b90bcc`)
+- **RAG Sync:** `sync_rag` now includes OtterWiki and sends deleted document paths during incremental sync (`dfe0085`, `aafa184`)
+- **Tool Safety:** `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS` (`f29edaa`)
 
 ---
 
@@ -88,16 +87,8 @@ The `cluster-health.yml` playbook runs against all hosts (`hosts: all`). It chec
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | Entire homelab is declarative YAML in Git — no manual SSH config |
-| **DNS** | Domain Name System | Pi-hole filters DNS queries network-wide |
-| **VPN** | Virtual Private Network | Tailscale creates encrypted mesh between nodes |
-| **ML** | Machine Learning | Piper pipeline trains voice models on z170n |
-| **RAG** | Retrieval-Augmented Generation | OtterWiki content is vectorized and searchable by LLMs |
-| **GPU** | Graphics Processing Unit | GTX 1080 Ti handles both inference and training |
-| **DHCP** | Dynamic Host Configuration Protocol | dnsmasq on appliance can assign IPs to devices |
-| **FTL** | FTLDNS (Pi-hole's DNS engine) | The core daemon doing DNS filtering in Pi-hole v6 |
-| **sysctl** | System Control kernel parameters | Used to enable IP forwarding for Tailscale routing |
-| **ven
+| **IaC** | Infrastructure as Code | The entire homelab is defined in Git-tracked Ansible playbooks — no manual server config |
+| **DNS** | Domain Name System | Pi-hole intercept
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:46 PM EST.*
