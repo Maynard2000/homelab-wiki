@@ -43,35 +43,33 @@ The entrypoint. Exposes two endpoints:
 
 ### 2. Python Parser (`parsers/py_parser.py`)
 
-Uses Python's stdlib `ast` module to walk each `.py` file and extract:
+Uses Python's stdlib `ast` module to extract:
 
 - Function and class definitions with signatures
-- Import statements (dependency graph)
-- Decorators and type annotations
+- Import statements
+- Decorators and docstrings
 
-This produces a compact structural summary instead of raw source code.
+This produces a compact structural summary without needing to read full source files.
 
 ### 3. Web Parsers (`parsers/web_parser.py`)
 
-Three sub-parsers handle front-end files:
+Three sub-parsers for front-end files:
 
-- **`parse_html`** — Extracts element IDs, classes, form actions, and link targets from `.html`/`.htm` files.
-- **`parse_css`** — Pulls selector names and property declarations from `.css` files.
-- **`parse_js`** — Identifies function declarations, exports, and fetch/API call patterns in `.js` files.
+- **`parse_html`** — Extracts element structure, IDs, classes, and data attributes from `.html`/`.htm` files
+- **`parse_css`** — Extracts selectors, properties, and media queries from `.css` files
+- **`parse_js`** — Extracts function declarations, exports, and API calls from `.js` files
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Handles `.json`, `.yml`, and `.yaml` files. Extracts top-level keys and nested structure to build a **Config Key Map** — useful for understanding project configuration without reading full config files.
+Parses `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat listing of all configuration keys and their nesting paths. This helps the AI understand project configuration without reading full config files.
 
 ### 5. Contract Builder (`contract.py`)
 
-Aggregates all parsed data into a **contract report** that cross-references:
+Assembles a **contract report** from all parsed data:
 
-- Which HTML forms post to which Python endpoints
-- Which JS fetch calls target which API routes
-- Which config keys are referenced in code
-
-Also provides `render_markdown()` and `render_config_section()` to produce LLM-ready Markdown output.
+- `build_contract_report(parsed)` — Cross-references parsed data to identify API endpoints, component boundaries, and configuration dependencies
+- `render_markdown(parsed, contract)` — Produces LLM-ready Markdown summarizing the entire repo
+- `render_config_section(parsed)` — Appends a dedicated config key section
 
 ---
 
@@ -79,47 +77,57 @@ Also provides `render_markdown()` and `render_config_section()` to produce LLM-r
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) copies the source tree to `/opt/raphael-mapper` on `orin-nano`.
-2. A **Python virtual environment** is created inside that directory, isolating dependencies from the system Python.
-3. A **systemd unit** (`raphael-mapper.service`) is installed and enabled, running the FastAPI app via `uvicorn` on port `8003`.
-4. The service runs as the unprivileged `raphael` user with `nologin` shell — no interactive access possible.
+1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`
+2. Creates the `raphael` system user (unprivileged, `nologin`)
+3. Sets up an isolated Python `venv` at `/opt/raphael-mapper`
+4. Installs FastAPI and dependencies
+5. Registers and enables `raphael-mapper.service` via systemd
 
-### Request Data Flow
+### Data Flow
 
 ```
-Client (tarball) ──POST /map──▶ FastAPI (port 8003)
-                                    │
-                                    ▼
-                              SHA-256 digest check
-                                    │
-                          ┌─── cache hit? ───┐
-                          │ Yes              │ No
-                          ▼                  ▼
-                    Return cached      Parse tarball
-                    JSON response      ├─ py_parser
-                                       ├─ web_parser (html/css/js)
-                                       └─ config_parser
-                                              │
-                                              ▼
-                                       build_contract_report()
-                                       render_markdown()
-                                              │
-                                              ▼
-                                       Store in LRU cache
-                                       Return JSON response
+Client (Raphael AI pipeline)
+  │
+  ├─ POST /map (tarball upload)
+  │       │
+  │       ▼
+  │   main.py receives tarball
+  │       │
+  │       ├─ SHA-256 digest check → cache hit? return cached
+  │       │
+  │       ├─ Extract tar → iterate files
+  │       │       │
+  │       │       ├─ .py  → py_parser.py  → AST map
+  │       │       ├─ .html → web_parser.py → HTML structure
+  │       │       ├─ .css  → web_parser.py → CSS selectors
+  │       │       ├─ .js   → web_parser.py → JS functions
+  │       │       └─ .json/.yml → config_parser.py → key map
+  │       │
+  │       ├─ contract.py → build_contract_report()
+  │       ├─ contract.py → render_markdown()
+  │       │
+  │       └─ Return JSON response
+  │
+  └─ GET /health → liveness probe
 ```
 
 ### Internal Caching
 
-The service maintains an **LRU (Least Recently Used) cache** of up to **16 entries**, keyed by the SHA-256 hash of the uploaded tarball. If the same repository tarball is submitted again, the cached result is returned instantly with `"cache_hit": true`. This avoids redundant parsing for iterative development workflows.
+The service maintains an **LRU cache** (OrderedDict, max 16 entries) keyed by SHA-256 digest of the uploaded tarball. Repeated submissions of the same archive return instantly with `cache_hit: true`.
 
-### File Filtering
+### Ignored Directories
 
-The parser skips directories like `.git`, `__pycache__`, `venv`, `node_modules`, and any dot-prefixed directories. Only files with extensions `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, and `.yaml` are processed.
+The parser automatically skips: `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directories.
 
-### Integration with the Pipeline
+### Supported File Extensions
 
-`raphael-mapper` is called by Raphael's orchestrator during the **Scout phase** — before any code edits are proposed. The structured JSON and Markdown output give the LLM a token-efficient "map" of the entire project, enabling it to reason about cross-file dependencies without consuming thousands of tokens reading raw source.
+| Extension | Parser | Output |
+|---|---|---|
+| `.py` | `py_parser.py` | AST (functions, classes, imports) |
+| `.html`, `.htm` | `web_parser.py` | Element structure, IDs, classes |
+| `.css` | `web_parser.py` | Selectors, properties |
+| `.js` | `web_parser.py` | Functions, exports, API calls |
+| `.json`, `.yml`, `.yaml` | `config_parser.py` | Config key map |
 
 ---
 
@@ -127,18 +135,16 @@ The parser skips directories like `.git`, `__pycache__`, `venv`, `node_modules`,
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of code structure that lets the mapper extract functions, classes, and imports without reading raw text. |
-| **API** | Application Programming Interface | The HTTP interface (`/health`, `/map`) through which other services call the mapper. |
-| **LRU** | Least Recently Used | The cache eviction policy — oldest unused entries are dropped when the 16-entry limit is exceeded. |
-| **SHA-256** | Secure Hash Algorithm 256-bit | Used to fingerprint tarball content for cache lookups; identical content always produces the same hash. |
-| **JSON** | JavaScript Object Notation | The structured response format returned by the service, consumable by both programs and LLMs. |
-| **venv** | Virtual Environment | Python's built-in isolated package environment, keeping mapper dependencies separate from system packages. |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach — the entire service deployment is defined in version-controlled YAML, not manual steps. |
-| **YAML** | YAML Ain't Markup Language | The config format for Ansible playbooks and many project config files that the mapper parses. |
-| **HTTP** | HyperText Transfer Protocol | The communication protocol underlying all service-to-service calls in the homelab. |
-| **Uvicorn** | ASGI Uvicorn Server | The lightweight Python server that runs the FastAPI application and binds it to port 8003. |
-| **Tarball** | Tape Archive | The compressed repository upload format — the mapper receives a `.tar` archive of the entire project. |
-| **systemd** | System Daemon | The init system managing `raphael-mapper.service` — handles startup, restart-on-failure, and logging. |
+| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code structure. `raphael-mapper` parses files into ASTs so the AI can understand code without reading every line. |
+| **API** | Application Programming Interface | The `/map` and `/health` endpoints are the API surface other services call. |
+| **LRU** | Least Recently Used | The cache eviction policy — when the 16-entry cache is full, the oldest unused entry is dropped. |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used to fingerprint tarballs for cache lookups. Same repo = same hash = instant cache hit. |
+| **JSON** | JavaScript Object Notation | The response format — structured, machine-readable output the AI pipeline consumes. |
+| **YAML** | YAML Ain't Markup Language | One of the config file formats parsed; also used in Ansible playbooks and `profile_infra.yaml`. |
+| **venv** | Virtual Environment | Python's isolated package environment. Keeps `raphael-mapper` dependencies separate from system Python. |
+| **LRU Cache** | Least Recently Used Cache | In-memory cache that speeds up repeated requests for the same repository tarball. |
+| **TTL** | Time To Live | Not explicitly used here (cache is LRU-based, not TTL-based), but relevant concept — how long cached data remains valid. |
+| **IaC** | Infrastructure as Code | The Ansible
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:34 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:18 AM EST.*
