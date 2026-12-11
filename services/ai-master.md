@@ -22,8 +22,8 @@ No discrete GPU means all LLM inference is offloaded to worker nodes such as `ma
 
 Per `ARCHITECTURE.md`, the homelab assigns each node a role slot. The AI Master Node is the **Control Plane**:
 
-| Node / Role | Hostname | Primary Responsibilities |
-|-------------|----------|--------------------------|
+| Node / Role | Hostname (`IP`) | Primary Responsibilities |
+|-------------|------------------|--------------------------|
 | Control Plane | `ai-master` (`192.168.1.102`) | Raphael web app, Ansible controller |
 | Sensory & RAG Hub | `orin-nano` | Fast triage router, STT/TTS, Qdrant + RAG, OtterWiki, NFS |
 | Tier-1 Fast Tactician | `maynard-Z170N-Gaming-5` | Bare-metal GPU inference (`llama-server`) |
@@ -33,69 +33,89 @@ Per `ARCHITECTURE.md`, the homelab assigns each node a role slot. The AI Master 
 
 ### Raphael Control Plane (FastAPI Web App)
 
-The core service is **Raphael**, a Python web application serving as the homelab's AI orchestration layer. It runs via **Uvicorn** (ASGI server) on **port 8090**, bound to the node's LAN address.
+The core service is **Raphael**, a Python web application serving as the homelab's AI orchestration layer. It is deployed via the `deploy_ai_master.yml` Ansible playbook and runs as a **user-level systemd service** (`raphael-web.service`).
 
-**Key Python dependencies** (from `ai-master-requirements.txt`):
+**Key runtime details:**
 
-- **FastAPI 0.165.0** + **Starlette 1.10.0** — async web framework and routing
-- **Uvicorn 0.55.0** — ASGI server hosting the app
-- **OpenAI 3.61.0** — client library for LLM inference calls to worker nodes
+- **App directory:** `~/lab-runner`
+- **Python venv:** `~/lab-runner/.venv`
+- **Listen address:** `0.0.0.0:8090` (bound to the loopback IPv4 address)
+- **State store:** `/mnt/raphael-state/chat_threads.json` (thread persistence)
+- **Restart policy:** `Restart=always`, `RestartSec=3`
+- **Linger enabled:** user systemd survives reboot without login
+
+### Pinned Python Dependencies
+
+The `ai-master-requirements.txt` file locks every dependency. Key packages include:
+
+- **FastAPI 0.165.0** + **Uvicorn 0.55.0** — async web framework and ASGI server
+- **OpenAI 3.61.0** — client library for LLM API calls
 - **Pydantic 2.14.4** — data validation and settings management
-- **PyWebPush 2.5.0** + **py-vapid 1.9.6** — Web Push notification delivery
-- **httpx2 2.17.0** — async HTTP client for inter-node communication
-- **ddgs 9.16.1** — DuckDuckGo search integration for tool use
-- **cryptography 51.0.1** — encryption for VAPID keys and secure comms
+- **PyWebPush 2.5.0** + **Py-VAPID 1.9.6** — Web Push notification delivery
+- **HTTPX2 2.17.0** — async HTTP client for inter-node communication
+- **DDGS 9.16.1** — DuckDuckGo search integration for tool use
+- **Cryptography 51.0.1** — encryption for VAPID keys and secrets
 - **OpenTelemetry API 1.45.2** — observability/tracing hooks
-- **python-dotenv 1.2.4** — environment variable loading from `.env` files
 
-### Recent Architectural Additions (from Git history)
+### Deployment Playbook (`deploy_ai_master.yml`)
 
-- **4-Phase State Machine** — The harness was refactored into a `PLAN → VALIDATE → EXECUTE → UPDATE_STATE` pipeline, making tool execution deterministic and auditable.
-- **Tool Safety Invariant** — A policy layer (`harness_policy.MUTATING_TOOLS`) enforces which tools can mutate state, synced with prompt-level safety instructions.
-- **2-Stage Stall Abort & Watchdog** — The watchdog system now uses a two-stage abort for stalled requests, with ticket deduplication, max-sequence IDs, and secret redaction in logs.
-- **Incremental RAG Sync** — `sync_rag` now sends deleted document paths for incremental updates, includes OtterWiki in sync scope, and syncs Qdrant on every commit.
+The playbook targets the `control` host group and performs these steps in order:
 
-## Deployment & Wiring
+1. **Install base packages** — `python3-venv`, `python3-pip`, `git`, `ansible`, `openssh-client`
+2. **Create Python venv** at `~/lab-runner/.venv`
+3. **Copy pinned requirements** and install all dependencies
+4. **Deploy systemd unit** to `~/.config/systemd/user/raphael-web.service`
+5. **Deploy state drop-in** (`state.conf`) setting `THREADS_STORE_PATH` and `TimeoutStopSec=3`
+6. **Enable linger** so the user service starts on boot
+7. **Reload and start** `raphael-web.service`
 
-### Ansible Playbook (`deploy_ai_master.yml`)
+### Recent Architectural Changes
 
-The node is provisioned via an Ansible playbook targeting the `control` host group. Here's the deployment flow:
+Recent commits reveal active hardening and refactoring:
 
-1. **Base packages** — Installs `python3-venv`, `python3-pip`, `git`, `ansible`, and `openssh-client` via apt.
-2. **Python venv** — Creates a virtual environment at `~/lab-runner/.venv`.
-3. **Pinned dependencies** — Copies `ai-master-requirements.txt` into the app directory and installs all packages into the venv.
-4. **Systemd user unit** — Deploys `raphael-web.service` to `~/.config/systemd/user/` with these settings:
-   - **ExecStart**: `~/lab-runner/.venv/bin/uvicorn web:app --host <LAN_IP> --port 8090`
-   - **Restart policy**: `always` with 3-second delay
-   - **Environment**: `PYTHONUNBUFFERED=1`
-5. **State drop-in** — A systemd drop-in (`state.conf`) sets `THREADS_STORE_PATH=/mnt/raphael-state/chat_threads.json` and `TimeoutStopSec=3`.
-6. **Linger** — Enables `loginctl enable-linger` so the user systemd service survives reboots without an active login session.
-7. **Enable & start** — Reloads user systemd daemon, enables and starts `raphael-web.service`.
+- **4-Phase State Machine** — The harness was refactored into `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`, providing structured tool-use safety
+- **Tool Safety Invariant** — Synced with `harness_policy.MUTATING_TOOLS` to prevent unauthorized mutations
+- **2-Stage Stall Abort** — Watchdog and ticket system hardened with deduplication, max-sequence IDs, and secret redaction
+- **RAG Sync** — `sync_rag` now includes OtterWiki and sends deleted document paths during incremental syncs to Qdrant
 
-### Data Flow Summary
+## How It's Wired Together
 
-- **Inbound**: HTTP requests arrive on port **8090** (FastAPI/Uvicorn).
-- **Outbound to workers**: Raphael calls `llama-server` on `maynard-Z170N-Gaming-5` (port **8080**, model: `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf`, context: 24576 tokens) and `agx-orin` for inference.
-- **RAG integration**: Raphael syncs with Qdrant vector database on `orin-nano` for retrieval-augmented generation, including OtterWiki content.
-- **State persistence**: Chat threads stored at `/mnt/raphael-state/chat_threads.json` (NFS-mounted from `orin-nano`).
-- **Notifications**: Web Push via VAPID keys for mobile/desktop alerts.
+```
+[User / Browser]
+       │
+       ▼  :8090
+┌──────────────────┐
+│   ai-master      │  ← raphael-web.service (Uvicorn)
+│   192.168.1.102  │
+└────────┬─────────┘
+         │ HTTP (OpenAI-compatible API)
+         ├──────────────────────────┐
+         ▼                          ▼
+┌─────────────────┐      ┌──────────────────┐
+│ orin-nano       │      │ maynard-Z170N    │
+│ (RAG, STT/TTS)  │      │ (llama-server    │
+│                 │      │  :8080, 1080 Ti) │
+└─────────────────┘      └──────────────────┘
+         │
+         ▼
+┌─────────────────┐
+│ agx-orin        │
+│ (deep reasoning │
+│  llama-server)  │
+└─────────────────┘
+```
 
-### Port Map
-
-| Service | Port | Protocol |
-|---------|------|----------|
-| Raphael Web (Uvicorn) | 8090 | HTTP |
-| llama-server (remote, z170n) | 8080 | HTTP |
+Raphael on `ai-master` receives user requests on port **8090**, routes them through its 4-phase state machine, and dispatches inference to GPU workers. The Tier-1 node (`maynard-Z170N-Gaming-5`) runs `llama-server` on port **8080** with a 24,576-token context window serving `Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf`. RAG retrieval queries hit Qdrant on `orin-nano`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **ASGI** | Asynchronous Server Gateway Interface | Python standard for async web servers; Uvicorn implements it to serve FastAPI apps efficiently |
-| **CPU** | Central Processing Unit | The i5-8500T handles orchestration logic but lacks GPU power for inference |
-| **GPU** | Graphics Processing Unit | Absent on this node; all LLM compute is delegated to GPU-equipped workers |
-| **HTTP** | HyperText Transfer Protocol | The protocol Raphael uses to receive requests and call worker APIs |
-| **IaC** | Infrastructure
+| **API** | Application Programming Interface | Raphael exposes an OpenAI-compatible API so any client can interact with the cluster |
+| **ASGI** | Asynchronous Server Gateway Interface | The Python standard Uvicorn implements, enabling async request handling |
+| **CPU** | Central Processing Unit | The i5-8500T handles orchestration only—no inference |
+| **GPU** | Graphics Processing Unit | Absent on ai-master; all LLM compute is offloaded to worker nodes |
+| **HTTP** | HyperText Transfer Protocol | Communication protocol between Raphael and worker
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:25 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:11 PM EST.*
