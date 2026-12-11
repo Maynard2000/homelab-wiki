@@ -36,37 +36,33 @@ The service is deployed via Ansible, which provisions the venv, copies the sourc
 The entry point. Exposes two endpoints:
 
 - **`GET /health`** — Returns service status and current cache size. Used for liveness checks.
-- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it iterates every file in the archive, dispatches to the appropriate parser, builds a contract report, renders Markdown, and caches the full response.
+- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it extracts and parses every relevant file, builds the contract report, renders Markdown, and caches the full response.
 
-Files are filtered by extension (`.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`) and directory (`.git`, `node_modules`, `venv`, etc. are skipped).
+Files are filtered by extension (`.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`) and directory (`.git`, `__pycache__`, `venv`, `node_modules`, etc. are skipped).
 
 ### `contract.py` — Cross-Reference Engine
 
-This module performs **static contract verification** between frontend and backend:
+The contract module performs **static analysis across layers**:
 
-- **HTML ↔ JS check**: Every `getElementById` / `#id` selector in JS is validated against actual HTML element IDs. Missing targets produce `MISSING_HTML_ID` warnings.
-- **JS ↔ Python route check**: Every `fetch()` / `EventSource` URL in JS is matched against discovered FastAPI route paths (including parameterized routes like `/items/{item_id}`). Unmatched calls produce `MISSING_API_ROUTE` warnings.
-- **Python syntax check**: Files with syntax errors are flagged as `PYTHON_SYNTAX_ERROR`.
+- **HTML ↔ JS**: Checks that every `getElementById` / `#id` selector in JS files has a matching `id` attribute in the HTML templates.
+- **JS ↔ Python**: Validates that every `fetch()` or `EventSource` URL in JS maps to a declared FastAPI route (including parameterized routes like `/items/{item_id}`).
+- **Python syntax**: Flags files with syntax errors detected during AST parsing.
 
-The `render_markdown()` function then produces a human-readable Markdown document summarizing all parsed modules, classes, routes, and warnings — the compact map consumed by downstream LLM stages.
+It outputs a structured report with `defined_html_ids`, `defined_api_routes`, and a list of `warnings` (e.g., `MISSING_HTML_ID`, `MISSING_API_ROUTE`, `PYTHON_SYNTAX_ERROR`).
 
-### `parsers/` — Language-Specific Extractors
+### `render_markdown()` — Compact Output Renderer
 
-| Parser | Extracts |
-|---|---|
-| `py_parser` | Routes, classes, methods, functions |
-| `web_parser` | HTML IDs, CSS rules, JS DOM refs & fetches |
-| `config_parser` | JSON/YAML config keys |
+Converts the full parsed AST + contract data into a human-readable Markdown document with sections for Python modules (routes, classes, methods), HTML structure, CSS rules, JS references, and contract warnings. This is the token-efficient payload consumed by downstream LLM stages.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) creates the `raphael` user, provisions `/opt/raphael-mapper`, sets up a Python venv, installs dependencies, copies source, and enables `raphael-mapper.service`.
+1. **Ansible playbook** (`deploy_mapper.yml`) provisions `/opt/raphael-mapper`, creates the `venv`, installs dependencies, copies source, and enables `raphael-mapper.service`.
 2. **Systemd** manages the process lifecycle — auto-restart on failure, starts at boot.
-3. The service binds to port **8003** on `orin-nano`.
+3. The service binds to **port 8003** on `orin-nano`.
 
 ### Data Flow
 
@@ -75,7 +71,10 @@ Caller (Raphael agent)
   │  POST /map  (tarball of repo)
   ▼
 raphael-mapper :8003
-  │  parse → contract → render
+  │  1. SHA-256 digest → LRU cache check
+  │  2. Extract tar → parse .py/.html/.css/.js/.yml
+  │  3. build_contract_report() → cross-ref warnings
+  │  4. render_markdown() → compact map
   ▼
 JSON response { markdown, contract, parsed, sha256 }
 ```
@@ -88,10 +87,10 @@ JSON response { markdown, contract, parsed, sha256 }
 | `raphael-rag` | `8002` | Retrieval-augmented generation |
 | `raphael-mapper` | `8003` | Repo AST & contract mapping |
 | `otterwiki` | `8080` | Wiki frontend |
-| `raphael-router` | `8085` | Request routing |
+| `raphael-router` | `8085` | Request routing/orchestration |
 | `raphael-tts` | `8880` | Text-to-speech |
 
-All services run under the `raphael` user on `orin-nano` (`192.168.1.116`) and are managed by individual systemd units. The mapper is called by the Raphael agent during code-editing sessions to produce a compact structural overview before the LLM attempts any multi-file changes.
+The mapper is called by the orchestration layer (via `raphael-router`) during code-editing tasks. It is stateless beyond its in-memory cache — restarting the service clears all cached maps with no data loss.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:17 PM EST.*
