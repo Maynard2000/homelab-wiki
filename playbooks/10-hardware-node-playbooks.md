@@ -2,9 +2,9 @@
 
 ## Overview
 
-The homelab runs a heterogeneous fleet of nodes—three Raspberry Pi 4s and one NVIDIA Jetson AGX Orin—managed entirely through Ansible playbooks and hardware inventory YAML files under `homelab-iac/hardware/`. This page documents what each node is, what's installed on it, and how provisioning is wired together.
+The homelab runs a heterogeneous fleet of four nodes—three Raspberry Pi 4s and one NVIDIA Jetson AGX Orin—managed entirely through Ansible playbooks and hardware inventory YAML files under `homelab-iac/hardware/`. This page documents what each node is, what's installed on it, and how provisioning is wired together.
 
-> **Note:** `orin-nano` (`192.168.1.116`) has been removed from the live inventory and is no longer provisioned. A desktop node `maynard-Z170N-Gaming-5` (`192.168.1.103`) exists in inventory but is not managed by these Pi-oriented playbooks.
+> **Note:** `orin-nano` (`192.168.1.116`) has been removed from the live inventory and is no longer provisioned. Its hardware file (`orin-nano.yaml`) still exists in the repo for reference but is not targeted by any active playbook.
 
 ---
 
@@ -25,13 +25,30 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 
 ### Raspberry Pi 4 Nodes
 
-- **pihole** (`192.168.1.2`) — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **sandbox** (`192.168.1.99`) — General-purpose experiment node. Same Pi 4 form factor but clocked slightly higher at 1800 MHz, with a 7.4 GB mmcblk0 card. Uses an immutable overlayroot filesystem; the `reset_sandbox` tool (added in recent commits) performs a verified boot-timestamp reset via `homelab-iac` inventory, confirming the overlay reverts cleanly.
-- **appliance** (`192.168.1.167`) — Lightweight Alpine Linux appliance node. Runs `dnsmasq` for DNS/DHCP, `iptables` for firewalling, and a minimal toolchain (Python 3, git, curl, OpenSSH). Managed via OpenRC init (not systemd).
+- **`pihole` (`192.168.1.2`)** — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
+- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Rev 1.5 with 4× Cortex-A72 @ 1800 MHz (currently scaled to 1000 MHz), a 7.4 GB mmcblk0 card, and no active zram. Ethernet up at 1000 Mb/s.
+- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance. Pi 4 Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Ethernet up at 1000 Mb/s. Also has `usb0` (down) and `wlan0` (down) interfaces.
 
-### NVIDIA Jetson
+### NVIDIA Jetson Node
 
-- **agx-orin** (`192.168.1.128`) — Jetson AGX Orin Dev Kit running Ubuntu 22.04.5. 12× Cortex-A78AE cores with integrated Orin nvgpu. 30.0 GB RAM. Serves as the primary AI/ML compute node.
+- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (nvgpu driver 540.4.0). BIOS version 36.4.7. This is the most powerful node in the fleet and handles GPU-accelerated workloads.
+
+---
+
+## Hardware Inventory Files
+
+Each YAML file under `homelab-iac/hardware/` captures a structured snapshot of the node's hardware:
+
+| Field | Purpose |
+|---|---|
+| `system` | Vendor, board model, BIOS version/date |
+| `cpu_lines` | Architecture, core count, clock speeds |
+| `gpu_lines` | GPU model and driver version |
+| `block_devices` | Storage devices, sizes, type |
+| `nic_lines` | Network interfaces, speed, MAC, driver |
+| `probed_utc` | Timestamp of last hardware probe |
+
+These files are consumed by `profile_infra.yaml`, which maps each node to its **roles** (e.g., `control-plane`, `ansible-orchestrator`), **services** (e.g., `raphael-web` on port `8090`), and **status** (active/drift detection). The profile system compares defined state against detected state to flag configuration drift.
 
 ---
 
@@ -39,31 +56,57 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 
 ### Appliance Playbook (`appliance.yml`)
 
-The `appliance` node is provisioned via a dedicated Ansible playbook that:
+The `appliance` node runs **Alpine Linux** (not Raspberry Pi OS) and is provisioned via a dedicated Ansible playbook. Key details:
 
-1. **Installs baseline Alpine packages** using `community.general.apk` — includes `bash`, `curl`, `dnsmasq`, `iptables`, `openssh`, `python3`, `git`, `openssl`, and supporting utilities.
-2. **Configures passwordless sudo** for user `maynard` and the `wheel` group via `/etc/sudoers.d/wheel`, validated with `visudo -cf`.
-3. **Enables essential OpenRC services**: `sshd`, `acpid`, and `syslog`.
+- **User:** `maynard` with passwordless sudo
+- **Init system:** OpenRC (not systemd)
+- **Package manager:** `apk` (Alpine Package Keeper)
 
-The playbook targets `hosts: appliance` with `become: true`, running entirely over SSH on port 22.
+**Installed packages:**
 
-### Sandbox Reset Tool
+- `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv`
+- `dnsmasq` (lightweight DNS/DHCP)
+- `iptables` (firewall)
+- `openssh`, `openssh-client`, `openssl`
+- `dosfstools`, `e2fsprogs` (filesystem tools)
+- `sudo`
 
-Recent commits added a `reset_sandbox` tool to the mutating-tools confirmation gate. It:
+**Services enabled at boot:**
 
-- Passes the `homelab-iac` `inventory.ini` to identify the sandbox node.
-- Verifies the boot timestamp changes after reset, confirming the immutable overlayroot was wiped and the node rebooted fresh.
-- Is gated behind a confirmation step to prevent accidental resets.
+- `sshd` — remote access
+- `acpid` — ACPI event handling
+- `syslog` — system logging
+
+The playbook also configures `/etc/sudoers.d/wheel` to grant the `maynard` user and `wheel` group full passwordless sudo access, with `!requiretty` to allow non-interactive sudo (essential for Ansible automation).
+
+### Other Nodes
+
+The `pihole`, `sandbox`, and `agx-orin` nodes are provisioned through their own playbooks (not shown in the current file set) but follow the same pattern: hardware YAML → Ansible inventory → role-based playbook execution.
 
 ---
 
-## How It's Wired Together
+## How It All Wires Together
 
-- **Inventory source of truth:** `homelab-iac/hardware/*.yaml` files are auto-probed and feed Ansible's inventory. The live inventory is accessed via `read_inventory` (not a static `inventory.json`).
-- **Network:** All nodes sit on a flat `192.168.1.0/24` network. The VLAN toggle switch must remain OFF.
-- **Storage policy:** Stateful databases stay on local USB SSDs on `family-pi`. Bulk media goes to SeaweedFS S3/Filer. Worker Pis PXE-boot diskless from `pihole-pi`.
-- **Recent renames:** `pi4-worker-01` was renamed to `worker-01` in telemetry metadata, triage, and inventory (commit `da25942`).
-- **Watchdog:** A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`).
+1. **Hardware probe** runs on each node, writing structured YAML to `homelab-iac/hardware/<hostname>.yaml`.
+2. **`profile_infra.yaml`** reads these files and maps each node to roles, services, and expected state.
+3. **Ansible playbooks** target nodes by hostname from inventory, applying configuration via SSH.
+4. **Drift detection** compares `defined` vs. `detected` state in the profile—any mismatch is flagged.
+
+The `raphael-web` service (port `8090`, unit `raphael-web.service`) runs on the control-plane node and serves the wiki/orchestration interface.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:14 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| **YAML** | YAML Ain't Markup Language | Human-readable config format used for all hardware inventory files |
+| **NIC** | Network Interface Card | Physical/virtual network adapter; tracked per node for connectivity |
+| **ACPI** | Advanced Configuration and Power Interface | Power management protocol; `acpid` daemon runs on appliance |
+| **SSH** | Secure Shell | Encrypted remote access protocol; `sshd` enabled on all nodes |
+| **DNS** | Domain Name System | Resolution service; `dnsmasq` on appliance, Pi-hole on pihole node |
+| **DHCP** | Dynamic Host Configuration Protocol | Auto-assigns IPs; `dnsmasq` can serve this role |
+| **MAC** | Media Access Control | Unique hardware address for each network
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:17 AM EST.*
