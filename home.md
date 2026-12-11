@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 03:28 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 03:31 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -53,7 +53,7 @@
 | Node Deep-Dive: worker-01 | [`nodes/worker-01`](/nodes/worker-01) | 2026-12-11 12:35 AM EST |
 | Node Deep-Dive: pi4-worker-01 | [`nodes/pi4-worker-01`](/nodes/pi4-worker-01) | 2026-12-11 12:38 AM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-11 01:42 AM EST |
-| Voice Optimization Node | [`nodes/voice-optimization-node`](/nodes/voice-optimization-node) | 2026-12-10 11:37 PM EST |
+| Voice Optimization Node | [`nodes/voice-optimization-node`](/nodes/voice-optimization-node) | 2026-12-11 03:31 AM EST |
 
 ## Playbooks
 *Playbooks for various tasks and configurations.*
