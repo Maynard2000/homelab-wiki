@@ -36,66 +36,83 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 - **Tier-1** (`maynard-Z170N-Gaming-5:8080`): `qwen2.5-coder-7b`
 - **Tier-2** (`agx-orin:8080`): `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
+## 2. What Each Service/Component Does in Plain English
+
+### Tier-0 Router (3B Triage)
+- **Role**: Classifies incoming prompts into three categories: CHAT, CODE, or STRATEGY.
+- **Function**: Uses a simple rule-based system to determine the appropriate backend for each prompt. For example, prompts containing keywords like "architect" or "diagnose" are classified as STRATEGY.
+
+### Tier-1 Fast Tactician
+- **Role**: Handles quick, straightforward tasks that require coding or tool lookups.
+- **Function**: Uses a smaller model (`qwen2.5-coder-7b`) to quickly process and respond to prompts that involve coding or simple tasks.
+
+### Tier-2 Deep Strategist
+- **Role**: Manages complex, multi-step reasoning and architectural planning.
+- **Function**: Uses a larger model (`Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`) to handle intricate tasks that require deep understanding and strategic planning.
+
+### Vision (on-demand)
+- **Role**: Provides image recognition and analysis capabilities.
+- **Function**: Uses a specialized model to process and analyze images, providing insights or performing tasks related to vision.
+
+### STT (Speech-to-Text)
+- **Role**: Converts spoken language into text.
+- **Function**: Uses a speech recognition model to transcribe audio input into written text, enabling voice-based interactions.
+
+### TTS (Text-to-Speech)
+- **Role**: Converts text into spoken language.
+- **Function**: Uses a text-to-speech engine to synthesize text into audio, enabling text-based interactions to be spoken aloud.
+
+### RAG Service
+- **Role**: Retrieves and augments information from a knowledge base.
+- **Function**: Uses a Retrieval-Augmented Generation (RAG) model to search a knowledge base and generate responses that incorporate relevant information.
+
+### Qdrant Vector DB
+- **Role**: Stores and retrieves vector data for similarity search.
+- **Function**: Uses a vector database to store embeddings of text or other data, enabling efficient similarity searches and retrieval of relevant information.
+
+### Mapper
+- **Role**: Maps and routes requests to the appropriate backend.
+- **Function**: Uses a routing algorithm to determine which backend should handle a given request based on its complexity and type.
+
+## 3. How It Is Deployed and Wired Together Under the Hood
+
+### Ports
+- **orin-nano**: 8085 (Router), 8001 (STT), 8880 (TTS), 8003 (Mapper)
+- **maynard-Z170N-Gaming-5**: 8080 (Tier-1 Fast Tactician)
+- **agx-orin**: 8080 (Tier-2 Deep Strategist), 8082 (Vision), 8002 (RAG), 6333 (Qdrant)
+
+### Systemd Units
+- **orin-nano**:
+  - `router_triage.service`
+  - `stt.service`
+  - `tts.service`
+  - `mapper.service`
+- **maynard-Z170N-Gaming-5**:
+  - `llama-server.service`
+- **agx-orin**:
+  - `llama-server.service`
+  - `qdrant.service`
+  - `raphael-rag.service`
+
+### Playbooks
+- **profile_infra.yaml**: Defines the inventory and roles for each node, including the services to be deployed and their ports.
+
+### Data Flows
+1. **Prompt Reception**: A user sends a prompt to the Tier-0 Router (`orin-nano` on port 8085).
+2. **Classification**: The router classifies the prompt into CHAT, CODE, or STRATEGY.
+3. **Routing**: The router routes the prompt to the appropriate backend:
+   - **CHAT**: Sent to Tier-1 Fast Tactician (`maynard-Z170N-Gaming-5` on port 8080).
+   - **CODE**: Sent to Tier-2 Deep Strategist (`agx-orin` on port 8080).
+   - **STRATEGY**: Sent to Tier-2 Deep Strategist (`agx-orin` on port 8080).
+4. **Processing**: The backend processes the prompt using its respective model.
+5. **Response**: The backend sends the response back to the router.
+6. **Mapper**: The mapper routes the response back to the user.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+- **TLA**: Three-Letter Acronym
+- **IaC**: Infrastructure as Code - Automates the deployment and management of infrastructure using code.
+- **RAG**: Retrieval-Augmented Generation - Combines retrieval of relevant information from a knowledge base
+
 ---
-
-## 2. What Each Service Does
-
-### Tier-0 — Router (`orin-nano:8085`)
-
-A lightweight 3B-parameter model that performs **intent classification only**. It receives the first ~500 characters of a user prompt and returns a single word: `CHAT`, `CODE`, or `STRATEGY`. It never generates a user-facing response. The router is the front door — it decides which tier handles the real work.
-
-### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
-
-A 7B coder model on a dedicated GTX 1080 Ti (11 GB VRAM). Handles single-file scripts, shell commands, tool lookups, memory/history search, status checks, and git/file operations. The Ansible playbook (`tune-z170n-coder.yml`) configures it with:
-
-- `--n-gpu-layers 99` (full GPU offload)
-- `--ctx-size 24576`
-- `--cache-type-k q8_0` / `--cache-type-v q8_0` (quantized KV-cache to save VRAM)
-- `-fa on` (Flash Attention enabled)
-- `--parallel 1` (single concurrent request)
-- `--jinja` with a custom chat template file
-- `Restart=always` / `RestartSec=5` for automatic recovery
-
-### Tier-2 — Deep Strategist (`agx-orin:8080`)
-
-A 35B MoE model (`Qwen4-35B-A3B`) on the Jetson AGX Orin's 32 GB unified memory. Handles complex architecture, root-cause diagnostics, multi-file surgery, Ansible playbooks, and system planning. Also runs:
-
-- **Vision** (`:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation
-- **RAG** (`:8002`): `raphael-rag.service` — retrieval-augmented generation pipeline
-- **Qdrant** (`:6333`): Vector database for semantic search over wiki/docs
-
-### Supporting Services
-
-- **STT** (`orin-nano:8001`): Speech-to-text transcription endpoint (`/v1/audio/transcriptions`)
-- **TTS** (`orin-nano:8880`): Text-to-speech synthesis (`/v1/audio/speech`)
-- **Mapper** (`orin-nano:8003`): Infrastructure topology mapper
-
----
-
-## 3. How It's Wired Together
-
-### Request Routing Flow
-
-1. A prompt arrives at `router_triage.py`.
-2. **Fast-path heuristics** run first (no LLM call):
-   - Explicit mentions like `@router`, `@14b`, `@32b` force a tier.
-   - Prompts ≥ 601 characters auto-escalate to STRATEGY.
-   - Keyword triggers (`architect`, `refactor`, `systemd`, etc.) → STRATEGY.
-   - Short prompts (≤ 4 words) with no known targets → CHAT.
-   - Tool-related keywords (`status`, `deploy`, `git`, `rag`) → CODE.
-3. If heuristics are inconclusive, the prompt is sent to the **Tier-0 3B model** on `orin-nano:8085` with `max_tokens: 6` and `temperature: 0.0` for deterministic classification.
-4. The returned tier word selects the backend URL:
-   - `CHAT` → Tier-0 (or local quick reply)
-   - `CODE` → `Z170N_LLM_URL` (`http://192.168.1.103:8080/v1`)
-   - `STRATEGY` → `ORIN_LLM_URL` (`http://192.168.1.128:8080/v1`)
-
-### Deployment & systemd
-
-Each `llama-server` instance runs as a **systemd service** (`llama-server.service`) managed by Ansible playbooks:
-
-- `playbooks/z170n.yml` deploys Tier-1 on `maynard-Z170N-Gaming-5`
-- `playbooks/tune-z170n-coder.yml` tunes model parameters and restarts the service
-- AGX Orin services (`llama-server`, `raphael-rag`, `qdrant`) are enabled at boot
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:42 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:30 AM EST.*
