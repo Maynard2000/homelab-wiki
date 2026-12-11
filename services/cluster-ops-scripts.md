@@ -29,69 +29,70 @@ The homelab maintains a suite of Python-based operational tools and an Ansible p
 
 ### Read-Only Diagnostics
 
-- **`cluster_health.py`** — Runs a fast, read-only health check across all discovered cluster nodes in `inventory.json`. Role-aware, meaning it adapts checks based on each node's assigned role. Uses `concurrent.futures` to fan out SSH commands in parallel, so a dozen nodes are checked in seconds rather than minutes.
+- **`cluster_health.py`** — Runs a fast, read-only health check across all discovered cluster nodes in `inventory.json`. Role-aware, meaning it adapts checks based on each node's assigned role. Uses `concurrent.futures` to fan out SSH commands in parallel, so a dozen nodes are checked simultaneously rather than sequentially.
 
-- **`cluster_temps.py`** — Queries CPU and GPU temperature sensors across the cluster. Useful for spotting thermal throttling on compact nodes (e.g., Orin modules or small-form-factor boards) before the kernel triggers an OOM kill or thermal shutdown.
+- **`cluster_temps.py`** — Collects CPU and GPU temperature readings from every node. Useful for spotting thermal throttling or a fan that has quietly died before hardware damage occurs.
 
-- **`check_docker.py`** — Verifies that the Docker daemon is running and lists all containers with their status (running, exited, restarting). Gives a quick "is everything up?" answer across every node.
+- **`check_docker.py`** — Verifies that the Docker daemon is running on each node and reports which containers are up, exited, or unhealthy.
 
-- **`inspect_docker.py`** — Performs a deeper, per-node Docker inspection over SSH. Accepts a `hostname` argument (resolved from `inventory.json`), an optional `container` name, and a `tail` count (default 50) for recent log lines. It validates container names against a strict regex (`^[A-Za-z0-9_.-]+$`) to prevent injection. This is the tool you reach for when a specific container is misbehaving and you need its logs.
+- **`inspect_docker.py`** — Performs a deeper, single-node Docker inspection over SSH. Accepts a `hostname` argument (resolved from `inventory.json`) and an optional `container` name. When a container is specified, it pulls the last N log lines (default 50) for that container. Validates container names against a strict regex (`^[A-Za-z0-9_.-]+$`) to prevent injection.
 
-- **`cluster_uptime.py`** — Reports uptime and 1-minute load average for every node. A load average above the core count signals CPU saturation; a very short uptime after a previous long one hints at an unexpected reboot.
+- **`cluster_uptime.py`** — Reports uptime and 1-minute load average across all nodes. A quick way to see if a machine has rebooted unexpectedly or is under heavy load.
 
-- **`audit_node.py`** — Performs a read-only baseline audit of a single node: disk usage, mount points, memory, and running services. Useful before making changes to confirm the current state.
+- **`audit_node.py`** — Performs a read-only baseline audit of a node: disk usage, mount points, and general system state. Useful before making changes to confirm the starting point.
 
-### Discovery & Scaffolding
+- **`discover_nodes.py`** — Scans the local LAN to discover new machines and populate `inventory.json` automatically, so new nodes don't require manual registration.
 
-- **`discover_nodes.py`** — Scans the local LAN to discover new nodes and populate `inventory.json`. This is how new machines get added to the cluster registry automatically.
+### Utility & Mutation Tools
 
-- **`create_tool.py`** — Scaffolds a new tool from a template in `lab-runner/tools/`. Ensures every new tool follows the same structure (TOOL_NAME, TOOL_DESC, argument handling) so the harness can discover and invoke it.
+- **`create_tool.py`** — Scaffolds a new tool file with the correct boilerplate (imports, `TOOL_NAME`, `TOOL_DESC`, argument parsing) so new operational scripts follow the same pattern.
 
-### Utility & Maintenance
+- **`reset_sandbox.py`** — Resets a node running overlayroot (an immutable root filesystem) back to its base state. This is the "undo button" for sandbox experiments.
 
-- **`reset_sandbox.py`** — Resets the sandbox node's overlayroot filesystem back to its immutable baseline. The sandbox is configured with an overlay filesystem so that any writes are ephemeral; this script forces a clean slate.
-
-- **`fetch_url.py`** — Fetches a URL and extracts readable plain text from the response. Used by the AI harness to pull in web content during research or documentation tasks.
-
-### Ansible Playbook
-
-- **`cluster-health.yml`** — An Ansible playbook in `homelab-iac/playbooks/` that runs uptime, disk, and memory checks across all inventory hosts. Complements the Python tools by providing an infrastructure-as-code (IaC) path for health checks that can be triggered from CI or scheduled runs.
+- **`fetch_url.py`** — Fetches a URL and extracts readable plain text from the response, stripping HTML boilerplate. Used for pulling documentation or web content into the lab.
 
 ---
 
-## 3. How It All Fits Together
+## 3. How It Is Deployed & Wired Together
 
 ### Shared Infrastructure
 
-All Python tools share a common execution layer via `lab-runner/tools/_exec.py`, which provides:
+All tools share two critical dependencies:
 
-- **`run_ssh()`** — Opens an SSH connection to a target node using credentials and hostnames resolved from `inventory.json`.
-- **`spool_text()`** — Captures and buffers command output for structured parsing.
+- **`_exec.py`** — A private helper module inside `lab-runner/tools/` that provides `run_ssh()` (opens an SSH connection to a remote node and executes a command) and `spool_text()` (collects and returns command output). Every diagnostic tool imports from this module, keeping SSH logic DRY.
 
-### Inventory-Driven Design
+- **`inventory.json`** — The central node registry at `~/lab-runner/inventory.json`. Each entry contains at minimum a `hostname` and IP address. Tools like `cluster_health.py` and `inspect_docker.py` resolve hostnames from this file to determine where to SSH.
 
-`~/lab-runner/inventory.json` is the single source of truth for node hostnames, IP addresses, and roles. Every tool reads from this file rather than hardcoding addresses. The `capability_gate.py` module uses inventory-aware cues (keywords like `node`, `cluster`, `inventory`, `docker`, `oom`) to route user requests to the correct tool.
+### Capability Gate & Intent Routing
 
-### Tool Registration & Discovery
+The `capability_gate.py` module sits upstream of the tools. It classifies incoming requests by intent:
 
-Each tool defines `TOOL_NAME` and `TOOL_DESC` constants. The harness uses these to build a candidate list and match user intent to the right tool. The `create_tool.py` scaffold ensures new tools automatically follow this convention.
+- **Cluster cues** (e.g., "node", "cluster", "inventory", "docker", "memory", "oom", "ticket") route the request toward operational tools.
+- **Coding cues** without cluster context route to reasoning-only mode (no tool execution).
+- The gate uses `_top_candidates()` to rank the top 8 matching tools based on the prompt, providing the LLM with a shortlist of relevant tools before execution.
 
-### Data Flow
+This prevents the system from accidentally running cluster diagnostics when the user is asking a general knowledge question.
 
-1. User (or AI harness) issues a request like "check Docker on orin."
-2. `capability_gate.py` matches cluster-related cues and selects the appropriate tool.
-3. The tool reads `inventory.json` to resolve the target hostname to an IP.
-4. `run_ssh()` connects to the node and executes the diagnostic command.
-5. Output is captured via `spool_text()` and returned as structured text.
+### Ansible Playbook
 
-### Recent Hardening
+The `cluster-health.yml` playbook in `homelab-iac/playbooks/` provides an alternative, Ansible-driven path for uptime, disk, and memory checks. While the Python tools offer fast ad-hoc diagnostics, the playbook integrates with the broader IaC (Infrastructure as Code) workflow and can be triggered via CI/CD or scheduled runs.
 
-Recent commits have strengthened the operational layer:
+### Recent Hardening Changes
+
+Recent commits have tightened the operational layer:
 
 - **2-stage stall abort** in the watchdog prevents hung SSH sessions from blocking the entire cluster check.
-- **Ticket dedup and max-seq IDs** ensure that incident tickets generated from monitoring alerts are not duplicated.
-- **Secret redaction** strips sensitive values (tokens, passwords) from tool output before it reaches logs or the AI context window.
-- **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) in the harness ensures tool invocations are validated before execution, reducing the risk of accidental mutations.
+- **Ticket dedup and max-seq IDs** ensure that incident tickets generated from monitoring alerts are not duplicated and use sequential identifiers.
+- **Secret redaction** strips sensitive data (tokens, passwords) from tool output before it is logged or displayed.
+- **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) in the harness ensures every tool invocation goes through validation before execution, reducing the risk of accidental mutations.
+
+### Data Flow Summary
+
+1. User request arrives → `capability_gate.py` classifies intent and selects candidate tools.
+2. Selected tool (e.g., `cluster_health.py`) reads `inventory.json` for target nodes.
+3. Tool calls `_exec.run_ssh()` to execute read-only commands on each node in parallel.
+4. Results are collected via `spool_text()`, formatted, and returned to the user.
+5. If anomalies are detected, the watchdog/ticket system may generate a deduplicated incident ticket with secrets redacted.
 
 ---
 
@@ -99,15 +100,15 @@ Recent commits have strengthened the operational layer:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **SSH** | Secure Shell | Encrypted remote command execution — the transport layer every diagnostic tool uses to reach cluster nodes. |
-| **LAN** | Local Area Network | The private network the cluster lives on; `discover_nodes.py` scans it to find new machines. |
-| **IaC** | Infrastructure as Code | The Ansible playbook (`cluster-health.yml`) treats health checks as declarative, version-controlled code rather than ad-hoc commands. |
-| **OOM** | Out of Memory | When the Linux kernel kills a process because the system ran out of RAM. Monitoring load and memory helps predict OOM events before they happen. |
-| **CI** | Continuous Integration | Automated pipelines that can trigger Ansible playbooks or Python tools on schedule or on commit. |
-| **GPU** | Graphics Processing Unit | Temperature-monitored alongside CPU; critical on Orin nodes where thermal throttling can degrade AI inference. |
-| **CPU** | Central Processing Unit | The primary compute resource; load average and temperature are tracked per node. |
-| **API** | Application Programming Interface | The structured interface through which the AI harness invokes tools via `TOOL_NAME`/`TOOL_DESC` registration. |
-| **Regex** | Regular Expression | Pattern-matching syntax used in `inspect_docker.py`
+| **IaC** | Infrastructure as Code | The Ansible playbooks and inventory files are version-controlled, making cluster config reproducible and auditable. |
+| **SSH** | Secure Shell | The protocol every diagnostic tool uses to remotely execute commands on cluster nodes. |
+| **LAN** | Local Area Network | `discover_nodes.py` scans the LAN to find new machines automatically. |
+| **OOM** | Out of Memory | Listed as a cluster cue in `capability_gate.py`; OOM kills are a common failure mode the monitoring tools help detect. |
+| **DRY** | Don't Repeat Yourself | The `_exec.py` shared module prevents duplicating SSH logic across every tool. |
+| **CI/CD** | Continuous Integration / Continuous Deployment | The Ansible playbook can be triggered automatically in a CI/CD pipeline for scheduled health checks. |
+| **GPU** | Graphics Processing Unit | `cluster_temps.py` monitors GPU temperatures in addition to CPU, critical for AI/accelerated workloads. |
+| **Regex** | Regular Expression | `inspect_docker.py` uses a regex to validate container names and prevent command injection via malicious input. |
+| **State Machine
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:02 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:50 PM EST.*
