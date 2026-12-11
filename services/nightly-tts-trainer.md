@@ -24,71 +24,84 @@ The Nightly TTS Trainer is an autonomous voice-model optimization pipeline runni
 
 ---
 
-## 2. What Each Component Does (Plain English)
+## 2. What Each Component Does
 
 ### Optimizer Script (`autonomous_voice_optimizer.py`)
 
-This is the brain of the operation. It performs a multi-stage pipeline:
+This is the brain of the pipeline. It performs four phases each night:
 
-1. **Data preparation** — Trims and normalizes raw WAV clips using `ffmpeg` (highpass filter at 80 Hz, silence removal, resample to 32 kHz mono PCM). It also extracts MFCC profiles via `librosa` to fingerprint each reference clip for quality comparison.
-
-2. **Model training** — Invokes GPT-SoVITS training stages (S1 and S2) using the experiment name `raphael_sage`, writing logs to `/opt/raphael-tts-dataset/train_sage/logs/raphael_sage`.
-
-3. **Evaluation** — Synthesizes three benchmark prompts through the running GPT-SoVITS backend (localhost port **9880**), then compares the output MFCC embeddings against the reference profile. Results are recorded in `state.json` and appended to `history.jsonl`.
-
-4. **Promotion or rollback** — If quality passes, new weights are promoted to production. Previous weights are backed up to `backup_prev` for instant rollback.
-
-### Benchmark Prompts
-
-The script uses a fixed set of evaluation phrases (e.g., *"Notice, power distribution across all cluster nodes is stable…"*) to ensure consistent quality scoring night over night.
+1. **Data preparation** — Trims and normalizes raw WAV clips using `ffmpeg` (highpass filter at 80 Hz, silence removal, resample to 32 kHz mono PCM). Extracts MFCC profiles via `librosa` for quality comparison.
+2. **Model training** — Invokes GPT-SoVITS training stages (S1 and S2) using the GPT-SoVITS venv's Python interpreter, writing new checkpoint files into `/opt/gpt-sovits/custom_weights`.
+3. **Evaluation** — Calls the running GPT-SoVITS inference API at `127.0.0.1:9880` with a fixed set of benchmark prompts, generates candidate WAVs, and compares them against reference clips using MFCC cosine similarity.
+4. **Promotion or rollback** — If the new model scores above the previous best (tracked in `state.json`), it promotes the new weights and backs up the old ones. Otherwise it keeps the current production weights. Results are appended to `history.jsonl` for trend tracking.
 
 ### Verified Clips
 
-A dictionary of eight known-good reference clips (`0008`, `0009`, `0021`, etc.) with their exact expected transcripts serves as ground truth for training validation.
+The script maintains a hardcoded dictionary of eight verified reference clips (IDs `0008`–`0161`) with known-good transcriptions. These serve as ground-truth anchors for evaluation—ensuring the model hasn't drifted into gibberish.
+
+### Benchmark Prompts
+
+Three fixed English-language prompts are synthesized each night to test delivery quality:
+
+- "Notice, power distribution across all cluster nodes is stable…"
+- "Confirmed, analysis of the storage array is complete…"
+- "Answer, thermal limits on all worker nodes remain well below threshold."
 
 ### Sudoers Rule
 
-Grants user `maynard` passwordless control over exactly two services — `gpt-sovits-backend` and `raphael-tts` — and nothing else. This lets the optimizer restart the inference backend after promoting new weights without exposing broader sudo access.
+Restricts `maynard` to passwordless `systemctl` commands **only** for two services: `gpt-sovits-backend` and `raphael-tts`. This lets the optimizer restart the inference backend after promoting new weights without granting broad root access.
 
 ### Systemd Service & Timer
 
-- **Service** (`raphael-tts-nightly-train.service`): A `oneshot` unit running as `maynard` from the train directory. It sets `LD_LIBRARY_PATH` to include CUDA 12.6 and NVIDIA cuDSS/cusparselt libraries from the venv.
+- **Service** (`raphael-tts-nightly-train.service`): A `oneshot` unit running as user `maynard` from the training directory. It sets `LD_LIBRARY_PATH` to include CUDA 12.6 and NVIDIA cuDSS/cusparselt libraries for the Orin Nano's ARM GPU.
 - **Timer** (`raphael-tts-nightly-train.timer`): Triggers the service daily at 03:00.
 
 ---
 
-## 3. Deployment & Wiring
+## 3. Deployment and Wiring
 
 ### Ansible Playbook: `nightly-tts-train.yml`
 
-| Target | Host |
-|---|---|
-| **Node** | `orin-nano` |
-| **Privilege** | `become: true` (root) |
+Targeted at host **orin-nano**, this playbook:
 
-**Key tasks in order:**
+1. **Removes** the deprecated `nightly_tts_trainer.py` (old single-script approach).
+2. **Deploys** `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/` with mode `0755`, owned by `maynard`.
+3. **Writes** the sudoers drop-in with `visudo` validation.
+4. **Installs** the systemd service unit with the full CUDA `LD_LIBRARY_PATH`.
+5. **Reloads** systemd and enables/starts the timer.
 
-1. **Remove deprecated script** — Deletes the old `nightly_tts_trainer.py` from the train directory (cleaned up in a prior iteration).
-2. **Deploy optimizer** — Copies `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`, owned by `maynard`, mode `0755`.
-3. **Install sudoers rule** — Writes `/etc/sudoers.d/raphael-tts-train` with `visudo` validation.
-4. **Install systemd service** — Writes the unit file with full `LD_LIBRARY_PATH` for CUDA on aarch64.
-5. **Reload & enable timer** — Runs `daemon_reload`, then enables and starts `raphael-tts-nightly-train.timer`.
-
-### Data Flow Summary
+### Data Flow
 
 ```
-[Timer 03:00] → systemd service
-  → autonomous_voice_optimizer.py (maynard)
-    → ffmpeg trims WAVs → librosa extracts MFCCs
-    → GPT-SoVITS training (S1/S2) → new weights in custom_weights/
-    → HTTP POST to localhost:9880 (gpt-sovits-backend) for eval synthesis
-    → Compare MFCC embeddings → promote or rollback
-    → systemctl restart gpt-sovits-backend (via sudoers rule)
+[Raw WAVs in isolated/]
+        │
+        ▼  ffmpeg trim + resample
+[train_sage/wavs/*.wav]
+        │
+        ▼  GPT-SoVITS training (S1 → S2)
+[custom_weights/*.ckpt, *.pth]
+        │
+        ▼  restart gpt-sovits-backend
+[Inference API @ 127.0.0.1:9880]
+        │
+        ▼  benchmark synthesis + MFCC eval
+[nightly_eval/cand_*.wav, state.json, history.jsonl]
+        │
+        ▼  promote or rollback
+[custom_weights/ ← backup_prev/]
 ```
 
 ### Legacy Cleanup
 
-The playbook `migrate-raphael-voice.yml` explicitly stops and disables the old `raphael-tts` service on **worker-01**, confirming that TTS inference has been consolidated onto **orin-nano** only.
+The `migrate-raphael-voice.yml` playbook explicitly stops and disables the old `raphael-tts` service on **worker-01**, confirming that TTS training is now exclusively on orin-nano. The `setup-agx-orin.yml` playbook ensures Docker and `jetson-clocks` are running on orin-nano, providing the GPU performance ceiling needed for training.
+
+### Key Ports
+
+| Service | Port | Role |
+|---|---|---|
+| GPT-SoVITS backend | `9880` | Inference API for evaluation |
+
+The optimizer communicates with the backend over localhost HTTP, sending JSON payloads with reference audio paths and generation parameters (`top_k=5`, `top_p=0.85`, `temperature=0.6`).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:22 PM EST.*
