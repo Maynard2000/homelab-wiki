@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 04:28 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 04:31 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -48,7 +48,7 @@
 | Ansible Playbook Catalog | [`playbooks/09-ansible-playbook-catalog`](/playbooks/09-ansible-playbook-catalog) | 2026-12-11 04:06 PM EST |
 | Hardware & Node Provisioning Playbooks | [`playbooks/10-hardware-node-playbooks`](/playbooks/10-hardware-node-playbooks) | 2026-12-11 04:20 PM EST |
 | RAG Data Pipeline Playbooks | [`playbooks/11-rag-data-pipeline-playbooks`](/playbooks/11-rag-data-pipeline-playbooks) | 2026-12-11 04:23 PM EST |
-| Voice & TTS Migration Playbooks | [`playbooks/12-voice-migration-playbooks`](/playbooks/12-voice-migration-playbooks) | 2026-12-11 12:45 PM EST |
+| Voice & TTS Migration Playbooks | [`playbooks/12-voice-migration-playbooks`](/playbooks/12-voice-migration-playbooks) | 2026-12-11 04:31 PM EST |
 | Tier-0 Router & Appliance Playbooks | [`playbooks/13-tier0-router-playbooks`](/playbooks/13-tier0-router-playbooks) | 2026-12-11 12:48 PM EST |
 | Cluster Health & Monitoring Playbooks | [`playbooks/14-cluster-health-playbooks`](/playbooks/14-cluster-health-playbooks) | 2026-12-11 12:51 PM EST |
 | Data Curation & Dataset Playbooks | [`playbooks/15-data-curation-playbooks`](/playbooks/15-data-curation-playbooks) | 2026-12-11 12:54 PM EST |
