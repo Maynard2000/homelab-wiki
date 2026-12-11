@@ -26,62 +26,76 @@ The RAG Data Pipeline is a multi-stage, Ansible-orchestrated system for harvesti
 
 **Target:** `worker-01` (Alpine Linux), runs as `maynard` with `become: true`.
 
-This playbook creates the directory tree under `/opt/raphael-tts/dataset/` with subdirectories `raw/` and `wavs/`. It then populates a `sources.txt` file containing base64-encoded YouTube URLs paired with comma-separated timestamp ranges (e.g., `00:03:25-00:04:45`). These ranges pinpoint Great Sage dialogue segments across multiple episodes — Episode 1, Episode 2, Season 1 full episodes, and a Season 2 clip.
+This playbook creates the directory tree under `/opt/raphael-tts/dataset/` with subdirectories `raw/` and `wavs/`. It then populates a `sources.txt` file containing base64-encoded YouTube URLs paired with comma-separated timestamp ranges (e.g., `00:03:25-00:04:45`). These ranges pinpoint Great Sage dialogue segments across four source videos:
 
-The playbook also deploys `harvest_dataset.py` inline via `ansible.builtin.copy`. This script:
+- **EP1** — five dialogue ranges
+- **S2 clip** — one continuous 2:15 segment
+- **EP2** — one 7-minute range
+- **S1 full** — five ranges spanning the full episode
 
-- Parses `sources.txt` for URL + timestamp pairs
-- Uses `yt-dlp` (or similar) to download each source
-- Runs `ffmpeg` silence-slicing to cut individual clips at the specified ranges
-- Writes numbered WAV files (`raphael_0001.wav`, `raphael_0002.wav`, …) into `wavs/`
-- Maintains a `.sliced_raw.log` for incremental re-runs (idempotent harvesting)
+The playbook then deploys `harvest_dataset.py` inline. This script:
 
-### 2. Curation & Scoring (`curate_refs.py`)
+1. Parses `sources.txt` for URL + timestamp pairs.
+2. Uses `yt-dlp` (or equivalent) to download each source.
+3. Applies an **ffmpeg silence-slicer** to cut audio at natural pauses.
+4. Writes numbered clips (`raphael_0001.wav`, `raphael_0002.wav`, …) into `wavs/`.
+5. Maintains a `.sliced_raw.log` for incremental re-runs — already-processed clips are skipped.
 
-**Target:** `orin-nano`, dataset root at `/opt/raphael-tts-dataset/`.
+### 2. Curation & Vocal Isolation (`curate_refs.py`)
 
-This script performs a multi-pass quality filter:
+**Target:** `orin-nano`, dataset root `/opt/raphael-tts-dataset/`.
 
-- **Pre-screening:** Analyzes every raw WAV in `/opt/raphael-tts-dataset/raw/` for duration (4–11 s window), RMS energy, and SNR (signal-to-noise ratio in dB). Clips are scored as `snr_db − duration_penalty` and the top 25 are shortlisted.
-- **Vocal stem isolation:** Uses `audio-separator` with the `UVR-MDX-NET-Inst_HQ_3.onnx` model to strip instrumental noise, outputting vocal-only WAVs to `/opt/raphael-tts-dataset/isolated/`.
-- **STT transcription:** Sends each isolated clip to a local Whisper-compatible STT endpoint at `127.0.0.1:8001` (`/v1/audio/transcriptions`) to produce ground-truth text labels.
-- **Final curation:** Writes passing clips to `/opt/raphael-tts-dataset/curated/` with metadata.
+This is the quality gate. It operates in three phases:
 
-The companion playbook `curate-raphael-refs.yml` sets up a Python virtualenv (`curator_venv`), installs `numpy<2`, `onnxruntime`, and `audio-separator[cpu]`, then copies and executes `curate_refs.py`.
+- **Pre-screening:** Every raw WAV is analyzed for duration (4–11 s window) and SNR (signal-to-noise ratio in dB). Clips are scored as `snr_db − duration_penalty`, where the penalty grows linearly away from the ideal 6.5 s target. Only the **top 25** clips advance.
+- **Vocal stem isolation:** The shortlisted clips are fed through **UVR-MDX-NET-Inst_HQ_3** (an ONNX-based music/vocal separator via `audio-separator`). Only the vocal stem is kept; instrumental bleed is discarded.
+- **STT transcription:** Each isolated clip is sent to a local Whisper-compatible STT endpoint at `127.0.0.1:8001` (`/v1/audio/transcriptions`). The returned text is used for downstream alignment and quality verification.
 
-### 3. Model Fine-Tuning (`run_sage_finetune.py`)
+Final curated clips land in `/opt/raphael-tts-dataset/curated/`.
 
-**Target:** `orin-nano`, using GPT-SoVITS v2 at `/opt/gpt-sovits/repo`.
+### 3. Fine-Tuning (`run_sage_finetune.py`)
 
-This script orchestrates a 5-step fine-tuning pipeline:
+**Target:** `orin-nano`, GPT-SoVITS v2 repo at `/opt/gpt-sovits/repo`.
 
-1. **Audio prep:** Copies curated isolated clips into `train_sage/wavs/`, resampling to 32 kHz mono PCM via `ffmpeg` with an 80 Hz highpass filter.
-2. **Phoneme & BERT extraction:** Runs GPT-SoVITS's data preparation using `chinese-roberta-wwm-ext-large` for BERT features and `chinese-hubert-base` for HuBERT features.
-3. **S2 GPT training:** Fine-tunes the semantic token (S2) GPT model starting from `s2G2333k.pth` pretrained weights.
-4. **S2 Discriminator training:** Fine-tunes the discriminator from `s2D2333k.pth`.
-5. **Weight export:** Copies final checkpoints to `/opt/gpt-sovits/custom_weights/`.
+This script drives a **5-stage training pipeline**:
 
-A hardcoded `CLIPS` list maps clip IDs (e.g., `0008`) to their expected transcription text, which feeds the training manifest (`train.list`).
+1. **Preparation** — Selected clips (8 hardcoded IDs with known dialogue text) are re-encoded via ffmpeg: highpass at 80 Hz, resampled to 32 kHz mono PCM S16LE. A `train.list` manifest is written mapping each WAV to its transcript.
+2. **Phoneme & BERT feature extraction** — Uses Chinese-RoBERTa-wwm-ext-large for BERT features and Chinese-HuBERT-base for phoneme alignment.
+3. **S2 model training** — Fine-tunes the S2G (generator) and S2D (discriminator) from pretrained checkpoints (`s2G2333k.pth`, `s2D2333k.pth`).
+4. **S1 model training** — Fine-tunes the BERT-based text encoder from `s1bert25hz-5kh-longer` checkpoint.
+5. **Weight export** — Final weights are saved to `/opt/gpt-sovits/custom_weights/`.
 
-### 4. Environment Inspection (`inspect-tts-env.yml`)
+All training runs on CUDA device 0 with `is_half=False` (full precision).
 
-A lightweight diagnostic playbook that fetches `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` back to the control node for review — useful for debugging without SSH-ing into the worker.
+### 4. Inspection Playbook (`inspect-tts-env.yml`)
+
+A lightweight diagnostic playbook that uses `ansible.builtin.fetch` to pull `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` to the control node at `/tmp/orin-tts-inspect/`. Useful for code review without SSH-ing into the node.
 
 ---
 
 ## Data Flow Summary
 
 ```
-worker-01 (Alpine)                    orin-nano (GPU)
-┌─────────────────────┐              ┌──────────────────────────────┐
-│ sources.txt (URLs)  │              │ /opt/raphael-tts-dataset/    │
-│        ↓            │   rsync/     │   raw/ → isolated/ → curated │
-│ harvest_dataset.py  │───copy───▶  │        ↓                     │
-│   raw/ + wavs/      │              │ curate_refs.py (STT :8001)   │
-└─────────────────────┘              │        ↓                     │
-                                     │ run_sage_finetune.py         │
-                                     │   → custom_weights/          │
-                                     └──────────────────────────────┘
+worker-01                          orin-nano
+─────────                          ─────────
+sources.txt (URLs+timestamps)
+    │
+    ▼
+harvest_dataset.py ──raw WAVs──►  /opt/raphael-tts-dataset/raw/
+                                       │
+                                       ▼
+                                  curate_refs.py
+                                  (pre-screen → isolate → STT)
+                                       │
+                                       ▼
+                                  /opt/raphael-tts-dataset/curated/
+                                       │
+                                       ▼
+                                  run_sage_finetune.py
+                                  (GPT-SoVITS v2 training)
+                                       │
+                                       ▼
+                                  /opt/gpt-sovits/custom_weights/
 ```
 
 ---
@@ -90,17 +104,18 @@ worker-01 (Alpine)                    orin-nano (GPU)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The end goal — a custom voice model for Raphael |
-| **STT** | Speech-to-Text | Used to transcribe isolated clips for ground-truth labels |
-| **SNR** | Signal-to-Noise Ratio | Quality metric; clips below threshold are discarded |
-| **RMS** | Root Mean Square | Measures audio energy; helps filter silent/quiet clips |
-| **RAG** | Retrieval-Augmented Generation | The broader knowledge pipeline this dataset feeds into |
+| **TTS** | Text-to-Speech | The end goal — a custom voice model that speaks like Raphael |
+| **STT** | Speech-to-Text | Used in curation to transcribe isolated clips for verification |
+| **SNR** | Signal-to-Noise Ratio | Key quality metric; clips with low SNR are rejected pre-isolation |
+| **RMS** | Root Mean Square | Measures audio loudness; used in SNR calculation |
+| **ONNX** | Open Neural Network Exchange | Format for the UVR-MDX vocal separation model |
+| **UVR** | Universal Voice Remover | The MDX-NET model family used for vocal/instrumental splitting |
+| **BERT** | Bidirectional Encoder Representations from Transformers | Feature extractor in GPT-SoVITS S1 stage |
+| **GPU** | Graphics Processing Unit | Required for GPT-SoVITS training on `orin-nano` |
 | **IaC** | Infrastructure as Code | Ansible playbooks make the entire pipeline reproducible |
-| **WAV** | Waveform Audio File | Lossless audio format used throughout the pipeline |
-| **PCM** | Pulse-Code Modulation | Raw digital audio encoding (s16le = 16-bit signed LE) |
-| **BERT** | Bidirectional Encoder Representations from Transformers | Extracts linguistic features for GPT-SoVITS conditioning |
-| **HuBERT** | Hidden-Unit BERT | Self-supervised speech representation model for phoneme features |
-| **GPT** | Generative Pre-trained Transformer | The semantic
+| **PCM** | Pulse Code Modulation | Raw audio format (S16LE = signed 16-bit little-endian) |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU compute platform for training |
+| **RAG**
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:20 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:05 AM EST.*
