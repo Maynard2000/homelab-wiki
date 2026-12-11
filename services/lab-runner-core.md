@@ -40,82 +40,114 @@ The app mounts multiple **routers** that extend its surface area:
 - **`profile_router`** — user/profile management
 - **`harness_router`** — proxy to the tool harness system
 - **`ui_version_router`** — tracks and serves UI version metadata
-- **`metrics_router`** — exposes internal metrics; a background `start_metrics_collector` task runs on startup
-- **`ticket_router`** — ticket creation and management via `ticket_routes`
+- **`metrics_router`** — exposes internal metrics; a background `start_metrics_task` collects telemetry
 
-Additional modules wired into the app:
+### Runner (`runner.py`)
 
-- **`watchdog`** — background watchdog process (`start_watchdog`)
-- **`push_notify`** — Web Push notification support (subscribe, unsubscribe, send)
-- **`topology`** — renders network topology SVGs
-- **`telemetry_payload`** — builds topology JSON for dashboards
+The core orchestration engine. It manages conversation state, routes LLM calls, and coordinates tool execution. It is watched alongside `web.py` for live-reload during development.
 
-### Context Window & Token Management
+### Harness — 4-Phase State Machine
 
-The engine reads `CTX_LIMIT` from the environment (default **8192** tokens). Recent commits show active tuning:
+Recent refactoring extracted the harness into a strict **4-phase state machine**:
 
-- `max_tokens` is **clamped dynamically** to fit within the 8K context window
-- `n_ctx=active_ctx_limit` is passed to `parse_llama_telemetry` so telemetry reflects the real context budget
-- Multi-hop tool loops are **gated to spool tools** to prevent runaway token consumption
-- KV-cache system prefix is **preserved** across turns, with `rolling_summary` synced and compaction run **asynchronously**
+1. **PLAN** — the LLM proposes which tools to call
+2. **VALIDATE** — a capability gate checks whether the proposed tools are permitted (enforcing the `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`)
+3. **EXECUTE** — approved tools run in sequence
+4. **UPDATE_STATE** — results are folded back into conversation context
 
-### Tool Registry & Execution
+This design prevents runaway tool execution and ensures mutating tools (those that change lab state) are gated.
 
-Tools live in `/home/maynard/lab-runner/tools/`. The `REGISTRY` is loaded at startup via `build_system_prompt` and can be hot-reloaded with `reload_registry`. Pending tool invocations are staged in `.pending_tools/`. A recent commit nudges the model to **retry on tool argument validation errors**, improving reliability of tool calls.
+### Tool Registry (`tools/`)
 
-### Search & Parsing (`web_parser.py`)
+Each tool is a standalone Python module in `/home/maynard/lab-runner/tools/`. Tools declare a `TOOL_NAME`, `TOOL_DESC`, and a `run()` function. Key tools include:
 
-A dedicated parsing module handles structured extraction from web content:
+- **`update_topology_cfg`** — adds/removes node services, mounts, or alert thresholds in `~/lab-runner/telemetry_cfg/` (writes `node_metadata.json` and `thresholds.json`)
+- **`sync_rag`** — synchronizes wiki content into the RAG vector store (Qdrant); now includes OtterWiki and sends deleted document paths during incremental sync
+- **`router_triage.py`** — routes incoming requests to the correct tool or LLM path
 
-- **HTML parsing** — extracts IDs, classes, data-attributes, script sources, and stylesheet links via BeautifulSoup
-- **CSS parsing** — pulls custom properties (`--vars`), class selectors, and ID selectors via `tinycss2`
-- **JS parsing** — uses `tree-sitter` with a JavaScript grammar to extract function declarations, DOM selectors, and fetch calls
+### Watchdog & Ticketing
 
-A multi-token fallback in `search_output` handles compound patterns that single-token matching would miss.
+Recent hardening added:
 
-### Chat Thread Storage
+- **2-stage stall abort** — if a tool execution stalls, the watchdog first warns, then force-aborts
+- **Ticket dedup** — prevents duplicate alert tickets for the same condition
+- **Max-seq IDs** — ensures ticket IDs are monotonically increasing
+- **Secret redaction** — sensitive values are stripped from logs and ticket bodies
 
-Conversation threads are persisted to `chat_threads.json` (path configurable via `THREADS_STORE_PATH`). History is capped at **16 messages** (`MAX_HISTORY`) to stay within context limits. A thread-level lock (`THREADS_LOCK`) prevents concurrent write corruption.
+### Web Parser (`web_parser.py`)
+
+A static-analysis module that parses HTML, CSS, and JavaScript files in the lab-runner codebase. It uses:
+
+- **BeautifulSoup** for HTML parsing (extracting IDs, classes, data-attributes, scripts, stylesheets)
+- **tinycss2** for CSS parsing (extracting custom properties, class/ID selectors)
+- **tree-sitter** (JavaScript grammar) for JS parsing (extracting functions, DOM selectors, fetch calls)
+
+This powers automated UI auditing and wiki-generation awareness of the frontend structure.
+
+### Wiki Planner (`_wiki_planner.py`)
+
+Generates and maintains wiki pages by:
+
+- Running RAG queries against relevant source files
+- Watching key modules (`capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, `sync_rag.py`) for changes
+- Producing structured markdown with tool tables and operational runbooks
+
+---
+
+## How It Is Deployed & Wired Together
+
+### Deployment Flow
+
+1. **Ansible** (`ai-master.yml`) provisions the user, installs system packages, clones the repo, and creates the Python venv.
+2. **Systemd user service** manages the process lifecycle — start, restart, and health monitoring.
+3. **Git commits** trigger `sync_rag`, which pushes updated wiki content into **Qdrant** (vector database) for retrieval-augmented generation.
+
+### Data Flow
+
+```
+User Browser → FastAPI (:8090) → runner.py → LLM API
+                                    ↓
+                              Harness (4-phase)
+                                    ↓
+                              tools/*.py (execute)
+                                    ↓
+                              telemetry_cfg/ (state)
+```
+
+- **Inbound:** HTTP requests hit FastAPI on port 8090.
+- **Orchestration:** `runner.py` manages conversation context and delegates to the harness.
+- **Tool execution:** The harness validates then executes tools; results update state files.
+- **RAG sync:** On every commit, `sync_rag` indexes wiki pages into Qdrant, enabling semantic search during conversations.
+
+### Key File Paths
+
+| Path | Purpose |
+|------|---------|
+| `~/lab-runner/web.py` | FastAPI entry point |
+| `~/lab-runner/runner.py` | Core orchestration |
+| `~/lab-runner/tools/` | Tool modules |
+| `~/lab-runner/telemetry_cfg/` | Node metadata & thresholds |
+| `~/lab-runner/TOOL_CONTRACT.md` | Tool authoring rules |
 
 ---
 
-## How It's Wired Together
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-```
-User Browser
-    │
-    ▼  :8090
-┌──────────────────────────────────────┐
-│  FastAPI (web.py)                    │
-│  ├── profile_router                  │
-│  ├── harness_router ──► Tool Harness │
-│  ├── ticket_router                   │
-│  ├── ui_version_router               │
-│  ├── metrics_router                  │
-│  ├── push_notify                     │
-│  └── static/ (SPA, sw.js)           │
-│                                      │
-│  Background:                         │
-│  ├── start_metrics_collector         │
-│  ├── start_watchdog                  │
-│  └── async KV compaction             │
-└──────────────────────────────────────┘
-    │
-    ▼
-┌─────────────────────┐
-│  LLM Backend        │
-│  (llama.cpp / API)  │
-│  n_ctx = CTX_LIMIT  │
-└─────────────────────┘
-    │
-    ▼
-┌─────────────────────┐
-│  tools/ (REGISTRY)  │
-│  .pending_tools/    │
-└─────────────────────┘
-```
-
-**Deployment flow:** Ansible playbook `ai-master.yml` → installs packages → creates directories → sets up Python venv → installs dependencies → configures systemd user service → starts the app on port **8090**. All configuration is idempotent and owned by user `maynard`.
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **API** | Application Programming Interface | The HTTP interface through which the browser and other services communicate with Lab-Runner |
+| **CSS** | Cascading Style Sheets | Parsed by `web_parser.py` to audit UI custom properties and selectors |
+| **DOM** | Document Object Model | The browser's tree representation of HTML; JS parser extracts DOM selectors for UI awareness |
+| **HTML** | HyperText Markup Language | The markup language of web pages; parsed for IDs, classes, and structure |
+| **HTTP** | HyperText Transfer Protocol | The protocol underlying all API communication on port 8090 |
+| **IaC** | Infrastructure as Code | Ansible playbooks provision the entire Lab-Runner environment declaratively |
+| **JS** | JavaScript | Parsed via tree-sitter to extract functions, fetch calls, and DOM interactions |
+| **LLM** | Large Language Model | The AI model that powers Raphael's reasoning and tool-planning capabilities |
+| **PWA** | Progressive Web App | The service worker (`sw.js`) enables offline/PWA behavior for the Raphael UI |
+| **RAG** | Retrieval-Augmented Generation | `sync_rag` indexes wiki content into Qdrant so the LLM can retrieve relevant context during conversations |
+| **SPA** | Single-Page Application | `index.html` serves as the SPA shell; all routing happens client-side |
+| **SSR** | Server-Side Rendering | FastAPI serves the initial HTML shell; the SPA hydrates client-side |
+| **TL
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:21 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:09 AM EST.*
