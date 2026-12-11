@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **AI Master Node** (`ai-master`) is the control plane and Raphael runner host in the homelab cluster. It serves as the orchestration brain — running Ansible, hosting the Raphael web runner (a FastAPI-based AI agent interface), and managing user-level systemd services. It is a compact Lenovo ThinkCentre with an Intel i5-8500T, 16 GB RAM, and integrated UHD Graphics 630 (no discrete GPU), making it a CPU-only orchestration node rather than an inference node.
+The **AI Master Node** (`ai-master`) is the **control plane** and Ansible orchestration brain of the homelab cluster. It hosts the Raphael web runner (`raphael-web`), a FastAPI-based AI agent interface, and serves as the single source of truth for infrastructure-as-code deployments via `~/homelab-iac`. It is a compact Lenovo ThinkCentre with an Intel i5-8500T (6 cores, no discrete GPU), making it a CPU-only orchestration node — all heavy AI inference is routed to GPU-equipped peers.
 
 ---
 
@@ -15,11 +15,11 @@ The **AI Master Node** (`ai-master`) is the control plane and Raphael runner hos
 | **CPU** | Intel Core i5-8500T @ 2.10 GHz (6c/6t, max 3.5 GHz) |
 | **RAM** | 16 GB DDR4-2666 (SK Hynix, single DIMM) |
 | **Storage** | 238.5 GB Lenovo NVMe 2280S SSD |
-| **GPU** | Intel UHD Graphics 630 (integrated) |
+| **GPU** | Intel UHD Graphics 630 (integrated, no discrete GPU) |
 | **Network** | Intel I219-V GbE (`eno1`, 1000 Mb/s) |
 | **BIOS** | LENOVO M1UKT28A (2019-02-18) |
 
-> **Note:** The second DIMM slot (ChannelB-DIMM0) is empty, leaving a clear upgrade path to 32 GB. There is no discrete GPU, so all AI inference workloads are routed to other nodes (e.g., `maynard-Z170N-Gaming-5` with a GTX 1080 Ti running `llama-server`).
+> **Upgrade path:** The second DIMM slot (`ChannelB-DIMM0`) is empty, leaving a clear path to 32 GB. There is no discrete GPU, so all AI inference workloads are routed to other nodes (e.g., `maynard-Z170N-Gaming-5` with a GTX 1080 Ti running `llama-server`).
 
 ---
 
@@ -27,14 +27,14 @@ The **AI Master Node** (`ai-master`) is the control plane and Raphael runner hos
 
 Per `ARCHITECTURE.md`, the homelab assigns each node a role slot. The AI Master Node fills the **Control Plane** slot:
 
-| Role Slot | Hostname | Primary Responsibilities |
-|-----------|----------|--------------------------|
-| **Control Plane** | `ai-master` (`192.168.1.102`) | Stateless Raphael control plane (`raphael-web`), Ansible controller (`~/homelab-iac`) |
-| **Sensory & RAG Hub** | `orin-nano` | Fast triage router, STT/TTS, Qdrant + `raphael-rag`, OtterWiki, NFS |
-| **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
-| **Tier-2 Deep Strategist** | `agx-orin` | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
+| Role Slot | Hostname (`IP`) | Primary Responsibilities |
+|-----------|------------------|--------------------------|
+| **Control Plane** | `ai-master` (`192.168.1.102`) | Raphael control plane (`raphael-web`), Ansible controller |
+| **Sensory & RAG Hub** | `orin-nano` | Triage router, STT/TTS, Qdrant + `raphael-rag`, OtterWiki, NFS |
+| **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` | Bare-metal GPU inference (`llama-server`) |
+| **Tier-2 Deep Strategist** | `agx-orin` | High-context deep reasoning, Qdrant/RAG mirror, vision/ML |
 
-Live addresses and specs resolve dynamically from `inventory.json` and `profile_infra.yaml`.
+Addresses resolve dynamically from `inventory.json` and `profile_infra.yaml` — never hardcode IPs in playbooks.
 
 ---
 
@@ -42,49 +42,73 @@ Live addresses and specs resolve dynamically from `inventory.json` and `profile_
 
 ### 1. Raphael Web Runner (`raphael-web`)
 
-The core service on this node. It is a **FastAPI-based AI agent interface** that acts as the stateless control plane for the homelab. Key characteristics:
+The core service on this node. It is a **FastAPI-based AI agent interface** that implements a **4-phase state machine** for handling user requests:
 
-- **Stateless design** — the node does not persist conversation state locally; it delegates inference to GPU nodes and RAG lookups to `orin-nano`.
-- **4-Phase State Machine** — recent refactoring (`3b90bcc`) extracted a formal harness state machine: **PLAN → VALIDATE → EXECUTE → UPDATE_STATE**. Every agent interaction flows through these four phases, ensuring tool calls are validated before execution.
-- **Tool Safety Invariant** — a policy layer (`harness_policy.MUTATING_TOOLS`) gates which tools can mutate state, synced with the prompt layer (`f29edaa`) to prevent accidental destructive operations.
-- **Watchdog & Ticket System** — hardened with 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction (`dac8ccd`), ensuring long-running agent sessions don't hang and sensitive data never leaks into logs or tickets.
+- **PLAN** — Analyze the request and determine what actions are needed.
+- **VALIDATE** — Check proposed actions against safety invariants (e.g., `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`).
+- **EXECUTE** — Carry out the validated plan (run commands, query services, etc.).
+- **UPDATE_STATE** — Record results, update context, and prepare for the next interaction.
+
+This state machine was recently refactored (commit `3b90bcc`) to cleanly separate planning from execution, improving reliability and auditability.
 
 ### 2. Ansible Controller (`~/homelab-iac`)
 
-The AI Master Node is the **Ansible controller** for the entire homelab. All infrastructure-as-code playbooks, inventory files, and role definitions live in `~/homelab-iac`. This includes:
+The `ai-master` node is the **Ansible control node** for the entire homelab. All infrastructure-as-code (IaC) playbooks live in `~/homelab-iac` and are executed from here. Key playbook patterns include:
 
-- **Service bringup playbooks** — e.g., `playbooks/offload-thread-state.yml` pushes thread state to `ai-master` via `lineinfile` tasks.
-- **RAG sync playbooks** — `sync_rag` now includes OtterWiki and syncs Qdrant on every commit (`aafa184`), with deleted document paths sent during incremental sync (`dfe0085`).
-- **Standard Operating Procedures** — documented in `docs/runbooks/service-bringup-sop.md`, covering directory preparation, Ansible deployment, systemd/OpenRC startup, health checks, and rollback procedures.
+- **Service bringup** — Following the SOP in `service-bringup-sop.md`: prepare directory → deploy via playbook → start/enable service → verify health → commit to Git.
+- **Offload thread state** — Playbooks like `offload-thread-state.yml` push state to `ai-master` using `ansible.builtin.lineinfile` for configuration management.
 
-### 3. User-Level Systemd Services
+### 3. RAG Sync Pipeline
 
-Raphael services run as **user-level systemd units** rather than system-wide daemons, keeping the node lightweight and avoiding root-level service sprawl.
+Recent commits show active work on the **Retrieval-Augmented Generation** (RAG) knowledge pipeline:
+
+- **`sync_rag`** now includes **OtterWiki** as a knowledge source (commit `aafa184`).
+- **Incremental sync** sends deleted document paths to keep the vector store clean (commit `dfe0085`).
+- **Qdrant** (vector database) is synced on every commit to ensure fresh embeddings.
+- **`rag_search`** is kept inline when verified lessons match, reducing latency (commit `c3af6f0`).
+
+### 4. Watchdog & Ticket System
+
+Hardening was applied to the watchdog and ticket subsystem (commit `dac8ccd`):
+
+- **2-stage stall abort** — Prevents runaway agent loops by escalating abort stages.
+- **Ticket dedup** — Avoids duplicate ticket creation.
+- **Max-seq IDs** — Ensures monotonic, collision-free ticket identifiers.
+- **Secret redaction** — Strips sensitive data from logs and tickets.
 
 ---
 
 ## How It Is Wired Together
 
-### Data Flow Architecture
+### Data Flow
 
-1. **User → Raphael Web** — A user interacts with Raphael via the FastAPI web interface on `ai-master`.
-2. **Raphael → Inference Nodes** — For LLM inference, requests are routed to `maynard-Z170N-Gaming-5` (Tier-1, fast tasks) or `agx-orin` (Tier-2, deep reasoning) running `llama-server`.
-3. **Raphael → RAG Hub** — Knowledge retrieval queries hit `orin-nano`, which runs Qdrant (vector database) and `raphael-rag` for semantic search. The `rag_search` function stays inline when verified lessons match (`c3af6f0`), reducing latency.
-4. **Ansible → All Nodes** — Configuration management flows outward from `ai-master` to every node in the cluster via SSH and Ansible playbooks.
+```
+User → raphael-web (FastAPI, ai-master)
+         │
+         ├─ PLAN/VALIDATE → safety invariants, harness policy
+         ├─ EXECUTE → remote inference via llama-server on
+         │            maynard-Z170N-Gaming-5 or agx-orin
+         ├─ RAG lookup → raphael-rag on orin-nano (Qdrant)
+         └─ UPDATE_STATE → persist context, sync OtterWiki
+```
 
-### Deployment Pipeline
+### Deployment Model
 
-Per the service bringup SOP:
+All services are deployed via **Ansible playbooks** from `~/homelab-iac`. The standard bringup sequence:
 
-- **Prepare** — Create the service directory on the target node (e.g., `/opt/<service>`).
-- **Deploy** — Run the relevant Ansible playbook from `~/homelab-iac/playbooks/`.
-- **Start** — Enable and start the service via systemd or OpenRC.
-- **Verify** — Health check, log review, and rollback if needed.
-- **Commit** — Push changes to the `homelab-iac` repository and update the wiki.
+1. **Select target node** from inventory (`ai-master`, `orin-nano`, `appliance`, `worker-01`).
+2. **Prepare directory** on the target (e.g., `/opt/<service>`).
+3. **Deploy** using the relevant playbook (`~/homelab-iac/playbooks/<service>.yml`).
+4. **Start & enable** via systemd (or OpenRC on lighter nodes).
+5. **Verify** health checks and logs; rollback if needed.
+6. **Commit** changes to Git and update the wiki.
 
-### Thread State Offloading
+### Network & Ports
 
-The playbook `offload-thread-state.yml` demonstrates how state is managed: thread state is pushed to `ai-master` using `ansible.builtin.lineinfile`, keeping the control plane's state synchronized without requiring a dedicated database on this node.
+- `eno1` at 1000 Mb/s provides the primary network path.
+- `raphael-web` listens on a FastAPI port (typically 8000) for the agent interface.
+- Inference requests are forwarded to `llama-server` endpoints on GPU nodes.
+- RAG queries go to Qdrant on `orin-nano`.
 
 ---
 
@@ -92,12 +116,10 @@ The playbook `offload-thread-state.yml` demonstrates how state is managed: threa
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **RAG** | Retrieval-Augmented Generation | Raphael uses RAG to ground responses in homelab documentation via Qdrant on `orin-nano`. |
-| **STT** | Speech-to-Text | Runs on `orin-nano` as part of the sensory pipeline; converts voice input to text for Raphael. |
-| **TTS** | Text-to-Speech | Runs on `orin-nano`; converts Raphael's responses to audio output. |
-| **NFS** | Network File System | `orin-nano` exports NFS shares; `ai-master` can mount them for file access across nodes. |
-| **NVMe** | Non-Volatile Memory Express | The SSD protocol on `ai-master`'s 238.5 GB drive — fast random I/O for service logs and state. |
-| **GbE** | Gigabit Ethernet | The 1000 Mb/s network
+| **IaC** | Infrastructure as Code | The entire homelab is managed via Ansible playbooks in `~/homelab-iac`, making infrastructure reproducible and version-controlled. |
+| **RAG** | Retrieval-Augmented Generation | Raphael uses RAG to ground its responses in homelab knowledge (OtterWiki, lessons) via Qdrant vector search. |
+| **STT** | Speech-to-Text | Runs on `orin-nano` (`raphael-stt`), converting voice input to text for Raphael. |
+| **TTS** | Text-to-Speech | Runs on `orin-nano` (`raph
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:24 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:10 PM EST.*
