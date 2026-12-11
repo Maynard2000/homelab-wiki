@@ -33,59 +33,66 @@ The GTX 1080 Ti's 11 GB of VRAM is the key constraint and enabler — it's what 
 | `bare-metal-inference` | Defined & Detected | Runs inference directly on hardware (no containerization) |
 | `code-scout` | Future (planned) | Planned role for code-focused scouting/analysis |
 
-Both defined and detected roles match — **zero drift**.
+Both defined and detected roles match — **zero drift**. The `code-scout` role is listed under `future` and is excluded from drift calculations per the `state_semantics` in `profile_infra.yaml`.
 
 ---
 
 ## Services
 
-### What's Running
+### llama-server (Primary)
 
-| Service | Port | State | Model |
-|---|---|---|---|
-| `llama-server` | 8080 | Running | qwen2.5-coder-7b |
+| Attribute | Value |
+|---|---|
+| **Port** | 8080 |
+| **State** | Running (detected) / Enabled (defined) |
+| **Model** | `qwen2.5-coder-7b` |
+| **Unit** | Referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
 
-This is the node's sole service. It is defined in `profile_infra.yaml` with a systemd unit (referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`) and set to **enabled** at boot. The detected state confirms it is actively running and serving the **qwen2.5-coder-7b** model on port **8080**.
+`llama-server` is the sole service on this node. It exposes an OpenAI-compatible HTTP API on port 8080, serving the **qwen2.5-coder-7b** model — a 7-billion-parameter code-focused LLM. This is the model that powers fast, tactical code generation and analysis tasks routed to this node by the orchestrator.
 
-### What `llama-server` Does
-
-`llama-server` is the HTTP inference endpoint built on llama.cpp. It loads a GGUF-format model into GPU VRAM and exposes an OpenAI-compatible API (chat completions, embeddings, etc.) on port 8080. Other nodes and the orchestrator send inference requests here; the node responds with generated tokens. Because this node runs **bare-metal** (no Docker), the service talks directly to the CUDA driver and GTX 1080 Ti with no containerization overhead.
-
-### Loaded Models
-
-- `:8080` → **qwen2.5-coder-7b**
-
-This is the only model currently loaded. The 7B-parameter coder model fits comfortably within the 11 GB VRAM budget, leaving headroom for KV-cache during inference.
+The service is defined in `profile_infra.yaml` with `state: enabled` and detected as `running` with the model loaded at `:8080 -> qwen2.5-coder-7b`. The loaded-models status confirms the model is resident in VRAM and ready to serve requests.
 
 ---
 
-## Deployment & Wiring
+## How It's Wired Together
 
-### How It's Configured
+### Infrastructure-as-Code Registration
 
-The node's entire identity is declared in two places:
+This node is registered in `profile_infra.yaml` under the `nodes.maynard-Z170N-Gaming-5` key. The registration captures:
 
-1. **`profile_infra.yaml`** — the homelab's infrastructure-as-code profile. It defines the node's roles, services, expected state, and drift semantics. The service definition uses inventory variable interpolation (`${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}`) to keep port and unit references DRY across the IaC repo.
+- **Endpoint**: IP address, SSH port, and FQDN (resolved from inventory variables)
+- **Hardware specs**: CPU, architecture, accelerator, OS, init system, Docker availability
+- **Roles**: Defined (intent), detected (reality), and future (planned)
+- **Services**: Defined service specs and detected runtime state
+- **Status**: Active with `drift: none`
 
-2. **`maynard-z170n-gaming-5.yaml`** — the hardware probe snapshot. This file captures the node's physical inventory: CPU topology, memory slots, block devices, NICs, and PCI devices. It was last probed on **2026-12-08T00:36:27Z**.
+### Hardware Inventory
 
-### Network Endpoints
+The file `homelab-iac/hardware/maynard-z170n-gaming-5.yaml` stores the probed hardware snapshot (last probed `2026-12-08T00:36:27Z`). This includes:
 
-The node is reachable via:
+- Full memory slot map (4 slots, 2 populated, 2 free)
+- CPU topology (8 logical CPUs, NUMA node 0)
+- GPU details (GTX 1080 Ti at 1987 MHz core, 5505 MHz memory, driver 580.196.07)
+- Block devices (3× 1.8 TB HDDs, 1× 112 GB SSD, 1× 2 TB NVMe)
+- Network interfaces (wired `enp9s0` at 1000 Mb/s, wifi `wlp10s0` up)
+- PCI device list (SATA, VGA, Ethernet, WiFi, NVMe controllers)
 
+### Network Identity
+
+- **Primary interface**: `enp9s0` (Qualcomm Atheros Killer E2400), MAC `1c:1b:0d:06:62:2b`, driver `alx`, 1000 Mb/s
+- **Fallback interface**: `wlp10s0` (Intel Wireless 8260), MAC `44:85:00:b0:4d:de`, driver `iwlwifi`
 - **IP**: `192.168.1.103`
-- **SSH**: standard port (defined in inventory)
-- **Inference API**: port `8080` (HTTP)
-- **Primary NIC**: `enp9s0` at 1000 Mb/s (Qualcomm Atheros Killer E2400, driver `alx`)
-- **Fallback NIC**: `wlp10s0` (Intel Wireless 8260, driver `iwlwifi`)
 
-### Drift Status
+### Data Flow
 
-| Defined | Detected | Drift |
-|---|---|---|
-| active | active | **none** |
+1. The orchestrator routes inference requests to `192.168.1.103:8080`
+2. `llama-server` processes them using the qwen2.5-coder-7b model loaded in the GTX 1080 Ti's VRAM
+3. Responses return via the same HTTP endpoint
+4. The node's role as `tier-1-fast-tactician` means it handles latency-sensitive, smaller-model tasks — complementing the larger `agx-orin` node which runs a 35B MoE model
 
-The node's defined state (active, llama-server enabled on 8080) matches the detected reality exactly. No configuration drift exists.
+### Deployment Model
+
+This is a **bare-metal** deployment — no containers, no orchestration overlay. The `llama-server` process runs directly on the host, managed as a systemd service (unit name referenced via inventory variable). The Ansible playbooks in `homelab-iac/playbooks/` handle systemd unit configuration and service tuning across the fleet.
 
 ---
 
@@ -97,15 +104,7 @@ The node's defined state (active, llama-server enabled on 8080) matches the dete
 | `sda` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
-| `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
-
-The NVMe drive is the primary boot/model storage. The three 1.8 TB HDDs provide bulk spinning-disk capacity. The OCZ SSD is a smaller SATA drive likely used for OS or swap.
+| `sdd` | OCZ-Vector 180 | 112 GB | SATA SSD |
 
 ---
-
-## Summary
-
-`maynard-Z170N-Gaming-5` is a focused, single-purpose inference node. Its GTX 1080 Ti runs qwen2.5-coder-7b via `llama-server` on port 8080, serving as the homelab's fast-response code inference endpoint. The node is drift-free, bare-metal, and managed entirely through the `homelab-iac` inventory system.
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:40 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:18 AM EST.*
