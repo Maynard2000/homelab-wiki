@@ -27,9 +27,9 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the appropriate tier.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5-second timeout. The model returns a single word: CHAT, CODE, or STRATEGY.
-4. **Default** — If the LLM call fails or times out, the system falls back to keyword matching, defaulting to STRATEGY for architecture terms or CODE otherwise.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the tier.
+3. **Short-prompt heuristic** — ≤ 4 words with no known target → CHAT.
+4. **LLM fallback** — A 2.5-second call to `qwen2.5-3b-instruct` at `ROUTER_URL` classifies the prompt; default is CODE.
 
 ---
 
@@ -39,93 +39,103 @@ Routing logic follows a strict cascade:
 
 | Tool | Purpose |
 |------|---------|
-| `audit_node.py` | Read-only baseline/disk audit on a target node |
-| `check_docker.py` | Docker service status + running containers across cluster |
-| `cluster_health.py` | Fast, role-aware health check across all nodes |
-| `cluster_temps.py` | CPU/GPU temperatures across all nodes |
-| `cluster_uptime.py` | Uptime and 1-minute load average |
-| `read_inventory.py` | List all cluster machines, IPs, OS, hardware from `inventory.json` |
-| `discover_nodes.py` | Discover new nodes on the network |
-| `hardware_inventory.py` | Full hardware spec inventory |
-| `inspect_docker.py` | Read-only Docker inspection over SSH on a target node |
-| `update_topology_cfg.py` | Track node services, mounts, alert thresholds on topology |
+| `audit_node` | Read-only OS/disk audit on a target node |
+| `check_docker` | Docker status + running containers across cluster |
+| `cluster_health` | Role-aware health check across all nodes |
+| `cluster_temps` | CPU/GPU temperatures across cluster |
+| `cluster_uptime` | Uptime and load average across nodes |
+| `read_inventory` | List all cluster machines, IPs, OS, hardware |
+| `hardware_inventory` | Hardware specs discovery |
+| `discover_nodes` | Auto-discover new cluster nodes |
+| `inspect_docker` | Read-only Docker inspection on a specific node |
+| `du_disk_usage` | Disk usage analysis |
 
 ### Code & Repository Operations
 
 | Tool | Purpose |
 |------|---------|
-| `code_audit_indexer.py` | Graph-augmented RAG audit of source files with symbol/import/reference indexing |
-| `grep_repo.py` | Regex search across `~/homelab-iac` or `~/lab-runner` |
-| `repo_map.py` | Full file list, AST functions/routes, web contracts, config keys |
-| `git_sync.py` | Non-destructive stage, commit, tag, and push (refuses deletions) |
-| `read_file.py` | Read local text/Markdown/YAML/Python files |
-| `scout_and_surgery.py` | Multi-file code surgery workflow |
-| `scan_source_directories.py` | Scan source directories for analysis |
+| `code_audit_indexer` | Graph-augmented RAG indexing for source files |
+| `git_sync` | Stage, commit, tag, and push (non-destructive) |
+| `grep_repo` | Regex search across homelab-iac or lab-runner |
+| `read_file` | Read local text/Markdown/YAML/Python files |
+| `repo_map` | Full file list, AST functions, web contracts |
+| `scout_and_surgery` | Multi-file code surgery |
+| `restart_service` | Restart allowlisted services (e.g. `raphael-web`) |
 
 ### Knowledge & RAG
 
 | Tool | Purpose |
 |------|---------|
-| `rag_search.py` | Search the RAG knowledge base (Qdrant-backed) |
-| `sync_rag.py` | Sync documents to Qdrant vector store (now includes OtterWiki, sends deleted paths for incremental sync) |
-| `remember_fact.py` | Persist a fact to long-term memory |
-| `search_history.py` | Search conversation/command history |
-| `save_skill.py` | Append validated runbooks to `SKILLS.md` |
-| `wiki_read.py` | List or read Markdown pages on `wiki.home` |
-| `wiki_write.py` | Create/update Markdown pages and commit to Git |
-| `wiki_manage.py` | Move/rename/delete wiki pages or trigger Qdrant re-index |
-| `wiki_search.py` | Search wiki content |
-| `curate_wiki.py` | Curate and organize wiki content |
+| `rag_search` | Retrieve from Qdrant vector store |
+| `sync_rag` | Re-index documents into Qdrant |
+| `remember_fact` | Persist a fact to long-term memory |
+| `search_history` | Search past conversation/tool history |
+| `save_skill` | Append validated runbooks to SKILLS.md |
 
-### Web & External
+### Wiki Management
 
 | Tool | Purpose |
 |------|---------|
-| `fetch_url.py` | Fetch and extract readable text from an HTTP/HTTPS URL |
-| `web_search.py` | Search the public web for documentation/releases |
-| `vision_analyze.py` | Analyze images via Qwen2.5-VL-7B on `agx-orin` |
+| `wiki_read` | List or read Markdown pages on wiki.home |
+| `wiki_write` | Create/update a page and commit to Git |
+| `wiki_manage` | Move, delete, or trigger Qdrant re-index |
+| `wiki_search` | Search wiki content |
+| `curate_wiki` | Automated wiki curation |
+
+### Web & Vision
+
+| Tool | Purpose |
+|------|---------|
+| `web_search` | Public web search for docs/releases |
+| `fetch_url` | Extract readable text from an HTTP URL |
+| `vision_analyze` | Image analysis via Qwen2.5-VL-7B on agx-orin |
 
 ### Output & Spool
 
 | Tool | Purpose |
 |------|---------|
-| `read_output.py` | Read line ranges from spooled logs in `/tmp/raphael_out/` |
-| `search_output.py` | Search spooled command output |
-| `du_disk_usage.py` | Disk usage analysis |
+| `read_output` | Read line ranges from `/tmp/raphael_out/` logs |
+| `search_output` | Search spooled command output |
 
-### Service & Deployment
+### Topology & Netboot
 
 | Tool | Purpose |
 |------|---------|
-| `restart_service.py` | Restart allowlisted services (e.g., `raphael-web`) after patches |
-| `reset_sandbox.py` | Reset the sandbox environment |
-| `stage_netboot.py` | Stage network boot configurations |
-| `create_tool.py` | Scaffold a new tool module |
-| `find_tool.py` | Look up tool definitions |
+| `update_topology_cfg` | Edit node roles, services, mounts, alert thresholds |
+| `stage_netboot` | Stage PXE netboot images for provisioning |
 
 ---
 
 ## Deployment & Wiring
 
-### Control Plane (`ai-master`)
+The tool registry is deployed via the `ai-master.yml` Ansible playbook which:
 
-The Raphael control plane is deployed via `deploy_ai_master.yml`. It installs a Python virtual environment, copies the `lab-runner` source, and registers a systemd unit that binds to `127.0.0.1` on the configured `raphael_port`. All tool modules are imported at startup and registered in the tool dispatch table.
+1. Creates the `ctrl_user` account and `~/lab-runner/` directory.
+2. Sets up a Python venv and installs dependencies.
+3. Writes the `raphael.service` systemd unit (user-level, bound to `127.0.0.1`).
+4. Disables retired services (Hermes, SkillClaw).
 
-### TTS Pipeline (`thinkpad-p53`)
+The harness uses a **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) extracted in recent refactoring. A **TOOL SAFETY INVARIANT** synced with `harness_policy.MUTATING_TOOLS` ensures destructive tools require explicit confirmation. The watchdog implements a 2-stage stall abort with ticket deduplication and secret redaction.
 
-The `deploy_raphael_tts_ubuntu.yml` playbook deploys a Piper-based text-to-speech server on `thinkpad-p53`. It installs `ffmpeg`, `espeak-ng`, `yt-dlp`, and downloads the `en_US-amy-medium` ONNX voice model to `/opt/piper`. The service runs from `/opt/raphael-tts`.
+Supporting services deployed alongside the registry:
 
-### AST Repo Mapper (`orin-nano`)
-
-The `deploy_mapper.yml` playbook deploys `raphael-mapper` on `orin-nano` at port **8003**. It creates a dedicated system user `raphael`, sets up a Python venv in `/opt/raphael-mapper`, and registers a systemd service. This tool powers the `repo_map.py` and `code_audit_indexer.py` tools by providing AST parsing and web contract extraction.
-
-### RAG Sync Flow
-
-Recent commits show the RAG pipeline now:
-- Includes **OtterWiki** in `sync_rag` and syncs Qdrant on every commit
-- Sends **deleted document paths** during incremental sync (preventing stale vectors)
-- Prepends matching `docs/LESSONS.md` entries in `rag_search` results when verified lessons match
-- Keeps `rag_search` inline when verified lessons match (avoiding redundant lookups)
+- **Raphael Mapper** (`deploy_mapper.yml`) — AST repo & web contract mapper on `orin-nano`, port 8003, running as a system service under user `raphael`.
+- **Raphael TTS** (`deploy_raphael_tts_ubuntu.yml`) — Piper-based text-to-speech on Ubuntu compute nodes using `en_US-amy-medium` voice model.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:49 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **AST** | Abstract Syntax Tree | `repo_map` and `code_audit_indexer` parse Python ASTs to find functions, routes, and imports without executing code |
+| **RAG** | Retrieval-Augmented Generation | `rag_search` and `sync_rag` let Raphael pull relevant context from Qdrant before answering, grounding responses in homelab docs |
+| **PXE** | Preboot Execution Environment | `stage_netboot` prepares PXE boot images so new nodes can be provisioned over the network |
+| **TTS** | Text-to-Speech | The Raphael TTS service converts text responses to audio via Piper on compute nodes |
+| **PXE** | Preboot eXecution Environment | Network-boot protocol used by `stage_netboot` for bare-metal provisioning |
+| **YAML** | YAML Ain't Markup Language | All Ansible playbooks and configs use YAML; many tools parse it |
+| **LLM** | Large Language Model | The 3B fallback model in `router_triage.py` classifies ambiguous prompts |
+| **API** | Application Programming
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:55 PM EST.*
