@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 02:52 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 02:55 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -105,7 +105,7 @@
 | Edge Inference Deployment Patterns | [`services/edge-inference-deployment`](/services/edge-inference-deployment) | 2026-12-11 02:47 AM EST |
 | Raphael Mapper Main Orchestrator | [`services/raphael-mapper-main`](/services/raphael-mapper-main) | 2026-12-11 02:49 AM EST |
 | SAGE Fine-Tune Runner | [`services/sage-finetune-runner`](/services/sage-finetune-runner) | 2026-12-11 02:52 AM EST |
-| Pure SAGE Filter | [`services/filter-pure-sage`](/services/filter-pure-sage) | 2026-12-10 09:52 PM EST |
+| Pure SAGE Filter | [`services/filter-pure-sage`](/services/filter-pure-sage) | 2026-12-11 02:55 AM EST |
 | TTS Environment Inspector | [`services/inspect-tts-env`](/services/inspect-tts-env) | 2026-12-10 10:13 PM EST |
 | Ansible Playbook Overview | [`playbooks/ansible-playbook-overview`](/playbooks/ansible-playbook-overview) | 2026-12-10 10:16 PM EST |
 | Raphael Mapper Details | [`services/raphael-mapper-details`](/services/raphael-mapper-details) | 2026-12-10 03:43 PM EST |
