@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Voice Optimization Service delivers text-to-speech (TTS) synthesis across the homelab. A **Kokoro-82M** speech engine runs on an NVIDIA Jetson Orin node, served through a **FastAPI** HTTP endpoint with a built-in NumPy DSP pipeline for audio normalization. The front-end dashboard maintains a **speech queue** that fetches synthesized audio blobs and plays them sequentially in the browser.
+The Voice Optimization Service delivers a **multi-hop speech synthesis pipeline** across the homelab. Rather than a single monolithic TTS server, audio passes through three distinct stages: an **opener** served instantly from pre-recorded static files, a **base prosody synthesis** hop on a Jetson Orin Nano using **Kokoro-82M**, and a **neural voice conversion** hop on a separate workstation using **RVC v2** to transform the output into a custom target voice. The front-end dashboard orchestrates playback by fetching synthesized audio blobs and playing them sequentially in the browser.
 
 > **Note:** Earlier wiki revisions listed components (RabbitMQ, Kafka, Kubernetes, Jenkins, etc.) that do not appear in any canonical git files for this service. Those entries have been **removed** as stale.
 
@@ -10,85 +10,93 @@ The Voice Optimization Service delivers text-to-speech (TTS) synthesis across th
 
 ## Installed & Configured Components
 
-| Component | Role |
-|-----------|------|
-| **Kokoro-82M** | TTS speech engine (82M parameters) |
-| **FastAPI** | HTTP API serving synthesis endpoints |
-| **NumPy DSP** | Peak normalization & stereo clipping |
-| **Ansible Playbooks** | Deployment automation to Jetson Orin |
-| **Dashboard Voice Queue** | Browser-side speech playback |
+| Node | Role |
+|------|------|
+| `orin-nano` (Jetson Orin Nano) | Base TTS synthesis (Kokoro-82M) |
+| `z170n` (Workstation) | Neural voice conversion (RVC v2) |
+| Dashboard (browser) | Speech queue & sequential playback |
 
 ---
 
-## What Each Component Does
+## The Three-Hop Voice Pipeline
 
-### Kokoro-82M Speech Engine
+### Hop 0 — Opener Playback (0 ms latency)
 
-The core TTS model. It takes text input and generates stereo WAV audio. The engine is loaded lazily on first request via `get_engine()` and cached for subsequent calls. The default voice profile is **`af_aoede`**.
+Pre-recorded audio openers are served from `/static/openers/` with **zero synthesis latency**. These are followed by a **380 ms cadence pause** before the body speech begins. The spoken body is capped to the **first 2 declarative sentences** (up to 260 characters) and is fetched **in parallel** while the opener plays, minimizing perceived delay.
 
-### FastAPI Service
+### Hop 1 — Base Prosody Synthesis (`orin-nano:8880`)
 
-A lightweight Python web server exposing two endpoints:
+- **Service:** `raphael-tts.service` (systemd)
+- **Engine:** Kokoro-82M (82M parameters)
+- **Voice profile:** `af_aoede`, `speed=0.94`
+- **Output:** 24 kHz mono WAV
+- **Latency:** ~1.7 s synthesis time
 
-- **`GET /health`** — Returns engine status, active voice, and current DSP configuration.
-- **`POST /v1/audio/speech`** — Accepts a JSON body with `input` (text), `voice` (optional, defaults to `af_aoede`), and `response_format` (defaults to `wav`). Returns synthesized audio bytes.
+The engine is loaded lazily on first request via `get_engine()` and cached for subsequent calls. A FastAPI HTTP server exposes the synthesis endpoints.
 
-A companion health check in the multimodal playbook also verifies that the voice model file exists on disk (`os.path.exists(VOICE_PATH)`).
+### Hop 2 — Neural Voice Conversion (`z170n:8890`)
 
-### NumPy DSP Pipeline
-
-Post-processing applied to raw model output before returning audio:
-
-- **Peak normalization** — If the peak amplitude exceeds **0.96**, both stereo channels are scaled down proportionally (`0.96 / peak`).
-- **Clipping** — Left and right channels are hard-clipped to the **[-1.0, 1.0]** range.
-- **16-bit PCM conversion** — The float array is multiplied by 32767 and cast to `int16` for standard WAV encoding.
-
-### Dashboard Voice Queue
-
-The browser-side front-end manages a `speechQueue` array. Key behaviors:
-
-- **Toggle control** — A voice button switches between `Voice: ON` and `Voice: OFF`. Enabling voice triggers a boot chime and pre-warms "Sage openers" (cached TTS phrases).
-- **Sequential drain** — `drainSpeechQueue()` processes items one at a time. Each item carries a `blobPromise` that calls `fetchTtsBlob(text)` to hit the Kokoro endpoint.
-- **Epoch guard** — A `speechEpoch` counter invalidates in-flight requests when voice is toggled off or the queue is reset, preventing stale audio from playing.
-- **Audio playback** — Each blob is converted to an object URL and played via the `Audio` API. The URL is revoked after playback completes.
+- **Service:** `raphael-rvc.service` (systemd)
+- **Model:** Custom RVC v2 (`great_sage_en.pth` + `great_sage_en.index`)
+- **Training:** IVF298 index, 40 kHz, 400 epochs on 68 verified Mallorie Rodak English dub clips
+- **Runtime:** CUDA GPU (`cuda:0`, `is_half=True`, CUDA graph capture disabled)
+- **VRAM co-residency:** Shares GPU with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM (~0.4 GiB headroom)
 
 ---
 
-## How It Is Deployed & Wired Together
+## FastAPI Endpoints (Hop 1)
+
+The Kokoro TTS service on `orin-nano` exposes:
+
+- **`GET /health`** — Returns engine status, active voice, current DSP configuration, and whether the voice model file exists on disk (`os.path.exists(VOICE_PATH)`).
+- **`POST /v1/audio/speech`** — Accepts JSON with `input` (text), `voice` (optional, defaults to `af_aoede`), and `response_format` (defaults to `wav`). Returns synthesized audio bytes.
+
+A companion health check in the multimodal Ansible playbook (`deploy-orin-multimodal.yml`) verifies that the voice model file exists on disk post-deployment.
+
+---
+
+## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two playbooks handle deployment to the Jetson Orin node:
+The `deploy-orin-multimodal.yml` playbook handles deployment to the Jetson Orin Nano. It provisions the Kokoro model, configures the FastAPI service, and runs a post-deploy health check confirming the voice model path resolves.
 
-| Playbook | Purpose |
-|----------|---------|
-| `deploy-orin-kokoro.yml` | Deploys the Kokoro TTS engine and FastAPI service |
-| `deploy-orin-multimodal.yml` | Deploys the broader multimodal stack; includes voice model file verification |
+### Systemd Units
 
-Both playbooks are part of the **`homelab-iac`** repository and use the standard `inventory.ini` for host targeting.
+| Unit | Host | Port |
+|------|------|------|
+| `raphael-tts.service` | `orin-nano` | 8880 |
+| `raphael-rvc.service` | `z170n` | 8890 |
 
 ### Data Flow
 
-1. **Dashboard** enqueues a text string into `speechQueue`.
-2. **`fetchTtsBlob()`** sends a `POST` to the Kokoro FastAPI endpoint (`/v1/audio/speech`) with the text payload.
-3. **Kokoro engine** synthesizes raw float audio; the **DSP pipeline** normalizes, clips, and converts to 16-bit PCM.
-4. **Response** returns WAV bytes to the browser.
-5. **`Audio` API** plays the blob; the queue drains the next item.
+1. Dashboard triggers speech → fetches opener from `/static/openers/` (0 ms).
+2. In parallel, dashboard sends text to `orin-nano:8880` for Kokoro synthesis (~1.7 s).
+3. Kokoro output (24 kHz mono WAV) is forwarded to `z170n:8890` for RVC voice conversion.
+4. Converted audio is streamed back to the browser and queued for sequential playback.
 
-### Health Monitoring
+### VRAM Budget on `z170n`
 
-The `GET /health` endpoint provides a quick status check:
-
-```json
-{
-  "status": "ok",
-  "engine": "kokoro-82m",
-  "voice": "af_aoede",
-  "dsp": "<active DSP config>"
-}
-```
-
-The multimodal playbook adds a secondary check confirming the voice model file is present on disk.
+The RVC service and `llama-server` co-reside on the same GPU. Combined usage sits at ~10,485 MiB out of 11,264 MiB available, leaving roughly **0.4 GiB headroom**. CUDA graph capture is disabled on the RVC side to avoid additional memory pressure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:58 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | The core capability — converting written text into spoken audio |
+| **STT** | Speech-to-Text | The inverse pipeline (Whisper-based), paired with TTS in the voice service family |
+| **RVC** | Retrieval-based Voice Conversion | Neural model that transforms Kokoro's base voice into a custom target voice |
+| **WAV** | Waveform Audio File Format | The audio container format produced at each pipeline hop |
+| **DSP** | Digital Signal Processing | NumPy-based peak normalization and stereo clipping applied to output audio |
+| **VRAM** | Video RAM | GPU memory — critical constraint since RVC and llama-server share the same GPU |
+| **IVF** | Inverted File (index) | The RVC index structure (IVF298) used for efficient voice similarity retrieval |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform — RVC runs on `cuda:0` with half-precision |
+| **API** | Application Programming Interface | The HTTP interface (FastAPI) through which synthesis requests are made |
+| **Hz / kHz** | Hertz / kilohertz | Sample rate — Kokoro outputs 24 kHz, RVC operates at 40 kHz |
+| **IaC** | Infrastructure as Code | Ansible playbooks automate deployment and configuration of the Orin node |
+| **systemd** | System and Service Manager | Linux service manager hosting `raphael-tts.service` and `raphael-rvc.service` |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:23 AM EST.*
