@@ -28,31 +28,31 @@ Key components in place:
 
 ### Inventory System
 
-The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where `ansible_connection: local` caused playbooks to execute on `ai-master` itself instead of SSH-ing to the intended remote node.
+The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where Ansible silently runs tasks on the control node instead of the intended remote target.
 
-A stale `host_vars/sandbox-pi.yml` override file once caused the same problem — it silently overrode `hosts.yml` and forced local execution. That file has been removed. The verified working pattern is:
+**Verified working pattern:** Always run a connectivity check before executing new playbooks:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-Always run this ping check before executing any new staging playbook.
+**Critical lesson learned:** A stale `host_vars` override file (`host_vars/sandbox-pi.yml` containing `ansible_connection: local`) once caused playbooks to execute locally on `ai-master` instead of SSH-ing to `sandbox-pi`. The fix was to remove the stale override and ensure the SSH key was properly deployed.
 
-### SSH Key & Passwordless Access
+### SSH & Authentication
 
-The Ed25519 key pair at `/home/maynard/.ssh/id_ed25519_homelab` is the sole authentication mechanism for Ansible-to-target communication. The public key is installed on both `sandbox-pi` and `appliance-pi` via `ssh-copy-id`. Both nodes have passwordless `sudo` configured, which Ansible requires for privileged tasks (package installs, Docker daemon management, service restarts).
+Passwordless SSH is established using the dedicated key pair `id_ed25519_homelab`. Both `sandbox-pi` and `appliance-pi` accept this key, and passwordless `sudo` is configured on both targets. This allows Ansible to execute privileged tasks (Docker operations, package installs, service management) without interactive password prompts.
 
 ### Docker on `sandbox-pi`
 
-Docker is active on `sandbox-pi` (`192.168.1.99`) and serves as the container runtime for prototyping services before promoting them to `appliance-pi`. A known constraint: port `8080` is occupied by a `python3` service on the host, so any container that needs an HTTP endpoint must map to a different host port (e.g., `8081`, `9090`).
+Docker is active on `sandbox-pi` (`192.168.1.99`) and serves as the container runtime for prototyping services. A known constraint: **port `8080` is already bound** by a `python3` process on `0.0.0.0:8080`. Any container port mapping targeting host port `8080` will fail with `address already in use`. Plan container ports accordingly.
 
 ### Playbook Storage & Execution
 
-Playbooks live under `/home/maynard/.hermes/playbooks/`. Each playbook is a YAML file that declares a target host group, a sequence of tasks, and any variables needed. The `iac_gate.py` module in `lab-runner/` can invoke Ansible playbooks programmatically, acting as a gate between the harness state machine and the infrastructure layer.
+Playbooks live under `/home/maynard/.hermes/playbooks/`. The `iac_gate.py` module in `lab-runner/` provides a programmatic gate that can invoke Ansible playbooks through the harness LLM pipeline, adding a validation layer before execution.
 
 ### `reset_sandbox` Tool
 
-Located at `lab-runner/tools/reset_sandbox.py`, this is a **mutating tool** — it performs an overlayroot reset on `sandbox-pi`, returning it to a known-good base state. It is gated behind a confirmation fence in the harness policy (`harness_policy.MUTATING_TOOLS`), meaning the 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) must explicitly approve it before execution.
+Located at `lab-runner/tools/reset_sandbox.py`, this is a **mutating tool** that performs an overlayroot reset on `sandbox-pi`. It is gated behind a confirmation fence — meaning the harness must explicitly approve its execution before it runs. This protects the sandbox from accidental destructive resets.
 
 ---
 
@@ -62,47 +62,44 @@ Located at `lab-runner/tools/reset_sandbox.py`, this is a **mutating tool** — 
 
 ```
 ai-master (192.168.1.102)
+  ├── Ansible Control Node
+  │     ├── Inventory: ~/.hermes/inventories/sandbox/hosts.yml
+  │     ├── Playbooks: ~/.hermes/playbooks/*.yml
+  │     └── SSH Key:   ~/.ssh/id_ed25519_homelab
   │
-  ├─ hosts.yml inventory ──► sandbox-pi (192.168.1.99)
-  │                           └─ Docker, overlayroot
+  ├── SSH ──► sandbox-pi (192.168.1.99)
+  │              └── Docker, overlayroot, port 8080 (python3)
   │
-  └─ hosts.yml inventory ──► appliance-pi (192.168.1.167)
-                              └─ Alpine/OpenRC, production services
+  └── SSH ──► appliance-pi (192.168.1.167)
+                 └── Alpine Linux, OpenRC services
 ```
-
-All Ansible execution originates from `ai-master`. The control node SSH-es into targets using the `id_ed25519_homelab` key. There is no agent installed on targets — Ansible uses raw SSH + Python (or busybox sh on Alpine).
 
 ### Inventory Structure
 
-The inventory at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` follows this hierarchy:
+The inventory uses standard YAML grouping:
 
-- `all` → `children` → `sandbox` (contains `sandbox-pi`) and `appliance` (contains `appliance-pi`)
-- Connection variables (`ansible_user`, `ansible_ssh_private_key_file`) are set at the group level, not per-host.
-- No `host_vars/` directory overrides exist — this was a deliberate cleanup after the `ansible_connection: local` incident.
+- `all` → top-level group
+  - `children` → `sandbox`, `appliance`
+- Each child group maps to its target host(s) with SSH connection variables pointing to `id_ed25519_homelab`.
+
+**Do not** use play-level list syntax or set `ansible_connection: local` in inventory or `host_vars` — this causes tasks to run on the control node instead of the remote target.
 
 ### Harness Integration
 
-The `lab-runner/iac_gate.py` module bridges the harness LLM state machine and Ansible. When the harness decides an infrastructure change is needed, it routes through the 4-phase state machine:
+The `lab-runner/iac_gate.py` module imports `call_harness_llm` from `harness_client_example` and uses `subprocess` to invoke Ansible. This creates a pipeline where:
 
-1. **PLAN** — LLM proposes a playbook or task.
-2. **VALIDATE** — `iac_gate.py` checks the proposal against safety rules (e.g., mutating tools require confirmation).
-3. **EXECUTE** — Ansible runs the playbook against the target inventory.
-4. **UPDATE_STATE** — Results are logged; ticket dedup and max-seq IDs prevent duplicate actions.
+1. The harness LLM plans infrastructure changes.
+2. `iac_gate.py` validates the plan.
+3. Ansible playbooks execute against the target node via SSH.
+4. Results are reported back through the harness.
 
-### Key Ports & Constraints
+### Recent Commit Context
 
-- **`sandbox-pi` (`192.168.1.99`)**: Port `8080` is taken by a host-level `python3` service. Container port mappings must use alternatives.
-- **SSH (port 22)**: Standard on both targets; the only ingress path for Ansible.
-- **Docker API**: Accessed locally on `sandbox-pi`; not exposed externally.
+Recent commits show active hardening of the harness and tooling:
 
-### Recent Hardening Changes
-
-Recent commits have tightened the deployment pipeline:
-
-- **2-stage stall abort** in the watchdog prevents hung Ansible runs from blocking the harness indefinitely.
-- **Ticket dedup and max-seq IDs** ensure that resolved tickets are properly closed and new tickets get unique, incrementing identifiers.
-- **Secret redaction** prevents sensitive values (SSH keys, tokens) from leaking into logs or ticket bodies.
-- **`sync_rag` updates** now include OtterWiki document paths and sync Qdrant on every commit, keeping the RAG index current with infrastructure changes.
+- **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) — refactored for clearer separation of concerns.
+- **Tool safety invariant** synced with `harness_policy.MUTATING_TOOLS` — ensures destructive tools like `reset_sandbox` are always gated.
+- **RAG sync** now includes OtterWiki and sends deleted document paths during incremental sync to Qdrant.
 
 ---
 
@@ -110,9 +107,16 @@ Recent commits have tightened the deployment pipeline:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The entire homelab provisioning model — Ansible playbooks declare desired state instead of manual SSH-and-hope. |
-| **SSH** | Secure Shell | The transport layer Ansible uses to reach `sandbox-pi` and `appliance-pi`; no agents needed. |
-| **YAML** | Yet Another Markup Language | The format for both Ansible inventory files and playbooks; indentation
+| **IaC** | Infrastructure as Code | The entire Ansible setup treats server configuration as version-controlled code, enabling repeatable, auditable deployments. |
+| **SSH** | Secure Shell | The protocol used for passwordless remote execution from `ai-master` to both Pi nodes. |
+| **YAML** | Yet Another Markup Language | The format for Ansible inventories and playbooks; its indentation sensitivity is a common source of bugs. |
+| **Docker** | — (brand name) | Container runtime on `sandbox-pi`; enables isolated service deployment without polluting the host OS. |
+| **RAG** | Retrieval-Augmented Generation | The knowledge pipeline that feeds context to the harness LLM; synced via Qdrant on every commit. |
+| **LLM** | Large Language Model | The AI model behind the harness that plans and validates infrastructure changes. |
+| **OS** | Operating System | Each node runs a different OS (Linux on `sandbox-pi`, Alpine on `appliance-pi`), affecting available package managers and init systems. |
+| **API** | Application Programming Interface | The interface through which `iac_gate.py` communicates with the harness LLM. |
+| **overlayroot** | — (Linux feature) | A read-only root filesystem mechanism; `reset_sandbox` restores `sandbox-pi` to its base overlayroot image. |
+|
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:35 AM EST.*
