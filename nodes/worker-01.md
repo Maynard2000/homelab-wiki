@@ -40,43 +40,77 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node's service lists are all empty in `profile_infra.yaml`:
+Currently, **no services are defined or detected** on `worker-01`. The node's service lists in `profile_infra.yaml` are empty across all three state categories:
 
-- **Defined:** `[]`
-- **Detected:** `[]`
-- **Future:** `[]`
+- **Defined:** `[]` — no operator-authored service intent
+- **Detected:** `[]` — no machine-observed running services
+- **Future:** `[]` — no planned services beyond the `seaweedfs-volume` role
 
-This is by design. As a diskless worker, `worker-01` does not host persistent daemons. It serves as an ephemeral compute target—tasks are dispatched, executed, and the state is wiped on reboot or via `reset_sandbox`.
-
-## Tooling & Recent Changes
-
-Several recent commits hardened the tooling around `worker-01`:
-
-- **`reset_sandbox` tool** (commits `e6c5a74`, `3aa41d3`, `e79e263`): A verified tool for immutable overlayroot reset. It passes the `homelab-iac` inventory.ini and verifies boot timestamp changes to confirm the reset succeeded. It was added to the mutating_tools confirmation gate, meaning it requires explicit operator approval before execution.
-- **Hang-watchdog** (commit `5bd72a6`): A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine, ensuring that if a dispatched task on `worker-01` stalls, it is detected and handled.
-- **Tool hardening** (commit `4cea7fc`): Fence/think stripping and syntax retry logic was hardened for tool creation, improving reliability of automated tooling.
+This is by design. As a diskless worker, `worker-01` does not host persistent daemons. Workloads are pushed to it on demand and torn down afterward.
 
 ## Deployment & Wiring
 
-`worker-01` is managed through the standard homelab IaC pipeline:
+### How It's Managed
 
-1. **Inventory:** The node is registered in `~/homelab-iac/inventory.ini` with its IP (`192.168.1.196`), SSH port, and FQDN resolved via inventory variables.
-2. **Profile:** `profile_infra.yaml` tracks the node's hardware specs, roles, and service state. The node's status is `active` with zero drift between defined and detected state.
-3. **Service bringup (if needed):** Per the service bringup SOP, any future service would follow the standard flow—select the node, create a directory at `/opt/<service>`, deploy via Ansible playbooks (`~/homelab-iac/playbooks/<service>.yml`), start via OpenRC, and verify.
-4. **Reset:** The `reset_sandbox` tool provides a verified, gated mechanism to wipe the overlay and reboot to a clean state, using the inventory to confirm the target node.
+`worker-01` is registered in the `homelab-iac` inventory and tracked via `profile_infra.yaml`. Its endpoint configuration uses inventory variable interpolation:
 
-## Data Flow Summary
+- `address`: `${INVENTORY.worker-01.ip}`
+- `ssh_port`: `${INVENTORY.worker-01.ssh_port}`
+- `fqdn`: `${INVENTORY.worker-01.fqdn}`
 
-```
-Operator / Raphael
-  → homelab-iac inventory.ini (resolve worker-01 endpoint)
-    → SSH to 192.168.1.196
-      → Execute task on ephemeral overlayroot
-      → 180s hang-watchdog monitors heartbeat
-      → reset_sandbox (gated) wipes state on demand
-```
+This means no service configs or playbooks hardcode its IP—everything resolves through the central inventory.
 
-The node is a pure compute endpoint—no inbound service ports, no persistent data, no systemd/OpenRC units running by default. All state is transient, and all management flows through the central IaC repository and inventory system.
+### Telemetry Integration
+
+The `lab-runner/telemetry_payload.py` module collects telemetry from all registered nodes. For `worker-01`, the default metadata assigns:
+
+- `role_badge`: `WORKER`
+- `purpose`: `Cluster node.`
+- `expected_services`: `[]` (empty, since no services are defined)
+
+The telemetry collector iterates over each node's `services.defined` list and appends any unit names to `expected_services`. Since `worker-01` has an empty defined list, its expected services remain empty—no drift alerts will fire for missing services.
+
+### Service Bringup SOP (If Needed)
+
+Per the `service-bringup-sop.md` runbook, if a service is ever deployed to `worker-01`:
+
+1. **Select node** — `worker-01` is already in the inventory
+2. **Prepare directory** — create `/opt/<service>` on the node
+3. **Deploy** — use an Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
+4. **Start** — enable via OpenRC (this node uses OpenRC, not systemd)
+5. **Verify** — health check, review logs, rollback if needed
+6. **Commit** — update `homelab-iac` repo and wiki
+
+### State Semantics
+
+The homelab uses a three-state model for tracking node configuration:
+
+- **Defined** — operator-authored intent (authoritative)
+- **Detected** — machine-observed reality (read-only, refreshed by discovery)
+- **Future** — planned work (excluded from drift calculations)
+
+For `worker-01`, all three states show `active` with `drift: none`, meaning the node's observed state matches its defined intent perfectly. The `loaded_models` list is empty—no LLM models are loaded on this node.
+
+## Comparison with Other Nodes
+
+Unlike `agx-orin` (which runs Qdrant, Raphael-RAG, and llama-server) or `maynard-Z170N-Gaming-5` (which runs llama-server with qwen2.5-coder-7b), `worker-01` is a pure compute endpoint with no persistent service footprint. Its value lies in its ephemeral nature—guaranteed clean state on every boot.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| **IaC** | Infrastructure as Code | The entire homelab, including `worker-01`, is defined in `homelab-iac` using YAML inventories and Ansible playbooks. No manual config. |
+| **SOP** | Standard Operating Procedure | The service bringup SOP ensures consistent, repeatable deployments across all nodes. |
+| **NIC** | Network Interface Card | `worker-01`'s NIC (bcmgenet driver) provides its 1000 Mb/s Ethernet connection. |
+| **RAM** | Random Access Memory | The overlayroot filesystem runs entirely in RAM, making the node stateless. |
+| **LLM** | Large Language Model | Other nodes host LLM inference; `worker-01` has none (`loaded_models: []`). |
+| **SSH** | Secure Shell | Remote access to `worker-01` is via SSH, with the port resolved from inventory variables. |
+| **FQDN** | Fully Qualified Domain Name | Each node's FQDN is resolved via inventory, enabling DNS-based service discovery. |
+| **Drift** | Configuration Drift | When detected state diverges from defined state. `worker-01` shows `drift: none`. |
+| **OpenRC** | Open Run Command | The init system used by Alpine Linux (as opposed to systemd on other nodes). |
+| **Ansible** | Ansible (automation tool) | Playbooks in `~/homelab-iac/playbooks/` handle deployment to nodes like `worker-01`. |
+| **Telemetry** | Remote measurement data | `telemetry_payload.py` collects hardware/service status from all nodes for monitoring. |
+| **Overlayroot** | RAM-based filesystem overlay | The mechanism that makes `worker-01` stateless—writes vanish on reboot. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:56 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:35 AM EST.*
