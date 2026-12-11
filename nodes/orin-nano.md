@@ -42,78 +42,74 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data directories.
-- **qdrant** — Vector similarity database; stores embeddings for semantic search across the homelab's knowledge base.
-- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantized) via FastAPI/Uvicorn. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcribed text. Includes a homelab vocabulary prompt to improve recognition of technical terms.
-- **raphael-rag** — RAG API server that queries Qdrant for relevant context and assembles augmented prompts for LLM inference.
-- **raphael-mapper** — AST (Abstract Syntax Tree) repository and web contract mapper; deployed via `deploy_mapper.yml` Ansible playbook.
-- **otterwiki** — Lightweight wiki engine for homelab documentation.
-- **raphael-router** — Fast-triage LLM router currently running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. Provides quick intent classification before routing to heavier tier-1/tier-2 models.
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) for the Great Sage voice profile.
+- **qdrant** — Vector similarity database; stores document embeddings for semantic search. Data lives at `/opt/raphael-rag/qdrant_storage`.
+- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantization). Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, etc.).
+- **raphael-rag** — RAG API server that queries Qdrant for relevant document chunks and assembles context for LLM prompts. Deployed via `migrate-tier0-to-orin-nano.yml` playbook.
+- **raphael-mapper** — AST Repo & Web Contract Mapper; deployed via `deploy_mapper.yml` playbook. Parses code repositories and web contracts into structured representations.
+- **otterwiki** — Lightweight wiki engine serving as the human-readable knowledge base. Recent commits show it is now included in `sync_rag` and synced to Qdrant on every commit.
+- **raphael-router** — Fast triage LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. Performs lightweight intent classification before routing requests to heavier tier-1 or tier-2 models.
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb). Serves synthesized audio on port 8880.
 
 ## Deployment & Wiring
 
-### Directory Structure
+### Directory Layout
 
-All services are deployed under `/opt/` on the NVMe drive:
+All services are rooted under `/opt/` on the NVMe drive:
 
 - `/opt/raphael-multimodal/` — STT and TTS sidecars
-  - `/stt/` — faster-whisper server
-  - `/tts/kokoro/` — Kokoro ONNX model, voices bundle, and DSP config
-  - `/venv/` — Isolated Python virtual environment
-- `/opt/raphael-rag/` — RAG API and Qdrant storage
-  - `/qdrant_storage/` — Vector database persistence
-  - `/cache/` — Embedding and response cache
+  - `stt/server.py` — faster-whisper FastAPI app
+  - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
+  - `venv/` — Isolated Python virtualenv with all dependencies
+- `/opt/raphael-rag/` — RAG stack
+  - `qdrant_storage/` — Qdrant vector data
+  - `cache/` — Embedding and retrieval cache
 
 ### Ansible Playbooks
 
-Two primary playbooks manage orin-nano:
+Two primary playbooks provision this node:
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1), creates directory structure, sets up Python venv, installs faster-whisper and kokoro-onnx packages, copies pre-staged Kokoro model files, and writes service configurations.
-
-2. **`deploy_mapper.yml`** — Deploys the AST repository and web contract mapper service.
+1. **`migrate-tier0-to-orin-nano.yml`** — Installs system audio dependencies (ffmpeg, libsndfile1), creates the directory structure, builds the Python venv, installs faster-whisper + kokoro-onnx + FastAPI, copies pre-staged Kokoro model files from ai-master, writes DSP parameters, and deploys the STT server script.
+2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano.
 
 ### Data Flow
 
-1. **Audio Ingestion** → raphael-stt (port 8001) transcribes speech to text
-2. **Text Query** → raphael-rag (port 8002) queries qdrant (port 6333) for relevant context
-3. **Intent Routing** → raphael-router (port 8085) classifies request and routes to appropriate LLM tier
-4. **Response Synthesis** → raphael-tts (port 8880) converts text responses to speech
-5. **Knowledge Sync** → OtterWiki content is synced to Qdrant via `sync_rag` on every commit
+```
+Microphone → raphael-stt (:8001) → transcript → raphael-router (:8085)
+                                                      ↓
+                                              intent classification
+                                                      ↓
+                              tier-1 (maynard) or tier-2 (agx-orin) LLM
+                                                      ↓
+                                              response text
+                                                      ↓
+                              raphael-tts (:8880) → speaker output
 
-### Network Configuration
+Document commit → otterwiki (:8080) → sync_rag → qdrant (:6333)
+                                                      ↑
+                              raphael-rag (:8002) ← semantic query
+```
 
-- **Primary Interface**: `enP8p1s0` (Realtek RTL8111/8168) at 1000 Mb/s
-- **IP Address**: 192.168.1.116
-- **SSH Port**: Standard (22)
-- **NFS Export**: Port 2049 for NVMe storage sharing
+### Recent Changes (from Git)
 
-### Model Loading
+- **sync_rag now includes OtterWiki** — Every wiki commit triggers an incremental sync to Qdrant, keeping the vector store fresh.
+- **Deleted document paths sent during sync** — Ensures stale embeddings are pruned from Qdrant when documents are removed.
+- **4-phase state machine refactor** — The harness now uses PLAN→VALIDATE→EXECUTE→UPDATE_STATE phases for safer tool execution.
+- **2-stage stall abort + ticket dedup** — Watchdog improvements prevent hung operations and duplicate tickets.
 
-The router service has loaded `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (a 3B parameter quantized model) for fast triage decisions. This is a future role transitioning from planned to active.
+## Drift Status
 
-## Recent Changes
-
-Recent commits show active development:
-- **Harness refactoring**: 4-phase state machine (PLAN→VALIDATE→EXECUTE→UPDATE_STATE)
-- **Watchdog hardening**: 2-stage stall abort, ticket deduplication, secret redaction
-- **RAG improvements**: OtterWiki integration in sync_rag, incremental sync with deleted document paths
-- **Tool safety**: Synced TOOL SAFETY INVARIANT with harness_policy.MUTATING_TOOLS
+**None.** All eight defined services are detected as running. The `raphael-router` is confirmed loaded with `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. The node's defined and detected states are fully aligned.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-**AST** = Abstract Syntax Tree — A tree representation of code structure. The raphael-mapper service uses ASTs to understand code relationships and web contracts.
-
-**DSP** = Digital Signal Processing — Audio manipulation techniques. The TTS service uses DSP parameters (pitch lift, pre-emphasis, reverb taps) to shape the Great Sage voice profile.
-
-**FQDN** = Fully Qualified Domain Name — Complete domain address (e.g., `orin-nano.homelab.local`). Used for service discovery.
-
-**IaC** = Infrastructure as Code — Managing infrastructure through declarative configuration files (Ansible playbooks, YAML profiles) instead of manual setup.
-
-**LLM** = Large Language Model — AI models like Qwen that generate text. The router uses a 3B parameter LLM for fast triage.
-
-**NFS** = Network File System — Protocol for sharing storage over networks. nfs-server exports NVMe storage to other homelab nodes.
-
-**NVMe** = Non-Volatile Memory Express — High-speed storage protocol for SSDs. The 465.
+| TLA | Full Name | Why It Matters Here |
+|-----|-----------|---------------------|
+| **SoC** | System on a Chip | The Orin NX integrates CPU, GPU, and memory controller on one chip — key to the board's compact edge-AI form factor |
+| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; the 465 GB NVMe drive holds all model weights and vector data |
+| **NFS** | Network File System | Protocol for sharing storage over the network; lets other nodes access orin-nano's data |
+| **STT** | Speech-to-Text | Converts spoken audio into text; powered by faster-whisper on this node |
+| **TTS** | Text-to-Speech | Converts text back to audio; powered by Kokoro-82M ONNX on this node |
+| **RAG** | Retrieval-Augmented Generation | Technique that retrieves relevant documents before generating a response; or
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:06 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:51 AM EST.*
