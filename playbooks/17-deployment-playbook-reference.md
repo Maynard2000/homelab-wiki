@@ -8,11 +8,13 @@ This page documents every Ansible playbook in the `homelab-iac` repository, what
 
 | Node | Role | Key Services |
 |---|---|---|
-| `agx-orin` (`192.168.1.128`) | Primary inference & RAG host | llama-server, Qdrant, RAG API, Kokoro TTS |
+| `agx-orin` (`192.168.1.117`) | Deep strategist, edge AI | llama-server, Qdrant, RAG API, Kokoro TTS |
 
-**Hardware:** NVIDIA Jetson AGX Orin Developer Kit · aarch64 · 30 GB RAM · Orin nvgpu · Ubuntu 22.04.5 · Docker enabled.
+**Hardware:** NVIDIA Jetson AGX Orin Developer Kit · aarch64 · 32 GB RAM · NVMe storage · Ubuntu 26.04.1 LTS · Docker enabled.
 
 All services run as user `maynard`. All playbooks use `become: true` for privileged operations.
+
+> **Note:** `pi4-worker-01` has been renamed to `worker-01` in telemetry metadata, triage, and inventory (commit `da25942`).
 
 ---
 
@@ -39,17 +41,15 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 - `-ctk q8_0` / `-ctv q8_0` — quantized key/value cache tensors
 - `-fa on` — flash attention enabled
 - `--spec-type draft-mtp` — speculative decoding with multi-token prediction
-- `-ot per_layer_token_embd=CPU` — token embedding layer offloaded to CPU
+- `-ot per_layer_token_embd=CPU` — token embedding offloaded to CPU
 
-### Service Wiring
+Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service` that runs as `maynard`, starts after `network-online.target` and `jetson-clocks.service`, and auto-restarts on failure (`Restart=always`, `RestartSec=5`).
 
-Both playbooks install a systemd unit at `/etc/systemd/system/llama-server.service`:
+### Ports & Endpoints
 
-- **User:** `maynard`
-- **Port:** `8080` (bound to `0.0.0.0`)
-- **Context:** 24576 tokens (32B) or 32768 tokens (Qwen4)
-- **Restart policy:** `always`, 5-second delay
-- **Dependencies:** `network-online.target`, `jetson-clocks.service`
+- **llama-server** binds `0.0.0.0:8080` (Qwen4 playbook) or `0.0.0.0:8080` (Qwen2.5 playbook)
+- Context size: 32768 tokens (Qwen4) / 24576 tokens (Qwen2.5)
+- Qwen4 adds `--slots` and `--metrics` for multi-slot scheduling and Prometheus-style metrics
 
 ---
 
@@ -57,19 +57,17 @@ Both playbooks install a systemd unit at `/etc/systemd/system/llama-server.servi
 
 ### What Gets Installed
 
-**`deploy-orin-rag.yml`** sets up a two-part RAG stack:
+**`deploy-orin-rag.yml`** sets up a two-part RAG stack under `/opt/raphael-rag/`:
 
-1. **Qdrant** runs as a Docker container (`raphael-qdrant`) with persistent storage mounted at `/opt/raphael-rag/qdrant_storage`.
-2. **FastEmbed RAG API** — a Python FastAPI server using `BAAI/bge-small-en-v1.5` embeddings (384-dim, cosine distance).
+1. **Qdrant** — runs as a Docker container (`raphael-qdrant`) with NVMe-backed storage mounted at `/opt/raphael-rag/qdrant_storage`. Container restarts with `unless-stopped` policy.
+2. **RAG API server** — a FastAPI app in a Python venv at `/opt/raphael-rag/venv` using `fastembed` (model: `BAAI/bge-small-en-v1.5`, 384-dim vectors) and `qdrant-client`.
 
-### Service Wiring
+The server auto-creates a Qdrant collection called `homelab_knowledge` on startup. It exposes endpoints for indexing documents (`/index`), semantic search (`/search`), and thread status management.
 
-| Component | Port | Storage |
-|---|---|---|
-| Qdrant | `6333` | `/opt/raphael-rag/qdrant_storage` |
-| RAG API | `8002` | `/opt/raphael-rag/cache` |
+### Ports & Endpoints
 
-The RAG server exposes endpoints for indexing documents (`/index`), semantic search (`/search`), and thread status management. It auto-creates the `homelab_knowledge` collection on startup. Embedding cache lives at `/opt/raphael-rag/cache` via the `FASTEMBED_CACHE_PATH` env var.
+- **Qdrant** — `6333` (mapped from container internal port)
+- **RAG API** — `8002`
 
 ---
 
@@ -77,43 +75,38 @@ The RAG server exposes endpoints for indexing documents (`/index`), semantic sea
 
 ### What Gets Installed
 
-**`deploy-orin-kokoro.yml`** deploys a FastAPI TTS sidecar using the **Kokoro-82M ONNX** model with a custom "Great Sage Crystalline DSP" post-processing chain.
+**`deploy-orin-kokoro.yml`** deploys a Kokoro-82M ONNX TTS sidecar under `/opt/raphael-multimodal/tts/`. It installs `kokoro-onnx` and `soundfile` into a shared multimodal venv, downloads the ONNX model and voices bundle from GitHub releases, and writes a custom **Great Sage DSP** parameter file (`raphael_dsp.json`) with mathematically fitted pitch lift, pre-emphasis, and multi-tap delay settings.
 
-- **Model files:** `kokoro-v1.0.onnx` + `voices-v1.0.bin` downloaded from GitHub releases
-- **DSP parameters:** Mathematically fitted pitch lift (1.08), pre-emphasis, multi-tap delay with specific gains, and stereo widening
-- **Python venv:** `/opt/raphael-multimodal/venv` with `kokoro-onnx`, `soundfile`, FastAPI, Uvicorn
+The server is a FastAPI app that lazily loads the Kokoro model on first request, applies DSP post-processing, and returns WAV audio.
 
-### Service Wiring
+### Ports & Endpoints
 
-- **Port:** `8880`
-- **Root:** `/opt/raphael-multimodal/tts/`
-- **DSP config:** `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json`
-- **Server:** `/opt/raphael-multimodal/tts/server.py`
-
-The server lazily loads the Kokoro model on first request, applies DSP transforms (pitch, reverb taps, stereo), and returns WAV audio.
+- **Kokoro TTS** — `8880`
 
 ---
 
-## Port Summary
-
-| Service | Port | Protocol |
-|---|---|---|
-| llama-server | `8080` | HTTP (OpenAI-compat) |
-| Qdrant | `6333` | HTTP/gRPC |
-| RAG API | `8002` | HTTP (FastAPI) |
-| Kokoro TTS | `8880` | HTTP (FastAPI) |
-
----
-
-## Data Flow
+## How It All Wires Together
 
 ```
-User Request → llama-server (:8080) → Inference Response
-                                    ↘ RAG API (:8002) → Qdrant (:6333)
-                                    ↘ Kokoro TTS (:8880) → WAV Audio
+User Request
+    │
+    ▼
+llama-server (:8080)  ◄── RAG API (:8002) injects context
+    │                          │
+    │                          ▼
+    │                    Qdrant (:6333)
+    │                    [homelab_knowledge]
+    │
+    ▼
+Kokoro TTS (:8880)  ◄── optional voice output
 ```
 
-All services share the same physical NVMe storage on the AGX Orin. The swapfile at `/swapfile` provides overflow headroom when loading large models that exceed the 30 GB unified RAM budget.
+1. **Ingestion:** Documents are pushed to the RAG API (`:8002/index`), which embeds them via FastEmbed and stores vectors in Qdrant (`:6333`).
+2. **Retrieval:** At query time, the RAG API performs semantic search against Qdrant and returns relevant chunks.
+3. **Inference:** llama-server (`:8080`) receives the augmented prompt and generates completions using GPU-accelerated CUDA inference.
+4. **Voice:** Optionally, generated text is sent to Kokoro TTS (`:8880`) for spoken output with custom DSP shaping.
+
+All four services coexist on `agx-orin` (`192.168.1.117`), managed by systemd (llama-server) or Docker (Qdrant), with Python venvs isolating the RAG and TTS dependencies from the system Python.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:51 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:01 PM EST.*
