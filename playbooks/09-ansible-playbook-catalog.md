@@ -42,10 +42,10 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 - Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
 - Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
 - Copies application files from `files/raphael-mapper/` into the install directory.
-- Installs a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
+- Writes a systemd unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always` and a 3-second restart delay.
 - Enables and starts the service immediately.
 
-**Data flow:** HTTP requests hit port `8003` → Uvicorn → FastAPI app (`main:app`) → AST parsing via tree-sitter and web contract extraction via BeautifulSoup.
+**Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file or unit changes.
 
 ---
 
@@ -56,21 +56,20 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Target host** | `worker-01` |
 | **Service path** | `/opt/piper/server.py` |
 | **Model** | `en_US-amy-medium.onnx` (Piper TTS) |
-| **Runtime** | Python HTTP server (ThreadingHTTPServer) |
+| **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime (CPU) |
 | **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom text-to-speech synthesis server on `worker-01`. The playbook:
+**What it does:** Deploys a custom text-to-speech server on `worker-01` using the Piper ONNX voice model. The playbook:
 
 - Sets the system clock to a fixed timestamp (`2026-12-03 01:57:24 UTC`) for reproducibility.
-- Writes a self-contained Python server (`/opt/piper/server.py`) that:
-  - Loads the `en_US-amy-medium` ONNX model via `onnxruntime` (CPU provider).
-  - Converts text → IPA phonemes using `espeak-ng`, then maps to model IDs.
-  - Applies custom DSP: +4% pitch lift and an 11ms harmonic shimmer (18% wet mix) for a "crystalline" voice character.
-  - Uses tuned inference scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
-  - Outputs raw PCM WAV bytes via a `/health` endpoint and synthesis route.
+- Writes a self-contained Python HTTP server (`/opt/piper/server.py`) that:
+  - Accepts text via HTTP GET, converts it to IPA phonemes using `espeak-ng`, then runs inference through ONNX Runtime.
+  - Applies custom DSP: a +4% pitch lift for a crystalline tone and an 11ms harmonic shimmer effect (18% wet mix).
+  - Uses tuned synthesis scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
+  - Returns raw PCM WAV audio.
 - Exposes a `/health` endpoint for liveness checks.
 
-**Data flow:** HTTP request → `ThreadingHTTPServer` → `espeak-ng` phonemization → ONNX inference → DSP post-processing → WAV response.
+**Data flow:** Text → `espeak-ng` IPA → phoneme ID mapping → ONNX inference → DSP post-processing → WAV bytes → HTTP response.
 
 ---
 
@@ -82,26 +81,24 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 | **Source directory** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` (control node) |
 
-**What it does:** A lightweight inspection playbook that pulls dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node using `ansible.builtin.fetch`. Used for auditing and iterating on TTS training data pipelines without SSH-ing into the target.
+**What it does:** A lightweight inspection playbook that pulls two dataset curation scripts (`curate_refs.py` and `filter_pure_sage.py`) from `orin-nano` back to the control node for review. Uses `ansible.builtin.fetch` with `flat: true` to copy files without preserving directory structure. This is a read-only diagnostic playbook—no changes are made on the target.
 
 ---
 
 ## Recent Changes & Tooling
 
-Recent commits have focused on **sandbox tooling hardening** and **operational safety**:
+Recent commits have focused on operational hardening:
 
-- **`reset_sandbox` tool** — A verified tool for immutable overlayroot resets, now gated behind a mutating-tools confirmation check. It passes `homelab-iac/inventory.ini` and verifies boot timestamp changes post-reset.
-- **`create_tool` hardening** — Fence/think stripping and syntax retry logic added for robustness.
+- **`reset_sandbox` tool** — Added a verified tool for immutable overlayroot resets, wired into the mutating-tools confirmation gate. It passes `homelab-iac/inventory.ini` and verifies boot timestamp changes post-reset.
+- **Hang-watchdog** — A 180-second background watchdog is now wired into task heartbeats and the ticket engine, catching stalled Ansible runs.
+- **`create_tool` hardening** — Fence/think stripping and syntax retry logic improved for tool creation.
 - **Node rename** — `pi4-worker-01` renamed to `worker-01` across telemetry metadata, triage, and inventory.
-- **Hang-watchdog** — A 180-second background watchdog wired into task heartbeats and the ticket engine for automated stall detection.
 
 ---
 
-## Deployment SOP (from `service-bringup-sop.md`)
+## Deployment SOP
 
-Worker node deployments happen exclusively through Ansible playbooks in `homelab-iac`, verified with `--check --diff` before any apply. The standard bring-up sequence targets groups including `orin`, `appliance`, and `worker-01`, with directory preparation as the first step.
-
-**Key rule:** Where `ARCHITECTURE.md` and `inventory.json` conflict, `inventory.json` wins (INF-001). Also note: `jetson-orin` and `agx-orin` refer to the same hardware (INF-002).
+Per the service bring-up runbook (`service-bringup-sop.md`), all worker node deployments happen exclusively through Ansible playbooks in `homelab-iac`, verified with `--check --diff` before any apply. Where `ARCHITECTURE.md` and `inventory.json` conflict, **`inventory.json` wins**. The alias `jetson-orin` is equivalent to `agx-orin`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:52 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:01 PM EST.*
