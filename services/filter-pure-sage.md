@@ -35,40 +35,53 @@ The **Pure SAGE Filter** is a Python pipeline that automatically identifies, iso
 
 Every WAV in `raw/` is opened with Python's `wave` module. Clips shorter than **2.2 s** or longer than **12.0 s** are skipped immediately—Great Sage lines are short declarative statements, not monologues.
 
-### 2. Speech-to-Text & Character Regex
+### 2. Speech-to-Text & Regex Filter
 
-Surviving clips are transcribed locally using `faster-whisper` (`small.en` model, `int8` quantization, CPU-only). The transcript is then tested against two compiled regexes:
+Surviving clips are transcribed locally using `faster-whisper` (model `small.en`, int8 quantization, CPU). The transcript is tested against two regexes:
 
-- **`SAGE_START_RE`** — matches clips that *begin* with Great Sage's signature vocabulary: `notice`, `answer`, `confirmed`, `understood`, `report`, `warning`, `affirmative`, `negative`, `unique skill`, `extra skill`, `attained`, `deletion of data`, `receiving thought`, `judging from`, `signs of life`, `the magic of`, `the energy has`, `it appears`.
-- **`RIMURU_NOISE_RE`** — rejects clips containing casual/human filler words: `gonna`, `wanna`, `dude`, `yeah`, `slime`, `shabam`, `heck`, `crap`, and similar. If a clip matches SAGE vocabulary *and* contains zero Rimuru noise words, it is flagged as a **pure hit**.
+- **`SAGE_START_RE`** — matches Great Sage's signature opening words: *notice, answer, confirmed, understood, report, warning, affirmative, negative, request confirmed, acquisition, analysis, announcement, unique skill, extra skill, skills, attained, creating, deletion of data, receiving thought, judging from, signs of life, the magic of, the energy has, it appears*.
+- **`RIMURU_NOISE_RE`** — rejects clips containing Rimuru's casual speech patterns: *gonna, wanna, dude, yeah, hey, whoa, awesome, freaking, slime, baldi, p-ha, shabam*, etc.
+
+A clip passes only if it **matches** `SAGE_START_RE` **and does not match** `RIMURU_NOISE_RE`.
 
 ### 3. AI Source Separation
 
-Pure hits are fed into `audio_separator` using the **UVR-MDX-NET-Inst_HQ_3** ONNX model. This separates the vocal stem from background music/SFX. The script picks the file containing `"vocals"` in its name and deletes the instrumental stem.
+Passing clips are fed to `audio_separator` using the **UVR-MDX-NET-Inst_HQ_3** ONNX model. This AI model splits each WAV into stems (vocals, accompaniment, etc.). Only the vocal stem is kept; everything else is deleted.
 
-### 4. Audio Post-Processing (`ffmpeg`)
+### 4. Audio Post-Processing (ffmpeg)
 
-Each isolated vocal stem is cleaned via a single `ffmpeg` pass:
+Each vocal stem is cleaned with a single `ffmpeg` pass:
 
-- **Highpass filter** at 85 Hz (removes rumble)
-- **FFT denoise** (`afftdn=nf=-25`)
-- **Loudness normalization** to −16 LUFS, true-peak −1.5 dB, LRA 7
-- Resampled to **32 kHz mono**, 16-bit PCM
+- **Highpass at 85 Hz** — removes rumble and low-frequency noise.
+- **FFT denoise (`afftdn=nf=-25`)** — spectral noise reduction.
+- **Loudness normalization (`loudnorm=I=-16:TP=-1.5:LRA=7`)** — EBU R128 loudness targeting −16 LUFS with a −1.5 dB true-peak ceiling.
+- **Resample to 32 kHz, mono, 16-bit PCM** — standard format for GPT-SoVITS training.
 
-Output is written to `pure_sage/` as `sage_<original_name>.wav`, and a `pure_sage_manifest.json` is generated with metadata (duration, transcript, file path).
+Output files are written to `pure_sage/` with a `sage_` prefix, and a `pure_sage_manifest.json` is generated with metadata (filename, duration, transcript).
 
 ---
 
 ## Advanced Mining: `mine_and_align_sage.py`
 
-This script adds a second, stricter layer of curation using **acoustic fingerprinting** and **cadence validation**:
+This script adds a **second, stricter pass** beyond the basic filter. It computes an **acoustic fingerprint** for each clip using numpy:
 
-1. **Acoustic fingerprint** — computes a 50-dimensional vector from log-mel band means, band standard deviations, spectral centroid, and spectral flatness across 25 ms frames with 10 ms hop.
-2. **Cosine similarity gate** — compares each clip's fingerprint against a centroid built from **anchor clips** (IDs `0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`). Non-anchor clips below the similarity threshold are rejected.
-3. **SNR & reverb gate** — rejects clips with SNR below **18 dB** or reverb ratio above **0.58**.
-4. **Cadence validation** — transcribes with `faster-whisper`, normalizes punctuation to Great Sage's comma-separated declarative style, then checks: average confidence ≥ 0.78, characters-per-second ≥ 10.0, and at least 3 words.
+- **Frame-level RMS** (25 ms frames, 10 ms hop) → SNR estimate and reverb ratio.
+- **Log-mel spectral bands** (24 bands) → mean and std vectors.
+- **Spectral centroid and flatness** → timbral signature.
 
-Clips passing all gates are written to `train_sage/` with a `verified_sage_dataset.json` manifest and a `sage_train.list` file for GPT-SoVITS.
+The fingerprint vector is compared via **cosine similarity** against a centroid built from **anchor clips** (IDs `0008, 0009, 0021, 0026, 0038, 0113, 0134, 0161`—known Great Sage lines). Additional rejection gates:
+
+| Gate | Threshold | Rejects |
+|------|-----------|---------|
+| Duration | 1.5–10.5 s | Too short/long |
+| Cosine similarity | ≥ sim_gate | Wrong voice timbre |
+| SNR | ≥ 18 dB | Noisy recordings |
+| Reverb ratio | ≤ 0.58 | Room echo |
+| Whisper confidence | ≥ 0.78 | Unclear speech |
+| Characters per second | ≥ 10.0 | Too slow / wrong cadence |
+| Word count | ≥ 3 | Fragmentary clips |
+
+Clips that pass all gates are transcribed, cadence-normalized (e.g., "Notice." → "Notice,"), and written to `train_sage/` with a `verified_sage_dataset.json` manifest and a `sage_train.list` file for GPT-SoVITS.
 
 ---
 
@@ -76,12 +89,10 @@ Clips passing all gates are written to `train_sage/` with a `verified_sage_datas
 
 Two playbooks manage this pipeline on `orin-nano`:
 
-| Playbook | Action |
-|----------|--------|
-| `mine-sage-dataset.yml` | Copies `mine_and_align_sage.py` to `orin-nano`, executes it via the dataset venv, and prints the mining summary |
-| `inspect-tts-env.yml` | Fetches `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` to `/tmp/orin-tts-inspect/` for local review |
+- **`mine-sage-dataset.yml`** — copies `mine_and_align_sage.py` to the dataset root and executes it using the dataset's virtualenv (`/opt/raphael-tts-dataset/venv/bin/python`). Outputs the mining summary to stdout.
+- **`inspect-tts-env.yml`** — fetches `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` to a local `/tmp/` directory for inspection and review.
 
-The dataset venv lives at `/opt/raphael-tts-dataset/venv/bin/python` and contains all dependencies (`faster-whisper`, `audio_separator`, `numpy`).
+Both playbooks target `hosts: orin-nano` with `gather_facts: false` for speed.
 
 ---
 
@@ -89,13 +100,15 @@ The dataset venv lives at `/opt/raphael-tts-dataset/venv/bin/python` and contain
 
 ```
 raw/*.wav
-  → duration gate (2.2–12.0 s)
+  → Duration gate (2.2–12.0 s)
   → faster-whisper STT
-  → regex filter (SAGE ✓ / Rimuru ✗)
-  → UVR source separation → isolated/
-  → ffmpeg clean → pure_sage/
-  → acoustic fingerprint + cadence validation → train_sage/
-  → run_sage_finetune.py → GPT-SoVITS fine-tune
+  → Regex filter (SAGE_START_RE ✓, RIMURU_NOISE_RE ✗)
+  → UVR-MDX-NET source separation → vocal stem
+  → ffmpeg cleanup (highpass, denoise, loudnorm, 32 kHz mono)
+  → pure_sage/sage_*.wav + manifest.json
+  → [Optional] mine_and_align_sage.py acoustic gating
+  → train_sage/verified_sage_dataset.json + sage_train.list
+  → run_sage_finetune.py → GPT-SoVITS fine-tuning
 ```
 
 ---
@@ -104,15 +117,8 @@ raw/*.wav
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | The end goal: training a voice model that speaks as Great Sage |
-| **STT** | Speech-to-Text | `faster-whisper` transcribes clips so regex can match character vocabulary |
-| **WAV** | Waveform Audio File | Lossless audio container used throughout the pipeline |
-| **ONNX** | Open Neural Network Exchange | Portable model format for the UVR separation model |
-| **UVR** | Universal Voice Remover | AI-based source separation tool family (MDX-NET variant used here) |
-| **SNR** | Signal-to-Noise Ratio | Measures audio clarity; clips below 18 dB are rejected |
-| **LUFS** | Loudness Units relative to Full Scale | Standard for perceived loudness; normalized to −16 LUFS |
-| **LRA** | Loudness Range | Controls dynamic variation; capped at 7 for consistent training |
-|
+| **TTS** | Text-to-Speech | The entire pipeline exists to produce training data for a TTS voice model. |
+| **STT** | Speech-to-Text | `faster-whisper` transcribes raw audio so regex filters can inspect
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:24 AM EST.*
