@@ -8,13 +8,11 @@ This page documents every Ansible playbook in the `homelab-iac` repository, what
 
 | Node | Role | Key Services |
 |---|---|---|
-| `agx-orin` (`192.168.1.117`) | Deep strategist, edge AI | llama-server, Qdrant, RAG API, Kokoro TTS |
+| `agx-orin` | Tier-2 Deep Strategist | llama-server, Qdrant, RAG API, Kokoro TTS |
 
 **Hardware:** NVIDIA Jetson AGX Orin Developer Kit · aarch64 · 32 GB RAM · NVMe storage · Ubuntu 26.04.1 LTS · Docker enabled.
 
 All services run as user `maynard`. All playbooks use `become: true` for privileged operations.
-
-> **Note:** `pi4-worker-01` has been renamed to `worker-01` in telemetry metadata, triage, and inventory (commit `da25942`).
 
 ---
 
@@ -41,15 +39,25 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 - `-ctk q8_0` / `-ctv q8_0` — quantized key/value cache tensors
 - `-fa on` — flash attention enabled
 - `--spec-type draft-mtp` — speculative decoding with multi-token prediction
-- `-ot per_layer_token_embd=CPU` — token embedding offloaded to CPU
+- `--spec-draft-n-max 2` — up to 2 draft tokens per step
+- `--load-mode mmap` / `--lazy-mode on` — memory-mapped lazy loading
 
-Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service` that runs as `maynard`, starts after `network-online.target` and `jetson-clocks.service`, and auto-restarts on failure (`Restart=always`, `RestartSec=5`).
+### Ports & systemd
 
-### Ports & Endpoints
+| Service | Port | Unit File |
+|---|---|---|
+| llama-server (32B) | 8080 | `/etc/systemd/system/llama-server.service` |
+| llama-server (Qwen4) | 8080 | `/etc/systemd/system/llama-server.service` |
 
-- **llama-server** binds `0.0.0.0:8080` (Qwen4 playbook) or `0.0.0.0:8080` (Qwen2.5 playbook)
-- Context size: 32768 tokens (Qwen4) / 24576 tokens (Qwen2.5)
-- Qwen4 adds `--slots` and `--metrics` for multi-slot scheduling and Prometheus-style metrics
+Both playbooks write the same unit file path — running them is mutually exclusive. The service depends on `network-online.target` and `jetson-clocks.service`, restarts on failure after 5 seconds, and runs as `maynard`.
+
+### Data Flow
+
+```
+User/Control Plane → HTTP :8080 → llama-server → GGUF model on NVMe
+```
+
+The server exposes an OpenAI-compatible API (`/v1/chat/completions`, `/v1/completions`). Context size is 24576 tokens (32B) or 32768 tokens (Qwen4).
 
 ---
 
@@ -57,17 +65,28 @@ Both playbooks write a systemd unit at `/etc/systemd/system/llama-server.service
 
 ### What Gets Installed
 
-**`deploy-orin-rag.yml`** sets up a two-part RAG stack under `/opt/raphael-rag/`:
+**`deploy-orin-rag.yml`** sets up two components:
 
-1. **Qdrant** — runs as a Docker container (`raphael-qdrant`) with NVMe-backed storage mounted at `/opt/raphael-rag/qdrant_storage`. Container restarts with `unless-stopped` policy.
-2. **RAG API server** — a FastAPI app in a Python venv at `/opt/raphael-rag/venv` using `fastembed` (model: `BAAI/bge-small-en-v1.5`, 384-dim vectors) and `qdrant-client`.
+1. **Qdrant** — a vector database running in a Docker container (`raphael-qdrant`) with NVMe-backed storage at `/opt/raphael-rag/qdrant_storage`.
+2. **RAG API server** — a FastAPI app using `fastembed` (BAAI/bge-small-en-v1.5, 384-dim embeddings) and `qdrant-client` for semantic indexing and search.
 
-The server auto-creates a Qdrant collection called `homelab_knowledge` on startup. It exposes endpoints for indexing documents (`/index`), semantic search (`/search`), and thread status management.
+### Ports & Storage
 
-### Ports & Endpoints
+| Component | Port | Storage Path |
+|---|---|---|
+| Qdrant (Docker) | 6333 | `/opt/raphael-rag/qdrant_storage` |
+| RAG API (Uvicorn) | 8002 | `/opt/raphael-rag/cache` (embeddings) |
 
-- **Qdrant** — `6333` (mapped from container internal port)
-- **RAG API** — `8002`
+### Data Flow
+
+```
+sync_rag script → POST :8002/index → FastEmbed encodes chunks
+                → Qdrant :6333 stores vectors (collection: homelab_knowledge)
+
+llama-server / control plane → POST :8002/search → top-k chunks returned
+```
+
+The API supports filtering by `source`, `status`, `project`, and `target_hw`. Deleted document paths are sent during incremental sync (commit `dfe0085`). OtterWiki is included in `sync_rag` (commit `aafa184`).
 
 ---
 
@@ -75,38 +94,59 @@ The server auto-creates a Qdrant collection called `homelab_knowledge` on startu
 
 ### What Gets Installed
 
-**`deploy-orin-kokoro.yml`** deploys a Kokoro-82M ONNX TTS sidecar under `/opt/raphael-multimodal/tts/`. It installs `kokoro-onnx` and `soundfile` into a shared multimodal venv, downloads the ONNX model and voices bundle from GitHub releases, and writes a custom **Great Sage DSP** parameter file (`raphael_dsp.json`) with mathematically fitted pitch lift, pre-emphasis, and multi-tap delay settings.
+**`deploy-orin-kokoro.yml`** deploys a FastAPI TTS sidecar at `/opt/raphael-multimodal/tts/` using:
 
-The server is a FastAPI app that lazily loads the Kokoro model on first request, applies DSP post-processing, and returns WAV audio.
+- **kokoro-onnx** — ONNX-optimized Kokoro-82M model (~82M parameters)
+- **soundfile** — WAV output encoding
+- **Fitted Great Sage DSP** — mathematically tuned post-processing (pitch lift 1.08, pre-emphasis, multi-tap reverb, stereo widening)
 
-### Ports & Endpoints
+### Port & Paths
 
-- **Kokoro TTS** — `8880`
+| Component | Port | Model Path |
+|---|---|---|
+| Kokoro TTS server | 8880 | `/opt/raphael-multimodal/tts/kokoro/` |
+
+Model files: `kokoro-v1.0.onnx`, `voices-v1.0.bin`, `raphael_dsp.json`.
+
+### Data Flow
+
+```
+Control plane → POST :8880/tts {text, voice} → Kokoro ONNX inference
+            → DSP post-processing → WAV response
+```
+
+The DSP parameters are fitted to minimize MSE loss (0.20101) against a target voice profile, giving the output a distinctive "crystalline" character.
 
 ---
 
 ## How It All Wires Together
 
 ```
-User Request
-    │
-    ▼
-llama-server (:8080)  ◄── RAG API (:8002) injects context
-    │                          │
-    │                          ▼
-    │                    Qdrant (:6333)
-    │                    [homelab_knowledge]
-    │
-    ▼
-Kokoro TTS (:8880)  ◄── optional voice output
+┌─────────────────── agx-orin ───────────────────┐
+│                                                 │
+│  llama-server :8080 ←→ Qdrant :6333            │
+│       ↑                    ↑                    │
+│       │  search results    │  vectors           │
+│       │                    │                    │
+│  RAG API :8002 ────────────┘                    │
+│                                                 │
+│  Kokoro TTS :8880 (voice output)               │
+└─────────────────────────────────────────────────┘
+         ↕ HTTP (LAN)
+   Control Plane (ai-master)
 ```
 
-1. **Ingestion:** Documents are pushed to the RAG API (`:8002/index`), which embeds them via FastEmbed and stores vectors in Qdrant (`:6333`).
-2. **Retrieval:** At query time, the RAG API performs semantic search against Qdrant and returns relevant chunks.
-3. **Inference:** llama-server (`:8080`) receives the augmented prompt and generates completions using GPU-accelerated CUDA inference.
-4. **Voice:** Optionally, generated text is sent to Kokoro TTS (`:8880`) for spoken output with custom DSP shaping.
-
-All four services coexist on `agx-orin` (`192.168.1.117`), managed by systemd (llama-server) or Docker (Qdrant), with Python venvs isolating the RAG and TTS dependencies from the system Python.
+The control plane (`ai-master`) orchestrates all services: it queries the RAG API for context, sends augmented prompts to llama-server, and optionally routes responses through Kokoro for voice output. Qdrant is synced on every commit via `sync_rag`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:01 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp; stores weights + metadata in a single file |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU programming platform; llama.cpp compiles with CUDA for GPU acceleration on the Orin |
+| **SM 87** | Streaming Multiprocessor 8.7 | The compute capability of the Orin's GPU; must be targeted at compile time for correct kernels
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:05 AM EST.*
