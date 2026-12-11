@@ -43,36 +43,26 @@ The entrypoint. Exposes two endpoints:
 
 ### 2. Python Parser (`parsers/py_parser.py`)
 
-Uses Python's stdlib `ast` module to walk source files and extract:
-
-- Function and class signatures (name, args, decorators, line numbers)
-- Import statements for cross-file dependency tracking
-- Docstrings for quick summarization
+Uses Python's stdlib `ast` module to walk source files and extract classes, functions, imports, and decorators. Produces a compact AST map per file.
 
 ### 3. Web Parser (`parsers/web_parser.py`)
 
-Handles three web file types:
+Handles three web languages:
 
-- **HTML** (`parse_html`) — Extracts element structure, IDs, classes, and data attributes
-- **CSS** (`parse_css`) — Extracts selectors, properties, and media queries
-- **JavaScript** (`parse_js`) — Extracts function definitions, exports, and DOM references
+- **`parse_html`** — Extracts structural elements, IDs, classes, and link/script references from `.html`/`.htm` files.
+- **`parse_css`** — Pulls selectors, properties, and media queries from `.css` files.
+- **`parse_js`** — Identifies functions, exports, and key patterns in `.js` files.
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Parses `.json`, `.yml`, and `.yaml` files into a flat key-value map, useful for quickly understanding project configuration without reading full files.
+Parses `.json`, `.yml`, and `.yaml` files into a flat key map, exposing configuration structure without dumping full file contents.
 
 ### 5. Contract Builder (`contract.py`)
 
-Cross-references all parsed files to build a **contract report**:
+Cross-references parsed data across files to build a **contract report** — verifying that HTML templates reference CSS classes that actually exist, that JS imports match Python endpoints, and that config keys are consistent. Also provides:
 
-- Verifies that HTML element IDs referenced in JS actually exist
-- Checks that CSS selectors match HTML elements
-- Flags broken cross-file references
-
-Also provides:
-
-- `render_markdown()` — Produces LLM-ready Markdown summarizing the entire repo
-- `render_config_section()` — Appends a config key summary section
+- **`render_markdown`** — Converts the full parsed map + contract into LLM-ready Markdown.
+- **`render_config_section`** — Appends a dedicated config summary section.
 
 ---
 
@@ -80,66 +70,51 @@ Also provides:
 
 ### Deployment Flow
 
-The Ansible playbook `deploy_mapper.yml` handles:
+The Ansible playbook `deploy_mapper.yml` handles provisioning:
 
-1. Ensuring the `raphael` system user exists (unprivileged, `nologin`)
-2. Creating `/opt/raphael-mapper` directory
-3. Setting up an isolated Python `venv`
-4. Installing FastAPI and dependencies
-5. Configuring and enabling `raphael-mapper.service` via systemd
+1. Ensures the `raphael` system user exists (unprivileged, `nologin` shell).
+2. Creates `/opt/raphael-mapper` and sets up an isolated Python `venv`.
+3. Copies application source into the install directory.
+4. Installs `requirements.txt` dependencies into the venv.
+5. Registers and enables `raphael-mapper.service` as a systemd unit.
 
-### Data Flow
+### Request Lifecycle
+
+1. **Client** (Raphael's orchestrator) sends a `POST /map` with a `.tar.gz` archive of a repo.
+2. **`main.py`** reads the raw bytes and computes a SHA-256 digest.
+3. **Cache check** — If the digest exists in the in-memory LRU cache (max 16 entries), the cached response is returned immediately with `cache_hit: true`.
+4. **Parse loop** — The tarball is extracted in memory. Files are filtered by extension (`.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`) and directory (`.git`, `node_modules`, `venv`, etc. are skipped).
+5. **Dispatch** — Each file is routed to the appropriate parser based on extension.
+6. **Contract build** — `build_contract_report()` cross-references all parsed results.
+7. **Markdown render** — `render_markdown()` + `render_config_section()` produce the LLM-ready output.
+8. **Response** — JSON is returned containing `sha256`, `files_parsed`, `contract`, `parsed` (all maps), and `markdown`.
+
+### Data Flow Summary
 
 ```
-Tarball Upload → SHA-256 Digest Check → Cache Hit? → Return Cached
-                                    ↓ (miss)
-                         Extract & Parse Files
-                                    ↓
-                    ┌───────────────┼───────────────┐
-                    ↓               ↓               ↓
-              Python AST      Web (HTML/CSS/JS)   Config
-                    ↓               ↓               ↓
-                    └───────────────┼───────────────┘
-                                    ↓
-                          Contract Report
-                                    ↓
-                     Markdown + JSON Response
+Tarball Upload → SHA-256 Cache Check
+                      ↓ (miss)
+              File Filter (ext + dir)
+                      ↓
+         ┌────────────┼────────────┐
+         ↓            ↓            ↓
+    py_parser    web_parser   config_parser
+         ↓            ↓            ↓
+         └────────────┼────────────┘
+                      ↓
+            build_contract_report()
+                      ↓
+            render_markdown()
+                      ↓
+         JSON Response + LRU Cache Store
 ```
 
-### Caching
+### Key Design Decisions
 
-- LRU cache with **16 entries** max (`MAX_CACHE_ENTRIES = 16`)
-- Keyed by SHA-256 of the uploaded tarball bytes
-- Cache hits return immediately with `cache_hit: true`
-
-### Ignored Directories
-
-The parser skips `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, and any dot-prefixed directories.
-
-### Supported File Extensions
-
-| Language | Extensions |
-|---|---|
-| Python | `.py` |
-| HTML | `.html`, `.htm` |
-| CSS | `.css` |
-| JavaScript | `.js` |
-| Config | `.json`, `.yml`, `.yaml` |
+- **Stateless & cache-only** — No database; the LRU cache (16 entries) is the only state, evicting oldest entries on overflow.
+- **In-memory tarball processing** — Archives are never written to disk; everything is handled via `io.BytesIO`.
+- **Extension whitelist** — Only recognized file types are parsed; unknown extensions are silently skipped.
+- **Dotfile exclusion** — Any path component starting with `.` is skipped, preventing hidden config noise.
 
 ---
-
-## Quick Reference
-
-```bash
-# Health check
-curl -s http://192.168.1.116:8003/health
-
-# Map a repository
-curl -s -X POST http://192.168.1.116:8003/map \
-  -F "archive=@repo.tar.gz"
-
-# Check service status
-ssh raphael@192.168.1.116 "systemctl status raphael-mapper.service"
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:30 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:48 PM EST.*
