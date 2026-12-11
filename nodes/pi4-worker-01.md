@@ -41,48 +41,46 @@ No persistent services, containers, or daemons are configured on this node. It i
 
 ## Notable Observations
 
-- **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **No persistent storage.** All writes go to RAM and are lost on reboot. This makes the node ideal for stateless workloads but unsuitable for anything requiring durability.
-- **No GPU.** All compute is CPU-bound on ARM cores. Heavy inference or parallel workloads will be slow compared to the `agx-orin` or `maynard-Z170N-Gaming-5` nodes.
+- **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical of Raspberry Pi thermal throttling or deliberate power-saving configuration. For a diskless worker that boots on demand, this is acceptable — the node is not intended for sustained heavy compute.
+- **No persistent state.** Because the root filesystem lives entirely in RAM, any changes made during a session are lost on reboot. This is by design: `worker-01` is a clean-slate compute target, not a long-running service host.
+- **No registered services in `profile_infra.yaml`.** Unlike `agx-orin` (which runs Qdrant, raphael-rag, and llama-server) or `maynard-Z170N-Gaming-5` (which runs llama-server), `worker-01` has no defined or detected services listed in the infrastructure profile. It is provisioned ad-hoc.
 
 ---
 
-## How It Is Deployed & Wired Together
+## How It Fits Into the Homelab
 
 ### Boot & Network Flow
 
-1. **PXE Boot:** On power-on, `worker-01` broadcasts a DHCP request. Pi-hole (running on the `pihole` node) handles DNS; a PXE/TFTP server serves the Alpine netboot image.
-2. **RAM Load:** The kernel and initramfs load into RAM. Alpine's `modloop` mechanism mounts the root filesystem from a compressed image in memory.
-3. **OpenRC Init:** Alpine uses OpenRC (not systemd) as its init system. Services are managed via `rc-service` and `rc-update`.
-4. **Ephemeral Lifecycle:** The node has no persistent state. Any workloads deployed are transient and vanish on reboot.
+1. **PXE Boot:** On power-on, the Pi 4's ROM bootloader (or a USB-to-Ethernet adapter with PXE support) broadcasts a DHCP request. PiHole (`pihole-FTL`, port 53) handles DNS, and the DHCP infrastructure directs the node to a PXE boot server.
+2. **RAM Disk Load:** The node downloads a minimal Alpine Linux aarch64 kernel and initramfs over the network. The root filesystem is loaded into RAM (tmpfs).
+3. **OpenRC Init:** Alpine's OpenRC init system starts essential services (networking, SSH) from the RAM disk. No systemd is present.
+4. **On-Demand Work:** The node accepts SSH connections and executes workloads as directed. When the session ends or the node reboots, all state is wiped.
 
 ### Role in the Cluster
 
-`worker-01` is a lightweight, stateless compute node. Unlike the `agx-orin` (which runs Qdrant on port `6333`, raphael-rag on port `8002`, and llama-server on port `8080`) or the `maynard-Z170N-Gaming-5` (which runs llama-server on port `8080` with `qwen2.5-coder-7b`), `worker-01` does not host any registered services in `profile_infra.yaml`. It serves as a general-purpose worker for tasks that do not require persistence or GPU acceleration.
+`worker-01` serves as a **transient compute target** — useful for:
 
-### Service Deployment (SOP)
+- Testing Ansible playbooks without risking persistent nodes
+- Running short-lived batch jobs or CI tasks
+- Experimenting with network configurations in an isolated, disposable environment
 
-Per the homelab's **Service Bringup SOP**, deploying a service to `worker-01` would follow these steps:
+It is **not** a permanent service host. For persistent workloads, the homelab relies on `agx-orin` (AI inference, RAG, vector DB) and `maynard-Z170N-Gaming-5` (fast tactical inference with a GTX 1080 Ti).
 
-1. **Select Node:** Confirm `worker-01` is the target.
-2. **Prepare Directory:** Create the service directory (e.g., `/opt/<service>`).
-3. **Deploy via Ansible:** Use playbooks from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start Service:** Enable and start using OpenRC (`rc-service <name> start`, `rc-update add <name> default`).
-5. **Verify:** Run health checks, review logs, and commit changes to `homelab-iac`.
+### Deployment & Management
 
-### Data Flow
-
-Since `worker-01` runs no persistent services, it does not appear in the RAG sync pipeline (which syncs to Qdrant on `agx-orin:6333`) or the inference pipeline (llama-server on `agx-orin:8080` or `maynard-Z170N-Gaming-5:8080`). Any data processed on `worker-01` is ephemeral.
+- **Ansible:** Service deployments across the homelab use Ansible playbooks stored in `~/homelab-iac/playbooks/`. The standard bring-up procedure (per the service bring-up SOP) is: prepare a directory on the target node, deploy via playbook, start the service, and verify health.
+- **Infrastructure Profile:** `worker-01` is not listed as a registered node in `profile_infra.yaml`, meaning it is not tracked for drift detection or role assignment. It exists as a raw hardware asset, not a managed service node.
+- **No systemd units:** Since the node runs OpenRC and has no persistent services, there are no systemd unit files or service definitions to manage.
 
 ---
 
-## Cluster Context: Key Nodes at a Glance
+## Comparison with Other Cluster Nodes
 
-| Node | IP | Primary Role |
+| Node | Role | Key Services |
 |---|---|---|
-| `agx-orin` | (see inventory) | Tier-2 deep strategist, edge AI, Qdrant + RAG + LLM |
-| `maynard-Z170N-Gaming-5` | (see inventory) | Tier-1 fast tactician, bare-metal inference (GTX 1080 Ti) |
-| `worker-01` | `192.168.1.196` | Diskless stateless worker, transient compute |
+| `agx-orin` | AI inference, RAG, vector DB | Qdrant (`:6333`), raphael-rag (`:8002`), llama-server (`:8080`) |
+| `maynard-Z170N-Gaming-5` | Fast tactical inference | llama-server (`:8080`) |
+| `worker-01` | Transient compute | None (diskless, on-demand) |
 
 ---
 
@@ -90,15 +88,17 @@ Since `worker-01` runs no persistent services, it does not appear in the RAG syn
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **PXE** | Preboot Execution Environment | The protocol `worker-01` uses to boot from the network instead of local storage. Without PXE, a diskless node cannot start. |
-| **RAM** | Random Access Memory | `worker-01`'s only "storage." All data is volatile — lost on power-off. This defines the node as ephemeral. |
-| **TFTP** | Trivial File Transfer Protocol | The lightweight protocol typically used alongside PXE to serve boot images to diskless clients. |
-| **DHCP** | Dynamic Host Configuration Protocol | Assigns IP addresses to nodes on boot. `worker-01` relies on DHCP to get `192.168.1.196` and locate the boot server. |
-| **OpenRC** | Open Run Command | Alpine Linux's init system (replaces systemd). Manages service startup/shutdown on `worker-01`. |
-| **IaC** | Infrastructure as Code | The homelab uses Ansible playbooks and `profile_infra.yaml` to define node state declaratively. `worker-01`'s configuration lives in these files. |
-| **SOP** | Standard Operating Procedure | The documented runbook (`service-bringup-sop.md`) that governs how services are deployed across nodes, including `worker-01`. |
-| **RAG** | Retrieval-Augmented Generation | The pipeline that syncs documents to Qdrant on `agx-orin`. `worker-01` is not part of this pipeline due to its ephemeral nature. |
-| **KV-cache** | Key-Value Cache | In LLM inference, a memory structure storing attention keys/values. Relevant when comparing nodes: `worker-01` lacks GPU
+| **PXE** | Preboot Execution Environment | The protocol `worker-01` uses to boot from the network with no local storage. PXE lets the Pi 4 fetch its OS over Ethernet. |
+| **RAM** | Random-Access Memory | `worker-01`'s entire root filesystem lives in RAM. This makes it fast but ephemeral — all state is lost on reboot. |
+| **DHCP** | Dynamic Host Configuration Protocol | Assigns IP addresses and boot parameters to `worker-01` at startup, directing it to the PXE server. |
+| **DNS** | Domain Name System | Resolves hostnames across the cluster. PiHole (`pihole-FTL`, port 53) handles DNS for the homelab. |
+| **SSH** | Secure Shell | The protocol used to remotely access `worker-01` once it has booted. |
+| **IaC** | Infrastructure as Code | The homelab's approach of defining infrastructure (nodes, services, roles) in version-controlled files like `profile_infra.yaml` and Ansible playbooks. |
+| **SOP** | Standard Operating Procedure | Documented step-by-step processes (e.g., the service bring-up SOP) that ensure consistent, repeatable deployments. |
+| **tmpfs** | Temporary File System | A RAM-backed filesystem. Alpine's diskless root uses tmpfs, meaning writes go to memory, not disk. |
+| **OpenRC** | Open Run Control | Alpine Linux's init system, used instead of systemd. Manages service startup on `worker-01`. |
+| **systemd** | System Daemon | The init system used by most Linux distributions (and some homelab nodes like `agx-orin`). Not present on `worker-01`. |
+| **aarch64** | ARM 64-bit Architecture | The CPU architecture of the Pi 4 and `
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:23 AM EST.*
