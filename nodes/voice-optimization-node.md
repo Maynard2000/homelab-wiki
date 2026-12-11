@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Voice Optimization Node is a text-to-speech (TTS) service deployed on the homelab's Jetson Orin Nano hardware. It runs the **Kokoro-82M** model — a compact neural speech engine — behind a lightweight FastAPI server that exposes an OpenAI-compatible audio synthesis endpoint. The node acts as **Hop 1** in a multi-stage voice pipeline: other services (such as the lab-runner agent) send text requests and receive 24 kHz mono WAV audio, which is then forwarded to a downstream neural voice conversion stage on the Z170 node for final timbre shaping.
+The Voice Optimization Node is a text-to-speech (TTS) service deployed on the homelab's Jetson Orin Nano hardware. It runs the **Kokoro-82M** model — a compact neural speech engine — behind a lightweight FastAPI server that exposes an OpenAI-compatible audio synthesis endpoint. The node acts as **Hop 1** in a multi-stage voice pipeline: upstream services (such as the lab-runner agent) send text requests and receive 24 kHz mono WAV audio, which is then forwarded to a downstream neural voice conversion stage on the Z170 node for final timbre shaping.
 
 ---
 
@@ -34,59 +34,52 @@ The service is deployed via the Ansible playbook `homelab-iac/playbooks/deploy-o
 
 ### Kokoro-82M Engine
 
-A small but capable neural TTS model. It converts input text into natural-sounding speech audio. The default voice profile is `af_aoede` at `speed=0.94`. The model produces **24 kHz mono WAV** output with approximately **1.7 seconds of synthesis latency** per request.
+A small but capable neural TTS model. It converts input text into natural-sounding speech audio. The default voice profile is `af_aoede` with a speed factor of `0.94`. Output is **24 kHz mono WAV** with approximately **1.7 seconds** of synthesis latency per request.
 
 ### FastAPI Server
 
-A thin HTTP layer that wraps the Kokoro model. It exposes:
+A thin HTTP layer that wraps the Kokoro model. It exposes two endpoints:
 
-- **`/v1/audio/speech`** — accepts text input and returns synthesized WAV audio (OpenAI-compatible endpoint shape).
-- **`/health`** — liveness probe for monitoring and orchestration.
+- **`/v1/audio/speech`** — accepts a JSON body with text and voice parameters, returns a WAV audio stream. This is OpenAI-compatible, meaning any client built for the OpenAI TTS API can point here with a simple base-URL swap.
+- **`/health`** — a lightweight liveness probe for monitoring and systemd health checks.
 
-### DSP Pipeline (Normalization & Clipping Guard)
+### DSP Pipeline
 
-A post-processing stage built into the server. It checks the peak amplitude across left and right channels. If the peak exceeds **0.96**, normalization is applied to prevent clipping and distortion in the output audio. This ensures clean signal levels before the audio is handed off to the next pipeline hop.
+A post-processing stage baked into the server. It performs:
+
+- **Stereo normalization** — ensures left and right channels are balanced.
+- **Clipping guard** — if the peak amplitude exceeds `0.96`, the signal is attenuated to prevent audible distortion or digital clipping in downstream stages.
+
+### Downstream: Neural Voice Conversion (Hop 2)
+
+The Z170 node runs `raphael-rvc.service` on port `8890`, which applies a custom **RVC v2** model (`great_sage_en.pth` + `great_sage_en.index`) to reshape the raw TTS output into a target voice timbre. Key details:
+
+- **Model:** IVF298 index, 40 kHz, trained for 400 epochs on 68 verified English dub clips.
+- **Runtime:** CUDA GPU (`cuda:0`, `is_half=True`), co-resident with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM.
+- **Parameters:** Pitch key (`F0_UP_KEY`) is redacted in canonical files.
 
 ---
 
-## How It Fits in the Voice Pipeline
+## How It Is Deployed & Wired Together
 
-The voice pipeline is a two-hop chain:
+### Ansible Provisioning
 
-1. **Hop 1 — Base Prosody Synthesis (`orin-nano:8880`):** The lab-runner agent sends text to the Kokoro TTS endpoint. The Orin Nano synthesizes speech and returns a 24 kHz mono WAV file (~1.7s latency).
+The playbook `homelab-iac/playbooks/deploy-orin-kokoro.yml` handles:
 
-2. **Hop 2 — Neural Voice Conversion (`z170n:8890`):** The WAV from Hop 1 is forwarded to the Z170 node, which runs a custom **RVC v2** model (`great_sage_en.pth` + `great_sage_en.index`, IVF298, 40 kHz, trained for 400 epochs on 68 verified Mallorie Rodak English dub clips). This stage reshapes the timbre to match the target voice. It runs on CUDA GPU (`cuda:0`, `is_half=True`, CUDA graph capture disabled) co-resident with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM.
+- Installing Python dependencies and model weights on the Orin Nano.
+- Writing the FastAPI server script (including the DSP normalization/clipping logic).
+- Configuring the `raphael-tts.service` systemd unit to start on boot and restart on failure.
 
-The spoken body text is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while a pre-recorded opener plays from `/static/openers/` with a 380ms cadence pause.
+### Data Flow Through the Voice Pipeline
 
----
+1. **Opener playback** — Pre-recorded audio files served from `/static/openers/` play instantly (`0ms`), followed by a `380ms` cadence pause. Whisper `word_end` trimming aligns timing.
+2. **Hop 1 — Base Prosody Synthesis** (`orin-nano:8880`) — The spoken body text (capped to the first 2 declarative sentences, up to 260 characters) is sent to the Kokoro TTS endpoint. This fetch happens in parallel while the opener plays. Output: 24 kHz mono WAV.
+3. **Hop 2 — Neural Voice Conversion** (`z170n:8890`) — The raw WAV is forwarded to the RVC service, which applies the custom voice model to produce the final output in the target timbre at 40 kHz.
 
-## Deployment & Wiring
+### Port Map
 
-### Ansible Playbook
-
-The file `homelab-iac/playbooks/deploy-orin-kokoro.yml` handles full provisioning:
-
-- Installs Python dependencies and model weights for Kokoro-82M.
-- Deploys the FastAPI server script.
-- Configures the systemd unit `raphael-tts.service` to start on boot and listen on port **8880**.
-
-### Systemd Unit
-
-- **Unit name:** `raphael-tts.service`
-- **Host:** `orin-nano`
-- **Port:** `8880`
-- The service auto-starts and is monitored by systemd.
-
-### Data Flow
-
-```
-lab-runner agent
-  → POST text to orin-nano:8880/v1/audio/speech
-  ← 24 kHz mono WAV (Hop 1)
-  → forward WAV to z170n:8890 (Hop 2, RVC v2)
-  ← final timbre-shaped audio
-```
+- **`8880`** — Kokoro TTS (Orin Nano)
+- **`8890`** — RVC voice conversion (Z170)
 
 ---
 
@@ -95,18 +88,20 @@ lab-runner agent
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
 | **TTS** | Text-to-Speech | The core function of this node — converting written text into spoken audio. |
-| **DSP** | Digital Signal Processing | The normalization and clipping guard that cleans up raw model output before delivery. |
-| **RVC** | Retrieval-based Voice Conversion | The Hop 2 model on `z170n` that reshapes Kokoro's base voice into the target timbre. |
-| **WAV** | Waveform Audio File Format | The audio container format produced by Kokoro and consumed by the RVC stage. |
-| **VRAM** | Video Random-Access Memory | GPU memory; the RVC service on `z170n` uses ~10,485 MiB of 11,264 MiB available. |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both TTS inference and RVC conversion leverage CUDA acceleration. |
-| **IVF298** | Inverted File index with 298 clusters | The index structure used by the RVC v2 model for efficient voice feature retrieval. |
-| **API** | Application Programming Interface | The FastAPI server exposes HTTP endpoints so other services can call TTS programmatically. |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach — all server configuration is version-controlled and reproducible. |
-| **STT** | Speech-to-Text | The inverse of TTS; referenced in the broader voice pipeline for input transcription. |
-| **MoE** | Mixture of Experts | Not used here, but a related model architecture concept; Kokoro-82M is a dense model, not MoE. |
-| **OOM** | Out of Memory | A critical failure mode to watch — the RVC service runs close to VRAM limits alongside `llama-server`. |
-| **TTL** | Time to Live | Relevant for caching strategies if synthesized audio is stored or forwarded through intermediate services. |
+| **STT** | Speech-to-Text | The inverse pipeline stage (handled by a separate service); understanding both sides clarifies the full voice loop. |
+| **DSP** | Digital Signal Processing | The normalization and clipping guard logic that cleans audio before it leaves the node. |
+| **RVC** | Retrieval-based Voice Conversion | The Hop 2 model that reshapes raw TTS output into a specific target voice. |
+| **IVF** | Inverted File (index) | The search index structure used by the RVC model to find similar audio features during conversion. |
+| **WAV** | Waveform Audio File Format | The uncompressed audio container used for all intermediate pipeline outputs. |
+| **VRAM** | Video RAM | Memory on the GPU; the Z170 node must fit both the RVC model and `llama-server` within its ~11 GiB budget. |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both the RVC service and LLM inference rely on it. |
+| **IaC** | Infrastructure as Code | The Ansible playbook approach — all node configuration is version-controlled and reproducible. |
+| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) that lets other services call TTS without knowing internal model details. |
+| **KV-cache** | Key-Value Cache | GPU memory used by transformer models to store attention keys/values; relevant to the VRAM co-residency constraint on Z170. |
+| **MoE** | Mixture of Experts | A model architecture pattern; not used here but relevant when comparing model sizes across the homelab. |
+| **OOM** | Out of Memory | A critical failure mode when VRAM is exhausted — the tight co-residency budget on Z170 makes OOM a real risk. |
+| **AST** | Abstract Syntax Tree | Used by the repo mapper tool elsewhere in the homelab; not directly part of voice but appears in related wiki planning. |
+| **TTL** | Time to Live | A cache/record expiry concept; relevant if audio files or API responses are cached with expiration. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:31 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:16 AM EST.*
