@@ -40,12 +40,12 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 - Creates a dedicated system user `raphael` with `/usr/sbin/nologin` shell.
 - Sets up a Python virtual environment at `/opt/raphael-mapper/venv`.
-- Installs dependencies: `fastapi`, `uvicorn[standard]`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
+- Installs dependencies: `fastapi`, `uvicorn`, `python-multipart`, `beautifulsoup4`, `tree-sitter`, `tree-sitter-javascript`, `tinycss2`.
 - Copies application files from `files/raphael-mapper/` into the install directory.
-- Registers a **systemd** unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
+- Writes a **systemd** unit (`raphael-mapper.service`) that runs Uvicorn on `0.0.0.0:8003` with `Restart=always`.
 - Enables and starts the service immediately.
 
-Handlers reload systemd and restart the service on file changes.
+**Handlers:** `Reload systemd` and `Restart raphael-mapper` fire on file changes.
 
 ---
 
@@ -54,63 +54,42 @@ Handlers reload systemd and restart the service on file changes.
 | Property | Detail |
 |---|---|
 | **Target host** | `worker-01` |
-| **Install directory** | `/opt/piper` |
+| **Service path** | `/opt/piper/server.py` |
 | **Model** | `en_US-amy-medium.onnx` (Piper TTS) |
-| **Runtime** | Python `ThreadingHTTPServer` + ONNX Runtime (CPU) |
+| **Runtime** | Python HTTP server (`ThreadingHTTPServer`) |
+| **Privilege escalation** | `doas` or `sudo` (auto-detected) |
 
-**What it does:** Deploys a custom **TTS** (Text-to-Speech) synthesis server on `worker-01`. The playbook uses a `raw` module with privilege escalation (`doas`/`sudo`) to:
+**What it does:** Deploys a custom **TTS** (Text-to-Speech) synthesis server on `worker-01`. The playbook:
 
-- Write a self-contained Python HTTP server (`/opt/piper/server.py`) that loads a Piper ONNX model via `onnxruntime`.
-- Convert input text to phoneme IDs using `espeak-ng` IPA output mapped through the model's phoneme ID map.
-- Apply custom **DSP** (Digital Signal Processing): a +4% pitch lift for a youthful/crystalline tone, plus an 11 ms harmonic shimmer at 18% wet mix.
-- Tune synthesis scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
-- Output raw PCM wrapped in a WAV header, served over HTTP with a `/health` endpoint.
+- Writes a self-contained Python server (`/opt/piper/server.py`) that loads an ONNX-based Piper voice model via `onnxruntime`.
+- Uses `espeak-ng` for IPA phoneme conversion, then feeds phoneme IDs into the ONNX inference session.
+- Applies custom **DSP** (Digital Signal Processing) tuning: a +4% pitch lift for a youthful/crystalline tone and an 11 ms harmonic shimmer at 18% wet mix.
+- Inference scales are tuned for a deadpan, crisp delivery (`noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`).
+- Exposes a `/health` endpoint and synthesizes WAV audio on demand.
+- Sets the system clock to a fixed date (`2026-12-03 01:57:24`) as part of the deployment step.
 
 ---
 
-### 3. `inspect-tts-env.yml` — TTS Dataset Inspection
+### 3. `inspect-tts-env.yml` — TTS Dataset Curation Inspector
 
 | Property | Detail |
 |---|---|
 | **Target host** | `orin-nano` |
-| **Dataset root** | `/opt/raphael-tts-dataset` |
+| **Source directory** | `/opt/raphael-tts-dataset` |
 | **Fetch destination** | `/tmp/orin-tts-inspect` |
 
-**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull two dataset curation scripts (`curate_refs.py`, `filter_pure_sage.py`) from `orin-nano` back to the control node for local review. This supports the TTS training pipeline by allowing offline analysis of reference audio curation logic.
+**What it does:** A lightweight inspection playbook that uses `ansible.builtin.fetch` to pull two dataset curation scripts (`curate_refs.py` and `filter_pure_sage.py`) from `orin-nano` back to the control node. This is used to review and audit the TTS training dataset pipeline without SSH-ing into the node interactively.
 
 ---
 
-### 4. `tune-agx-architect.yml` — AGX-Orin Architect Tuning
+## How It All Wires Together
 
-| Property | Detail |
-|---|---|
-| **Target host** | `agx-orin` |
-| **Purpose** | Tune LLM inference context and tool scoping |
-
-**What it does:** Recent commits show this playbook manages:
-
-- **Active context limit** synced to `32768` tokens for the AGX Orin node.
-- **Lean scoped tool sets** to reduce prefill latency and unified RAM pressure — the node uses `core_ro` (read-only core tools) scoping instead of the full tool prefix used on 64K-context nodes.
-- **Tier-aware tool scoping**: static full tool prefix on 64K nodes, lean core scoping on 8K nodes.
-- Includes `find_tool` in the `capability_gate` base role scoping and as a meta-tool for tier-aware static/lean tool selection.
-
----
-
-## Deployment Flow & Wiring
-
-All playbooks follow a consistent pattern:
-
-1. **Inventory resolution** — Ansible reads `inventory.ini` (or sandbox `hosts.yml`) to resolve target hosts by group name (`orin-nano`, `worker-01`, `agx-orin`).
-2. **Privilege escalation** — Playbooks use `become: true` or inline `doas`/`sudo` for root-level tasks (user creation, systemd unit installation, package setup).
-3. **Idempotent execution** — Tasks use `creates:` guards, `state: directory`, and `notify`/`handler` patterns to ensure safe re-runs.
-4. **Verification** — Run `--check --diff` before any apply (per DIR-007 policy). Always ping the target first.
-
-**Data flow summary:**
-
-- `deploy_mapper.yml` → `orin-nano` → FastAPI on port `8003` (AST analysis API)
-- `deploy_tts.yml` → `worker-01` → HTTP TTS server (voice synthesis)
-- `inspect-tts-env.yml` → `orin-nano` → fetches scripts to control node (offline analysis)
-- `tune-agx-architect.yml` → `agx-orin` → LLM context/tool configuration
+1. **Control node** (`ai-master`) holds the `homelab-iac` repo and `ansible.cfg`.
+2. **Inventory** (`inventory.ini` or sandbox `hosts.yml`) maps hostnames to IPs and SSH credentials.
+3. Each playbook targets a specific host, uses `become: true` for privilege escalation, and deploys services as isolated **systemd** units.
+4. **Handlers** ensure idempotent restarts — services only bounce when files actually change.
+5. Hardware-agnostic patterns are enforced: playbooks use `ansible_facts`, filesystem `UUID=` labels, and capability checks (`command -v nvidia-smi`) rather than hardcoded paths.
+6. `profile_infra.yaml` declares intended roles; `~/homelab-iac/hardware/<node>.yaml` is the sole source of truth for hardware specs.
 
 ---
 
@@ -118,10 +97,18 @@ All playbooks follow a consistent pattern:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The entire `homelab-iac` repo is IaC — all server configs are declarative code, not manual SSH sessions. |
-| **AST** | Abstract Syntax Tree | The mapper service parses source code into ASTs using `tree-sitter` to analyze repo structure and web contracts. |
-| **TTS** | Text-to-Speech | The `deploy_tts.yml` playbook deploys a voice synthesis server using a Piper ONNX model. |
-| **DSP** | Digital Signal Processing | The TTS server applies pitch shifting and harmonic shimmer via Num
+| **IaC** | Infrastructure as Code | The entire homelab is provisioned declaratively via Ansible playbooks — no manual SSH setup. |
+| **AST** | Abstract Syntax Tree | `deploy_mapper.yml` deploys a tool that parses code into ASTs using `tree-sitter` for structural analysis. |
+| **TTS** | Text-to-Speech | `deploy_tts.yml` stands up a custom voice synthesis server using ONNX models. |
+| **DSP** | Digital Signal Processing | The TTS server applies pitch-shifting and harmonic shimmer to shape the voice character. |
+| **SSH** | Secure Shell | All Ansible communication with remote nodes uses SSH with a dedicated Ed25519 key. |
+| **YAML** | YAML Ain't Markup Language | The configuration and inventory format used throughout Ansible and systemd units. |
+| **API** | Application Programming Interface | The mapper service exposes a FastAPI web API; the TTS server exposes a `/health` endpoint. |
+| **ONNX** | Open Neural Network Exchange | The TTS model is exported in ONNX format for portable CPU inference via `onnxruntime`. |
+| **IPA** | International Phonetic Alphabet | `espeak-ng` converts text to IPA phonemes, which are then mapped to model input IDs. |
+| **WAV** | Waveform Audio File Format | The TTS server outputs raw PCM wrapped in a RIFF/WAV header for playback. |
+| **DSP** | Digital Signal Processing | Post-processing (pitch lift, shimmer) is applied in NumPy before encoding to WAV. |
+| **UUID** | Universally Unique Identifier | Used in filesystem mount references to avoid device-name fragility across reboots. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:03 AM EST.*
