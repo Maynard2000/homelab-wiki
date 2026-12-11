@@ -29,36 +29,36 @@ The SAGE Fine-Tune Runner is a two-stage pipeline that trains a custom voice mod
 
 ### `filter_pure_sage.py` — The Gatekeeper
 
-This script scans every WAV file in `/opt/raphael-tts-dataset/raw` and decides whether it contains the Great Sage's voice or Rimuru's. It uses **faster-whisper** (`small.en` model, int8 on CPU) to transcribe each clip with word-level timestamps. Two regex filters then apply:
+This script scans every WAV file in the raw dataset directory and decides whether it contains Great Sage dialogue. It uses **faster-whisper** (a lightweight Whisper model running on CPU with INT8 quantization) to transcribe each clip with word-level timestamps. Two regex filters then apply:
 
-- **`SAGE_START_RE`** — matches canonical Great Sage phrases ("Notice…", "Answer…", "Confirmed…", "Deletion of data…", etc.)
-- **`RIMURU_NOISE_RE`** — rejects clips containing Rimuru's casual speech patterns ("gonna", "dude", "heck", "awesome", etc.)
+- **`SAGE_START_RE`** — matches canonical Great Sage opening phrases like *"Notice"*, *"Answer"*, *"Confirmed"*, *"Analysis"*, *"Warning"*, etc.
+- **`RIMURU_NOISE_RE`** — rejects clips containing Rimuru's casual speech patterns (*"gonna"*, *"dude"*, *"heck"*, *"awesome"*).
 
-Clips that pass both filters are then run through **UVR-MDX-NET-Inst_HQ_3** (an ONNX-based source separation model) to isolate vocals from background music/SFX. The resulting vocal stem is post-processed with `ffmpeg`: high-pass at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM. Output lands in `/opt/raphael-tts-dataset/pure_sage/` with a JSON manifest.
+Clips that pass both filters are then run through **UVR-MDX-NET-Inst_HQ_3** (an ONNX-based vocal separator) to isolate the voice stem from background music and effects. The isolated vocal is post-processed with FFmpeg: high-pass filter at 85 Hz, FFT denoise, loudness normalization to −16 LUFS, resampled to 32 kHz mono PCM. A JSON manifest (`pure_sage_manifest.json`) records all curated clips with transcripts.
 
 ### `mine_and_align_sage.py` — The Autonomous Miner
 
-This is the evolved, stricter version of the filter. It adds several quality gates beyond simple text matching:
+This is the more sophisticated, quality-gated version of the filter. It applies a multi-stage rejection pipeline:
 
-- **Acoustic fingerprinting** — extracts a vector embedding, duration, SNR, and reverb ratio from each clip
-- **Cosine similarity gate** — compares the fingerprint against a centroid of known Great Sage clips; rejects clips below a similarity threshold
-- **SNR/reverb gate** — rejects clips with SNR below 18 dB or reverb ratio above 0.58
-- **Strict transcription** — uses a stricter transcription pass requiring average confidence ≥ 0.78, characters-per-second ≥ 10, and at least 3 words
-- **Cadence normalization** — applies `normalize_sage_cadence()` to align transcript text with the Great Sage's formal speech patterns
+- **Duration gate** — clips must be 1.5–10.5 seconds.
+- **Acoustic fingerprint** — extracts a feature vector and computes cosine similarity against a centroid of known Great Sage clips. Non-anchor clips below the similarity gate are rejected.
+- **SNR & reverb gate** — requires SNR ≥ 18 dB and reverb ratio ≤ 0.58 for non-anchor clips.
+- **Strict transcription** — uses a confidence-gated transcriber; rejects clips with average confidence < 0.78, characters-per-second < 10, or fewer than 3 words.
+- **Cadence normalization** — applies `normalize_sage_cadence()` to align text to Great Sage's formal speech patterns.
 
-Anchor clips bypass the similarity/SNR gates (they are ground-truth references). Duration is constrained to 1.5–10.5 seconds.
+It deploys via the `mine-sage-dataset.yml` Ansible playbook, which copies the script to `orin-nano` and runs it using a dedicated dataset venv.
 
 ### `run_sage_finetune.py` — The Training Driver
 
 This script orchestrates the full 5-step GPT-SoVITS v2 fine-tuning process:
 
-1. **Dataset preparation** — copies isolated vocal stems into the training wav directory, applies high-pass filtering, resamples to 32 kHz mono, and writes a `train.list` file mapping each clip to its transcript text
-2. **Phoneme & BERT feature extraction** — runs the SoVITS data preparation pipeline using Chinese-RoBERTa-wwm-ext-large for BERT features and Chinese-HuBERT-base for HuBERT features
-3. **SoVITS (vocoder) fine-tuning** — trains the acoustic model (s2G/s2D) in FP32 precision using pretrained weights from `gsv-v2final-pretrained`
-4. **GPT (semantic) fine-tuning** — trains the text-to-semantic-token model using the s1bert checkpoint
-5. **Weight export** — copies final `.pth` and `.ckpt` files to `/opt/gpt-sovits/custom_weights`
+1. **Dataset preparation** — copies isolated vocal stems into the training wav directory, applies high-pass filtering, and writes a `train.list` file mapping each clip to its transcript.
+2. **Phoneme & BERT feature extraction** — runs GPT-SoVITS's data preparation using Chinese-RoBERTa and HuBERT pretrained models for text and audio feature extraction.
+3. **SoVITS (vocoder) fine-tuning** — trains the acoustic model (s2G/s2D weights) in FP32 precision on the Orin Nano's GPU.
+4. **GPT (semantic) fine-tuning** — trains the text-to-semantic-token model using the s1bert checkpoint.
+5. **Weight export** — copies final `.pth` and `.ckpt` files to `/opt/gpt-sovits/custom_weights`.
 
-All training runs with `is_half=False` (FP32) and `CUDA_VISIBLE_DEVICES=0`.
+The script sets `PYTHONPATH` to include both the repo root and `GPT_SoVITS` directory, and configures `LD_LIBRARY_PATH` for CUDA 12.6 shared libraries (cudss, cusparselt, CUPTI).
 
 ---
 
@@ -66,44 +66,37 @@ All training runs with `is_half=False` (FP32) and `CUDA_VISIBLE_DEVICES=0`.
 
 ### Ansible Playbooks
 
-Two playbooks in `homelab-iac` drive the pipeline:
+| Playbook | Target | What It Does |
+|----------|--------|--------------|
+| `finetune-gpt-sovits.yml` | `orin-nano` | Full training pipeline |
+| `mine-sage-dataset.yml` | `orin-nano` | Dataset mining only |
 
-**`mine-sage-dataset.yml`**
-- Targets `orin-nano`
-- Copies `mine_and_align_sage.py` to `/opt/raphael-tts-dataset/`
-- Executes it with the dataset venv Python
-- Prints the mining summary to stdout
+### Deployment Flow (`finetune-gpt-sovits.yml`)
 
-**`finetune-gpt-sovits.yml`**
-- Targets `orin-nano` with `become: true`
-- **Stops** `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory for training
-- Ensures the training directory exists (owned by `maynard`)
-- Copies `run_sage_finetune.py` to the training directory
-- Runs the fine-tuning script via `/bin/bash` with explicit `LD_LIBRARY_PATH` pointing to CUDA 12.6 libraries (cudss, cusparselt, CUPTI, and NVIDIA aarch64 libs)
-- Uses `async: 1800` (30-minute timeout) with `poll: 15` (checks every 15 seconds)
-- **Restarts** both inference services after training completes
-- **Waits** for port `9880` on `127.0.0.1` to open (120-second timeout) confirming the backend is healthy
+1. **Stop services** — `raphael-tts` and `gpt-sovits-backend` are stopped via systemd to free the Orin Nano's unified memory for training.
+2. **Ensure directories** — creates `/opt/raphael-tts-dataset/train_sage` owned by `maynard`.
+3. **Copy script** — pushes `run_sage_finetune.py` to the training directory.
+4. **Run training** — executes the fine-tune script with full CUDA library paths, running asynchronously with a 1800-second timeout and 15-second poll interval.
+5. **Restart services** — brings `gpt-sovits-backend` and `raphael-tts` back up with the new fine-tuned weights.
+6. **Health check** — waits up to 120 seconds for port `9880` on `127.0.0.1` to open, confirming the backend is serving.
 
 ### Data Flow
 
 ```
 raw/*.wav
   → filter_pure_sage.py (Whisper + regex + UVR)
-    → pure_sage/sage_*.wav + manifest.json
-  → mine_and_align_sage.py (fingerprint + similarity + strict transcription)
-    → isolated/*.wav (quality-gated vocal stems)
-      → run_sage_finetune.py (5-step GPT-SoVITS v2 training)
-        → custom_weights/*.pth + *.ckpt
-          → gpt-sovits-backend restarts on :9880 with new weights
+    → isolated/*_Vocals*.wav
+      → mine_and_align_sage.py (similarity + SNR + cadence gates)
+        → pure_sage/sage_*.wav + manifest
+          → run_sage_finetune.py (5-step GPT-SoVITS v2 training)
+            → custom_weights/*.pth + *.ckpt
+              → gpt-sovits-backend serves on :9880
 ```
 
-### Memory Management
+### Key Technical Details
 
-The Orin Nano uses unified memory (CPU + GPU share the same pool). The playbook explicitly stops inference services before training to prevent OOM (Out of Memory) conditions during the FP32 training pass, then restarts them afterward.
-
----
-
-## Learning Corner:
+- **Precision**: FP32 (`is_half: False`) — the Orin Nano's 8 GB unified memory is the constraint; FP32 avoids mixed-precision bugs on aarch64.
+- **Pretrained models used**: `s2G2333k
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:10 PM EST.*
