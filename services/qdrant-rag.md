@@ -33,65 +33,91 @@ The Raphael RAG stack gives the LLM semantic memory over the homelab. It pairs a
 
 ### Qdrant Vector Database
 
-Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` for persistent storage.
+Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` to `/qdrant/storage` inside the container for persistence across restarts.
 
-### Raphael-RAG Sidecar
+### Raphael-RAG FastAPI Sidecar
 
-The Raphael-RAG sidecar is a FastAPI application running on port `8002`. It handles the following tasks:
-- **Document Chunking:** Splits large documents into smaller chunks.
-- **Embedding Generation:** Generates vector embeddings for each chunk using a pre-trained model.
-- **Indexing:** Stores the embeddings in the Qdrant vector database.
-- **Deduplicated Search:** Ensures that only unique chunks are indexed, avoiding duplicates.
+The sidecar (`server.py`) is a Python FastAPI application served via Uvicorn on port `8002`. It exposes two primary endpoints:
+
+- **`POST /index`** — Accepts a batch of documents (with optional `deleted` list and `reset` flag), chunks them, generates embeddings via **FastEmbed** using the `BAAI/bge-small-en-v1.5` model, and upserts vectors into Qdrant.
+- **`POST /search`** — Accepts a query string, optional filters (`source`, `status`, `project`, `target_hw`), and a `limit` (default 5). It embeds the query (prefixed with `"Represent this sentence for searching relevant passages: "`), performs a cosine-similarity search in Qdrant, and returns the top-k matching chunks.
+
+The sidecar also provides a `GET /health` endpoint for liveness checks.
 
 ### Sync Client (`sync_rag.py`)
 
-The `sync_rag.py` script is responsible for synchronizing the documents across the `homelab-iac`, `lab-runner`, and **OtterWiki** repositories with the Qdrant vector database. It performs the following steps:
-- **Hash Calculation:** Calculates SHA-256 hashes of all relevant files to determine if they have changed.
-- **Incremental Sync:** Only updates the Qdrant database with files that have changed, using the hash map stored in `~/.cache/raphael_rag_hashes.json`.
-- **Document Processing:** Processes each document, chunking it and generating embeddings, before indexing it in Qdrant.
+This is a tool on `ai-master` that orchestrates the indexing pipeline. It:
+
+1. **Collects documents** from three sources:
+   - `homelab-iac` repo (local `~/homelab-iac`)
+   - `lab-runner` repo (local `~/lab-runner`)
+   - **OtterWiki** (remote, via SSH to `WIKI_HOST` at `/opt/otterwiki/app-data/repository`)
+2. **Filters** to allowed extensions (`.md`, `.yaml`, `.yml`, `.py`), skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` directories.
+3. **Redacts secrets** via `redact_text()` before indexing.
+4. **Computes SHA-256 hashes** per document and compares against `~/.cache/raphael_rag_hashes.json` to identify only changed or new files.
+5. **Detects deletions** by diffing stale keys (present in previous hash cache but absent from current collection).
+6. **POSTs** the delta (new/changed docs + deleted paths) to `RAG_URL/index` on `agx-orin:8002`.
 
 ---
 
-## Deployment and Wiring Together
+## How It Is Deployed & Wired Together
 
-### Ports
+### Deployment via Ansible
 
-- **Qdrant Vector DB:** Listens on port `6333` for incoming connections.
-- **Raphael-RAG Sidecar:** Listens on port `8002` for incoming requests.
+The playbook `deploy-orin-rag.yml` (targeting `hosts: agx-orin`) performs these steps:
 
-### Systemd Units
+1. Creates directory structure under `/opt/raphael-rag/` (including `qdrant_storage` and `cache`).
+2. Runs the Qdrant Docker container (`qdrant/qdrant:latest`) with port mapping `6333:6333` and volume mount for persistent storage.
+3. Creates a Python virtualenv at `/opt/raphael-rag/venv`.
+4. Installs `fastapi`, `uvicorn[standard]`, `qdrant-client`, and `fastembed` into the venv.
+5. Writes `server.py` to `/opt/raphael-rag/server.py`.
 
-- **Qdrant Service:** Managed by `raphael-qdrant.service`, which ensures the Qdrant container runs continuously.
-- **Raphael-RAG Service:** Managed by `raphael-rag.service`, which starts the FastAPI application.
+### Data Flow Diagram
 
-### Playbooks
+```
+ai-master (sync_rag.py)
+  │
+  ├─ Reads ~/homelab-iac/**/*.md,*.yaml,*.yml,*.py
+  ├─ Reads ~/lab-runner/**/*.md,*.yaml,*.yml,*.py
+  ├─ SSH → WIKI_HOST → reads /opt/otterwiki/app-data/repository/**/*.md
+  │
+  ├─ SHA-256 diff against ~/.cache/raphael_rag_hashes.json
+  │
+  └─ POST http://192.168.1.128:8002/index
+       │
+       ▼
+  agx-orin:8002 (Raphael-RAG Sidecar)
+       │
+       ├─ Chunks documents (500 tokens, 150 overlap)
+       ├─ Embeds via FastEmbed (bge-small-en-v1.5, 384-dim)
+       └─ Upserts vectors → localhost:6333 (Qdrant)
+       
+  Inference time:
+  Raphael calls POST http://192.168.1.128:8002/search
+       │
+       ├─ Embeds query with BGE prefix
+       ├─ Cosine similarity search in Qdrant
+       └─ Returns top-k chunks → injected into LLM prompt
+```
 
-- **`deploy-orin-rag.yml`**: Deploys Qdrant and the Raphael-RAG sidecar on `agx-orin`.
-- **`sync_rag.py`**: Incrementally syncs documents from the repositories to Qdrant.
+### Key Ports & Connections
 
-### Data Flows
+- **`agx-orin:6333`** — Qdrant REST API (internal; sidecar connects via `localhost:6333`)
+- **`agx-orin:8002`** — Raphael-RAG FastAPI sidecar (external; called by `ai-master` and inference tools)
+- **`ai-master` → `agx-orin:8002`** — Index sync and search requests over LAN
 
-1. **Document Collection:** The `sync_rag.py` script collects documents from the `homelab-iac`, `lab-runner`, and **OtterWiki** repositories.
-2. **Hash Calculation:** Calculates SHA-256 hashes for each document to determine if it has changed.
-3. **Incremental Sync:** Only updates Qdrant with documents that have changed.
-4. **Document Processing:** Chunks the documents and generates embeddings using the FastEmbed model.
-5. **Indexing:** Indexes the embeddings in the Qdrant vector database.
-6. **Search:** Raphael-RAG retrieves the most relevant chunks from Qdrant to answer questions.
+### Recent Changes (from Git)
+
+- **OtterWiki inclusion**: `sync_rag.py` now collects wiki docs via SSH and includes them in every sync cycle.
+- **Deleted document handling**: The sync client sends deleted file paths to the sidecar, which removes stale vectors from Qdrant.
+- **Incremental sync**: SHA-256 hash comparison ensures only changed files are re-embedded, reducing GPU/CPU load on `agx-orin`.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Qdrant:** A vector database that stores and retrieves high-dimensional data efficiently.
-- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **Docker:** A platform that uses OS-level virtualization to package and run applications inside software containers.
-- **SHA-256:** A cryptographic hash function that produces a 256-bit (32-byte) hash value.
-- **Incremental Sync:** A method of updating data by only transferring changes, rather than the entire dataset.
-- **FastEmbed:** A library for generating vector embeddings of text data.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-
-These components and concepts work together to create a robust and efficient system for managing and querying semantic data in the homelab.
+| TLA / Term | Full Name | Why It Matters Here |
+|-----------|
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:07 PM EST.*
