@@ -28,45 +28,41 @@ The RAG Reference Curation Pipeline is an automated audio-processing workflow th
 
 This script processes raw WAV files through a multi-stage quality funnel:
 
-1. **Pre-screening by duration & SNR** — Every WAV in `/opt/raphael-tts-dataset/raw/` is analyzed using Python's `wave` module and NumPy. The script computes frame-level RMS energy, derives a noise floor (15th percentile) and speech level (85th percentile), then calculates SNR in dB. Clips must be 4–11 seconds long. A duration penalty is applied if the clip deviates from the ideal ~6.5 s target.
+1. **Pre-screening by SNR & duration.** Every WAV in `/opt/raphael-tts-dataset/raw/` is analyzed using Python's `wave` module and NumPy. The script computes frame-level RMS energy, derives a noise floor (15th percentile) and speech level (85th percentile), then calculates SNR in dB. Clips must be 4–11 seconds long and are scored as `snr_db − duration_penalty`. The top 25 clips advance.
 
-2. **Shortlisting** — The top 25 clips by composite score advance to the next stage.
+2. **Vocal stem isolation.** The shortlisted clips are fed to `audio-separator` using the `UVR-MDX-NET-Inst_HQ_3.onnx` model, which separates vocals from instrumental/background noise. Only the vocal stem is kept; instrumental outputs are deleted.
 
-3. **Vocal stem isolation** — The `audio-separator` library loads the UVR-MDX-NET-Inst_HQ_3 ONNX model to split each clip into vocal and instrumental stems. Only the vocal stem is kept; instrumental stems are discarded.
+3. **STT transcription.** Each isolated vocal clip is sent via multipart HTTP POST to the local STT endpoint at `127.0.0.1:8001/v1/audio/transcriptions`. The returned transcript text is stored alongside the clip metadata for downstream filtering.
 
-4. **STT transcription** — Each isolated vocal clip is sent via multipart HTTP POST to the local STT endpoint at `127.0.0.1:8001/v1/audio/transcriptions`. The returned transcript text is used for downstream content filtering.
+### `filter_pure_sage.py` — Content-Aware Character Filter
 
-5. **Output** — Curated clips land in `/opt/raphael-tts-dataset/curated/` with a JSON manifest containing duration, RMS, SNR, score, and transcript for each clip.
+This script applies semantic filtering to ensure only "Great Sage"–style dialogue is retained for TTS reference:
 
-### `filter_pure_sage.py` — Character-Aware Content Filter
-
-This script adds a semantic layer on top of the quality pipeline:
-
-- **Transcription with word timestamps** — Uses `faster-whisper` (`small.en`, CPU, int8 quantization) with VAD filtering to produce word-level timestamps.
-- **Regex matching** — A `SAGE_START_RE` pattern matches clips that begin with Great Sage signature phrases ("notice", "answer confirmed", "unique skill", etc.). A `RIMURU_NOISE_RE` pattern rejects clips containing casual/human dialogue markers ("gonna", "dude", "slime", etc.).
-- **Audio cleanup** — Matched clips undergo `ffmpeg` processing: highpass at 85 Hz, FFT denoise (`afftdn=nf=-25`), loudness normalization to −16 LUFS with −1.5 dBTP ceiling, resampled to 32 kHz mono PCM S16LE.
-- **Output** — Clean clips are written to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json`.
-
-### `curate_wiki.py` — Wiki Page Synthesis
-
-This tool runs on the lab-runner side and synthesizes wiki Markdown pages by combining:
-
-- Newest Git commits (diffs, commit messages)
-- RAG knowledge hits (semantic search over indexed documentation)
-- A mandatory Learning Corner / TLA glossary section
-
-It maintains state (`cursor`, `pending_files`, `last_error`), updates `home.md` with subject links, and triggers a RAG reindex via `wiki_manage_run(action="reindex")` in a daemon thread after each successful curation.
+- **Regex gate.** A `SAGE_START_RE` pattern matches clips that begin with canonical Great Sage phrases ("notice", "answer", "confirmed", "analysis", etc.). A `RIMURU_NOISE_RE` pattern rejects clips containing casual/human language ("gonna", "dude", "slime", etc.).
+- **Faster-Whisper transcription.** Uses the `small.en` model on CPU with int8 quantization and VAD filtering to produce word-level timestamps.
+- **Audio cleanup.** Matched clips undergo `ffmpeg` processing: highpass at 85 Hz, FFT denoise (`afftdn=nf=-25`), loudness normalization to −16 LUFS with true-peak at −1.5 dB, resampled to 32 kHz mono PCM s16le.
+- **Manifest output.** Results are written to `pure_sage_manifest.json` with file paths, durations, and transcripts.
 
 ### `curate-raphael-refs.yml` — Ansible Orchestration
 
 The playbook automates end-to-end deployment on `orin-nano`:
 
-1. Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`)
-2. Creates dataset directory structure (`raw/`, `isolated/`, `curated/`)
-3. Streams WAV files from `worker-01` and `z170n` via `scp -3` (three-way copy through the control node)
-4. Creates a Python venv and installs `numpy<2`, `onnxruntime`, `audio-separator[cpu]`
-5. Deploys `curate_refs.py` and executes it
-6. Displays the top 5 curated clips
+1. Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`).
+2. Creates dataset directory structure (`raw/`, `isolated/`, `curated/`).
+3. Streams WAV files from `worker-01` and `z170n` via `scp -3` (three-way copy through the control node).
+4. Creates a Python venv and installs `numpy<2`, `onnxruntime`, and `audio-separator[cpu]`.
+5. Deploys `curate_refs.py` and executes it.
+6. Displays the top 5 curated clips.
+
+### `curate_wiki.py` — Wiki Page Synthesis
+
+This tool lives in `lab-runner/tools/` and bridges Git history with RAG knowledge. When invoked (e.g., via `curate_wiki` with `{"action": "curate"}`), it:
+
+- Runs subject discovery from recent Git commits.
+- Synthesizes Markdown wiki pages incorporating a Learning Corner / TLA glossary.
+- Updates `home.md` with new subjects.
+- Triggers a RAG reindex in a background thread.
+- Tracks state (cursor, pending files, errors) to avoid duplicate curation.
 
 ---
 
@@ -75,45 +71,50 @@ The playbook automates end-to-end deployment on `orin-nano`:
 ### Data Flow
 
 ```
-worker-01 ──scp -3──▶ orin-nano:/opt/raphael-tts-dataset/raw/
-z170n ──────scp -3──▶ orin-nano:/opt/raphael-tts-dataset/raw/
-                              │
-                              ▼
-                     curate_refs.py (SNR pre-screen)
-                              │
-                              ▼
-                     UVR-MDX-NET vocal isolation
-                              │
-                              ▼
-                     STT @ 127.0.0.1:8001
-                              │
-                              ▼
-                     /opt/raphael-tts-dataset/curated/
-                              │
-                              ▼
-                     filter_pure_sage.py (content filter)
-                              │
-                              ▼
-                     /opt/raphael-tts-dataset/pure_sage/
+worker-01 / z170n  ──scp -3──▶  orin-nano:/opt/raphael-tts-dataset/raw/
+                                         │
+                                         ▼
+                                  curate_refs.py
+                                  (SNR pre-screen → MDX isolation → STT)
+                                         │
+                                         ▼
+                                  /opt/raphael-tts-dataset/curated/
+                                         │
+                                         ▼
+                                  filter_pure_sage.py
+                                  (regex gate → Faster-Whisper → ffmpeg cleanup)
+                                         │
+                                         ▼
+                                  /opt/raphael-tts-dataset/pure_sage/
+                                  + pure_sage_manifest.json
 ```
 
-### Key Ports & Endpoints
+### Ports & Endpoints
 
-- **STT API**: `127.0.0.1:8001` on `orin-nano` — Whisper-compatible `/v1/audio/transcriptions` endpoint, 30-second timeout
-- **SCP transfers**: Standard SSH (port 22) between control node ↔ `worker-01` ↔ `z170n` ↔ `orin-nano`
+- **STT API:** `127.0.0.1:8001` on `orin-nano` — Whisper-compatible `/v1/audio/transcriptions` endpoint.
+- **No external ports exposed.** All processing is local to `orin-nano`; file transfer uses SSH (`scp -3`).
 
 ### Deployment Mechanism
 
-- **Ansible playbook** (`curate-raphael-refs.yml`) handles all provisioning on `orin-nano`
-- Scripts are deployed via `ansible.builtin.copy` from `homelab-iac/files/`
-- The venv is created idempotently (guarded by `creates:` check)
-- `curate_wiki.py` runs as a lab-runner tool, invoked by the agent when wiki curation is requested
+- **Ansible playbook** (`curate-raphael-refs.yml`) handles full provisioning via `homelab-iac`.
+- **Scripts** are deployed from `homelab-iac/files/` to `/opt/raphael-tts-dataset/` with mode `0755`.
+- **Python venv** is created idempotently (guarded by `creates:` check on `audio-separator` binary).
+- **Wiki curation** (`curate_wiki.py`) runs on `agx-orin` as part of the lab-runner tool suite, triggered by the agent or manually.
 
-### Recent Changes
+### Key Dependencies
 
-- **Incremental sync**: `sync_rag` now sends deleted document paths, ensuring stale entries are purged from the vector store
-- **OtterWiki inclusion**: `sync_rag` and Qdrant sync now cover OtterWiki content on every commit
-- **Harness refactor
+- `numpy<2` is pinned to avoid breaking `audio-separator` compatibility.
+- `onnxruntime` provides CPU inference for the MDX separation model.
+- `ffmpeg` handles audio format conversion, filtering, and normalization.
+- The STT endpoint must be running on `orin-nano:8001` before `curate_refs.py` executes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:02 AM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| RAG | Retrieval-Augmented Generation |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:47 AM EST.*
