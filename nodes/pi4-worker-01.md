@@ -2,13 +2,13 @@
 
 ## Overview
 
-`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) operating as a **diskless worker node** in the homelab cluster. It was renamed from `pi4-worker-01` to `worker-01` across telemetry metadata, triage, and inventory (commit `da25942`). The node is reachable at **192.168.1.196** and runs a transient, RAM-only Alpine Linux environment with no persistent OS on local storage.
+`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) operating as a **diskless worker node** in the homelab cluster. It runs a transient, RAM-only Alpine Linux environment with no persistent OS on local storage. The node boots entirely from the network, loads its root filesystem into RAM, and operates as a short-lived compute resource. It is reachable at **192.168.1.196**.
 
 ---
 
 ## What Is Installed / Configured
 
-`worker-01` runs a **diskless Alpine Linux RAM netboot** environment. There is no persistent OS on local storage. The node boots entirely from the network, loads its root filesystem into RAM, and operates as a transient compute resource.
+`worker-01` runs a **diskless Alpine Linux RAM netboot** environment. There is no persistent OS on local storage. The node boots via PXE, loads its root filesystem into RAM, and operates as a transient compute resource.
 
 | Layer | Status |
 |---|---|
@@ -17,6 +17,8 @@
 | **Storage** | No block devices — RAM only |
 | **OS** | Alpine Linux (aarch64), diskless |
 | **Init** | OpenRC (Alpine default) |
+
+No persistent services, containers, or daemons are configured on this node. It is a bare compute target provisioned on demand.
 
 ---
 
@@ -35,79 +37,68 @@
 - **PCI Devices:** None (expected — Pi 4 has no PCI bus)
 - **Network:** `eth0` — up, 1000 Mb/s, MAC `dc:a6:32:4e:56:be`, driver `bcmgenet`
 
-### Notable Observations
+---
+
+## Notable Observations
 
 - **CPU is throttled.** The current clock (1100 MHz) is well below the 1500 MHz maximum. This is typical for a Pi 4 under thermal or power constraints and limits sustained compute throughput.
-- **No persistent storage.** The absence of block devices confirms the node is fully diskless. All state is ephemeral and lost on reboot.
+- **No persistent storage.** All writes go to RAM and are lost on reboot. This makes the node ideal for stateless workloads but unsuitable for anything requiring durability.
+- **No GPU.** All compute is CPU-bound on ARM cores. Heavy inference or parallel workloads will be slow compared to the `agx-orin` or `maynard-Z170N-Gaming-5` nodes.
 
 ---
 
-## Services & Components
-
-`worker-01` does **not** appear in `profile_infra.yaml` with defined services. Unlike `agx-orin` (which runs `qdrant`, `raphael-rag`, and `llama-server`) or `pihole` (which runs `pihole-FTL` and `caddy`), `worker-01` has no persistent service definitions. It functions as a **bare worker** — available for task execution rather than hosting long-running daemons.
-
-Its role in the cluster is as a **transient compute target** for workloads dispatched by the orchestration layer.
-
----
-
-## Deployment & Wiring
+## How It Is Deployed & Wired Together
 
 ### Boot & Network Flow
 
-1. **PXE Boot:** The Pi 4 netboots via PXE. The `pihole` node serves as the **PXE boot server** (defined role in `profile_infra.yaml`), delivering the Alpine Linux aarch64 netboot image over the network.
-2. **RAM Root:** The kernel and initramfs load into RAM. OpenRC initializes the base system. No overlay or persistent root is configured by default.
-3. **Network:** `eth0` comes up via DHCP on the `192.168.1.0/24` segment, obtaining `192.168.1.196`. DNS resolution is handled by `pihole` (port 53).
+1. **PXE Boot:** On power-on, `worker-01` broadcasts a DHCP request. Pi-hole (running on the `pihole` node) handles DNS; a PXE/TFTP server serves the Alpine netboot image.
+2. **RAM Load:** The kernel and initramfs load into RAM. Alpine's `modloop` mechanism mounts the root filesystem from a compressed image in memory.
+3. **OpenRC Init:** Alpine uses OpenRC (not systemd) as its init system. Services are managed via `rc-service` and `rc-update`.
+4. **Ephemeral Lifecycle:** The node has no persistent state. Any workloads deployed are transient and vanish on reboot.
 
-### Sandbox Reset (`reset_sandbox`)
+### Role in the Cluster
 
-Recent commits added a **verified `reset_sandbox` tool** (commits `e6c5a74`, `3aa41d3`, `e79e263`) that leverages the diskless nature of this node:
+`worker-01` is a lightweight, stateless compute node. Unlike the `agx-orin` (which runs Qdrant on port `6333`, raphael-rag on port `8002`, and llama-server on port `8080`) or the `maynard-Z170N-Gaming-5` (which runs llama-server on port `8080` with `qwen2.5-coder-7b`), `worker-01` does not host any registered services in `profile_infra.yaml`. It serves as a general-purpose worker for tasks that do not require persistence or GPU acceleration.
 
-- **Immutable overlayroot reset:** The tool resets the node to a clean state by exploiting the RAM-only filesystem — a reboot returns the node to its pristine boot image.
-- **Inventory-aware:** The tool passes `homelab-iac/inventory.ini` and verifies the boot timestamp changed, confirming a true reset occurred.
-- **Confirmation gate:** `reset_sandbox` is registered in the **mutating tools confirmation gate** (commit `e79e263`), requiring explicit approval before execution.
+### Service Deployment (SOP)
 
-### Task Execution & Watchdog
+Per the homelab's **Service Bringup SOP**, deploying a service to `worker-01` would follow these steps:
 
-- **Background hang-watchdog:** A 180-second watchdog is wired into task heartbeats and the ticket engine (commit `5bd72a6`). If a dispatched task on `worker-01` stops sending heartbeats for 180 seconds, the watchdog flags it.
-- **Tool hardening:** The `create_tool` fence/think stripping and syntax retry logic (commit `4cea7fc`) ensures that tasks dispatched to this node are cleanly formatted before execution.
+1. **Select Node:** Confirm `worker-01` is the target.
+2. **Prepare Directory:** Create the service directory (e.g., `/opt/<service>`).
+3. **Deploy via Ansible:** Use playbooks from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start Service:** Enable and start using OpenRC (`rc-service <name> start`, `rc-update add <name> default`).
+5. **Verify:** Run health checks, review logs, and commit changes to `homelab-iac`.
 
-### Service Bringup SOP
+### Data Flow
 
-Per the **service bringup runbook** (`service-bringup-sop.md`), if a persistent service is ever needed on `worker-01`:
-
-1. Select the node (`worker-01` is listed as a valid target).
-2. Create a service directory (e.g., `/opt/<service>`).
-3. Deploy via Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`.
-4. Start and enable using **OpenRC** (Alpine's init system, not systemd).
-5. Verify with health checks and log review.
+Since `worker-01` runs no persistent services, it does not appear in the RAG sync pipeline (which syncs to Qdrant on `agx-orin:6333`) or the inference pipeline (llama-server on `agx-orin:8080` or `maynard-Z170N-Gaming-5:8080`). Any data processed on `worker-01` is ephemeral.
 
 ---
 
-## Data Flow Summary
+## Cluster Context: Key Nodes at a Glance
 
-```
-pihole (PXE/DNS) ──netboot──▶ worker-01 (RAM boot)
-                                    │
-                                    ▼
-                            OpenRC init, eth0 up
-                                    │
-                                    ▼
-                            Task dispatch + heartbeat
-                            (180s hang-watchdog)
-                                    │
-                                    ▼
-                            reset_sandbox → reboot
-                            (clean slate, no persistence)
-```
+| Node | IP | Primary Role |
+|---|---|---|
+| `agx-orin` | (see inventory) | Tier-2 deep strategist, edge AI, Qdrant + RAG + LLM |
+| `maynard-Z170N-Gaming-5` | (see inventory) | Tier-1 fast tactician, bare-metal inference (GTX 1080 Ti) |
+| `worker-01` | `192.168.1.196` | Diskless stateless worker, transient compute |
 
 ---
 
-## Key Takeaways
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- `worker-01` is intentionally **stateless** — no services, no persistent storage, no drift.
-- It is a **utility node** for ephemeral compute, not a service host.
-- The `reset_sandbox` tool makes it safe to run untrusted or experimental workloads, since a single reboot guarantees a clean environment.
-- The 180-second hang-watchdog provides observability into task health without requiring persistent agents on the node.
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| **PXE** | Preboot Execution Environment | The protocol `worker-01` uses to boot from the network instead of local storage. Without PXE, a diskless node cannot start. |
+| **RAM** | Random Access Memory | `worker-01`'s only "storage." All data is volatile — lost on power-off. This defines the node as ephemeral. |
+| **TFTP** | Trivial File Transfer Protocol | The lightweight protocol typically used alongside PXE to serve boot images to diskless clients. |
+| **DHCP** | Dynamic Host Configuration Protocol | Assigns IP addresses to nodes on boot. `worker-01` relies on DHCP to get `192.168.1.196` and locate the boot server. |
+| **OpenRC** | Open Run Command | Alpine Linux's init system (replaces systemd). Manages service startup/shutdown on `worker-01`. |
+| **IaC** | Infrastructure as Code | The homelab uses Ansible playbooks and `profile_infra.yaml` to define node state declaratively. `worker-01`'s configuration lives in these files. |
+| **SOP** | Standard Operating Procedure | The documented runbook (`service-bringup-sop.md`) that governs how services are deployed across nodes, including `worker-01`. |
+| **RAG** | Retrieval-Augmented Generation | The pipeline that syncs documents to Qdrant on `agx-orin`. `worker-01` is not part of this pipeline due to its ephemeral nature. |
+| **KV-cache** | Key-Value Cache | In LLM inference, a memory structure storing attention keys/values. Relevant when comparing nodes: `worker-01` lacks GPU
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 04:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:38 AM EST.*
