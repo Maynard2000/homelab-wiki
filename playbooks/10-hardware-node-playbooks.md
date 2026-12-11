@@ -26,12 +26,12 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 ### Raspberry Pi 4 Nodes
 
 - **`pihole` (`192.168.1.2`)** — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1800 MHz (currently scaling at 1000 MHz / 56%). Has a small 7.4 GB mmcblk0 card and no active zram. Used for testing playbooks, services, and configurations before promoting them to production nodes.
-- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Runs a minimal package set managed via `apk` (Alpine's package manager).
+- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 cores clocked up to 1800 MHz. Currently running at 56% CPU scaling (1000 MHz). Has a small 7.4 GB mmcblk0 card with zram0 allocated at 0 B. Used for testing playbooks, services, and configurations before promoting them to other nodes.
+- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Runs a minimal package set managed via `apk` (Alpine's package manager). NICs: `eth0` (up, 1000 Mb/s, `bcmgenet`), `usb0` (down, `configfs-gadget.pi4_appliance`), and `wlan0` (down, `brcmfmac`).
 
 ### NVIDIA Jetson Node
 
-- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. NVIDIA Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (nvgpu driver 540.4.0). This is the most powerful node in the fleet and handles GPU-accelerated workloads.
+- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. NVIDIA Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (nvgpu driver, version 540.4.0). BIOS version 36.4.7. This is the most powerful node in the fleet and handles GPU-accelerated workloads.
 
 ---
 
@@ -42,59 +42,52 @@ Each YAML file under `homelab-iac/hardware/` captures a structured snapshot of t
 | Field | Purpose |
 |---|---|
 | `system` | Vendor, board model, BIOS version/date |
-| `cpu_lines` | Architecture, core count, clock speeds |
-| `gpu_lines` | GPU model and driver version |
-| `block_devices` | Storage devices, sizes, interfaces |
-| `nic_lines` | Network interfaces, MAC, speed, driver |
+| `cpu_lines` | Architecture, core count, clock speeds, NUMA topology |
+| `gpu_lines` | GPU model and driver version (if present) |
+| `block_devices` | Storage devices, sizes, rotation type |
+| `nic_lines` | Network interfaces, state, speed, MAC, driver |
 | `probed_utc` | Timestamp of last hardware probe |
 
-These files are consumed by Ansible's dynamic inventory and by `profile_infra.yaml`, which maps each node to its defined roles, services, and status. The profile system tracks **defined vs. detected** state and flags **drift** when they diverge.
+These files are consumed by `profile_infra.yaml`, which maps each node to its registered endpoint (IP, SSH port, FQDN), hardware specs, defined roles, and running services. For example, `pihole` is registered with its endpoint details pulled from inventory variables (`${INVENTORY.pihole.ip}`, `${INVENTORY.pihole.ssh_port}`, `${INVENTORY.pihole.fqdn}`).
 
 ---
 
-## The Appliance Provisioning Playbook
+## Provisioning Playbooks
 
-The `appliance.yml` playbook is the canonical example of how nodes are provisioned. It targets the `appliance` host with `become: true` (root escalation) and performs these steps:
+### Appliance Playbook (`appliance.yml`)
 
-1. **Install baseline packages** via `community.general.apk` — includes `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `openssl`, `python3`, `sudo`, and others.
-2. **Configure sudoers** — ensures `/etc/sudoers.d` is included, then writes a drop-in file granting passwordless sudo to user `maynard` and the `wheel` group.
-3. **Enable essential OpenRC services** — `sshd`, `acpid`, and `syslog` are set to `enabled: true` and `state: started`.
+The `appliance` node is provisioned via an Ansible playbook that targets `hosts: appliance` with `become: true` (root escalation). Key details:
 
-### Key Details
+**User & Sudo Configuration:**
+- Creates/configures user `maynard` with passwordless sudo via `/etc/sudoers.d/wheel`
+- The `wheel` group also gets passwordless sudo
+- `Defaults:maynard !requiretty` ensures Ansible tasks run without TTY requirements
+- Sudoers file is validated with `visudo -cf %s` before applying
 
-- **OS:** Alpine Linux (uses `apk` package manager and OpenRC init system, not systemd).
-- **User:** `maynard` is the primary admin account with NOPASSWD sudo.
-- **Services managed:** `sshd` (remote access), `acpid` (power button events), `syslog` (logging).
-- **Network:** `eth0` is up at 1000 Mb/s via `bcmgenet` driver. `usb0` and `wlan0` are down.
+**Packages Installed (via `community.general.apk`):**
+- Core: `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv`
+- Networking: `dnsmasq`, `iptables`, `openssh`, `openssh-client`, `openssl`
+- System: `dosfstools`, `e2fsprogs`, `sudo`
 
----
+**Services Enabled (via OpenRC):**
+- `sshd` — SSH daemon for remote access
+- `acpid` — ACPI event daemon (power button handling)
+- `syslog` — System logging
 
-## Profile Infrastructure (`profile_infra.yaml`)
+> **Important:** The appliance runs **Alpine Linux** with **OpenRC** (not systemd). This is why the playbook uses `ansible.builtin.service` with OpenRC-style service names rather than systemd units.
 
-The `profile_infra.yaml` file acts as a **declarative registry** of each node's expected state. For each node it defines:
+### Other Nodes
 
-- **Endpoint** — IP address, SSH port, FQDN (pulled from inventory variables).
-- **Hardware specs** — model, RAM, accelerator, OS, init system, Docker availability.
-- **Roles** — split into `defined` (intended), `detected` (actual), and `future` (planned).
-- **Services** — name, port, systemd unit, and state (enabled/running).
-- **Status** — tracks `defined`, `detected`, and `future` states plus a `drift` field.
-
-For example, the `ai-master` profile shows:
-- **Roles:** `control-plane`, `ansible-orchestrator`
-- **Service:** `raphael-web` on port `8090` via `raphael-web.service` (enabled, running)
-- **Drift:** `none` — defined state matches detected state
-
-This profile-driven approach means Ansible playbooks can compare desired vs. actual state and alert on drift.
+The `pihole`, `sandbox`, and `agx-orin` nodes are provisioned through their own playbooks (not shown in the current canonical files). The `profile_infra.yaml` confirms that `pihole` is registered and active, with its endpoint and hardware specs wired into the inventory system.
 
 ---
 
 ## How It All Wires Together
 
-1. **Hardware probe** collects raw specs → writes YAML files to `homelab-iac/hardware/`.
-2. **Ansible inventory** reads those YAML files to know which hosts exist and their properties.
-3. **`profile_infra.yaml`** declares expected roles, services, and status per node.
-4. **Playbooks** (like `appliance.yml`) target specific hosts and enforce configuration.
-5. **Drift detection** compares `defined` vs. `detected` state in profiles to catch configuration creep.
+1. **Hardware probing** generates YAML files in `homelab-iac/hardware/` with live specs from each node.
+2. **`profile_infra.yaml`** consumes these hardware files and maps each node to its roles, services, and status (defined vs. detected vs. drift).
+3. **Ansible playbooks** (like `appliance.yml`) target nodes by hostname from the inventory, apply packages, configure users, and enable services.
+4. **Drift detection** is built in: `profile_infra.yaml` tracks `defined` vs. `detected` state for services and roles, flagging any divergence.
 
 ---
 
@@ -102,7 +95,8 @@ This profile-driven approach means Ansible playbooks can compare desired vs. act
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **
+| **NIC** | Network Interface Card | Each node's `nic_lines` capture NIC state, speed, MAC, and driver—critical for network troubleshooting |
+| **NUMA
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:34 PM EST.*
