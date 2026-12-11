@@ -36,23 +36,35 @@ The service is deployed via Ansible, which provisions the venv, copies the sourc
 The entry point. Exposes two endpoints:
 
 - **`GET /health`** — Returns service status and current cache size. Used for liveness checks.
-- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it extracts and parses every relevant file, builds the contract report, renders Markdown, and caches the full response.
+- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately with `cache_hit: true`. On miss, it:
+  1. Extracts the tarball in memory (`io.BytesIO`, no disk writes).
+  2. Skips ignored directories (`.git`, `node_modules`, `venv`, etc.) and dot-files.
+  3. Routes each file by extension to the appropriate parser.
+  4. Calls `build_contract_report()` to cross-reference parsed data.
+  5. Renders a Markdown summary via `render_markdown()` + `render_config_section()`.
+  6. Returns a JSON response containing `sha256`, `files_parsed`, `contract`, `parsed`, and `markdown`.
 
-Files are filtered by extension (`.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`) and directory (`.git`, `__pycache__`, `venv`, `node_modules`, etc. are skipped).
+The LRU cache evicts the oldest entry when capacity exceeds 16, keeping memory bounded.
 
 ### `contract.py` — Cross-Reference Engine
 
-The contract module performs **static analysis across layers**:
+This module performs **contract validation** — checking that frontend code actually references things the backend provides, and vice versa:
 
-- **HTML ↔ JS**: Checks that every `getElementById` / `#id` selector in JS files has a matching `id` attribute in the HTML templates.
-- **JS ↔ Python**: Validates that every `fetch()` or `EventSource` URL in JS maps to a declared FastAPI route (including parameterized routes like `/items/{item_id}`).
-- **Python syntax**: Flags files with syntax errors detected during AST parsing.
+- **HTML ↔ JS check:** Every `getElementById` or `#id` selector in JS is verified against IDs defined in HTML templates. Missing IDs produce `MISSING_HTML_ID` warnings.
+- **JS ↔ Python route check:** Every `fetch()` or `EventSource` URL in JS is matched against FastAPI route paths extracted from Python. Unmatched calls produce `MISSING_API_ROUTE` warnings. URL normalization strips query params and replaces template expressions like `${id}` with `{param}` for flexible matching.
+- **Python syntax check:** Files with syntax errors are flagged as `PYTHON_SYNTAX_ERROR`.
 
-It outputs a structured report with `defined_html_ids`, `defined_api_routes`, and a list of `warnings` (e.g., `MISSING_HTML_ID`, `MISSING_API_ROUTE`, `PYTHON_SYNTAX_ERROR`).
+The `render_markdown()` function then produces a human-readable Markdown document listing all Python modules (routes, classes, methods, functions), HTML IDs, CSS selectors, JS references, and contract warnings — the compact map that downstream LLM stages consume.
 
-### `render_markdown()` — Compact Output Renderer
+### Parsers
 
-Converts the full parsed AST + contract data into a human-readable Markdown document with sections for Python modules (routes, classes, methods), HTML structure, CSS rules, JS references, and contract warnings. This is the token-efficient payload consumed by downstream LLM stages.
+| Parser | File | Extracts |
+|---|---|---|
+| Python | `parsers/py_parser.py` | Routes, classes, methods, functions, syntax errors |
+| HTML | `parsers/web_parser.py` | Element IDs via BeautifulSoup |
+| CSS | `parsers/web_parser.py` | Selectors via tinycss2 |
+| JS | `parsers/web_parser.py` | DOM IDs, fetch/EventSource URLs |
+| Config | `parsers/config_parser.py` | Keys from JSON/YAML files |
 
 ---
 
@@ -60,37 +72,59 @@ Converts the full parsed AST + contract data into a human-readable Markdown docu
 
 ### Deployment Flow
 
-1. **Ansible playbook** (`deploy_mapper.yml`) provisions `/opt/raphael-mapper`, creates the `venv`, installs dependencies, copies source, and enables `raphael-mapper.service`.
-2. **Systemd** manages the process lifecycle — auto-restart on failure, starts at boot.
-3. The service binds to **port 8003** on `orin-nano`.
+1. **Ansible playbook** (`deploy_mapper.yml`) targets `orin-nano` (`192.168.1.116`).
+2. It creates the `raphael` system user (nologin, unprivileged).
+3. It provisions `/opt/raphael-mapper` with an isolated Python venv.
+4. It copies the source tree into the install directory.
+5. It enables and starts `raphael-mapper.service` via systemd.
 
-### Data Flow
+### Data Flow (Single Request)
 
 ```
-Caller (Raphael agent)
+Caller (Raphael orchestrator)
   │  POST /map  (tarball of repo)
   ▼
-raphael-mapper :8003
-  │  1. SHA-256 digest → LRU cache check
-  │  2. Extract tar → parse .py/.html/.css/.js/.yml
-  │  3. build_contract_report() → cross-ref warnings
-  │  4. render_markdown() → compact map
+main.py  ──►  SHA-256 digest  ──►  LRU cache check
+  │                                    │
+  │ (miss)                            │ (hit → return cached)
+  ▼                                    ▼
+Tarball extraction (in-memory)    JSON response
+  │
+  ├──► py_parser.py    → routes, classes, functions
+  ├──► web_parser.py   → HTML IDs, CSS selectors, JS refs
+  ├──► config_parser.py → config keys
+  │
   ▼
-JSON response { markdown, contract, parsed, sha256 }
+contract.py  ──►  cross-reference warnings
+  │
+  ▼
+render_markdown()  ──►  compact Markdown map
+  │
+  ▼
+JSON response {sha256, files_parsed, contract, parsed, markdown}
 ```
 
-### Neighboring Services on `orin-nano`
+### Port & Network
 
-| Service | Port | Role |
-|---|---|---|
-| `raphael-stt` | `8001` | Speech-to-text |
-| `raphael-rag` | `8002` | Retrieval-augmented generation |
-| `raphael-mapper` | `8003` | Repo AST & contract mapping |
-| `otterwiki` | `8080` | Wiki frontend |
-| `raphael-router` | `8085` | Request routing/orchestration |
-| `raphael-tts` | `8880` | Text-to-speech |
-
-The mapper is called by the orchestration layer (via `raphael-router`) during code-editing tasks. It is stateless beyond its in-memory cache — restarting the service clears all cached maps with no data loss.
+The service listens on port **8003** on `orin-nano`. It is not exposed externally — only the Raphael orchestrator (running on the AI master node) calls it internally over the LAN at `192.168.1.116:8003`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:17 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Meaning | Why It Matters Here |
+|---|---|---|
+| **AST** | Abstract Syntax Tree | The core data structure — parsers convert source code into ASTs so the contract engine can reason about code structure without reading raw text. |
+| **API** | Application Programming Interface | The `/health` and `/map` endpoints are the API surface that the orchestrator calls. |
+| **LRU** | Least Recently Used | The cache eviction policy — oldest unused entries are dropped first, keeping memory bounded at 16 entries. |
+| **DOM** | Document Object Model | JS parsers extract DOM references (`getElementById`) to cross-check against HTML templates. |
+| **JSON** | JavaScript Object Notation | The response format for all API endpoints. |
+| **YAML** | Yet Another Markup Language | Config files parsed alongside JSON; also the format of Ansible playbooks. |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used as the cache key — identical tarballs produce the same digest, enabling instant cache hits. |
+| **venv** | Virtual Environment | Isolates the service's Python dependencies from the system Python, preventing conflicts. |
+| **IaC** | Infrastructure as Code | The Ansible playbook that deploys the service is itself version-controlled, making deployments reproducible. |
+| **URL** | Uniform Resource Locator | JS fetch URLs are normalized and matched against backend routes to detect broken API contracts. |
+| **CSS** | Cascading Style Sheets | Parsed for selectors that may reference HTML IDs, completing the frontend contract check. |
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:19 AM EST.*
