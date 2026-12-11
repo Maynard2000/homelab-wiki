@@ -42,36 +42,39 @@ Installed via `apt`:
 
 The playbook creates the following directories under user `mayn`:
 
-- `~/homelab-iac/` — cloned infrastructure repo
-- `~/ Raphael/` — Raphael runner application root
-- `~/ Raphael/venv/` — Python virtualenv for Raphael dependencies
+- `~/homelab-iac/` — the infrastructure-as-code repository
+- `~/wiki.home/` — the homelab knowledge base
+- `~/services/raphael-web/` — the Raphael web runner application
 
 ### 3. Raphael Web Service
 
-The primary service on this node is **`raphael-web.service`**, a user-level systemd unit:
+The primary service on this node is **`raphael-web.service`**, a user-level systemd unit that runs the Raphael AI agent interface:
 
 - **Port:** `8090`
-- **State:** enabled and running
-- **Role:** Serves the Raphael AI agent web interface (FastAPI-based)
+- **Unit:** `raphael-web.service` (user-level, enabled)
+- **State:** Running and active (confirmed in `profile_infra.yaml` with zero drift)
 
-This is the sole defined service in the node's profile (`profile_infra.yaml`) and is confirmed as actively running with no drift.
+This service exposes the FastAPI-based web interface through which Raphael processes tasks, executes tools, and coordinates across the cluster.
 
 ---
 
 ## What Each Service Does (Plain English)
 
-### Raphael Web Runner (`raphael-web.service`)
+### Raphael Web Runner
 
-Raphael is the homelab's AI agent interface. It provides:
+Raphael is the AI agent that powers this homelab's automation. The `raphael-web` service on port `8090` provides:
 
-- **Web UI** on port `8090` — a browser-accessible chat/tool interface for interacting with the AI agent
-- **Tool execution** — the agent can invoke homelab tools (e.g., `reset_sandbox`, mutating tools behind confirmation gates)
-- **Task heartbeats & hang-watchdog** — a 180-second background watchdog monitors task liveness and feeds into the ticket engine
-- **Sandbox management** — the `reset_sandbox` tool performs immutable overlayroot resets, verified against boot timestamp changes and wired through `homelab-iac` inventory
+- **Task execution:** Accepts and processes operational tasks (service bringup, diagnostics, config changes)
+- **Tool pipeline:** Runs mutating and read-only tools with confirmation gates (e.g., `reset_sandbox` requires explicit confirmation before executing an immutable overlayroot reset)
+- **Heartbeat monitoring:** A 180-second background hang-watchdog is wired into task heartbeats and the ticket engine, ensuring stalled tasks are detected and escalated
+- **Sandbox management:** The `reset_sandbox` tool uses `homelab-iac` inventory to verify boot timestamp changes after an overlayroot reset, providing a verified rollback mechanism
 
 ### Ansible Orchestration
 
-The node acts as the **ansible-orchestrator** role — it is the node from which infrastructure playbooks are run against the rest of the cluster. The `homelab-iac` repo and its `inventory.ini` live here, making `ai-master` the single source of truth for cluster-wide configuration management.
+This node is the designated Ansible control plane. All infrastructure changes across the cluster flow through playbooks in `~/homelab-iac/playbooks/`. The node's roles are defined as:
+
+- `control-plane` — manages cluster configuration
+- `ansible-orchestrator` — executes playbooks against target nodes
 
 ---
 
@@ -79,49 +82,48 @@ The node acts as the **ansible-orchestrator** role — it is the node from which
 
 ### Deployment Flow
 
-1. **Provisioning:** The playbook `homelab-iac/playbooks/ai-master.yml` targets `hosts: ai-master` and installs packages, creates directories, and configures the Raphael venv.
-2. **Service Registration:** `raphael-web.service` is registered in `profile_infra.yaml` with port `8090`, unit name `raphael-web.service`, and state `enabled`.
-3. **Profile Validation:** The profile system tracks defined vs. detected state. Currently: **drift = none**, status = **active**.
+1. **Provisioning:** The playbook `homelab-iac/playbooks/ai-master.yml` targets `hosts: ai-master` and installs packages, creates directories, and configures the Raphael web service.
+2. **Service startup:** `raphael-web.service` is a user-level systemd unit, started and enabled automatically after provisioning.
+3. **Profile registration:** The node's hardware specs, roles, and services are registered in `homelab-iac/profile_infra.yaml`, which tracks defined vs. detected state and reports drift (currently: **none**).
 
 ### Network & Ports
 
 | Service | Port | Protocol |
 |---------|------|----------|
-| `raphael-web` | `8090` | HTTP |
+| `raphael-web` | `8090` | HTTP (FastAPI) |
 
-The node communicates over `eno1` at 1000 Mb/s (Intel I219-V). No Docker is configured (`docker: none` per profile), and no models are loaded locally (`loaded_models: []`).
+The node communicates with other cluster nodes via SSH on standard port 22 for Ansible playbook execution.
 
 ### Data Flow
 
 ```
-User Browser → :8090 → raphael-web (FastAPI)
-                           ↓
-                    Tool Engine (sandbox reset, mutating tools)
-                           ↓
-                    homelab-iac inventory.ini → remote nodes
-                           ↓
-                    Ansible playbooks → cluster-wide changes
+User/Trigger → raphael-web (:8090) → Task Engine
+                                        ↓
+                              Tool Execution (with confirmation gates)
+                                        ↓
+                              Ansible Playbooks → Target Nodes
+                                        ↓
+                              Heartbeat Watchdog (180s timeout)
 ```
 
-### Recent Changes (Git Log Highlights)
+### Recent Changes (Git Log)
 
-- **`reset_sandbox` tool** added with immutable overlayroot reset, confirmation gate, and boot-timestamp verification against `homelab-iac` inventory
-- **Hang-watchdog** (180s) wired into task heartbeats and ticket engine
-- **Worker rename:** `pi4-worker-01` → `worker-01` in telemetry, triage, and inventory
-- **Tool hardening:** `create_tool` fence/think stripping and syntax retry logic improved
+Recent commits have focused on hardening the tool pipeline:
 
----
-
-## Role Summary
-
-| Role Type | Value |
-|-----------|-------|
-| **Defined** | control-plane, ansible-orchestrator |
-| **Detected** | control-plane, ansible-orchestrator |
-| **Future** | *(none planned)* |
-| **Drift** | none |
-
-The AI Master Node is fully aligned between declared intent and detected reality — a clean, stable control plane with no configuration drift.
+- **`reset_sandbox`** added to the mutating tools confirmation gate, with inventory-aware boot timestamp verification
+- **`create_tool`** hardened with fence/think stripping and syntax retry logic
+- **Worker rename:** `pi4-worker-01` renamed to `worker-01` across telemetry, triage, and inventory
+- **Hang-watchdog:** 180-second background watchdog wired into task heartbeats and the ticket engine
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 02:53 PM EST.*
+
+## Key Facts at a Glance
+
+- **No GPU** — all inference is offloaded to other nodes
+- **Single DIMM** — upgrade path to 32 GB available
+- **Zero drift** — defined profile matches detected state
+- **No loaded models** — this node does not run LLM inference locally
+- **User-level systemd** — services run under user `mayn`, not root
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:06 PM EST.*
