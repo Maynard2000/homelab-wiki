@@ -31,21 +31,20 @@ The STT sidecar accepts an audio file upload and returns a transcription. It use
 
 ### Text-to-Speech (TTS) — Port 8880
 
-The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an 82-million-parameter ONNX model. A set of **mathematically fitted DSP parameters** (pitch lift, pre-emphasis, multi-tap reverb, stereo widening) are applied post-synthesis to shape the raw output into the "Great Sage" persona voice.
+The TTS sidecar synthesizes speech from text using **Kokoro-82M**, an 82-million-parameter ONNX model. It runs with voice `af_aoede` at speed 0.94, producing 24 kHz mono WAV output with ~1.7 s synthesis latency. A **mathematically fitted DSP layer** (`raphael_dsp.json`) applies pitch lift (1.08×), pre-emphasis, multi-tap reverb, and stereo widening to shape the raw Kokoro output into the "Great Sage" persona voice.
 
 - **Endpoint:** `POST /v1/audio/speech` (OpenAI-compatible)
 - **Health:** `GET /health`
 - **Config reference:** `TTS_URL` in `config.py` points to `http://{ORIN_NANO_HOST}:8880/v1/audio/speech`
-- **Output:** 24 kHz mono WAV (~1.7 s synthesis latency)
-- **Default voice:** `af_aoede` at `speed=0.94`
+- **DSP parameters:** pitch_lift 1.08, pre_emphasis 0.085, three reverb taps at 8/15.5/24 ms, stereo width 6.8 ms, MSE loss 0.201
 
 ### Neural Voice Conversion (RVC) — Port 8890
 
-A second hop on the z170n applies **Retrieval-based Voice Conversion (RVC v2)** using a custom model (`great_sage_en.pth` + `.index`) trained for 400 epochs on 68 verified clips. This transforms the Kokoro output into the final target timbre. It runs on CUDA (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` at ~10,485 / 11,264 MiB VRAM.
+A second hop on z170n applies **Retrieval-based Voice Conversion (RVC) v2** using a custom model (`great_sage_en.pth` + `.index`) trained for 400 epochs on 68 verified English dub clips. It runs at 40 kHz with IVF298 indexing on CUDA GPU, co-resident with `llama-server.service` at ~10,485 / 11,264 MiB VRAM.
 
-### Autonomous Voice Optimizer (Nightly Training)
+### Autonomous Voice Training — GPT-SoVITS
 
-A systemd oneshot service (`raphael-tts-nightly-train.service`) fires daily at **03:00 AM** on the Orin Nano. It runs `autonomous_voice_optimizer.py` from `/opt/raphael-tts-dataset/train_sage/`, which can start/stop `gpt-sovits-backend` and `raphael-tts` via passwordless sudo (scoped in `/etc/sudoers.d/raphael-tts-train`).
+A nightly systemd timer (`raphael-tts-nightly-train.timer`, fires at 03:00) runs `autonomous_voice_optimizer.py` on the Orin Nano. It can start/stop `gpt-sovits-backend` and `raphael-tts` via passwordless sudoers rules scoped to those two services only.
 
 ---
 
@@ -55,32 +54,35 @@ A systemd oneshot service (`raphael-tts-nightly-train.service`) fires daily at *
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy-orin-multimodal.yml` | `agx-orin` | Initial STT + TTS + Vision deploy |
-| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M ONNX TTS upgrade |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 migration to Orin Nano |
-| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS nightly optimizer |
-| `migrate-raphael-voice.yml` | `thinkpad-p53` → `agx-orin` | Fine-tuned Piper voice export |
+| `deploy-orin-multimodal.yml` | `agx-orin` | STT + TTS + Vision sidecars |
+| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M model + DSP server |
+| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 stack (STT, TTS, RAG) |
+| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS training timer |
+| `migrate-raphael-voice.yml` | `thinkpad-p53` → `agx-orin` | Export fine-tuned ONNX voice |
 
-### Data Flow (Voice Pipeline)
+### Data Flow (Voice Output Pipeline)
 
-1. **Opener playback** — Pre-recorded WAV from `/static/openers/` plays instantly (0 ms), followed by a 380 ms cadence pause.
-2. **Hop 1 — Base Prosody** — The spoken body (capped to first 2 declarative sentences, ≤260 chars) is sent to `orin-nano:8880` (Kokoro). Synthesis runs in parallel while the opener plays.
-3. **Hop 2 — Neural Conversion** — Kokoro's 24 kHz WAV is forwarded to `z170n:8890` (RVC v2) for timbre transfer to the final Great Sage voice.
+1. **Opener playback** — Pre-recorded WAV files served from `/static/openers/` at 0 ms latency, followed by a 380 ms cadence pause.
+2. **Hop 1 — Base synthesis** (`orin-nano:8880`) — Kokoro-82M generates 24 kHz mono WAV (~1.7 s).
+3. **Hop 2 — Voice conversion** (`z170n:8890`) — RVC v2 resamples to 40 kHz with the Great Sage timbre.
+
+The spoken body is capped to the first 2 declarative sentences (≤260 characters) and fetched in parallel while the opener plays.
+
+### Key Ports & Endpoints
+
+- **STT:** `orin-nano:8001` — `POST /v1/audio/transcriptions`
+- **TTS:** `orin-nano:8880` — `POST /v1/audio/speech`
+- **RVC:** `z170n:8890` — neural voice conversion
 
 ### Systemd Units
 
-- **`raphael-tts.service`** — Kokoro TTS sidecar on port 8880
-- **`raphael-rvc.service`** — RVC voice conversion on z170n port 8890
-- **`raphael-tts-nightly-train.service`** — Oneshot timer at 03:00 daily
+- `raphael-tts.service` — Kokoro TTS server on Orin Nano
+- `raphael-rvc.service` — RVC voice conversion on z170n
+- `raphael-tts-nightly-train.service` — oneshot training job (timer-triggered at 03:00)
 
-### Key Configuration in `config.py`
+### Shared Venv & Dependencies
 
-```python
-STT_URL = f"http://{ORIN_NANO_HOST}:8001/v1/audio/transcriptions"
-TTS_URL = f"http://{ORIN_NANO_HOST}:8880/v1/audio/speech"
-```
-
-Both URLs resolve to `192.168.1.116` by default. The STT server code includes a hardcoded `HOMELAB_PROMPT` string that primes Whisper's decoder with correct spellings of infrastructure terms.
+The multimodal venv at `/opt/raphael-multimodal/venv` installs: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`. System packages include `ffmpeg` and `libsndfile1` for audio I/O.
 
 ---
 
@@ -89,12 +91,9 @@ Both URLs resolve to `192.168.1.116` by default. The STT server code includes a 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
 | **STT** | Speech-to-Text | Converts audio input into transcribed text for Raphael to process |
-| **TTS** | Text-to-Speech | Converts Raphael's text responses into audible speech |
-| **RVC** | Retrieval-based Voice Conversion | Second-hop neural model that transforms Kokoro's base voice into the final Great Sage timbre |
-| **ONNX** | Open Neural Network Exchange | Portable model format allowing inference across hardware without framework dependencies |
-| **DSP** | Digital Signal Processing | Post-synthesis audio shaping (pitch, reverb, stereo) to personalize the voice |
-| **MSE** | Mean Squared Error | Loss metric used to fit the DSP parameters to the target voice |
-| **VRAM** | Video RAM | GPU memory; RVC and
+| **TTS** | Text-to-Speech | Converts Raphael's text responses into audible speech output |
+| **RVC** | Retrieval-based Voice Conversion | Second-hop neural model that transforms generic TTS output into the Great Sage persona voice |
+| **ONNX** | Open Neural Network Exchange | Portable model format
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:52 AM EST.*
