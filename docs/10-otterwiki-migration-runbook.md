@@ -32,16 +32,15 @@ The `docker-compose.yml` defines a single service called `otterwiki`. It pulls t
 
 ### Ansible Playbook (`otterwiki.yml`)
 
-The playbook targets the `orin-nano` host group and runs with `become: true` (root). It performs these tasks in order:
+The playbook targets the `orin-nano` host group and runs with `become: true` (root). It performs five key tasks:
 
-- **Installs `docker-compose-v2`** via apt (cached for 1 hour).
+- **Installs `docker-compose-v2`** via apt so the host can manage the stack.
 - **Creates `/opt/otterwiki` and `/opt/otterwiki/app-data`** owned by `maynard` with mode `2775` (setgid ensures new files inherit the group).
 - **Deploys the compose file** with the full service definition inline.
-- **Ensures Docker is enabled and running** via systemd.
-- **Brings the stack up** with `docker compose up -d --remove-orphans`.
-- **Enforces recursive ownership** on `app-data` to guarantee UID/GID alignment.
+- **Ensures the Docker systemd service** is enabled and started.
+- **Brings the stack up** with `docker compose up -d --remove-orphans`, and enforces recursive ownership on `app-data`.
 
-A handler named **Recreate OtterWiki container** fires whenever the compose file changes, running `docker compose up -d --force-recreate` to apply config updates without manual SSH.
+A handler (`Recreate OtterWiki container`) fires whenever the compose file changes, running `docker compose up -d --force-recreate` to apply config updates cleanly.
 
 ---
 
@@ -56,7 +55,7 @@ Browser → Pi-hole DNS (wiki.home → orin-nano IP)
         → Git repo at /app-data/repository (version history)
 ```
 
-Pi-hole resolves `wiki.home` to the orin-nano node's IP. No reverse proxy or TLS termination is configured at this layer—traffic hits port 8080 directly on the host.
+Pi-hole resolves `wiki.home` to the orin-nano node's IP. Traffic hits port 8080 on the host, which Docker forwards to port 80 inside the container. All persistent state lives on the host filesystem under `/opt/otterwiki/app-data`, making backups and migrations straightforward.
 
 ### Migration Path
 
@@ -71,12 +70,8 @@ If the wiki needs to move to a new node, the runbook (`migrate-otterwiki.md`) pr
 
 - **Host port 8080** — the only exposed port; maps to container port 80
 - **`/opt/otterwiki/docker-compose.yml`** — service definition (deployed by Ansible)
-- **`/opt/otterwiki/app-data/`** — persistent bind mount; survives container recreation
-- **Systemd unit: `docker`** — must be enabled/started before the compose stack runs
-
-### Recent Changes
-
-The playbook now targets `orin-nano` (previously `sandbox`), installs `docker-compose-v2` (not the legacy `docker-compose` package), and uses mode `2775` with setgid for stricter group inheritance on the data directory.
+- **`/opt/otterwiki/app-data/`** — persistent bind mount for wiki content and Git history
+- **Docker systemd unit** — ensures the container runtime survives reboots; OtterWiki itself has no separate systemd unit (Docker's restart policy handles lifecycle)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 01:44 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 07:52 PM EST.*
