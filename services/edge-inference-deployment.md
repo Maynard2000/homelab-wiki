@@ -32,28 +32,23 @@ Key runtime flags from the systemd unit:
 - `-fa on` — flash attention enabled
 - `--lazy-mode on` — defer weight loading until first request
 - `--load-mode mmap` — memory-mapped model loading
-- `--spec-type draft-mtp --spec-draft-n-max 2` — speculative decoding with a draft multi-token-prediction head (2 draft tokens per step)
-- `--parallel 1 --slots` — single-slot parallelism
+- `--spec-type draft-mtp --spec-draft-n-max 2` — speculative decoding with a draft multi-token prediction head
+- `--parallel 1 --slots --metrics` — single-slot with metrics endpoint
 - `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0` — sampling parameters
 
-**Deployed by:** `deploy-agx-llamacpp-qwen4.yml` (primary) and `tune-agx-architect.yml` (architect variant with identical flags).
+The unit runs as user `maynard`, depends on `network-online.target` and `jetson-clocks.service`, and auto-restarts after 5 seconds on failure.
 
 ### STT Sidecar — Speech-to-Text
 
-A FastAPI server wrapping **faster-whisper** with the `small.en` model at `int8` precision. It exposes two endpoints:
-
-- `GET /health` — liveness probe returning model name
-- `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint accepting audio file uploads
-
-Runs inside an isolated Python venv at `/opt/raphael-multimodal/venv`.
+A FastAPI server wrapping **faster-whisper** with the `small.en` model at `int8` precision. It exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint on port `8001`, accepting audio file uploads and returning transcribed text. A `/health` endpoint is available for monitoring.
 
 ### TTS Sidecar — Text-to-Speech
 
-A FastAPI server wrapping **piper-tts** for low-latency speech synthesis. Voices are stored under `/opt/raphael-multimodal/tts/voices/`. Exposed on port `8880`.
+A **piper-tts** server on port `8880` for speech synthesis. Voices are stored under `/opt/raphael-multimodal/tts/voices/`. Runs inside the same isolated Python venv as the STT sidecar.
 
-### Vision Model — Qwen2.5-VL-7B
+### Vision Model — On-Demand Multimodal
 
-An on-demand multimodal model served via `llama-server` on port `8082`. Uses the **Q4_K_M** quantized GGUF with a companion **mmproj-F16** projection file for vision encoding. Downloaded from Hugging Face (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) by the multimodal playbook.
+**Qwen2.5-VL-7B-Instruct** (Q4_K_M quantization) with its `mmproj-F16.gguf` projection file, served on port `8082`. This enables image understanding and multimodal reasoning at the edge. Models are downloaded from Hugging Face (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) into `/opt/models/qwen2.5-vl-7b/`.
 
 ---
 
@@ -61,36 +56,27 @@ An on-demand multimodal model served via `llama-server` on port `8082`. Uses the
 
 ### Ansible Playbooks
 
-| Playbook | Target | Role |
-|---|---|---|
-| `deploy-agx-llamacpp-qwen4.yml` | `agx-orin` | Core LLM server + systemd unit |
-| `tune-agx-architect.yml` | `agx-orin` | Architect variant of LLM unit |
-| `deploy-orin-multimodal.yml` | `agx-orin` | STT, TTS, vision sidecars |
+Two playbooks manage the Orin:
 
-### Systemd Unit Details
-
-The LLM server runs as a systemd service under user `maynard`:
-
-- **After:** `network-online.target`, `jetson-clocks.service` (ensures GPU clocks are pinned before inference starts)
-- **Environment:** `PATH` includes `/usr/local/cuda/bin`; `LD_LIBRARY_PATH` set to `/usr/local/cuda/lib64`
-- **Restart policy:** `Restart=always`, `RestartSec=5`
-- **WantedBy:** `multi-user.target`
+- **`deploy-agx-llamacpp-qwen4.yml`** — installs the llama.cpp build, writes the systemd unit for the core LLM server, and configures model paths and bind addresses via variables.
+- **`deploy-orin-multimodal.yml`** — installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv at `/opt/raphael-multimodal/venv`, installs `faster-whisper`, `piper-tts`, `FastAPI`, `uvicorn`, and `onnxruntime`, downloads the vision model GGUF files, and writes the STT/TTS server scripts.
 
 ### Directory Layout
 
-- `/opt/llama.cpp/build/bin/llama-server` — compiled CUDA binary
-- `/opt/models/` — GGUF model files (Qwen4-35B shards, Qwen2.5-VL-7B)
-- `/opt/raphael-multimodal/` — STT/TTS code, venv, voices
-- `/opt/raphael-multimodal/venv/` — isolated Python environment with `faster-whisper`, `piper-tts`, `fastapi`, `uvicorn`, `onnxruntime`, `soundfile`, `numpy`
+- `/opt/llama.cpp/build/bin/llama-server` — core inference binary
+- `/opt/raphael-multimodal/` — multimodal sidecar root
+- `/opt/raphael-multimodal/stt/server.py` — STT FastAPI app
+- `/opt/raphael-multimodal/tts/` — TTS app and voices
+- `/opt/models/qwen2.5-vl-7b/` — vision model GGUF files
 
 ### Data Flow
 
-1. **Text requests** hit `:8080` → llama-server generates completions via CUDA-accelerated Qwen4-35B.
-2. **Audio requests** hit `:8001` → faster-whisper transcribes to text, which can be piped into the LLM.
-3. **Text-to-speech requests** hit `:8880` → piper-tts synthesizes audio from LLM output.
-4. **Image/multimodal requests** hit `:8082` → Qwen2.5-VL-7B processes vision+text prompts on demand.
+1. **Audio input** → STT sidecar (`:8001`) transcribes to text
+2. **Text** → llama-server (`:8080`) generates LLM response
+3. **Response text** → TTS sidecar (`:8880`) synthesizes speech output
+4. **Image input** → Vision model (`:8082`) provides multimodal understanding
 
-All services share the same physical GPU. The `--lazy-mode on` and `--load-mode mmap` flags on the core LLM server allow the vision model to load/unload without evicting the primary model permanently from memory.
+All services expose OpenAI-compatible or REST APIs, allowing upstream orchestrators to route requests without custom client code.
 
 ---
 
@@ -98,17 +84,20 @@ All services share the same physical GPU. The `--lazy-mode on` and `--load-mode 
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU programming platform; enables llama.cpp to offload inference to the Orin's GPU |
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp for efficient local inference |
-| **STT** | Speech-to-Text | Converts audio input to text so the LLM can process voice commands |
-| **TTS** | Text-to-Speech | Converts LLM text output back to spoken audio for voice responses |
-| **KV-cache** | Key-Value Cache | Stores attention key/value tensors between tokens; quantized here to `q8_0` to save VRAM |
-| **MTP** | Multi-Token Prediction | Speculative decoding technique where a draft head predicts multiple tokens ahead, boosting throughput |
-| **mmproj** | Multimodal Projection | Companion file that encodes image patches into embeddings the LLM can consume |
-| **IaC** | Infrastructure as Code | Ansible playbooks define all services declaratively — no manual SSH configuration |
-| **GGUF quantization (Q4_K_M, UD-IQ4_XS)** | — | Quantization schemes that compress model weights to fit in limited VRAM with minimal quality loss |
-| **mmap** | Memory-Mapped I/O | Loads model files as memory-mapped regions, allowing the OS to page weights in/out efficiently |
-| **Flash Attention
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU programming platform; enables llama.cpp to offload all layers to the Orin's GPU |
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp for efficient loading |
+| **KV-cache** | Key-Value Cache | Stores attention key/value tensors during inference; quantized here to `q8_0` to save memory |
+| **STT** | Speech-to-Text | Converts audio to text; handled by the faster-whisper sidecar |
+| **TTS** | Text-to-Speech | Converts text to audio output; handled by piper-tts |
+| **MTP** | Multi-Token Prediction | Speculative decoding technique where a draft head predicts multiple tokens ahead |
+| **IaC** | Infrastructure as Code | Ansible playbooks define the entire Orin setup declaratively |
+| **API** | Application Programming Interface | All services expose HTTP APIs for programmatic access |
+| **GGML** | GGML Machine Learning Library | The underlying tensor library in llama.cpp that GGUF models use |
+| **ONNX** | Open Neural Network Exchange | Runtime used by piper-tts for efficient model inference |
+| **eMMC** | Embedded MultiMediaCard | The Orin's 128 GB onboard storage for models and binaries |
+| **TPU** | Tensor Processing Unit | The Orin's dedicated AI accelerator hardware |
+| **FFMPEG** | Fast Forward MPEG | Audio/video processing library required by the STT sidecar |
+| **Venv** | Virtual Environment | Isolated Python environment preventing dependency conflicts between sidecars |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:47 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:31 AM EST.*
