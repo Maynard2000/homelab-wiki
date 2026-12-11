@@ -28,88 +28,100 @@ Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
 2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the tier without an LLM call.
-3. **LLM fallback** — Short ambiguous prompts are sent to `qwen2.5-3b-instruct` with a 2.5-second timeout and `max_tokens: 6` for classification.
-4. **Default** — If the LLM call fails or times out, the prompt defaults to CODE (or STRATEGY if strategy keywords are present).
+3. **Short-prompt heuristic** — Prompts ≤ 4 words with no known target names default to CHAT.
+4. **LLM fallback** — A 2.5-second-timeout call to `qwen2.5-3b-instruct` via `ROUTER_URL` classifies the prompt. If the LLM call fails, the system falls back to keyword matching and defaults to CODE.
 
 ---
 
-## Tool Scoping & Latency Optimisation
-
-Recent commits (`b841af6`, `885434c`) introduced **tier-aware static/lean tool scoping** to reduce prefill latency and unified RAM pressure on memory-constrained nodes:
-
-- **`agx-orin`** (32B, 64K context): uses a **static full tool prefix** — all tools are injected into the system prompt. The `active_ctx_limit` was synced to 32768 tokens (`b28c9f1`).
-- **8K-context nodes** (e.g., `z170n`): use **lean `core_ro` scoping** — only a minimal subset of read-only tools is injected, keeping the prompt short enough to fit within the smaller context window.
-- **`find_tool`** (`2c1e1fb`): a meta-tool added to `capability_gate` base scoping so that even lean-scoped nodes can discover and invoke tools not in their default prefix.
-
-This two-tier scoping strategy means the model never sees more tools than its context budget can handle, reducing time-to-first-token and avoiding OOM conditions on smaller nodes.
-
----
-
-## Complete Tool Table
-
-Tools are grouped by domain. Each exposes a `run()` function callable by the Raphael control plane.
+## Tool Categories
 
 ### Infrastructure & Cluster Monitoring
 
-| Tool File | `TOOL_NAME` | Description |
-|-----------|-------------|-------------|
-| `audit_node.py` | `audit_node` | Read-only baseline/disk audit on a target node |
-| `check_docker.py` | `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health.py` | `cluster_health` | Fast role-aware health check across all nodes |
-| `cluster_temps.py` | `cluster_temps` | CPU/GPU temperatures (°C) across all nodes |
-| `cluster_uptime.py` | `cluster_uptime` | Uptime and 1-min load average across all nodes |
-| `discover_nodes.py` | `discover_nodes` | Discover and enumerate cluster nodes |
-| `hardware_inventory.py` | `hardware_inventory` | Hardware specs (RAM, DIMM, motherboard, GPU) |
-| `inspect_docker.py` | `inspect_docker` | Read-only Docker inspection over SSH on a target node |
-| `read_inventory.py` | `read_inventory` | List all cluster machines, IPs, OS, hardware from inventory.json |
-| `du_disk_usage.py` | `du_disk_usage` | Disk usage reporting |
-| `update_topology_cfg.py` | `update_topology_cfg` | Track/add/remove node services, mounts, alert thresholds |
+| Tool | Purpose |
+|------|---------|
+| `audit_node.py` | Read-only OS/package/disk baseline on a target node |
+| `check_docker.py` | Docker service status + running containers across all nodes |
+| `cluster_health.py` | Role-aware health check across all cluster nodes |
+| `cluster_temps.py` | CPU/GPU temperatures in °C across all nodes |
+| `cluster_uptime.py` | Uptime and 1-minute load average across all nodes |
+| `read_inventory.py` | List all known machines, IPs, OS, hardware, RAM, GPUs |
+| `hardware_inventory.py` | Hardware spec discovery |
+| `discover_nodes.py` | Network node discovery |
+| `inspect_docker.py` | Read-only Docker inspection on a specific node via SSH |
+| `du_disk_usage.py` | Disk usage analysis |
+| `update_topology_cfg.py` | Track node services, mounts, alert thresholds |
 
 ### Code & Repository Operations
 
-| Tool File | `TOOL_NAME` | Description |
-|-----------|-------------|-------------|
-| `code_audit_indexer.py` | `code_audit_indexer` | Graph-augmented RAG audit of a source file with ranked snippets |
-| `git_sync.py` | `git_sync` | Non-destructive stage/commit/push for raphael or homelab-iac |
-| `grep_repo.py` | `grep_repo` | Regex search across repos with context lines |
-| `read_file.py` | `read_file` | Read a local text/Markdown/YAML/Python file |
-| `repo_map.py` | `repo_map` | Full file list, AST functions/routes, config keys of a repo |
-| `scout_and_surgery.py` | `scout_and_surgery` | Multi-file code surgery workflow |
-| `scan_source_directories.py` | `scan_source_directories` | Scan source directories for analysis |
-| `restart_service.py` | `restart_service` | Restart allowlisted service (e.g., `raphael-web`) after patches |
+| Tool | Purpose |
+|------|---------|
+| `code_audit_indexer.py` | Graph-augmented RAG indexing of source files for patching |
+| `git_sync.py` | Non-destructive stage/commit/push to raphael or homelab-iac |
+| `grep_repo.py` | Regex search across repos with context lines |
+| `read_file.py` | Read local text/Markdown/YAML/Python files |
+| `repo_map.py` | Full file list, AST functions/routes, config keys of a repo |
+| `scout_and_surgery.py` | Multi-file code surgery workflow |
+| `scan_source_directories.py` | Scan source directories for analysis |
+| `restart_service.py` | Restart allowlisted services (e.g., `raphael-web`) |
+| `create_tool.py` | Scaffold a new tool module |
+| `find_tool.py` | Search the tool registry |
 
-### Knowledge & Search
+### Knowledge & RAG
 
-| Tool File | `TOOL_NAME` | Description |
-|-----------|-------------|-------------|
-| `rag_search.py` | `rag_search` | Semantic vector search across playbooks/docs/OtterWiki via Qdrant |
-| `sync_rag.py` | `sync_rag` | Trigger RAG re-indexing |
-| `web_search.py` | `web_search` | Public web search for docs, releases, troubleshooting |
-| `fetch_url.py` | `fetch_url` | Fetch and extract readable text from an HTTP/HTTPS URL |
-| `search_history.py` | `search_history` | Search conversation/command history |
-| `remember_fact.py` | `remember_fact` | Persist a fact for future recall |
+| Tool | Purpose |
+|------|---------|
+| `rag_search.py` | Retrieval-Augmented Generation search over indexed docs/lessons |
+| `sync_rag.py` | Sync and re-index RAG knowledge base |
+| `remember_fact.py` | Persist a fact to long-term memory |
+| `search_history.py` | Search past conversation/tool history |
+| `save_skill.py` | Append a validated runbook to SKILLS.md |
+| `wiki_read.py` | List or read Markdown pages on wiki.home |
+| `wiki_write.py` | Create/update a wiki page and commit to Git |
+| `wiki_manage.py` | Move/rename/delete wiki pages or trigger Qdrant re-index |
+| `wiki_search.py` | Search wiki content |
+| `curate_wiki.py` | Wiki curation and maintenance |
 
-### Wiki Management
+### Web & External
 
-| Tool File | `TOOL_NAME` | Description |
-|-----------|-------------|-------------|
-| `wiki_read.py` | `wiki_read` | List or read Markdown pages in wiki.home |
-| `wiki_write.py` | `wiki_write` | Create/update a Markdown page and commit to Git |
-| `wiki_manage.py` | `wiki_manage` | Move/rename/delete pages or trigger Qdrant re-index |
-| `wiki_search.py` | `wiki_search` | Search wiki pages |
-| `curate_wiki.py` | `curate_wiki` | Curate and organise wiki content |
+| Tool | Purpose |
+|------|---------|
+| `web_search.py` | Public web search for docs, releases, troubleshooting |
+| `fetch_url.py` | Fetch and extract readable text from an HTTP/HTTPS URL |
+| `vision_analyze.py` | Analyze images via Qwen2.5-VL-7B on agx-orin |
 
-### Output & Spooled Logs
+### Output & Spool
 
-| Tool File | `TOOL_NAME` | Description |
-|-----------|-------------|-------------|
-| `read_output.py` | `read_output` | Read a line range from spooled logs in `/tmp/raphael_out/` |
-| `search_output.py` | `search_output` | Search spooled command output |
-
-### Meta & Lifecycle
-
-| Tool File | `TOOL_NAME` | Description |
-|-----------|
+| Tool | Purpose |
+|------|---------|
+| `read_output.py` | Read line ranges from spooled logs in `/tmp/raphael_out/` |
+| `search_output.py` | Search spooled command output |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:06 PM EST.*
+
+## Deployment & Wiring
+
+The entire stack is deployed via the `ai-master.yml` Ansible playbook:
+
+- **Service unit**: `raphael.service` (user-scoped systemd) runs `uvicorn web:app` bound to `127.0.0.1` on `{{ raphael_port }}`.
+- **Virtual environment**: `{{ runner_dir }}/.venv` holds all Python dependencies.
+- **Working directory**: `{{ runner_dir }}` (i.e., `~/lab-runner`).
+- **Restart policy**: `Restart=always`, `RestartSec=3` — the service self-heals on crash.
+- **Retired services**: Hermes and SkillClaw are explicitly disabled/stopped to prevent port conflicts or resource waste.
+
+The TTS (text-to-speech) subsystem is deployed separately via `deploy_raphael_tts_ubuntu.yml`, which installs `espeak-ng`, `yt-dlp`, and Piper TTS with `onnxruntime-gpu` in its own virtualenv under `{{ piper_dir }}`. Voice models are exported as ONNX (`.onnx.json`) via `migrate-raphael-voice.yml`.
+
+Recent commits show active development on `rag_search.py`: it now fast-paths OOM, incident, and lesson queries directly to RAG, prepends matching `docs/LESSONS.md` entries, and keeps results inline when verified lessons match — reducing round-trips for common operational questions.
+
+---
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Meaning | Why It Matters Here |
+|------|---------|---------------------|
+| **RAG** | Retrieval-Augmented Generation | `rag_search.py` retrieves relevant docs/lessons before the LLM generates an answer, grounding responses in real homelab data |
+| **AST** | Abstract Syntax Tree | `repo_map.py` parses Python ASTs to map functions/routes without executing code |
+| **OOM** | Out of Memory | Fast-pathed to RAG so Raphael can instantly surface past OOM incident resolutions |
+| **TTS** | Text-to-Speech | Piper TTS with ON
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:14 PM EST.*
