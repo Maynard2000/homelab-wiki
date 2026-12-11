@@ -22,85 +22,79 @@ The architecture promotes five core principles:
 | `orin-nano` (`192.168.1.116`) | Jetson Orin NX, Orin GPU | 15.3 GB | Tier-0: Sensory & Memory |
 | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K, GTX 1080 Ti | 15.1 GB | Tier-1: Fast Tactician |
 | `agx-orin` (`192.168.1.128`) | Jetson AGX Orin, Orin GPU | 30 GB | Tier-2: Deep Strategist |
-| `pihole` (`192.168.1.2`) | Raspberry Pi 4B, no GPU | 3.7 GB | DNS / Ad-blocking |
-| `sandbox` (`192.168.1.99`) | Raspberry Pi 4B, no GPU | 3.7 GB | Experimentation |
-| `appliance` (`192.168.1.167`) | Raspberry Pi 4B, no GPU | 7.6 GB | Edge Appliance |
-| `worker-01` (`192.168.1.196`) | Raspberry Pi 4B, no GPU | 3.7 GB | General Worker |
+| `pihole` (`192.168.1.2`) | RPi 4B, no GPU | 3.7 GB | DNS / Ad-blocking |
+| `sandbox` (`192.168.1.99`) | RPi 4B, no GPU | 3.7 GB | Experimentation |
+| `appliance` (`192.168.1.167`) | RPi 4B, no GPU | 7.6 GB | Utility / Edge |
+| `worker-01` (`192.168.1.196`) | RPi 4B, no GPU | 3.7 GB | General Worker |
 
 ---
 
-## The 3-Tier Inference Architecture
-
-Each tier runs a dedicated `llama-server` instance serving a specific model class, isolated on its own hardware:
+## The Three Inference Tiers
 
 ### Tier-0 — Sensory & Memory (`orin-nano`)
 
-- **Model:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port `8085` (router/triage)
-- **Services:** STT (port `8001`), TTS (port `8880`), Mapper (port `8003`)
-- **Purpose:** Handles voice transcription, speech synthesis, router triage, and context mapping. Lightweight enough to run real-time audio pipelines without blocking inference.
+The Jetson Orin NX acts as the **perception gateway**. It hosts lightweight, latency-sensitive services that feed structured data into the control plane:
+
+- **Router/Triage** (`:8085`) — a fast 3B model (`Qwen2.5-3B-Instruct-Q4_K_M.gguf`) that classifies incoming requests and decides which tier should handle them.
+- **STT** (`:8001`) — speech-to-text transcription endpoint (`/v1/audio/transcriptions`).
+- **TTS** (`:8880`) — text-to-speech synthesis endpoint (`/v1/audio/speech`).
+- **Mapper** (`:8003`) — context mapping and wiki integration service.
+
+All services run as systemd units on Ubuntu 22.04.5 LTS with Docker enabled.
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
 
-- **Model:** `qwen2.5-coder-7b` on port `8080`
-- **Hardware:** GTX 1080 Ti discrete VRAM (11 GB)
-- **Purpose:** High-speed code generation and tactical queries. Dedicated discrete VRAM means zero contention with other workloads.
+The GTX 1080 Ti (11 GB discrete VRAM) runs a **coding-focused model** for rapid, tactical tasks:
+
+- **llama-server** (`:8080`) — serves `qwen2.5-coder-7b` via an OpenAI-compatible API.
+- Bare-metal deployment (no Docker) on Ubuntu 26.04.1 LTS for maximum VRAM utilization.
+- Configured as `Z170N_LLM_URL` in `config.py`, reachable at `http://192.168.1.103:8080/v1`.
+
+This tier handles code generation, file edits, and quick Q&A where speed matters more than depth.
 
 ### Tier-2 — Deep Strategist (`agx-orin`)
 
-- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` on port `8080`
-- **Services:** Qdrant vector DB (port `6333`), Raphael-RAG (port `8002`)
-- **Purpose:** Complex multi-step planning, architectural reasoning, and RAG-augmented deep analysis. 30 GB unified memory accommodates the 35B MoE model.
+The Jetson AGX Orin (30 GB unified memory) hosts the **heavy reasoning model** and the vector database:
+
+- **llama-server** (`:8080`) — serves `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B Mixture-of-Experts model, ~20 GB on disk).
+- **Qdrant** (`:6333`) — vector similarity database for semantic search.
+- **Raphael-RAG** (`:8002`) — the RAG pipeline service that embeds queries, searches Qdrant, and returns relevant context chunks.
+
+All three run as systemd units (`llama-server.service`, `qdrant.service`, `raphael-rag.service`) on Ubuntu 22.04.5 LTS.
 
 ---
 
 ## Control Plane (`ai-master`)
 
-The `ai-master` node runs **no model weights**. It hosts:
+The `ai-master` node runs **no GPU and no model weights**. It hosts:
 
-- **Raphael Runner** — Python/FastAPI orchestrator with a 4-phase state machine: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`
-- **Router Triage** — classifies incoming queries and dispatches to the correct tier
-- **Tool Registry** — manages available tools and their invocation schemas
-- **Wiki Planner** — auto-generates and curates documentation pages
+- **Raphael Runner** — the Python/FastAPI orchestrator (`runner.py`, `web.py`) that receives user requests, applies the 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE), and routes work to the appropriate tier.
+- **Tool Registry** — declarative tool definitions with safety invariants (mutating tools are gated).
+- **Wiki Planner** (`_wiki_planner.py`) — auto-discovers documentation subjects, queries RAG for context, and generates wiki pages.
+- **Watchdog & Ticketing** — 2-stage stall abort, ticket deduplication, and secret redaction for operational monitoring.
 
-Configuration flows through `config.py` and `.env`, with all service URLs resolved from environment variables pointing to the appropriate tier endpoints.
+The control plane reads `config.py` to resolve all downstream URLs and selects models via `router_triage.py`.
 
 ---
 
 ## Data Flow & Wiring
 
-1. **User query** arrives at `ai-master` control plane
-2. **Router triage** (`orin-nano:8085`) classifies complexity
-3. **Fast-path queries** (OOM, incidents, lessons) route directly to `rag_search`
-4. **Simple tactical queries** → `maynard-Z170N:8080` (Tier-1)
-5. **Deep reasoning** → `agx-orin:8080` (Tier-2)
-6. **RAG pipeline** queries Qdrant (`agx-orin:6333`) via `raphael-rag` (`agx-orin:8002`)
-7. **Voice I/O** handled entirely on `orin-nano` (STT `:8001`, TTS `:8880`)
-
-All nodes communicate over the LAN via HTTP. SSH key-based auth (`SSH_USER`, `SSH_KEY_PATH`) enables Ansible provisioning from the control plane.
-
----
-
-## Deployment & IaC
-
-- **Ansible playbooks** in `~/homelab-iac` define all services declaratively
-- **`profile_infra.yaml`** tracks defined vs. detected state per node, with drift detection
-- **`inventory.json`** is the machine-observed source of truth, refreshed by discovery
-- **systemd units** manage all services (`qdrant.service`, `llama-server.service`, `raphael-rag.service`)
-- **Git commits** trigger `sync_rag` and Qdrant re-indexing, keeping semantic search current
+1. **User request** arrives at `ai-master` (FastAPI).
+2. **Router triage** on `orin-nano:8085` classifies the request (simple vs. complex).
+3. **Simple/coding** → forwarded to `maynard-Z170N:8080` (Tier-1, fast).
+4. **Complex/planning** → forwarded to `agx-orin:8080` (Tier-2, deep).
+5. **RAG augmentation** — before inference, the runner queries `agx-orin:8002` for relevant context chunks from Qdrant.
+6. **Voice I/O** — STT/TTS on `orin-nano` handles audio in/out.
+7. **IaC state** — `profile_infra.yaml` declares desired service states; Ansible playbooks in `~/homelab-iac` enforce them. Drift is detected by comparing `defined` vs. `detected` roles.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Meaning | Why It Matters Here |
+| TLA / Term | Full Name | Why It Matters Here |
 |:---|:---|:---|
-| IaC | Infrastructure as Code | All node provisioning is declarative via Ansible YAML—no manual SSH config |
-| RAG | Retrieval-Augmented Generation | Qdrant + raphael-rag give the LLM access to indexed homelab knowledge |
-| STT | Speech-to-Text | Voice transcription runs on orin-nano (`:8001`) |
-| TTS | Text-to-Speech | Speech synthesis runs on orin-nano (`:8880`) |
-| MoE | Mixture of Experts | Qwen4-35B-A3B uses MoE architecture—only 3B active params despite 35B total |
-| OOM | Out of Memory | Fast-path routing catches OOM queries for instant incident response |
-|
+| IaC | Infrastructure as Code | All node configs are declarative YAML/JSON in Git, not manual SSH edits |
+| RAG | Retrieval-Augmented Generation |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:40 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 11:52 PM EST.*
