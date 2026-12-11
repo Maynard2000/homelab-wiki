@@ -33,22 +33,22 @@ Key runtime flags from the systemd unit:
 - `--lazy-mode on` — defer weight loading until first request
 - `--load-mode mmap` — memory-mapped model loading
 - `--spec-type draft-mtp --spec-draft-n-max 2` — speculative decoding with a draft multi-token prediction head
-- `--parallel 1 --slots --metrics` — single-slot with metrics endpoint
+- `--parallel 1 --slots --metrics` — single-slot, metrics-enabled
 - `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0` — sampling parameters
 
-The unit runs as user `maynard`, depends on `network-online.target` and `jetson-clocks.service`, and auto-restarts on failure with a 5-second cooldown.
+The unit runs as user `maynard`, depends on `network-online.target` and `jetson-clocks.service`, and restarts automatically after 5 seconds on failure.
 
 ### STT Sidecar — Speech-to-Text
 
-A FastAPI server wrapping **faster-whisper** (Whisper `small.en`, int8 quantized). It exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint on port `8001`. Audio files are uploaded, written to a temp file, and transcribed. A `/health` endpoint confirms model readiness.
+A **FastAPI** server wrapping **faster-whisper** (model `small.en`, int8 quantized). It exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint on port `8001`. Audio files are uploaded, written to a temp file, and transcribed. A `/health` endpoint confirms readiness.
 
 ### TTS Sidecar — Text-to-Speech
 
-A FastAPI server using **piper-tts** for low-latency speech synthesis on port `8880`. Voice model files are stored under `/opt/raphael-multimodal/tts/voices/`.
+A **piper-tts** server on port `8880` for speech synthesis. Voices are stored under `/opt/raphael-multimodal/tts/voices/`. Runs inside the same Python venv as STT.
 
 ### Vision Model — On-Demand Multimodal
 
-**Qwen2.5-VL-7B-Instruct** (Q4_K_M quantization) with its `mmproj-F16.gguf` projection file, served via `llama-server` on port `8082`. This enables image understanding and visual Q&A at the edge. The model is downloaded from HuggingFace (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) by the deploy playbook.
+**Qwen2.5-VL-7B** (Q4_K_M quantized GGUF + F16 mmproj projection file) served on port `8082` via the same `llama-server` binary. Downloaded from Hugging Face (`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) during deployment. Used for image understanding and multimodal tasks.
 
 ---
 
@@ -56,22 +56,28 @@ A FastAPI server using **piper-tts** for low-latency speech synthesis on port `8
 
 ### Ansible Playbooks
 
-Two primary playbooks manage the Orin:
+Two playbooks manage the Orin:
 
-- **`deploy-agx-llamacpp-qwen4.yml`** — installs the llama.cpp binary, writes the systemd unit for the core LLM server, and configures environment variables (`CUDA` paths, `LD_LIBRARY_PATH`).
-- **`deploy-orin-multimodal.yml`** — installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv at `/opt/raphael-multimodal/venv`, installs `faster-whisper`, `piper-tts`, `onnxruntime`, and `FastAPI`, downloads the Qwen2.5-VL-7B GGUF + mmproj files, and writes the STT/TTS server scripts.
+- **`deploy-agx-llamacpp-qwen4.yml`** — installs the CUDA build of llama.cpp, writes the systemd unit for the core LLM server, and configures model paths.
+- **`deploy-orin-multimodal.yml`** — installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates a Python venv at `/opt/raphael-multimodal/venv`, installs `faster-whisper`, `piper-tts`, `FastAPI`, `uvicorn`, and `onnxruntime`, downloads the vision model, and writes the STT/TTS server scripts.
 
 ### Directory Layout
 
-- `/opt/llama.cpp/build/bin/llama-server` — the CUDA inference binary
-- `/opt/models/` — GGUF model files (Qwen4-35B shards, Qwen2.5-VL-7B)
-- `/opt/raphael-multimodal/` — STT/TTS sidecar code, venv, and voice data
+| Path | Contents |
+|---|---|
+| `/opt/llama.cpp/build/bin/` | llama-server binary |
+| `/opt/models/` | GGUF model files |
+| `/opt/models/qwen2.5-vl-7b/` | Vision model + mmproj |
+| `/opt/raphael-multimodal/` | STT/TTS scripts, venv, voices |
 
 ### Data Flow
 
-1. Upstream orchestrator sends requests to `agx-orin:8080` (LLM), `:8001` (STT), `:8880` (TTS), or `:8082` (vision).
-2. All services expose OpenAI-compatible or REST APIs, making them drop-in replacements for cloud endpoints.
-3. The systemd unit ensures `llama-server` starts after network and clock services are ready, with automatic restart on crash.
+1. **Text requests** hit `llama-server` on port `8080` → OpenAI-compatible chat completions API.
+2. **Audio requests** hit the STT sidecar on port `8001` → transcribed text can be piped into the LLM.
+3. **TTS requests** hit port `8880` → LLM output converted to speech.
+4. **Image/multimodal requests** hit the vision model on port `8082` → image understanding fed back into reasoning.
+
+All services run as user `maynard`, are managed by systemd (for llama-server) or uvicorn (for sidecars), and are idempotently deployed via Ansible.
 
 ---
 
@@ -79,21 +85,18 @@ Two primary playbooks manage the Orin:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **LLM** | Large Language Model | The core workload — Qwen4-35B runs on-device for text generation |
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp |
-| **KV-cache** | Key-Value Cache | Stores attention keys/values; quantized to `q8_0` to fit 12 GB RAM |
-| **STT** | Speech-to-Text | Converts audio to text via faster-whisper sidecar |
-| **TTS** | Text-to-Speech | Synthesizes speech from text via piper-tts sidecar |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; all inference is GPU-accelerated |
-| **API** | Application Programming Interface | All services expose HTTP APIs for programmatic access |
-| **GGUF** | GPT-Generated Unified Format | Model file format enabling efficient local inference |
-| **MTP** | Multi-Token Prediction | Speculative decoding technique — draft head predicts 2 tokens ahead |
-| **IaC** | Infrastructure as Code | Ansible playbooks declaratively configure the entire node |
-| **ONNX** | Open Neural Network Exchange | Runtime used by piper-tts for efficient model inference |
-| **eMMC** | embedded MultiMediaCard | The 128 GB onboard flash storage holding models and binaries |
-| **TPU** | Tensor Processing Unit | The Orin's onboard AI accelerator for neural network workloads |
-| **REST** | Representational State Transfer | The HTTP-based API style used by STT/TTS sidecars |
-| **Venv** | Virtual Environment | Isolated Python environment preventing dependency conflicts |
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp; enables efficient loading on edge hardware |
+| **KV-cache** | Key-Value Cache | Stores attention keys/values during inference; quantized to `q8_0` here to save memory on the 12 GB Orin |
+| **STT** | Speech-to-Text | Converts audio to text; the faster-whisper sidecar handles this on the edge node |
+| **TTS** | Text-to-Speech | Converts text to audio output; piper-tts provides lightweight synthesis |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; all inference on the Orin uses CUDA acceleration |
+| **MTP** | Multi-Token Prediction | Speculative decoding technique; a draft head predicts multiple tokens to speed up generation |
+| **mmproj** | Multimodal Projection | A small model file that maps image embeddings into the LLM's token space for vision tasks |
+| **IaC** | Infrastructure as Code | Ansible playbooks define the entire Orin setup declaratively — reproducible, version-controlled |
+| **OOM** | Out of Memory | Critical risk on a 12 GB node; quantization (`q8_0` KV-cache, Q4_K_M weights) and mmap loading prevent OOM |
+| **API** | Application Programming Interface | All services expose HTTP APIs (OpenAI-compatible) so upstream orchestrators can call them uniformly |
+| **GGUF shards** | — | Large models split into multiple files; llama-server loads them sequentially via the entry file |
+| **venv** | Virtual Environment | Python isolation; keeps STT/TTS dependencies separate from system packages |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 02:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:50 PM EST.*
