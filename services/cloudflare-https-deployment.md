@@ -38,63 +38,68 @@ FROM caddy:2-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 ```
 
-This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a specific TXT record that Caddy requests via the Cloudflare API. This is the only way to obtain a wildcard certificate on a machine that is not publicly reachable from the internet (no inbound port 80/443 needed).
+This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a specific TXT record, which Caddy automates via the API. Because the challenge happens at the DNS layer (not HTTP), it works for wildcard certificates without exposing any internal service to the internet.
 
-### Caddyfile — Route Definitions
+### Caddyfile Routing
 
-The Caddyfile deployed to `/opt/infra/caddy/Caddyfile` defines a single wildcard site block with named matchers for each service:
+The Caddyfile defines a single wildcard site block (`*.maynard-homelab.dev`) with named matchers for each service:
 
-| Service | Hostname | Backend |
-|---------|----------|---------|
+| Service | Hostname | Upstream |
+|---------|----------|----------|
 | Pi-hole | `pihole.maynard-homelab.dev` | `host.docker.internal:8080` |
 | Jellyfin | `jellyfin.maynard-homelab.dev` | `192.168.1.10:8096` |
 | Immich | `immich.maynard-homelab.dev` | `192.168.1.10:2283` |
 | Raphael | `raphael.maynard-homelab.dev` | `host.docker.internal:8090` |
 | Wiki | `wiki.maynard-homelab.dev` | `192.168.1.116:8080` |
 
-Each service uses a Caddyfile `@matcher` block keyed on the `host` directive, then a `handle` block that reverse-proxies to the appropriate backend. The TLS block at the top instructs Caddy to use the Cloudflare DNS plugin for automatic certificate issuance and renewal.
+Each `@matcher` block uses Caddy's `host` matcher to route by subdomain, then `reverse_proxy` forwards traffic to the correct internal IP and port. The `host.docker.internal` references indicate services running in Docker containers on the same host as Caddy.
 
-## How It Is Wired Together
+### Token Management
 
-1. **Play 1 (localhost):** The playbook queries the Cloudflare API to look up the zone ID for `maynard-homelab.dev`, checks whether a wildcard A record already exists, and creates or updates it to point at `192.168.1.2` with a 120-second TTL.
+The Cloudflare API token is stored in two places:
 
-2. **Play 2 (pihole):** The playbook SSHes into `pihole` and:
-   - Writes the Cloudflare API token to `/opt/infra/.env` with restrictive permissions (`0600`).
-   - Writes the custom `Dockerfile` to `/opt/infra/caddy/Dockerfile`.
-   - Writes the full `Caddyfile` to `/opt/infra/caddy/Caddyfile`.
-   - Builds and runs the Caddy container (via Docker Compose or `docker run`), which reads the token from the `.env` file.
+1. **`.env.cloudflare`** in the repo — source of truth, used by the Ansible playbook at deploy time
+2. **`/opt/infra/.env`** on `pihole` — runtime copy with `0600` permissions, read by Caddy via `{env.CLOUDFLARE_API_TOKEN}`
 
-3. **Certificate flow:** When Caddy starts, it contacts the Cloudflare API to create a DNS TXT record for the ACME challenge. Cloudflare propagates it, Let's Encrypt verifies it, and Caddy receives the wildcard certificate. Renewal is automatic — Caddy re-issues before expiry using the same DNS-01 flow.
+This separation keeps the token out of Caddy's config file while making it available as an environment variable at runtime.
 
-4. **Traffic flow:** A client resolves `jellyfin.maynard-homelab.dev` → gets `192.168.1.2` from the wildcard DNS record → connects to Caddy on port 443 → Caddy matches the hostname and reverse-proxies to the backend service.
+## Deployment Flow
 
-## Key Design Decisions
+The Ansible playbook `deploy-cloudflare-https.yml` executes in two plays:
 
-- **DNS-01 over HTTP-01:** Since the homelab is not publicly exposed, HTTP-01 challenges would fail. DNS-01 works entirely through API calls, requiring no inbound ports.
-- **Wildcard certificate:** One cert covers all current and future subdomains — no per-service certificate management.
-- **`proxied: false`:** Traffic goes directly to the LAN IP rather than through Cloudflare's CDN, keeping latency low and avoiding Cloudflare's proxy limitations.
-- **Idempotent playbook:** Safe to re-run at any time; it checks state before creating or updating records.
+1. **Play 1 (localhost):** Ensures the wildcard DNS A record exists in Cloudflare's zone. Idempotent — checks before creating.
+2. **Play 2 (pihole):** Writes the token file, Dockerfile, and Caddyfile to `/opt/infra/caddy/`, then builds and starts the custom Caddy container.
 
----
+After deployment, Caddy automatically requests a wildcard certificate from Let's Encrypt using the DNS-01 challenge via Cloudflare's API. The certificate covers all subdomains under `maynard-homelab.dev` and renews automatically before expiry.
+
+## Data Flow Summary
+
+```
+Client → *.maynard-homelab.dev (DNS resolves to 192.168.1.2)
+       → Caddy on pihole (TLS termination)
+       → reverse_proxy to internal service
+```
+
+No traffic leaves the local network. The wildcard DNS record is `proxied: false`, meaning Cloudflare only handles DNS resolution — it does not intercept or proxy traffic through its CDN.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| DNS | Domain Name System | Translates hostnames to IP addresses; the wildcard record is the foundation of this setup |
-| TLS | Transport Layer Security | Encrypts traffic between client and server; the wildcard cert enables HTTPS everywhere |
-| HTTPS | HTTP over TLS | Secure web protocol; eliminates browser warnings for all homelab services |
-| ACME | Automatic Certificate Management Environment | The protocol Let's Encrypt uses to issue/renew certificates via challenges |
-| DNS-01 | DNS Challenge (type 01) | Proves domain ownership by creating a TXT record; works without public inbound access |
-| HTTP-01 | HTTP Challenge (type 01) | Proves ownership via a web file on port 80; not used here because the lab isn't publicly reachable |
-| TTL | Time to Live | How long DNS records are cached; set to 120s here for fast propagation on changes |
-| CDN | Content Delivery Network | Cloudflare's proxy layer; intentionally disabled (`proxied: false`) to keep direct LAN routing |
-| API | Application Programming Interface | The Cloudflare REST API is used for DNS record management and certificate challenges |
-| IaC | Infrastructure as Code | The entire deployment is an Ansible playbook — reproducible, version-controlled, no manual steps |
-| A record | Address Record | A DNS record mapping a domain to an IPv4 address |
-| TXT record | Text Record | A DNS record holding arbitrary text; used by ACME DNS-01 challenges for verification |
-| reverse proxy | — | A server that forwards requests to backends; Caddy routes each subdomain to the correct service |
-| xcaddy | Extended Caddy | A tool to build custom Caddy binaries with additional plugins (here, the Cloudflare DNS plugin) |
+| TLS | Transport Layer Security | Encrypts all traffic between client and homelab services; the wildcard cert covers every subdomain |
+| DNS | Domain Name System | Resolves `*.maynard-homelab.dev` to `192.168.1.2` so all subdomain requests reach Caddy |
+| TTL | Time to Live | Set to 120s on the DNS record — short TTL means fast propagation if the IP ever changes |
+| CDN | Content Delivery Network | Cloudflare's proxy layer; explicitly disabled (`proxied: false`) to keep traffic local |
+| API | Application Programming Interface | Used to programmatically manage DNS records and issue certificates |
+| IaC | Infrastructure as Code | The entire deployment is an Ansible playbook — reproducible, version-controlled, idempotent |
+| DNS-01 | DNS Challenge (ACME) | Certificate validation method that creates a TXT record instead of serving over HTTP — enables wildcard certs without exposing internal services |
+| ACME | Automated Certificate Management Environment | The protocol Let's Encrypt uses to issue/renew certificates; Caddy handles this automatically |
+| TXT | Text Record (DNS) | The record type used during DNS-01 challenge validation |
+| A Record | Address Record (DNS) | Maps a domain name to an IPv4 address; the wildcard A record is the foundation of this setup |
+| CDN Proxy | Cloudflare Proxy Mode | When enabled, Cloudflare sits in front of your server; here it's disabled for direct LAN access |
+| `xcaddy` | Extended Caddy Build Tool | Compiles Caddy with custom plugins (here, the Cloudflare DNS provider) from source |
+| `reverse_proxy` | Reverse Proxy Directive | Caddy instruction that forwards incoming requests to an internal upstream service |
+| `host.docker.internal` | Docker Host Gateway | Special DNS name inside containers that resolves to the Docker host's IP — used for co-located services |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:59 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:43 AM EST.*
