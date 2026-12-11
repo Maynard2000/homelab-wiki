@@ -39,12 +39,12 @@ The playbook automates the full lifecycle on `orin-nano`:
 - **Deploys** the `docker-compose.yml` file.
 - **Ensures** the Docker systemd service is enabled and running.
 - **Brings up** the stack with `docker compose up -d --remove-orphans`.
-- **Enforces ownership** recursively on `app-data`.
+- **Enforces ownership** recursively on `app-data` after startup.
 - A **handler** (`Recreate OtterWiki container`) fires `--force-recreate` whenever the compose file changes.
 
 ### RAG Integration (`sync_rag.py`)
 
-OtterWiki is a source for the homelab's RAG pipeline. The `sync_rag.py` script SSHes into the wiki host, pulls page content as JSON, redacts secrets, and indexes the text into Qdrant. It also sends deleted document paths during incremental syncs so stale vectors are pruned. This means anything you write in the wiki becomes searchable by Raphael's AI tools.
+OtterWiki is a first-class source for the homelab's RAG pipeline. The `sync_rag.py` script in `lab-runner` collects wiki documents via SSH into the wiki host, parses them as JSON, redacts sensitive text, and indexes them alongside `homelab-iac` and `lab-runner` repo docs into **Qdrant**. A hash cache tracks which documents changed since the last sync, enabling incremental updates. Recent commits added deletion-aware syncing—deleted document paths are now sent during incremental syncs so stale entries are pruned from the vector store.
 
 ---
 
@@ -52,48 +52,30 @@ OtterWiki is a source for the homelab's RAG pipeline. The `sync_rag.py` script S
 
 ### Data Flow
 
-```
-User / wiki_write tool
-        │
-        ▼
-  OtterWiki (port 8080)
-        │  auto-commits to
-        ▼
-  /app-data/repository (Git)
-        │  bind-mounted from host
-        ▼
-  /opt/otterwiki/app-data (orin-nano disk)
-        │  read by
-        ▼
-  sync_rag.py ──► Qdrant (port 6333)
-```
+1. **Author writes** a page via the OtterWiki web UI or the `wiki_write` tool.
+2. **OtterWiki** auto-commits the Markdown file to its internal Git repo at `/app-data/repository`.
+3. **`sync_rag.py`** SSHes into the wiki host, retrieves page content as JSON, redacts secrets, and upserts vectors into Qdrant on `orin-nano` (port `6333`).
+4. **RAG search** queries Qdrant to surface relevant wiki pages during Raphael conversations.
 
 ### Port Map
 
 | Service | Port | Protocol |
 |---|---|---|
 | OtterWiki (host) | 8080 | HTTP |
-| OtterWiki (container) | 80 | HTTP |
 | Qdrant | 6333 | HTTP/gRPC |
 
-### Migration Procedure
+### Migration Runbook
 
-If you ever need to move OtterWiki to a new node, the runbook (`migrate-otterwiki.md`) prescribes four steps:
+If you need to move OtterWiki to a new node, follow the documented four-step process:
 
-1. **Stop** the container on the source node:
-   ```bash
-   docker-compose -f /opt/otterwiki/docker-compose.yml down
-   ```
-2. **Sync data** with rsync, preserving UIDs:
-   ```bash
-   rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/
-   ```
-3. **Update Ansible** — change `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then dry-run with `--check --diff`.
+1. **Stop** the container on the source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`.
+2. **Sync data** with `rsync -aHAX --numeric-ids` to preserve UIDs/GIDs.
+3. **Update** `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`.
 4. **Verify** that `http://wiki.home` loads correctly, then clean up the old host.
 
 ### Systemd & Process Management
 
-OtterWiki itself runs inside Docker, so it is not a standalone systemd unit. However, the playbook ensures the **Docker daemon** (`docker.service`) is enabled and started. Docker's own restart policy (`unless-stopped`) handles container lifecycle after boot. The Ansible handler provides idempotent recreation when configuration drifts.
+OtterWiki itself runs inside Docker, so there is no dedicated systemd unit for the wiki process. The playbook ensures the **Docker** systemd unit (`docker.service`) is enabled and started. Docker's `unless-stopped` restart policy handles container lifecycle. The Ansible handler provides idempotent recreation when configuration drifts.
 
 ---
 
@@ -101,15 +83,16 @@ OtterWiki itself runs inside Docker, so it is not a standalone systemd unit. How
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **RAG** | Retrieval-Augmented Generation | OtterWiki pages are indexed into Qdrant so Raphael can retrieve wiki content when answering questions — grounding AI responses in your own documentation. |
-| **IaC** | Infrastructure as Code | The entire OtterWiki deployment is declarative Ansible; no manual SSH steps needed to reproduce or migrate it. |
-| **UID / GID** | User ID / Group ID | The container runs as UID 1000 (`maynard`) to match host permissions; mismatched IDs cause permission-denied errors on the bind mount. |
-| **setgid** | Set Group ID (mode bit `2`) | The `2775` mode ensures any new file created in `app-data` inherits the `maynard` group, preventing permission drift. |
-| **rsync** | Remote Sync | Used during migration to copy the Git-backed wiki data between nodes while preserving ownership and special files (`-aHAX --numeric-ids`). |
-| **gRPC** | gRPC Remote Procedure Call | Qdrant exposes a gRPC endpoint alongside HTTP; `sync_rag.py` may use either to push vectors. |
-| **DNS** | Domain Name System | Pi-hole resolves `wiki.home` to `orin-nano`'s IP; the migration runbook requires updating Pi-hole's upstream IP when the wiki moves. |
-| **bind mount** | Bind Mount (Docker volume) | Maps a host directory into the container so data survives container recreation — critical for wiki persistence. |
-| **idempotent** | Idempotent (Ansible concept) | Running the playbook multiple times produces the same result without side effects; the handler only fires on actual changes. |
+| **RAG** | Retrieval-Augmented Generation | OtterWiki pages are indexed into Qdrant so Raphael can retrieve and cite them during conversations. |
+| **UID / GID** | User ID / Group ID | The container runs as UID 1000 (`maynard`); matching host ownership prevents permission errors. |
+| **setgid** | Set Group ID (mode `2775`) | Ensures all new files in `app-data` inherit the `maynard` group automatically. |
+| **IaC** | Infrastructure as Code | The Ansible playbook makes OtterWiki deployment fully reproducible and version-controlled. |
+| **rsync** | Remote Sync | Used during migrations to copy wiki data between nodes while preserving permissions. |
+| **DNS** | Domain Name System | `wiki.home` resolves via Pi-hole DNS to `orin-nano`'s IP; migration requires updating the Pi-hole upstream. |
+| **SSH** | Secure Shell | `sync_rag.py` uses SSH to pull wiki content from the container host for indexing. |
+| **gRPC** | gRPC Remote Procedure Call | Qdrant exposes gRPC on port 6333 for high-performance vector queries. |
+| **bind mount** | Bind Mount (Docker volume) | Maps a host directory into the container so wiki data persists across container rebuilds. |
+| **idempotent** | Idempotent (Ansible concept) | Running the playbook multiple times produces the same result without side effects. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:24 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:11 PM EST.*
