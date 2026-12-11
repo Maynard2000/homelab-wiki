@@ -34,66 +34,71 @@ Raphael Train is a multi-node voice-model fine-tuning pipeline that produces cus
 
 ---
 
-## 2. What Each Service / Component Does
+## 2. What Each Service/Component Does
 
 ### Piper Training Pipeline (`z170n`)
 
-The `deploy_raphael_train_z170n.yml` playbook installs system-level audio and build dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`, `python3-venv`, `build-essential`, etc.), then creates an isolated virtualenv at `/opt/raphael-train/.venv/` with the full ML/audio stack: `numpy`, `scipy`, `soundfile`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, and `onnxruntime`. It clones the [Piper repository](https://github.com/rhasspy/piper.git) at `master`, installs `piper-train` in editable mode (`--no-deps`), and compiles the `monotonic_align` Cython extension. A base `en_US-amy-medium` checkpoint is downloaded from HuggingFace for transfer learning. A background runner script (`run_training.sh`) is deployed that pauses `llama-server` during training to free GPU VRAM, then restores it afterward.
+The Piper track fine-tunes a pre-trained `en_US-amy-medium` voice model using transfer learning on a custom dataset. The Ansible playbook `deploy_raphael_train_z170n.yml` installs system dependencies (ffmpeg, espeak-ng, libsndfile), clones the Piper repository, and builds a full ML/audio stack inside an isolated virtualenv—including PyTorch Lightning, librosa, demucs, faster-whisper, and speechbrain. A custom Cython extension (`monotonic_align`) is compiled for the VITS alignment layer. A base checkpoint is downloaded from Hugging Face as the starting point for transfer learning. A wrapper script (`run_training.sh`) pauses `llama-server` during training to free GPU VRAM, then restarts it afterward.
 
 ### GPT-SoVITS v2 Fine-Tuning (`orin-nano`)
 
-The `finetune-gpt-sovits.yml` playbook stops the `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory. It copies `run_sage_finetune.py` into the training directory and executes a five-stage pipeline:
+The GPT-SoVITS track produces a character-accurate voice model for the "Great Sage" persona. The playbook `finetune-gpt-sovits.yml` stops the `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory, then runs `run_sage_finetune.py`. This script executes a five-phase pipeline:
 
-- **Stage 1** – Extracts phonemes and BERT features from UVR-isolated vocal stems using the Chinese RoBERTa and HuBERT pretrained models.
-- **Stage 2** – Prepares SoVITS training data (text-to-mel alignment).
-- **Stage 3** – Fine-tunes the SoVITS (s2) model in FP32 using `s2G2333k.pth` and `s2D2333k.pth` pretrained weights.
-- **Stage 4** – Fine-tunes the GPT (s1) language model using `s1bert25hz-5kh-longer` checkpoint.
-- **Stage 5** – Exports final weights to `/opt/gpt-sovits/custom_weights/`.
+- **Phase 1 – Audio Preparation:** UVR-isolated vocal stems are high-pass filtered, resampled to 32 kHz mono PCM, and assembled into a `train.list` manifest with clip IDs and transcript text.
+- **Phase 2 – Feature Extraction:** Phonemes and BERT/HuBERT features are extracted using pre-trained Chinese-RoBERTa and Chinese-HuBERT models.
+- **Phase 3 – SoVITS Fine-Tuning:** The S2G and S2D generator/discriminator models are fine-tuned in FP32 mode.
+- **Phase 4 – GPT Fine-Tuning:** The S1 BERT-based text-to-semantic-token model is fine-tuned.
+- **Phase 5 – Weight Export:** Final weights are saved to `/opt/gpt-sovits/custom_weights/`.
 
-Audio preprocessing applies an 80 Hz highpass filter, resamples to 32 kHz mono, and encodes as PCM S16LE via `ffmpeg`. The playbook runs asynchronously (30-minute timeout, 15-second poll interval) and restarts both inference services afterward, waiting for port **9880** to open.
+After training, the playbook restarts both inference services and waits for port **9880** to open (120-second timeout).
 
-### Dataset Mining & Curation (`orin-nano`)
+### Dataset Mining (`orin-nano`)
 
-The `mine-sage-dataset.yml` playbook deploys `mine_and_align_sage.py` to `orin-nano` and runs it against the dataset virtualenv. This script autonomously mines and strictly aligns "Great Sage" character voice clips from source media, producing the isolated vocal stems in `/opt/raphael-tts-dataset/isolated/`.
-
-### Dataset Streaming (`curate-raphael-refs.yml`)
-
-This playbook handles cross-node data movement:
-
-- Streams WAV dataset files from `worker-01` (`/opt/raphael-tts/dataset/wavs/`) to `orin-nano` via `scp -3` (three-way relay through the control node).
-- Streams a reference clip (`raphael_ref_predator`) from `z170n` to `orin-nano` for voice quality comparison.
+The `mine-sage-dataset.yml` playbook deploys and runs `mine_and_align_sage.py`, an autonomous script that mines audio clips from source material and produces strictly aligned transcripts for training. It uses a dedicated virtualenv at `/opt/raphael-tts-dataset/venv/`.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbook Flow
+### Ansible Playbooks (IaC)
+
+All deployment is Infrastructure as Code via Ansible playbooks in `homelab-iac`:
 
 | Playbook | Target | Purpose |
 |---|---|---|
 | `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper pipeline setup |
-| `finetune-gpt-sovits.yml` | `orin-nano` | GPT-SoVITS v2 training |
+| `finetune-gpt-sovits.yml` | `orin-nano` | GPT-SoVITS v2 training run |
 | `mine-sage-dataset.yml` | `orin-nano` | Dataset mining & alignment |
-| `curate-raphael-refs.yml` | `orin-nano` | Cross-node dataset streaming |
 
 ### Data Flow
 
-1. **Source audio** originates on `worker-01` and `z170n`.
-2. **`curate-raphael-refs.yml`** relays WAVs and reference clips to `orin-nano` via `scp -3`.
-3. **`mine-sage-dataset.yml`** processes raw audio into isolated vocal stems on `orin-nano`.
-4. **`finetune-gpt-sovits.yml`** trains the model using those stems, outputting weights to `/opt/gpt-sovits/custom_weights/`.
-5. **Inference services** (`raphael-tts`, `gpt-sovits-backend`) restart with new weights and serve on port **9880**.
+1. **Dataset curation** on `worker-01` produces raw WAV files packaged as `raw_dataset.zip`.
+2. **Piper track:** The zip is copied to `z170n`, unzipped, and fed into Piper's training loop against the `amy_medium` base checkpoint.
+3. **GPT-SoVITS track:** `mine_and_align_sage.py` extracts and aligns Great Sage clips into `/opt/raphael-tts-dataset/isolated/`. The `run_sage_finetune.py` script then processes these stems through the five-phase pipeline.
+4. **Inference restart:** After training, systemd services (`raphael-tts`, `gpt-sovits-backend`) restart with new weights on port **9880**.
 
 ### GPU Memory Coordination
 
-Both training tracks employ service-stopping strategies to avoid VRAM contention:
+Both nodes run inference services alongside training. The playbooks handle contention explicitly:
 
-- **`z170n`**: `run_training.sh` pauses `llama-server` before training begins, resumes it after completion.
-- **`orin-nano`**: `finetune-gpt-sovits.yml` explicitly stops `raphael-tts` and `gpt-sovits-backend` systemd units, then restarts them post-training.
+- **`z170n`:** `run_training.sh` stops `llama-server` before training, restarts it after.
+- **`orin-nano`:** The playbook stops `raphael-tts` and `gpt-sovits-backend` via `ansible.builtin.systemd` before training begins, then restarts them afterward.
 
 ### Key Ports & Services
 
-- **Port 9880** – GPT-SoVITS backend inference endpoint on `orin
+- **Port 9880** – GPT-SoVITS backend inference endpoint on `orin-nano` (waited on post-training).
+- **Systemd units:** `raphael-tts`, `gpt-sovits-backend` (orin-nano), `llama-server` (z170n).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 08:42 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| **TTS** | Text-to-Speech | The end goal—producing custom voice models for Raphael's spoken responses. |
+| **IaC** | Infrastructure as Code | All training environments are provisioned via Ansible playbooks, ensuring reproducibility. |
+| **UVR** | Universal Voice Remover | Isolates vocal stems from background music/audio for clean training data. |
+| **BERT** | Bidirectional Encoder Representations from Transformers | Used in GPT-SoVITS
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:45 AM EST.*
