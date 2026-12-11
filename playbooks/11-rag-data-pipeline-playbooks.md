@@ -26,108 +26,79 @@ The RAG Data Pipeline is a multi-stage, Ansible-orchestrated system for harvesti
 
 **Target:** `worker-01` (Alpine Linux), runs as `maynard` with `become: true`.
 
-This playbook creates the directory tree under `/opt/raphael-tts/dataset/` with subdirectories `raw/` and `wavs/`. It then populates a `sources.txt` file containing base64-encoded YouTube URLs paired with comma-separated timestamp ranges (e.g., `00:03:25-00:04:45`). These ranges pinpoint Great Sage dialogue segments across four source videos:
+This playbook creates the directory tree under `/opt/raphael-tts/dataset/` with subdirectories `raw/` and `wavs/`. It then populates a `sources.txt` file containing base64-encoded YouTube URLs paired with comma-separated timestamp ranges (e.g., `00:03:25-00:04:45`). These ranges pinpoint Great Sage dialogue segments across multiple anime episodes and Season 1 full episodes.
 
-- **EP1** — five dialogue ranges
-- **S2 clip** — one continuous 2:15 segment
-- **EP2** — a single 7-minute block
-- **S1 full** — five ranges spanning the full episode
+The playbook deploys `harvest_dataset.py` inline via `ansible.builtin.copy`. This script:
 
-The playbook then deploys `harvest_dataset.py` inline. This script:
+- Parses `sources.txt` for URL + timestamp pairs
+- Uses `yt-dlp` to download audio segments
+- Runs `ffmpeg` silence-slicing to split long recordings into individual clips
+- Names clips sequentially as `raphael_NNN.wav`
+- Tracks progress via a `.sliced_raw.log` file to enable incremental re-runs
 
-1. Parses `sources.txt` for URL + timestamp pairs.
-2. Uses `yt-dlp` (or equivalent) to download each source video.
-3. Runs `ffmpeg` to silence-slice the downloaded audio into individual clips, naming them sequentially (`raphael_0001.wav`, `raphael_0002.wav`, …).
-4. Tracks progress via a `.sliced_raw.log` file so re-runs are incremental — already-processed clips are skipped.
-
-Output lands in `/opt/raphael-tts/dataset/wavs/`.
-
----
-
-### 2. Curation & Vocal Isolation (`curate_refs.py`)
+### 2. Curation & Scoring (`curate_refs.py`)
 
 **Target:** `orin-nano`, dataset root at `/opt/raphael-tts-dataset/`.
 
-The `curate-raphael-refs.yml` playbook sets up a Python virtualenv (`curator_venv`) on `orin-nano`, installing `numpy<2`, `onnxruntime`, and `audio-separator[cpu]`. It then copies `curate_refs.py` into the dataset root and executes it.
+This script performs a three-pass quality funnel:
 
-The curation script runs a **two-pass filtering pipeline**:
+1. **Pre-screening** — Analyzes all raw WAVs in `/opt/raphael-tts-dataset/raw/` for duration (4–11s window) and SNR (signal-to-noise ratio). Clips are scored using RMS energy percentiles and a duration penalty favoring ~6.5s clips. Only the top 25 shortlisted clips advance.
 
-**Pass 1 — Pre-screening (no GPU):**
-- Scans all `.wav` files in `/opt/raphael-tts-dataset/raw/`.
-- Computes per-clip **SNR** (signal-to-noise ratio in dB) using frame-level RMS analysis (50 ms frames, 15th/85th percentile split).
-- Applies a **duration penalty**: clips between 4.5–9.5 s are preferred (penalty = `|duration − 6.5| × 1.2`); clips outside 4–11 s are discarded.
-- Sorts by composite score and shortlists the **top 25 clips**.
+2. **Vocal stem isolation** — Uses the `audio-separator` library with the `UVR-MDX-NET-Inst_HQ_3.onnx` model to strip instrumental/background audio, leaving clean vocal stems in `/opt/raphael-tts-dataset/isolated/`.
 
-**Pass 2 — MDX vocal stem isolation:**
-- Loads the `UVR-MDX-NET-Inst_HQ_3.onnx` model via `audio-separator`.
-- Separates each shortlisted clip into vocal and instrumental stems.
-- Keeps only the vocal stem files (identified by `"Vocals"` in the filename).
-- Writes isolated vocals to `/opt/raphael-tts-dataset/isolated/`.
+3. **Transcription** — Sends isolated clips to a local STT (Speech-to-Text) service at `127.0.0.1:8001` via the `/v1/audio/transcriptions` endpoint (Whisper-compatible API). Transcribed text is paired with clip IDs for training label generation.
 
-**Transcription step:**
-- Each isolated vocal clip is sent to a local **STT** (speech-to-text) service at `127.0.0.1:8001` via a multipart HTTP POST to `/v1/audio/transcriptions` (Whisper-compatible API).
-- Transcribed text is used for downstream quality validation and training label generation.
-
-Final curated candidates land in `/opt/raphael-tts-dataset/curated/`.
-
----
+The `curate-raphael-refs.yml` playbook sets up a Python virtual environment (`curator_venv`) on `orin-nano`, installing `numpy<2`, `onnxruntime`, and `audio-separator[cpu]`, then copies and runs `curate_refs.py`.
 
 ### 3. Model Fine-Tuning (`run_sage_finetune.py`)
 
-**Target:** `orin-nano`, using the GPT-SoVITS v2 framework at `/opt/gpt-sovits/repo/GPT_SoVITS/`.
+**Target:** `orin-nano`, GPT-SoVITS v2 at `/opt/gpt-sovits/repo/`.
 
-This script fine-tunes a custom voice model (`raphael_sage`) from a hardcoded set of **8 curated clips** (IDs `0008` through `0161`), each paired with its exact English dialogue text.
+This script orchestrates a 5-step fine-tuning pipeline:
 
-**Data preparation:**
-- Each source clip from `isolated/` is re-processed with `ffmpeg`: highpass filter at 80 Hz, resampled to 32 kHz mono, PCM 16-bit.
-- A `train.list` file is generated in GPT-SoVITS format: `path|experiment_name|language|text`.
+- **Clip preparation** — Selects 8 curated clips by ID, applies `ffmpeg` highpass filtering (80 Hz), resamples to 32 kHz mono PCM, and writes a `train.list` manifest
+- **Feature extraction** — Extracts phonemes and BERT features using Chinese-RoBERTa and HuBERT pretrained models
+- **S2 model training** — Fine-tunes the semantic-to-mel (S2) model from pretrained weights (`s2G2333k.pth`, `s2D2333k.pth`)
+- **S1 model training** — Fine-tunes the BERT-to-phoneme (S1) model from `s1bert25hz-5kh-longer` checkpoint
+- **Weight export** — Copies final weights to `/opt/gpt-sovits/custom_weights/`
 
-**Training pipeline (5 stages):**
-
-| Stage | What It Does |
-|---|---|
-| 1/5 | Extract phonemes & BERT features (Chinese RoBERTa + HuBERT) |
-| 2/5 | Fine-tune S2 (semantic) model from pretrained `s2G2333k.pth` |
-| 3/5 | Fine-tune S2D (duration predictor) from `s2D2333k.pth` |
-| 4/5 | Fine-tune S1 (text-to-semantic) from `s1bert25hz` checkpoint |
-| 5/5 | Export final weights to `/opt/gpt-sovits/custom_weights/` |
-
-All stages run on CUDA device 0, with `PYTHONPATH` set to include both the repo root and `GPT_SoVITS/` directory.
-
----
+All steps run on CUDA device 0 with `PYTHONPATH` set to the GPT-SoVITS repo root.
 
 ### 4. Inspection Playbook (`inspect-tts-env.yml`)
 
-A lightweight diagnostic playbook targeting `orin-nano`. It uses `ansible.builtin.fetch` to pull `curate_refs.py` and `filter_pure_sage.py` from `/opt/raphael-tts-dataset/` back to the control node at `/tmp/orin-tts-inspect/`. Useful for code review without SSH-ing into the node.
+A lightweight diagnostic playbook that fetches `curate_refs.py` and `filter_pure_sage.py` from `orin-nano` to the control node's `/tmp/orin-tts-inspect/` for offline review.
 
 ---
 
 ## Data Flow Summary
 
 ```
-worker-01                          orin-nano
-─────────                          ─────────
-sources.txt (YouTube URLs)
-    │
-    ▼
-harvest_dataset.py ──wavs/──►  raw/
-                                   │
-                              curate_refs.py
-                              (SNR screen → MDX isolate → STT)
-                                   │
-                              isolated/ ──► curated/
-                                   │
-                              run_sage_finetune.py
-                              (GPT-SoVITS v2 fine-tune)
-                                   │
-                              custom_weights/raphael_sage
+worker-01 (Alpine)          orin-nano (GPU)
+──────────────────          ──────────────────
+sources.txt → yt-dlp →      raw/ → curate_refs.py →
+ffmpeg slicing →             isolated/ → run_sage_finetune.py →
+raw/*.wav ──────────────►   custom_weights/ (deployable TTS model)
 ```
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| TTS | Text-to-Speech | The end goal — a custom voice model for Raphael |
+| STT | Speech-to-Text | Used in curation to transcribe clips for training labels |
+| SNR | Signal-to-Noise Ratio | Quality metric for pre-screening raw audio clips |
+| RMS | Root Mean Square | Energy measurement used in SNR calculation |
+| BERT | Bidirectional Encoder Representations from Transformers | Feature extractor in GPT-SoVITS pipeline |
+| GPT-SoVITS | GPT + SoftVC VITS | The voice cloning/fine-tuning framework used |
+| MDX | Music Demixing | Architecture of the vocal isolation model (UVR-MDX-NET) |
+| ONNX | Open Neural Network Exchange | Portable model format for audio-separator |
+| IaC | Infrastructure as Code | Ansible playbooks make the pipeline reproducible |
+| PCM | Pulse Code Modulation | Raw audio format (pcm_s16le) used for training clips |
+| CUDA | Compute Unified Device Architecture | NVIDIA GPU platform required for fine-tuning |
+| HuBERT | Hidden-Unit BERT | Self-supervised speech representation model |
+| S1 / S2 | Stage 1 / Stage 2 (GPT-SoVITS) | Two-stage model: S1 maps text→phonemes, S2 maps phonemes→mel spectrograms |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:37 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:23 PM EST.*
