@@ -28,35 +28,47 @@ Key components in place:
 
 ### Inventory System
 
-The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where Ansible silently falls back to `ansible_connection: local` and executes tasks on the control node (`ai-master`) instead of the intended remote target.
+The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where Ansible silently runs tasks on the control node instead of the intended remote target.
 
-**Verified working pattern:** Always run a connectivity check before executing new playbooks:
+**Structure:**
+
+```
+all
+ └─ children
+     ├─ sandbox    → sandbox-pi (192.168.1.99)
+     └─ appliance  → appliance-pi (192.168.1.167)
+```
+
+**Connection method:** SSH using the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. Both targets have passwordless `sudo` and Docker access confirmed.
+
+**Critical lesson learned:** A stale `host_vars/sandbox-pi.yml` file containing `ansible_connection: local` once overrode the inventory and caused playbooks to execute on `ai-master` instead of `sandbox-pi`. Always verify connectivity before running playbooks:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-**Stale `host_vars` trap:** A leftover file at `/home/maynard/.hermes/inventories/sandbox/host_vars/sandbox-pi.yml` containing `ansible_connection: local` once overrode `hosts.yml` and caused playbooks to run locally on `ai-master` (`192.168.1.102`) instead of SSH-ing to `sandbox-pi` (`192.168.1.99`). The fix was to remove the stale override and re-deploy the SSH public key via `ssh-copy-id`.
+### Playbooks
 
-### SSH & Authentication
+Playbooks live under `/home/maynard/.hermes/playbooks/`. Each playbook is a YAML file describing a sequence of tasks to execute on target groups. The known playbook catalog includes:
 
-Passwordless SSH is established using the Ed25519 key pair at `/home/maynard/.ssh/id_ed25519_homelab`. The public key is pushed to both target nodes, and passwordless `sudo` is configured, allowing Ansible to execute privileged tasks without interactive prompts.
+- **`deploy-gpt-sovits.yml`** — deploys the GPT-SoVITS voice-cloning service as a Docker container on `sandbox-pi`.
+
+Playbooks are invoked from the control node and target groups defined in the inventory. They rely on the SSH key for authentication and require no interactive password entry.
 
 ### Docker on `sandbox-pi`
 
-Docker is active on `sandbox-pi` (`192.168.1.99`) and serves as the container runtime for prototyping services. A known constraint: **port `8080` is already occupied** by a `python3` process bound to `0.0.0.0:8080`. Any container port mapping that targets host port `8080` will fail with `address already in use`. Plan container port assignments accordingly.
+Docker is the container runtime on the sandbox node. It is used for prototyping services before promoting them to `appliance-pi`. Key constraints:
 
-### Playbook Storage & Execution
-
-Playbooks live under `/home/maynard/.hermes/playbooks/`. An example is `deploy-gpt-sovits.yml`, which deploys a GPT-SoVITS container. Playbooks are invoked from the control node and target groups defined in the inventory.
+- **Port `8080` is occupied** by an existing `python3` process on `0.0.0.0:8080`. Container port mappings must avoid this port or they will fail with `address already in use`.
+- The `ansible.builtin.docker_container` module is used for programmatic container management from playbooks.
 
 ### `reset_sandbox` Tool
 
-Located at `lab-runner/tools/reset_sandbox.py`, this is a **verified mutating tool** that performs an immutable overlayroot reset on `sandbox-pi`. It is gated behind a confirmation fence — meaning the harness requires explicit approval before executing, preventing accidental destructive resets.
+Located at `lab-runner/tools/reset_sandbox.py`, this is a **mutating tool** that performs an overlayroot reset on `sandbox-pi`. It is gated behind a confirmation fence — the harness will not execute it without explicit approval. This protects the sandbox from accidental destructive resets during automated workflows.
 
 ### IaC Gate (`lab-runner/iac_gate.py`)
 
-The `iac_gate.py` module acts as a safety layer between the harness LLM and Ansible execution. It imports `call_harness_llm` from `harness_client_example` and uses `subprocess` to invoke Ansible commands, ensuring that infrastructure changes pass through validation before execution.
+The IaC gate is a validation layer that intercepts Ansible-related operations. It uses `harness_client_example.call_harness_llm` to evaluate proposed infrastructure changes before execution, adding a safety check between the LLM-driven automation and the actual Ansible run.
 
 ---
 
@@ -67,49 +79,41 @@ The `iac_gate.py` module acts as a safety layer between the harness LLM and Ansi
 ```
 ai-master (192.168.1.102)
   │
-  ├── Ansible Control Node
-  │     ├── Inventory: ~/.hermes/inventories/sandbox/hosts.yml
-  │     ├── Playbooks: ~/.hermes/playbooks/*.yml
-  │     └── SSH Key:   ~/.ssh/id_ed25519_homelab
+  ├─ Ansible control node
+  │   ├─ Inventory: ~/.hermes/inventories/sandbox/hosts.yml
+  │   ├─ Playbooks: ~/.hermes/playbooks/*.yml
+  │   └─ SSH key:   ~/.ssh/id_ed25519_homelab
   │
-  ├── SSH ──► sandbox-pi (192.168.1.99)
-  │              └── Docker, overlayroot, port 8080 (python3)
+  ├─ SSH ──► sandbox-pi (192.168.1.99)
+  │            └─ Docker runtime, container services
   │
-  └── SSH ──► appliance-pi (192.168.1.167)
-                 └── Alpine Linux, OpenRC, production services
+  └─ SSH ──► appliance-pi (192.168.1.167)
+               └─ Alpine Linux, production services
 ```
 
-### Key Ports & Constraints
+### Deployment Pattern
 
-- **`sandbox-pi` port `8080`** — occupied by `python3` on `0.0.0.0`. Do not map containers to this port.
-- **SSH (port `22`)** — used for all Ansible-to-target communication on both nodes.
+1. **Author or update** a playbook in `~/.hermes/playbooks/`.
+2. **Verify connectivity** with `ansible -i <inventory> <group> -m ping`.
+3. **Execute** the playbook: `ansible-playbook -i <inventory> <playbook.yml>`.
+4. Ansible connects via SSH (key-based auth), runs tasks on the target group, and reports results.
 
-### Inventory Structure
+### Safety & Guardrails
 
-The inventory uses a standard YAML hierarchy:
+- **Mutating tools** (like `reset_sandbox`) require confirmation before execution.
+- **IaC gate** validates infrastructure changes through the harness LLM before they reach Ansible.
+- **Port conflicts** on `sandbox-pi` are documented; `8080` is permanently reserved.
+- **Inventory hygiene** is critical — stale `host_vars` overrides can silently redirect execution to the wrong node.
 
-```yaml
-all:
-  children:
-    sandbox:
-      hosts:
-        sandbox-pi:
-          ansible_host: 192.168.1.99
-    appliance:
-      hosts:
-        appliance-pi:
-          ansible_host: 192.168.1.167
-```
+### Key File Paths
 
-This structure avoids the play-level list syntax that previously caused `ansible_connection: local` fallbacks.
-
-### Pre-Flight Checklist
-
-Before running any new playbook:
-
-1. **Ping test** — `ansible -i .../hosts.yml sandbox -m ping` to confirm SSH connectivity.
-2. **Check for stale `host_vars`** — ensure no `host_vars/` files override connection settings.
-3. **Verify port availability** — confirm the target port is not already bound on `sandbox-pi`.
+| Path | Purpose |
+|---|---|
+| `~/.hermes/inventories/sandbox/hosts.yml` | Inventory definition |
+| `~/.hermes/playbooks/` | Playbook directory |
+| `~/.ssh/id_ed25519_homelab` | SSH key for target nodes |
+| `lab-runner/tools/reset_sandbox.py` | Sandbox reset tool |
+| `lab-runner/iac_gate.py` | IaC validation gate |
 
 ---
 
@@ -118,11 +122,11 @@ Before running any new playbook:
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
 | **IaC** | Infrastructure as Code | The entire Ansible setup treats server configuration as version-controlled code, enabling repeatable, auditable deployments. |
-| **SSH** | Secure Shell | The protocol Ansible uses to remotely execute tasks on `sandbox-pi` and `appliance-pi`. Passwordless SSH via Ed25519 keys is required for automation. |
-| **YAML** | Yet Another Markup Language | The format for Ansible inventories and playbooks. Its indentation sensitivity is a common source of bugs (e.g., the `host_vars` override issue). |
-| **Docker** | — (proper name) | Container runtime on `sandbox-pi` used to deploy and prototype services in isolated containers. |
-| **IaC Gate** | Infrastructure-as-Code Gate | The `iac_gate.py` module that validates Ansible commands before execution, acting as a safety layer for the harness. |
-| **overlayroot
+| **SSH** | Secure Shell | The protocol used for passwordless remote execution from `ai-master` to both Pi nodes. |
+| **YAML** | Yet Another Markup Language | The format for both Ansible inventories and playbooks — human-readable configuration files. |
+| **LLM** | Large Language Model | Used by the IaC gate to validate proposed infrastructure changes before execution. |
+| **ARM64** | 64-bit ARM Architecture | The CPU architecture of the Raspberry Pi nodes, which affects Docker image selection and binary compatibility. |
+| **`host_vars`** | Host Variables (Ansible) | Per-host override files in Ansible; stale ones can silently redirect playbooks to the wrong node — a known
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:20 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 01:07 PM EST.*
