@@ -32,34 +32,46 @@ A self-contained Python HTTP server providing text-to-speech using the **Piper O
 - Runs inference through **onnxruntime** with `CPUExecutionProvider`.
 - Applies a custom **Raphael DSP** post-processing chain:
   - **+4% pitch lift** for a youthful, crystalline tone.
-  - **11 ms harmonic shimmer** (18% wet mix) for a subtle "Voice of the World" echo effect.
+  - **11 ms harmonic shimmer** (18% wet mix) emulating a "Voice of the World" resonance.
 - Uses tuned inference scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
 - Outputs 16-bit PCM WAV with a hand-crafted RIFF header.
 - Exposes a `/health` endpoint for liveness checks.
 
-Deployed via the **`deploy_tts.yml`** Ansible playbook, which SSHes into `worker-01`, sets the system clock, and writes the full `server.py` in-place.
+Deployed via the **`deploy_tts.yml`** Ansible playbook, which SSHes into `worker-01`, writes the server script, and restarts the service.
 
-### GPT-SoVITS v2 Pipeline (`orin-nano`)
+### GPT-SoVITS v2 Engine (`orin-nano`)
 
-The heavier synthesis engine running on the Orin Nano. Key components:
+The heavy-weight neural TTS backend running on the Jetson Orin Nano's GPU. It listens on **port 9880** (localhost) and provides:
 
-- **GPT-SoVITS backend** on port **9880** (`127.0.0.1:9880`) — the core inference server handling GPT and SoVITS weight loading, streaming audio generation.
-- **TTS Adapter Sidecar** (`tts_adapter_server.py`) — a **FastAPI** application that fronts the GPT-SoVITS backend. It:
-  - Loads a **voice profile** from `/opt/gpt-sovits/custom_weights/best_voice_profile.json` (reference audio, weights, sampling params).
-  - **Syncs weights** to the backend via `set_gpt_weights` / `set_sovits_weights` API calls when the profile changes.
-  - Normalizes "Great Sage" cadence (e.g., `"Notice."` → `"Notice,"`).
-  - Streams audio chunks back to callers via `/v1/audio/speech` (POST).
-  - Exposes `/health` with current weight and voice status.
-- **Nightly Trainer** (`nightly_tts_trainer.py`) — a Python script that:
-  - Trims and prepares training WAVs (highpass filter, silence removal, resample to 32 kHz mono).
-  - Extracts **MFCC profiles** (20 coefficients, mean + std) for audio similarity scoring.
-  - Runs **benchmark evaluations** against fixed prompts, comparing candidate output to reference clips.
-  - Tracks state in `nightly_eval/state.json` and history in `nightly_eval/history.jsonl`.
-  - Manages weight backups in `/opt/gpt-sovits/custom_weights/backup_prev/`.
+- **`/set_gpt_weights`** and **`/set_sovits_weights`** endpoints for hot-swapping model checkpoints.
+- **`/tts`** endpoint accepting text, reference audio, and generation parameters (top_k, top_p, temperature).
+- Streaming chunked audio responses.
+
+### TTS Adapter Sidecar (`tts_adapter_server.py` on orin-nano)
+
+A **FastAPI** application that acts as a unified, OpenAI-compatible speech endpoint. It:
+
+- Exposes **`POST /v1/audio/speech`** and **`GET /health`**.
+- Normalizes "Great Sage" cadence (e.g., converts `"Notice. <text>"` → `"Notice, <text>"`).
+- Loads a voice profile from `/opt/gpt-sovits/custom_weights/best_voice_profile.json`, falling back to defaults (reference clip `sage_0026_trim.wav`, temperature 0.55, speed 1.06×).
+- Hot-syncs GPT and SoVITS weights to the backend when the profile changes.
+- Streams audio chunks from the GPT-SoVITS backend (port 9880) back to the caller.
+- Applies optional DSP from `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json`.
+
+### Nightly Training Loop (`nightly_tts_trainer.py` on orin-nano)
+
+A Python script that runs nightly to fine-tune the Great Sage voice:
+
+- **Prepares training WAVs**: trims silence, applies highpass filtering, resamples to 32 kHz mono via `ffmpeg`.
+- **Extracts MFCC profiles** (20 coefficients, mean + std) from verified reference clips using `librosa`.
+- **Evaluates** the current model against three benchmark prompts, comparing generated audio to reference MFCC profiles.
+- **Manages state** in `/opt/raphael-tts-dataset/nightly_eval/state.json` and appends history to `history.jsonl`.
+- **Backs up** previous weights to `/opt/gpt-sovits/custom_weights/backup_prev/` before promoting new ones.
+- Uses a curated set of **8 verified clips** (IDs 0008–0161) as ground-truth references.
 
 ### Dataset Curation Scripts
 
-- **`curate_refs.py`** and **`filter_pure_sage.py`** — scripts on `orin-nano` under `/opt/raphael-tts-dataset/` for filtering and preparing reference audio clips. Fetched to the control node via the **`inspect-tts-env.yml`** Ansible playbook using `ansible.builtin.fetch`.
+- **`curate_refs.py`** and **`filter_pure_sage.py`** — Python scripts on `orin-nano` under `/opt/raphael-tts-dataset/` for filtering and preparing training data. Retrieved for inspection via the **`inspect-tts-env.yml`** Ansible playbook.
 
 ---
 
@@ -69,25 +81,16 @@ The heavier synthesis engine running on the Orin Nano. Key components:
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy_tts.yml` | `worker-01` | Writes `server.py`, sets clock, restarts Piper |
-| `inspect-tts-env.yml` | `orin-nano` | Fetches curation scripts to `/tmp/orin-tts-inspect/` |
+| `deploy_tts.yml` | `worker-01` | Writes `server.py`, restarts Piper |
+| `inspect-tts-env.yml` | `orin-nano` | Fetches curation scripts to `/tmp/` |
 
-### Port & Data Flow Summary
+### Data Flow
 
-- **worker-01 (Piper):** Serves TTS via HTTP. Text in → espeak-ng IPA → ONNX inference → Raphael DSP → WAV out.
-- **orin-nano (GPT-SoVITS):** Backend listens on **port 9880**. The FastAPI adapter proxies requests, syncs weights, and streams audio. The nightly trainer hits the same backend at `127.0.0.1:9880` for evaluation.
-
-### Key Paths on `orin-nano`
-
-- Training data: `/opt/raphael-tts-dataset/train_sage/wavs/`
-- Isolated clips: `/opt/raphael-tts-dataset/isolated/`
-- Eval outputs: `/opt/raphael-tts-dataset/nightly_eval/`
-- Weights: `/opt/gpt-sovits/custom_weights/`
-- Voice profile: `/opt/gpt-sovits/custom_weights/best_voice_profile.json`
-
-### Verified Reference Clips
-
-The nightly trainer uses a set of **8 verified clips** (IDs `0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`) as ground-truth references for evaluation, ensuring the model maintains consistent voice quality across known phrases.
+1. **Speech requests** hit the TTS adapter on `orin-nano` at `/v1/audio/speech`.
+2. The adapter normalizes text, syncs weights if needed, then forwards to the **GPT-SoVITS backend** at `127.0.0.1:9880`.
+3. Audio chunks stream back through the adapter to the caller.
+4. For lightweight/low-latency use, **Piper on `worker-01`** serves as an independent fallback engine.
+5. **Nightly**, the trainer script evaluates model quality, retrains on curated clips, and promotes improved weights — which the adapter picks up automatically on the next request via `best_voice_profile.json`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:13 PM EST.*
