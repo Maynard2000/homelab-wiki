@@ -42,56 +42,75 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data directories.
-- **qdrant** — Vector similarity database that stores and retrieves high-dimensional data efficiently, used for RAG.
-- **raphael-stt** — Speech-to-Text service that converts spoken language into text.
-- **raphael-rag** — Retrieval-Augmented Generation service that combines retrieval and generation to provide contextually relevant responses.
-- **raphael-mapper** — Maps and organizes data for efficient retrieval and processing.
-- **otterwiki** — A collaborative knowledge base that allows users to create, edit, and share documents.
-- **raphael-router** — Routes requests to the appropriate service based on the request type.
-- **raphael-tts** — Text-to-Speech service that converts text into spoken language.
+- **qdrant** — Vector similarity database storing embeddings for semantic search across the homelab's knowledge base.
+- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantised) via FastAPI/Uvicorn. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms.
+- **raphael-rag** — RAG API server providing retrieval-augmented generation endpoints. Queries Qdrant for relevant context chunks and assembles prompts for downstream LLM tiers.
+- **raphael-mapper** — Mapping/graph service for code and document relationship traversal (Graph-Augmented Code RAG pattern).
+- **otterwiki** — Lightweight wiki for homelab documentation; content is synced into Qdrant via `sync_rag` on every commit.
+- **raphael-router** — Tier-0 fast-triage LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. Performs quick intent classification to route requests to the appropriate tier (tier-1 on maynard or tier-2 on agx-orin).
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) for the Great Sage voice profile.
 
-## Deployment and Wiring
+## Deployment & Wiring
 
-### Ports
+### Directory Layout (NVMe)
 
-- **nfs-server**: Exposes port 2049 for NFS file sharing.
-- **qdrant**: Exposes port 6333 for vector similarity database operations.
-- **raphael-stt**: Exposes port 8001 for speech-to-text requests.
-- **raphael-rag**: Exposes port 8002 for retrieval-augmented generation requests.
-- **raphael-mapper**: Exposes port 8003 for data mapping and organization.
-- **otterwiki**: Exposes port 8080 for web-based document management.
-- **raphael-router**: Exposes port 8085 for routing requests to other services.
-- **raphael-tts**: Exposes port 8880 for text-to-speech requests.
+All services are rooted under `/opt/` on the 465 GB NVMe:
 
-### Systemd Units
+- `/opt/raphael-multimodal/` — STT and TTS sidecars
+  - `stt/server.py` — faster-whisper FastAPI app
+  - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
+  - `venv/` — isolated Python virtualenv (faster-whisper, kokoro-onnx, FastAPI, uvicorn, onnxruntime, soundfile, numpy)
+- `/opt/raphael-rag/` — RAG API and Qdrant data
+  - `qdrant_storage/` — Qdrant persistence directory
+  - `cache/` — embedding and retrieval cache
 
-Each service is managed by a corresponding systemd unit file, which ensures the service starts automatically at boot and restarts if it fails.
+### Ansible Playbook
 
-### Playbooks
+The `migrate-tier0-to-orin-nano.yml` playbook handles full provisioning:
 
-Ansible playbooks are used to automate the deployment and configuration of services. For example, the `migrate-tier0-to-orin-nano.yml` playbook installs necessary dependencies, creates directory structures, and sets up Python virtual environments for the services.
+1. Installs system packages (ffmpeg, libsndfile1, python3-venv, curl)
+2. Creates the directory tree owned by user `maynard`
+3. Builds the Python venv and installs ML/audio dependencies
+4. Copies pre-staged Kokoro ONNX model and voices from ai-master
+5. Writes DSP parameters and server scripts
+6. Enables all systemd units
 
-### Data Flows
+### Data Flow
 
-1. **Audio Input**: Audio data is captured by the Orin Nano's microphone.
-2. **STT Conversion**: The audio data is sent to the `raphael-stt` service, which converts it to text.
-3. **RAG Processing**: The text is then sent to the `raphael-rag` service, which retrieves relevant information from the Qdrant database and generates a response.
-4. **Mapper Integration**: The response is processed by the `raphael-mapper` service to organize and format the data.
-5. **Router Handling**: The formatted response is routed to the appropriate service based on the request type.
-6. **TTS Conversion**: If needed, the response is sent to the `raphael-tts` service, which converts it back to audio.
-7. **Output**: The final audio or text output is provided to the user.
+```
+Microphone → raphael-stt (:8001) → transcript
+                                      ↓
+OtterWiki (:8080) → sync_rag → Qdrant (:6333)
+                                      ↓
+raphael-rag (:8002) ← context query ← raphael-router (:8085)
+                                      ↓
+                        tier-1 (maynard) or tier-2 (agx-orin)
+                                      ↓
+raphael-tts (:8880) → audio response
+```
+
+### Recent Changes (from Git)
+
+- **sync_rag** now includes OtterWiki content and sends deleted document paths during incremental syncs
+- **raphael-router** uses a 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
+- Watchdog hardened with 2-stage stall abort and ticket deduplication
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
-- **Qdrant**: A vector similarity database used for efficient data retrieval and storage.
-- **STT (Speech-to-Text)**: A technology that converts spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval and generation to provide contextually relevant responses.
-- **TTS (Text-to-Speech)**: A technology that converts text into spoken language.
-- **NVIDIA Jetson Orin NX**: A high-performance edge-AI processor designed for AI and machine learning applications.
-- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
-
-These components work together to create a robust homelab environment capable of handling audio input, text processing, and data retrieval, all managed through a centralized system.
+| TLA/Term | Full Name | Why It Matters Here |
+|----------|-----------|---------------------|
+| **SoC** | System on a Chip | The Orin NX integrates CPU, GPU, and memory controller on one chip — enables compact edge AI |
+| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; 465 GB NVMe holds all model weights and vector data |
+| **STT** | Speech-to-Text | Converts voice input to text for Raphael's pipeline |
+| **TTS** | Text-to-Text | Converts Raphael's responses to spoken audio |
+| **RAG** | Retrieval-Augmented Generation | Fetches relevant documents before LLM inference to reduce hallucination |
+| **NFS** | Network File System | Lets other homelab nodes mount orin-nano's storage remotely |
+| **ONNX** | Open Neural Network Exchange | Portable model format allowing Kokoro-82M to run on ARM without PyTorch |
+| **DSP** | Digital Signal Processing | Post-processing (pitch, reverb) applied to TTS output for voice characterisation |
+| **MoE** | Mixture of Experts | Architecture used by larger models on other tiers (not on orin-nano itself) |
+| **KV-cache** | Key-Value Cache | GPU memory storing attention keys/values during LLM inference |
+| **IaC** | Infrastructure as Code | Ansible playbooks and YAML profiles define this node's entire configuration declaratively |
+| **aarch64** | 64-bit ARM Architecture | The CPU instruction set; differs from x86_64 nodes
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:24 PM EST.*
