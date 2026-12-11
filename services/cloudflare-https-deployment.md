@@ -2,7 +2,7 @@
 
 ## Overview
 
-This deployment provides **wildcard HTTPS** for all homelab services under the `maynard-homelab.dev` domain using Cloudflare's DNS-01 challenge. It replaces plain `.home` HTTP routes with a proper TLS-secured wildcard certificate, eliminating browser warnings and enabling secure access to every internal service through a single certificate.
+This deployment provides **wildcard HTTPS** for all homelab services under the `maynard-homelab.dev` domain using Cloudflare's DNS-01 challenge. It replaces plain HTTP routes with a proper TLS-secured wildcard certificate, eliminating browser warnings and enabling secure access to every internal service through a single certificate.
 
 ## What Is Installed & Configured
 
@@ -38,71 +38,61 @@ FROM caddy:2-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 ```
 
-This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a temporary DNS TXT record that Let's Encrypt verifies. Because the challenge happens via DNS (not HTTP), it works for wildcard certificates and for services that aren't reachable from the public internet.
+This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a specific TXT record that Let's Encrypt checks before issuing the wildcard certificate. This method works even when port 80 is unreachable from the internet, which is critical for a homelab behind NAT.
 
 ### Caddyfile Routing
 
-The Caddyfile deployed to `/opt/infra/caddy/Caddyfile` defines wildcard HTTPS with named matchers for each service:
+The Caddyfile defines a single wildcard site block (`*.maynard-homelab.dev`) with named matchers that route traffic to each service:
 
-- `pihole.maynard-homelab.dev` → `host.docker.internal:8080`
-- `jellyfin.maynard-homelab.dev` → `192.168.1.10:8096`
-- `immich.maynard-homelab.dev` → `192.168.1.10:2283`
-- `raphael.maynard-homelab.dev` → `host.docker.internal:8090`
-- `wiki.maynard-homelab.dev` → `192.168.1.116:8080`
-
-TLS is configured at the wildcard level using the Cloudflare DNS plugin:
-
-```
-tls {
-    dns cloudflare {env.CLOUDFLARE_API_TOKEN}
-}
-```
-
-The token is read from the environment variable set in `/opt/infra/.env`, which Caddy picks up at container startup.
-
-### Container Deployment
-
-Caddy runs as a Docker container on `pihole` (`192.168.1.2`) with these mounts:
-
-- `/opt/infra/caddy/Caddyfile` → `/etc/caddy/Caddyfile` (read-only)
-- `/opt/infra/caddy/data` → `/data` (certificate storage)
-- `/opt/infra/caddy/config` → `/config` (runtime config)
-
-The container uses `host.docker.internal` to reach services on the host network, and `extra_hosts` maps `host.docker.internal:host-gateway` so Docker resolves it correctly.
-
-## Deployment Flow
-
-1. **Play 1** (localhost): Ensures the wildcard DNS A record exists in Cloudflare via API.
-2. **Play 2** (pihole): Writes the API token to `/opt/infra/.env`, builds the custom Caddy image from the Dockerfile, deploys the Caddyfile, and restarts the container.
-3. **Result:** Caddy automatically requests a wildcard certificate from Let's Encrypt using the DNS-01 challenge, stores it in `/data`, and serves HTTPS for all `*.maynard-homelab.dev` subdomains.
-
-## Service Routing Summary
-
-| Service | Subdomain | Backend |
-|---------|-----------|---------|
+| Service | Hostname | Backend |
+|---------|----------|---------|
 | Pi-hole | `pihole.maynard-homelab.dev` | `host.docker.internal:8080` |
 | Jellyfin | `jellyfin.maynard-homelab.dev` | `192.168.1.10:8096` |
 | Immich | `immich.maynard-homelab.dev` | `192.168.1.10:2283` |
 | Raphael | `raphael.maynard-homelab.dev` | `host.docker.internal:8090` |
 | Wiki | `wiki.maynard-homelab.dev` | `192.168.1.116:8080` |
 
+Each matcher uses Caddy's `@name host` directive to match on the `Host` header, then `reverse_proxy` forwards to the backend. The TLS block references `{env.CLOUDFLARE_API_TOKEN}` to authenticate DNS-01 challenges automatically.
+
+### Token Management
+
+The Cloudflare API token is stored in two places:
+
+- **`.env.cloudflare`** in the repo — source of truth for Ansible variables
+- **`/opt/infra/.env`** on `pihole` (`192.168.1.2`) — runtime file read by the Caddy container at mode `0600` (owner-only read/write)
+
+The playbook copies the token to the target host during deployment, keeping secrets out of the Caddyfile itself.
+
+## Deployment Flow
+
+1. **Play 1 (localhost):** Query Cloudflare API for zone ID → check for existing `*.maynard-homelab.dev` A record → create or update it pointing to `192.168.1.2`.
+2. **Play 2 (pihole):** Write `.env` with the API token → write custom `Dockerfile` → write `Caddyfile` with all route matchers → build and run the Caddy container.
+
+The entire deployment is driven by a single Ansible playbook (`deploy-cloudflare-https.yml`) and is fully idempotent — re-running it updates records and configs without duplication.
+
+## Data Flow Summary
+
+```
+Browser → *.maynard-homelab.dev (DNS resolves to 192.168.1.2)
+        → Caddy on pihole (TLS termination via wildcard cert)
+        → reverse_proxy to internal service
+```
+
+Let's Encrypt validates ownership by asking Cloudflare to place a TXT record. Caddy's Cloudflare plugin handles this automatically using the API token — no manual DNS editing or port forwarding required.
+
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **DNS** | Domain Name System | Resolves domain names to IP addresses; the wildcard record routes all subdomains to pihole |
-| **TLS** | Transport Layer Security | Encrypts traffic between browser and server; the wildcard cert secures all services |
-| **HTTPS** | HTTP over TLS | Standard secure web protocol; eliminates browser warnings for internal services |
-| **API** | Application Programming Interface | Cloudflare's REST API is used to manage DNS records programmatically |
-| **CDN** | Content Delivery Network | Cloudflare's proxy mode (disabled here with `proxied: false`) would route traffic through their edge |
-| **TTL** | Time to Live | How long DNS records are cached (120s here for fast propagation) |
-| **DNS-01** | DNS-based Challenge (ACME) | Proves domain ownership via a TXT record; enables wildcard certs without public HTTP access |
-| **ACME** | Automatic Certificate Management Environment | The protocol Let's Encrypt uses to issue/renew certificates automatically |
-| **IaC** | Infrastructure as Code | The entire deployment is defined in Ansible playbooks — reproducible, version-controlled |
-| **PUT** | HTTP update method | Used when the wildcard record already exists (idempotent update) |
-| **POST** | HTTP create method | Used when the wildcard record doesn't exist yet (initial creation) |
-
-**Why this matters:** A single wildcard certificate + DNS-01 challenge means you never have to manage individual certs per service. Adding a new service just requires a new Caddyfile matcher — no new certificates, no new DNS records, no browser warnings.
+| TLS | Transport Layer Security | Encrypts all traffic between browser and homelab services; the wildcard cert covers every subdomain with one certificate |
+| DNS | Domain Name System | Resolves `*.maynard-homelab.dev` to `192.168.1.2` so all services share one entry point |
+| TTL | Time to Live | Set to 120s on the wildcard record — short TTL means DNS changes propagate quickly if the IP ever shifts |
+| API | Application Programming Interface | The Cloudflare API is used both to manage DNS records and to automate certificate issuance |
+| NAT | Network Address Translation | The homelab sits behind NAT; DNS-01 challenges bypass the need for inbound port 80/443 forwarding |
+| IaC | Infrastructure as Code | The entire HTTPS setup is declarative Ansible — reproducible, version-controlled, and idempotent |
+| CDN | Content Delivery Network | `proxied: false` means traffic goes direct to the homelab, not through Cloudflare's CDN edge servers |
+| TXT | Text Record (DNS) | Let's Encrypt's DNS-01 challenge places a TXT record that Cloudflare creates via API to prove domain ownership |
+| A Record | Address Record (DNS) | Maps the wildcard hostname to the IPv4 address `192.168.1.2` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 10:42 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:14 AM EST.*
