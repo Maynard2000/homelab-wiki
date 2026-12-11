@@ -16,43 +16,37 @@ Recent development has focused on four areas: **hardening the `create_tool` fenc
 | `_wiki_planner.py` | `lab-runner/tools/_wiki_planner.py` | Builds LLM prompts, detects Git changes, synthesizes content |
 | `_wiki_architect.py` | `lab-runner/tools/_wiki_architect.py` | Loads subject manifest, optimizes wiki taxonomy |
 | `wiki_manage.py` | `lab-runner/tools/wiki_manage.py` | Low-level wiki CRUD (create, read, delete pages) |
-| `wiki_read.py` | `lab-runner/tools/wiki_read.py` | Reads existing wiki page content |
-| `wiki_write.py` | `lab-runner/tools/wiki_write.py` | Publishes new or updated wiki page content |
-| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Searches the public web for docs, releases, troubleshooting |
-| `capability_gate.py` | `lab-runner/capability_gate.py` | Intent detection and mutating-tool confirmation gate |
+| `wiki_write.py` | `lab-runner/tools/wiki_write.py` | Publishes new or updated wiki pages to OtterWiki |
+| `wiki_search.py` | `lab-runner/tools/wiki_search.py` | Searches the wiki (keyword/regex today; semantic vector planned) |
+| `capability_gate.py` | `lab-runner/capability_gate.py` | Enforces confirmation gates on mutating tools |
 
 ---
 
 ## What Each Service / Component Does
 
-### `curate_wiki.py` — Orchestrator
+### `curate_wiki.py` — The Orchestrator
 
-The top-level entry point. It accepts a subject name, pulls recent Git diffs from the relevant infrastructure repo, queries the RAG knowledge base for context, and hands everything to `_wiki_planner.py` for LLM synthesis. The output is published via `wiki_write.py`.
+This is the top-level script you run (manually or via cron) to trigger a curation pass. It calls into the planner and architect modules, checks which wiki subjects have changed, and drives the LLM to produce updated Markdown.
 
 ### `_wiki_planner.py` — Prompt Builder & Synthesizer
 
-Constructs the LLM prompt by combining:
-- Recent commit messages and diffs
-- RAG-retrieved context chunks
-- The existing wiki page (if updating)
-
-It then calls the LLM and returns the synthesized Markdown.
+The planner inspects recent Git commits across infrastructure repos, pulls matching context from the RAG knowledge base, and constructs a structured LLM prompt. The LLM (Raphael) then generates or updates the wiki page content. This is where the "periodic review" logic lives — it diffs what's changed and decides what needs a page refresh.
 
 ### `_wiki_architect.py` — Taxonomy Manager
 
-Loads a subject manifest (the list of all wiki pages the lab should document) and ensures the wiki's structure stays organized. It can detect gaps and suggest new pages.
+Maintains the subject manifest that maps wiki pages to their canonical sources. It ensures the wiki taxonomy stays organized as new services or tools are added to the lab.
 
 ### `wiki_write.py` — Page Publisher
 
-Pushes new or updated Markdown content to OtterWiki. After a successful write, a **Git post-commit hook** in `/opt/otterwiki/app-data/repository` triggers a re-indexer so the semantic vector RAG stays current.
+Pushes finalized Markdown to OtterWiki. After a successful write, a Git post-commit hook in `/opt/otterwiki/app-data/repository` triggers a re-indexer so the new content becomes searchable.
 
-### `wiki_search.py` — Web & Semantic Search
+### `wiki_search.py` — Wiki Search Tool
 
-Searches the public web for up-to-date documentation, release notes, or troubleshooting info. It accepts a `query` argument and returns relevant results. A planned upgrade will embed the query via the `z170n` node and return the top 3–5 matching Markdown chunks from the sandbox using semantic vector retrieval.
+Currently performs exact keyword/regex matching over SSH. A planned upgrade will embed the query via the `z170n` embedding service and return the top 3–5 matching Markdown chunks from the sandbox using semantic vector retrieval (sqlite-vec). The upgrade will be codified in Maynard2000/homelab-iac via Ansible playbooks.
 
-### `capability_gate.py` — Intent & Mutation Gate
+### `capability_gate.py` — Mutating-Tool Safety Gate
 
-This module classifies incoming requests as read-only or mutating. It maintains a set of **mutating tools** that require explicit confirmation before execution:
+This module intercepts any tool invocation and checks whether the requested tool is classified as **mutating**. If so, it requires explicit confirmation before execution. The current mutating-tools set is:
 
 - `remember_fact`
 - `git_sync`
@@ -64,39 +58,34 @@ This module classifies incoming requests as read-only or mutating. It maintains 
 - `save_skill`
 - `reset_sandbox` *(recently added)*
 
-When a mutating tool is detected, the gate returns `mutating: True`, which triggers a confirmation step before the action proceeds. Read-only tools like `read_file`, `repo_map`, `grep_repo`, and `read_inventory` are automatically appended to explicit tool matches to ensure context is always available.
+When a mutating tool is matched, the gate returns `{"mutating": True}` so the caller can enforce a confirmation step. Read-only tools like `read_file`, `repo_map`, `grep_repo`, and `read_inventory` are automatically appended to any explicit tool list to ensure the LLM has baseline context.
 
 ---
 
-## How It Is Deployed & Wired Together
+## How It's Wired Together
 
 ### Data Flow
 
-1. **Trigger** — A manual invocation or background curation loop calls `curate_wiki.py` with a subject.
-2. **Git Diff** — `_wiki_planner.py` pulls recent commits from the relevant repo.
-3. **RAG Context** — Relevant chunks are retrieved from the semantic vector RAG (backed by `sqlite-vec`).
-4. **LLM Synthesis** — The planner builds a prompt and calls the LLM.
-5. **Publish** — `wiki_write.py` pushes the result to OtterWiki.
-6. **Re-index** — A Git post-commit hook in `/opt/otterwiki/app-data/repository` fires the re-indexer, keeping the vector store in sync.
+1. **Trigger** — `curate_wiki.py` is invoked (manually or on a schedule).
+2. **Change Detection** — `_wiki_planner.py` scans Git history for recent commits across lab repos.
+3. **Context Retrieval** — Relevant RAG snippets are pulled based on changed subjects.
+4. **Synthesis** — The planner builds an LLM prompt; Raphael generates updated Markdown.
+5. **Publishing** — `wiki_write.py` pushes the page to OtterWiki's Git-backed repository.
+6. **Re-indexing** — A post-commit hook in `/opt/otterwiki/app-data/repository` fires automatically, re-indexing the new content for search.
+7. **Search** — `wiki_search.py` queries the index (keyword today, semantic vector after upgrade).
 
-### Capability Gate Wiring
+### Safety & Watchdog
 
-The `capability_gate.py` module sits in front of all tool invocations. It:
-- Scans the incoming request for tool names in its `REGISTRY`
-- Checks whether any matched tool is in the `mutating_tools` set
-- Returns an intent classification (`ACTION_AVAILABLE`) with the `mutating` flag
-- Ensures core read-only tools (`read_file`, `repo_map`, `grep_repo`, `read_inventory`) are always available alongside any explicit tool match
-
-### Recent Changes
-
-- **`reset_sandbox` added to mutating gate** — The immutable overlayroot reset tool now requires confirmation, preventing accidental sandbox wipes. It passes `homelab-iac` `inventory.ini` and verifies boot timestamp changes post-reset.
-- **`create_tool` hardening** — Fence/think stripping and syntax retry logic were hardened to reduce parse failures during tool creation.
-- **180s hang-watchdog** — A background watchdog is wired into task heartbeats and the ticket engine, killing tasks that exceed 180 seconds without progress.
-- **`worker-01` rename** — `pi4-worker-01` was renamed to `worker-01` across telemetry metadata, triage logic, and inventory files.
+- **Confirmation Gate**: `capability_gate.py` blocks mutating tools (including the newly added `reset_sandbox`) until explicit confirmation is provided.
+- **Hang Watchdog**: A 180-second background watchdog monitors task heartbeats. If a task stops reporting within 180 seconds, the watchdog flags it and integrates with the ticket engine to log the stall.
 
 ### Deployment
 
-All infrastructure changes are codified in **Maynard2000/homelab-iac** via Ansible playbooks. The embedding service, indexer script, and Git hook are managed through these playbooks before being applied to the target nodes.
+All infrastructure configuration — including the embedding service, indexer script, and Git hook for the semantic vector RAG upgrade — is codified in **Maynard2000/homelab-iac** via Ansible playbooks. The `reset_sandbox` tool uses the homelab-iac `inventory.ini` and verifies a boot timestamp change to confirm the immutable overlayroot reset completed successfully.
+
+### Recent Rename
+
+The node formerly known as `pi4-worker-01` has been renamed to `worker-01` across all telemetry metadata, triage logic, and inventory files. Any references to the old hostname in documentation or configuration are stale.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 03:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-10 09:33 PM EST.*
