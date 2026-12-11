@@ -34,70 +34,72 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 
 - **Tier-0** (`orin-nano:8085`): `Qwen2.5-3B-Instruct-Q4_K_M.gguf`
 - **Tier-1** (`maynard-Z170N-Gaming-5:8080`): `qwen2.5-coder-7b`
-- **Tier-2** (`agx-orin:8080`): `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **Tier-2** (`agx-orin:8080`): `Qwen4-35B-A3B-UD-IQ4_XS` (2-shard GGUF)
 
 ---
 
-## 2. What Each Service Does (Plain English)
+## 2. What Each Service Does
 
 ### Tier-0 — Router (`orin-nano:8085`)
 
-The **cheapest, fastest brain** in the stack. It runs a small 3B-parameter model whose only job is to read an incoming prompt and classify it into one of three buckets:
+A lightweight 3B-parameter model dedicated to **prompt classification**. The `router_triage.py` script sends every incoming prompt to this endpoint with a system message that asks for a single-word answer: `CHAT`, `CODE`, or `STRATEGY`. Before even calling the model, the router applies fast heuristic rules:
 
-- **CHAT** — greetings, simple Q&A, no tools needed.
-- **CODE** — single-file scripts, shell commands, tool lookups, status checks.
-- **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis.
+- **Explicit overrides**: `@router`, `@3b` → CHAT; `@14b`, `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompts ≥ 601 chars → STRATEGY.
+- **Keyword triggers**: words like "architect", "refactor", "ansible", "systemd" force STRATEGY; tool-related words like "status", "restart", "deploy", "rag" force CODE.
+- **Fallback**: if the model call times out (2.5 s) or fails, the router defaults to STRATEGY for architecture keywords, otherwise CODE.
 
-The router uses a hybrid approach: **keyword heuristics first** (e.g., `@router`, `@14b`, `@32b` tags, trigger words like "refactor" or "deploy"), then falls back to a **2.5-second LLM call** with `max_tokens: 6` and `temperature: 0.0` for ambiguous prompts. If the LLM call times out, it defaults to CODE.
+This keeps routing latency near zero for obvious cases while still leveraging the model for ambiguous prompts.
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
 
-A **coding workhorse** running `Qwen2.5-Coder-14B` on a GTX 1080 Ti (11 GB VRAM). Configured with:
+Runs **Qwen2.5-Coder-14B-Instruct** (currently loaded as `qwen2.5-coder-7b` per detection) on a GTX 1080 Ti with 11 GB VRAM. This tier handles:
+
+- Rapid coding tasks, single-file scripts, shell commands
+- Tool-calling loops and log compression
+- Scouting code slices and quick file operations
+
+The systemd unit (`tune-z170n-coder.yml` playbook) configures `llama-server` with:
 
 - `--n-gpu-layers 99` (full GPU offload)
 - `--ctx-size 24576` (24K context window)
-- `--cache-type-k q8_0 --cache-type-v q8_0` (quantized KV cache to fit in VRAM)
-- `-fa on` (Flash Attention enabled)
 - `--parallel 1` (single concurrent request)
-- `--jinja --chat-template-file` (proper chat formatting)
-
-Handles rapid coding tasks, tool-calling loops, log compression, and scouting code slices.
+- `--jinja` with a custom chat template
+- `--cache-type-k q8_0 --cache-type-v q8_0` (quantized KV-cache to save VRAM)
+- `-fa on` (Flash Attention enabled)
+- `Restart=always` with 5-second restart delay
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-The **heavyweight reasoner** running `Qwen4-35B-A3B` on the Jetson AGX Orin's 32 GB unified memory. Same context size (24K) and KV cache quantization as Tier-1, but with a much larger model. Handles complex architecture decisions, root-cause diagnostics, and multi-file code surgery.
+Runs **Qwen4-35B-A3B-UD-IQ4_XS** (a Mixture-of-Experts model with 3B active parameters) on the Jetson AGX Orin's 32 GB unified memory. This tier handles:
+
+- Complex architecture decisions and multi-file surgery
+- Root-cause diagnostics and system planning
+- Ansible playbook authoring and deep code review
+
+Configuration mirrors Tier-1: 24K context, `q8_0` KV-cache, Flash Attention, single parallel slot. The model is split across two GGUF shards (`00001-of-00002`).
 
 ### Supporting Services
 
-- **Vision** (`agx-orin:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation — spins up only when an image needs analysis.
-- **STT** (`orin-nano:8001`): Speech-to-text transcription endpoint.
-- **TTS** (`orin-nano:8880`): Text-to-speech synthesis endpoint.
-- **RAG** (`agx-orin:8002`): Retrieval-Augmented Generation service backed by **Qdrant** (`:6333`) for vector similarity search over documentation and wiki content.
-- **Mapper** (`orin-nano:8003`): Infrastructure mapping service.
+- **Vision** (`agx-orin:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation — spins up only when an image is sent.
+- **STT** (`orin-nano:8001`): Speech-to-text transcription endpoint (`/v1/audio/transcriptions`).
+- **TTS** (`orin-nano:8880`): Text-to-speech synthesis endpoint (`/v1/audio/speech`).
+- **RAG** (`agx-orin:8002`): Retrieval-Augmented Generation service backed by Qdrant.
+- **Qdrant** (`agx-orin:6333`): Vector database for semantic search over wiki pages, lessons, and code.
+- **Mapper** (`orin-nano:8003`): Infrastructure mapping service for node discovery and topology.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It's Wired Together
 
-### Deployment via Ansible
+### Deployment Pipeline
 
-Each tier is provisioned by a dedicated Ansible playbook:
+All services are deployed via **Ansible playbooks** in the `homelab-iac` repository:
 
-- `lab-runner/playbooks/tune-z170n-coder.yml` — deploys the Tier-1 systemd unit on `maynard-Z170N-Gaming-5`
-- `homelab-iac/playbooks/z170n.yml` — infrastructure-level configuration
+- `z170n.yml` — provisions Tier-1 on the GTX 1080 Ti node
+- `tune-z170n-coder.yml` — tunes and restarts the coder service with updated flags
+- AGX Orin playbooks manage Tier-2, Qdrant, and the RAG service
 
-The playbook templates a **systemd service unit** with Jinja2 variables (`{{ model_path }}`, `{{ ctx_size }}`, `{{ bind_port }}`, etc.), then uses a handler to `daemon_reload` and restart `llama-server`.
-
-### Request Flow
-
-1. **Client** sends a prompt to the harness.
-2. **`router_triage.py`** calls `classify_tier(prompt)`:
-   - Checks for explicit `@tag` overrides first.
-   - Applies keyword heuristics (strategy triggers, tool triggers, word count).
-   - If ambiguous, POSTs to `ROUTER_URL` (`orin-nano:8085/v1/chat/completions`) with a 6-token classification prompt.
-3. **Result** (`CHAT`, `CODE`, or `STRATEGY`) determines which backend URL receives the full request:
-   - `CHAT` → Tier-0 (`orin-nano:8085`)
-   - `CODE` → Tier-1 (`
+Each playbook writes a **systemd unit file** and uses a handler (`Restart llama-server`) that
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 12:12 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:58 AM EST.*
