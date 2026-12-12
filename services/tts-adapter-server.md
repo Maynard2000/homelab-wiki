@@ -35,75 +35,80 @@ Reads a JSON file from disk and merges it over a hardcoded `DEFAULT_PROFILE`. Th
 | `prompt_text` | *"Confirmed, analysis complete…"* | Transcription paired with reference audio |
 | `top_k` | `5` | Sampling breadth for token selection |
 | `top_p` | `0.85` | Nucleus sampling threshold |
-| `temperature` | `0.55` | Creativity/randomness control |
+| `temperature` | `0.55` | Randomness in generation |
 | `speed_factor` | `1.06` | Slight speed-up for natural cadence |
 
-If the profile file exists on disk, its keys override the defaults. This allows runtime voice changes without code edits.
-
-### Weight Synchronizer (`sync_backend_weights`)
-
-Before each synthesis request, the adapter checks whether the GPT or SoVITS weight paths in the profile have changed since the last load. If a new weight file is detected on disk, it calls the GPT-SoVITS backend's `/set_gpt_weights` or `/set_sovits_weights` endpoint via HTTP GET with a query-string path. This hot-swaps model weights without restarting either service.
+If the profile file exists on disk, its keys override the defaults. This allows runtime voice tuning without code changes.
 
 ### Cadence Normalizer (`normalize_sage_cadence`)
 
-A regex-based text cleaner that:
-- Collapses whitespace runs into single spaces.
-- Rewrites leading status words (e.g., `Notice.`, `Confirmed,`) into comma-separated form (`Notice,`) to match the Sage's speech rhythm.
+A regex-based text preprocessor that:
 
-This ensures synthesized audio sounds consistent with the character voice regardless of how the upstream LLM formats its output.
+- Collapses whitespace to single spaces.
+- Rewrites leading status words (e.g., `Notice.`, `Confirmed.`, `Warning.`) from a period-delimited prefix to a comma-delimited prefix (`Notice, …`). This produces a smoother, more natural spoken cadence matching the Great Sage persona.
 
-### Synthesis Endpoint (`/v1/audio/speech`)
+### Backend Weight Sync (`sync_backend_weights`)
 
-Accepts a `SpeechRequest` (Pydantic model) with fields:
+Before each synthesis request, the adapter checks whether the GPT or SoVITS weight paths in the current profile differ from what the backend has loaded. If they differ, it calls the GPT-SoVITS REST endpoints:
 
-- `input` — the text to speak
+- `GET /set_gpt_weights?weights_path=…`
+- `GET /set_sovits_weights?weights_path=…`
+
+This ensures the backend always uses the correct model weights without a restart.
+
+### Synthesis Endpoint (`POST /v1/audio/speech`)
+
+The main API surface. Accepts a `SpeechRequest` (Pydantic model) with fields:
+
+- `input` — text to synthesize (max 320 chars enforced upstream in `multimodal.py`)
 - `voice` — defaults to `"great_sage"`
-- `response_format` — defaults to `"wav"`
+- `response_format` — `"wav"`
 - `speed` — optional override
-- `stream` — defaults to `True`
+- `stream` — boolean, defaults to `True`
 
-The handler normalizes text, syncs weights, then proxies the request to the GPT-SoVITS backend at `127.0.0.1:9880`. When `stream=True`, it uses `_stream_backend_chunks` to yield 4096-byte chunks as a `StreamingResponse`, enabling low-latency playback. Otherwise it returns the full WAV buffer.
+The handler normalizes text, syncs weights, then proxies the request to the GPT-SoVITS backend at `127.0.0.1:9880`. When streaming is enabled, it uses `_stream_backend_chunks` to yield 4096-byte chunks back to the client via `StreamingResponse`.
 
-### Health Endpoint (`/health`)
+### Health Endpoint (`GET /health`)
 
-Returns a JSON status object including the node name (`orin-nano`), engine identifier (`gpt-sovits-v2-streaming`), active voice profile name, and current weight filenames. Used by Ansible deployment verification and monitoring.
+Returns a JSON status object including the node name, engine version, active voice profile, and current weight filenames. Used by the Ansible deploy playbook for post-deployment verification.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Deployment
+### Deployment Pipeline
 
-The service is deployed to the Orin Nano via the **`deploy-orin-kokoro.yml`** Ansible playbook. The playbook:
+The service is deployed to the Orin Nano via the Ansible playbook `deploy-orin-kokoro.yml`. Key steps:
 
-1. Writes the `tts_adapter_server.py` source to the target node.
-2. Restarts the `raphael-tts` systemd unit.
-3. Polls `http://localhost:<tts_port>/health` (up to 5 retries, 1-second delay) until a `200` response is received, confirming the service is live.
+1. **File push** — The `tts_adapter_server.py` script and supporting assets are copied to the Orin Nano.
+2. **Systemd restart** — The `raphael-tts` unit is restarted via `ansible.builtin.systemd`.
+3. **Health verification** — The playbook polls `http://localhost:<tts_port>/health` up to 5 times (1-second delay) until it returns HTTP 200, confirming the service is live.
 
-### Network Topology
+### Port and Network Topology
 
-- **Client → Adapter:** Callers (e.g., `lab-runner/multimodal.py`) hit the adapter's `/v1/audio/speech` endpoint. The `multimodal.py` module sends JSON payloads with `input`, `voice`, `speed`, and `response_format` fields, using a 25-second timeout.
-- **Adapter → Backend:** The adapter proxies to GPT-SoVITS v2 at `127.0.0.1:9880` (configurable via `SOVITS_HOST` / `SOVITS_PORT` env vars). All communication is localhost — no external network exposure for the backend.
-- **RVC Fallback:** If the primary synthesis path fails, `multimodal.py` falls back to a Kokoro-based path (`_convert_rvc`), returning raw Kokoro WAV output tagged as `'kokoro'`.
+| Service | Host | Port | Role |
+|---|---|---|---|
+| TTS Adapter | `orin-nano` | `tts_port` (env) | FastAPI sidecar |
+| GPT-SoVITS v2 | `127.0.0.1` | `9880` | Synthesis backend |
 
-### Data Flow Summary
+The adapter and backend run on the same node. The adapter binds to a configurable port (set via environment), while the backend listens on localhost only — no external exposure.
 
-```
-Client (multimodal.py)
-  │  POST /v1/audio/speech  (JSON)
-  ▼
-TTS Adapter (FastAPI, Orin Nano)
-  │  normalize text → sync weights → proxy
-  ▼
-GPT-SoVITS v2 (127.0.0.1:9880)
-  │  streaming WAV chunks
-  ▼
-Client receives audio
-```
+### Data Flow
 
-### Systemd Integration
+1. **Client** (e.g., `lab-runner/multimodal.py`) sends a JSON POST to the adapter's `/v1/audio/speech` endpoint with text, voice, and format.
+2. **Adapter** normalizes cadence, loads the voice profile, syncs weights if needed.
+3. **Adapter** forwards the request to GPT-SoVITS at `127.0.0.1:9880`.
+4. **Backend** returns audio bytes (WAV).
+5. **Adapter** streams or returns the audio to the client.
 
-The `raphael-tts` systemd unit manages the FastAPI process lifecycle (start, stop, restart). The unit is configured to run on the Orin Nano and is the single point of control for the adapter's uptime.
+In `multimodal.py`, the client calls `synthesize_speech_with_meta()`, which sends a JSON payload with `input`, `voice`, `speed`, and `response_format`. It then attempts an RVC (Retrieval-based Voice Conversion) pass on the returned WAV; if that fails, it falls back to the raw Kokoro output.
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOVITS_HOST` | `127.0.0.1` | Backend hostname |
+| `SOVITS_PORT` | `9880` | Backend port |
 
 ---
 
@@ -111,13 +116,12 @@ The `raphael-tts` systemd unit manages the FastAPI process lifecycle (start, sto
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The core capability — converting written text into spoken audio for the Sage's voice output. |
-| **DSP** | Digital Signal Processing | The `raphael_dsp.json` config controls audio post-processing (equalization, normalization) applied to synthesized speech. |
-| **API** | Application Programming Interface | The adapter exposes a standardized HTTP API so any OpenAI-compatible client can use it without modification. |
-| **WAV** | Waveform Audio File Format | The audio container format used for all synthesis output — uncompressed, widely supported. |
-| **RVC** | Retrieval-based Voice Conversion | A fallback voice-conversion method used when the primary GPT-SoVITS path fails. |
-| **KV-cache** | Key-Value Cache | GPT-SoVITS internally uses KV-cache during inference; weight hot-swapping clears and reloads this cache. |
-| **IaC** | Infrastructure as Code | The entire deployment is managed via Ansible playbooks (`deploy-orin-kokoro.yml`), ensuring reproducible,
+| **TTS** | Text-to-Speech | The core capability — converting written text into spoken audio for the Great Sage voice. |
+| **API** | Application Programming Interface | The adapter exposes an API so other services can request speech synthesis without knowing the backend details. |
+| **DSP** | Digital Signal Processing | The `raphael_dsp.json` config controls audio post-processing (equalization, normalization) applied to synthesized output. |
+| **RVC** | Retrieval-based Voice Conversion | A secondary voice transformation pass applied after initial synthesis; provides additional voice character shaping. |
+| **WAV** | Waveform Audio File Format | The audio container format used for all synthesis output — uncompressed, widely compatible. |
+| **JSON** | JavaScript Object Notation
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:07 PM EST.*
