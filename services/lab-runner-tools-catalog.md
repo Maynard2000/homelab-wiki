@@ -34,52 +34,62 @@ The following tools are registered and available to the agent harness:
 
 ### `inspect_docker`
 
-Runs read-only Docker inspection over SSH on a target cluster node. It resolves the target hostname against `~/lab-runner/inventory.json`, then executes Docker commands remotely.
+Runs read-only Docker inspection over SSH on a target cluster node. It resolves the target hostname from `inventory.json`, validates container names against a strict regex (`^[A-Za-z0-9_.-]+$`), and returns structured output.
 
-- **Args:** `hostname` (required), `container` (optional — omit unless user names a specific container), `tail` (default 50 log lines)
-- **Safety:** Container names are validated against a strict regex (`^[A-Za-z0-9_.-]+$`) to prevent injection
+- **Args:** `hostname` (required), `container` (optional), `tail` (default 50 log lines)
 - **Source:** `lab-runner/tools/inspect_docker.py`
+- **Inventory path:** `~/lab-runner/inventory.json`
 
 ### `code_audit_indexer`
 
-Audits a source file across cluster nodes, building an index for comparison and review.
-
-- **Source:** `lab-runner/tools/code_audit_indexer.py`
+Audits a source file across cluster nodes, building an index of code presence and state. Used for tracking which nodes carry which codebases.
 
 ### `reset_sandbox`
 
-Performs an immutable overlayroot reset with boot-timestamp verification, ensuring the node returns to a known-good state.
+Performs an immutable overlayroot reset with boot-timestamp verification, ensuring the node returns to a known-good state. This is a **mutating** tool and is governed by the `harness_policy.MUTATING_TOOLS` safety invariant.
 
 ---
 
-## Harness Architecture
-
-### 4-Phase State Machine
+## The 4-Phase State Machine
 
 Every tool invocation passes through four phases:
 
-1. **PLAN** — The LLM proposes which tool to call and with what arguments
-2. **VALIDATE** — Safety checks run against `harness_policy.MUTATING_TOOLS`; the tool safety invariant is enforced
-3. **EXECUTE** — The tool runs (SSH command, local operation, etc.)
-4. **UPDATE_STATE** — Results are logged, state is updated, and the next cycle begins
+1. **PLAN** — The LLM proposes a tool call with arguments.
+2. **VALIDATE** — Safety checks run: mutating tools are gated, arguments are schema-checked, and policy rules (e.g., `MUTATING_TOOLS`) are enforced.
+3. **EXECUTE** — The tool runs (SSH commands, local operations, etc.).
+4. **UPDATE_STATE** — Results are logged, inventory may be updated, and the conversation state advances.
 
-### Watchdog & Ticket Engine
-
-- A **180-second background hang-watchdog** monitors task heartbeats and triggers a 2-stage stall abort if a tool hangs
-- The **ticket dedup** system prevents duplicate service tickets; max-seq IDs ensure monotonic ordering
-- **Secret redaction** strips sensitive data from ticket content before storage
-
-### RAG Sync
-
-- `sync_rag` includes OtterWiki and syncs Qdrant on every commit
-- Deleted document paths are sent during incremental sync
-- `rag_search` stays inline when verified lessons match
+This ensures no tool fires without a plan and safety check, even in autonomous mode.
 
 ---
 
-## Routing & Context
+## Watchdog & Ticket Engine
 
-Smart routing logic directs heavy tasks to `agx-orin` (65K context window) while skipping tool invocations on policy questions. The 4-zone KV-cache architecture manages context windows across different task types.
+- **Hang-watchdog:** A 180-second background watchdog monitors task heartbeats. If a task stalls, a 2-stage abort sequence fires (soft warning → hard kill).
+- **Ticket engine:** An autonomous root-cause service ticket engine generates tickets for detected failures. Recent hardening added ticket deduplication, max-sequence IDs, and secret redaction to prevent credential leakage in ticket bodies.
+
+---
+
+## RAG & Sync Pipeline
+
+The Lab-Runner maintains a RAG (Retrieval-Augmented Generation) index for knowledge retrieval:
+
+- **`sync_rag`** runs on every commit, including OtterWiki content.
+- **Qdrant** vector store is synced alongside the RAG index.
+- Deleted document paths are sent during incremental sync to keep the index clean.
+- When verified lessons match, `rag_search` runs inline to provide context without a separate retrieval step.
+
+---
+
+## Wiki Planner & Node Routing
+
+The `_wiki_planner.py` module builds a dynamic catalog of wiki subjects by:
+
+- Scanning `docs/` for runbooks and operational guides.
+- Reading `profile_infra.yaml` to enumerate cluster nodes.
+- Generating per-node wiki slugs with sanitized hostnames.
+
+This feeds the smart routing logic that directs heavy LLM tasks to `agx-orin` (65K context window) while lighter tasks stay on smaller nodes.
 
 ---
 
@@ -88,27 +98,28 @@ Smart routing logic directs heavy tasks to `agx-orin` (65K context window) while
 | TLA / Term | Meaning | Why It Matters Here |
 |------------|---------|---------------------|
 | **LLM** | Large Language Model | The AI agent that invokes Lab-Runner tools |
-| **SSH** | Secure Shell | Protocol used to execute commands on remote cluster nodes |
-| **RAG** | Retrieval-Augmented Generation | Syncs wiki/docs into Qdrant for agent context retrieval |
-| **KV-cache** | Key-Value Cache | 4-zone architecture managing LLM context windows efficiently |
-| **IaC** | Infrastructure as Code | `IAC_DIR` referenced in planner for runbook discovery |
-| **LAN** | Local Area Network | `discover_nodes` scans the LAN for SSH-accessible hosts |
-| **Docker** | Container runtime | `inspect_docker` provides read-only container visibility |
-| **API** | Application Programming Interface | Tools expose structured interfaces for the LLM agent |
-| **URL** | Uniform Resource Locator | `fetch_url` retrieves web content as plain text |
-| **JSON** | JavaScript Object Notation | Inventory and config files use JSON format |
-| **YAML** | YAML Ain't Markup Language | `profile_infra.yaml` defines node metadata |
-| **CPU** | Central Processing Unit | `cluster_temps` monitors CPU temperatures |
-| **GPU** | Graphics Processing Unit | `cluster_temps` monitors GPU temperatures on nodes like `agx-orin` |
-| **OOM** | Out of Memory | Watchdog helps prevent hung tasks that could lead to resource exhaustion |
-| **TTL** | Time to Live | Watchdog's 180-second timeout acts as a TTL for task heartbeats |
+| **SSH** | Secure Shell | Transport protocol for all remote node commands |
+| **RAG** | Retrieval-Augmented Generation | Lets the agent pull relevant docs before answering |
+| **KV-cache** | Key-Value Cache | 4-zone architecture for efficient LLM context management |
+| **LAN** | Local Area Network | `discover_nodes` scans the LAN for new SSH-accessible hosts |
+| **CPU** | Central Processing Unit | Temperature and load metrics collected by cluster tools |
+| **GPU** | Graphics Processing Unit | Temperature monitoring on `agx-orin` and other GPU nodes |
+| **IaC** | Infrastructure as Code | `profile_infra.yaml` and docs/ are version-controlled IaC |
+| **API** | Application Programming Interface | Tools expose structured interfaces for the LLM to call |
+| **YAML** | YAML Ain't Markup Language | Config format for `profile_infra.yaml` and playbooks |
+| **JSON** | JavaScript Object Notation | Format of `inventory.json` used for node resolution |
+| **Docker** | Container runtime | `inspect_docker` audits containers across nodes |
+| **Qdrant** | Vector database | Stores embeddings for RAG retrieval |
+| **OTEL** | OpenTelemetry | Observability framework (referenced in watchdog instrumentation) |
+| **TTL** | Time To Live | Watchdog uses timeout thresholds (180s) before abort |
+| **OOM** | Out of Memory | Critical failure mode the ticket engine detects and files |
 
 **Key Concepts:**
 
-- **Overlayroot** — An immutable filesystem overlay; `reset_sandbox` restores nodes to a clean baseline by resetting this layer
-- **Tool Safety Invariant** — A policy check ensuring mutating tools are only invoked after validation passes
-- **Heartbeat** — A periodic signal from a running task; absence triggers the watchdog
-- **Ticket Dedup** — Logic preventing duplicate service tickets for the same root cause
+- **Mutating vs. Read-Only Tools:** Mutating tools (like `reset_sandbox`) require extra validation via `harness_policy.MUTATING_TOOLS`. Read-only tools (like `cluster_health`) can fire freely.
+- **Overlayroot:** A read-only base filesystem with a writable overlay layer. `reset_sandbox` discards the overlay, returning the node to its base state.
+- **Heartbeat:** A periodic signal from a running task proving it's alive. The watchdog kills tasks that miss heartbeats for 180 seconds.
+- **Ticket Dedup:** Prevents the engine from filing duplicate tickets for the same root cause, reducing noise during cascading failures.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:16 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:08 PM EST.*
