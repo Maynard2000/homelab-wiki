@@ -25,73 +25,90 @@ The `classify_tier()` function uses a cascading decision chain:
 3. **Strategy keyword triggers** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd" → STRATEGY
 4. **Short-prompt heuristic** — ≤ 4 words with no known target identifiers (hostnames like `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, or file extensions `.py`, `.yml`, `.md`, `.json`) → CHAT
 5. **Tool keyword triggers** — "hardware", "ram", "status", "health", "scan", "check", "restart", "deploy", "git", "rag", "wiki", "log", "service", "gpu", etc. → CODE
-6. **LLM fallback** — If none of the above match, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the router's `/chat/completions` endpoint with `max_tokens=6` and `temperature=0.0`. The model replies with a single word.
-7. **Default** — If the LLM call fails, falls back to STRATEGY if strategy triggers are present, otherwise CODE.
+6. **LLM fallback** — If none of the above match, the first 500 characters are sent to the 3B model via `ROUTER_URL/chat/completions` with `max_tokens=6`, `temperature=0.0`. The response is parsed for CHAT/CODE/STRATEGY.
+7. **Final fallback** — If the LLM call fails, defaults to STRATEGY if strategy triggers are present, otherwise CODE.
 
 ---
 
 ## 2. Capability Gate (`capability_gate.py`)
 
-After triage, the **capability gate** determines whether the request requires live tools and whether those tools are available. It returns a structured JSON verdict:
+After tier assignment, the **capability gate** determines whether the request requires live tool access and whether matching tools exist. It returns a structured JSON verdict:
 
-- **REASONING** — Purely conceptual; no live cluster data, repo scan, or file lookup needed.
-- **ACTION_AVAILABLE** — The request needs live data *and* a matching tool exists in the registry.
-- **ACTION_MISSING** — The user asks for something no registered tool can perform.
-
-It also flags `mutating: true` when the user explicitly requests write, deploy, restart, delete, or commit operations.
+- **REASONING** — Purely conceptual; no live cluster data needed.
+- **ACTION_AVAILABLE** — Request needs live data AND a matching tool exists in `REGISTRY`.
+- **ACTION_MISSING** — User commands an action no registered tool can perform.
 
 ### How It Works
 
-1. **Fast-path heuristics** — Hard-coded cue detection for tool creation flows (`"make a tool"`, `"create a tool"`) and confirmation flows (`"yes"`, `"confirm"`, `"go ahead"`).
-2. **RAG shortcut** — If `rag_search` is in the registry and the prompt mentions "lesson", "oom", "incident", or "root cause", it immediately returns `ACTION_AVAILABLE` with `rag_search`, `read_file`, and `grep_repo` as matched tools.
-3. **Candidate scoring** — `_top_candidates()` performs stem-based keyword matching against the tool registry (`REGISTRY`), scoring each tool by name and description overlap with the prompt and prior context. Top 8 candidates are passed to the LLM.
-4. **LLM classification** — The gate prompt is sent to the router model (discovered via `/models` endpoint, defaulting to `qwen2.5-3b-instruct`). The model returns strict JSON with intent, matched tools, mutating flag, and any missing capability.
+1. **Candidate tool selection** — `_top_candidates()` scores every tool in `REGISTRY` against the prompt and prior context using stem-matching (5-char prefixes). Top 8 candidates are passed to the gate LLM.
+2. **LLM classification** — A structured prompt asks the 3B model to output strict JSON with `intent`, `matched_tools`, `mutating` (bool), and `missing_capability`.
+3. **Fast-path overrides** — Hard-coded keyword checks bypass the LLM for known patterns:
+   - "lesson", "oom", "incident", "root cause" → forces `rag_search` + `read_file` + `grep_repo`
+   - "curate_wiki" triggers → forces `curate_wiki`
+   - Tool creation confirmations ("yes", "confirm", "go ahead") → routes to `create_tool`
+
+The `mutating` flag is set `true` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit—this feeds into the harness safety invariant.
 
 ---
 
 ## 3. Context Budget Manager (`history_budget.py`)
 
-The context budget manager ensures conversation history never exceeds the model's context window. It operates on a **32% budget allocation** of the active context limit (default `CTX_LIMIT=8192`, so ~2621 tokens for history).
+The context budget manager ensures conversation history fits within the model's token window without losing critical context.
 
-### Packing Logic (`pack_history_for_ctx`)
+### Key Functions
 
-1. **Rolling summary** — If a prior conversation summary exists, it's injected as a system message and its token cost is counted first.
-2. **Recent messages** — Messages are walked in reverse (newest first) until the budget is exhausted. The packed list is then reversed back to chronological order.
-3. **Token estimation** — `est_tokens()` uses a simple heuristic: `len(text) // 3`, which approximates token count for English text.
+- **`est_tokens(text)`** — Estimates token count as `len(text) // 3` (a fast heuristic avoiding a tokenizer dependency).
+- **`pack_history_for_ctx(thread, active_ctx_limit)`** — Allocates 32% of the context limit to history. It first inserts the rolling summary as a system message, then packs recent messages (newest-first) until the budget is exhausted.
+- **`compact_overflow_summary(existing_summary, overflow_msgs)`** — When messages drop out of the active window, the last 8 overflow messages are sent to the 3B model to merge into a concise bullet summary (≤ 180 words), preserving hostnames, file paths, and technical decisions.
 
-### Overflow Compaction (`compact_overflow_summary`)
-
-When messages drop out of the active window, `compact_overflow_summary()` merges them into the existing rolling summary. It sends the last 8 overflow messages (truncated to 400 chars each) plus the existing summary to `qwen2.5-3b-instruct` with `max_tokens=260` and `temperature=0.1`, asking for a concise bullet summary under 180 words that preserves key technical decisions, hostnames, file paths, and outcomes.
+The global `CTX_LIMIT` defaults to **8192 tokens** (configurable via `CTX_LIMIT` env var in `web.py`).
 
 ---
 
 ## 4. Incremental RAG Pipeline (`sync_rag.py`)
 
-The RAG pipeline keeps the **Qdrant** vector database in sync with three sources:
+The RAG pipeline keeps the **Qdrant** vector database in sync with the homelab's documentation sources.
 
-| Source | Path | Method |
-|--------|------|--------|
-| homelab-iac | `~/homelab-iac` | Local filesystem scan |
-| lab-runner | `~/lab-runner` | Local filesystem scan |
-| OtterWiki | `WIKI_HOST` remote | SSH + Python script |
+### Sources Indexed
+
+| Source | Location | Content |
+|--------|----------|---------|
+| homelab-iac | `~/homelab-iac/` | `.md`, `.yaml`, `.yml`, `.py` files |
+| lab-runner | `~/lab-runner/` | `.md`, `.yaml`, `.yml`, `.py` files |
+| OtterWiki | `wiki.home` (SSH) | All `.md` files in `/opt/otterwiki/app-data/repository` |
 
 ### Incremental Sync Logic
 
-1. **Document collection** — `_collect_repo_docs()` walks each repo, filtering to `.md`, `.yaml`, `.yml`, `.py` files while skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`. Wiki docs are fetched via SSH from `WIKI_HOST` at `/opt/otterwiki/app-data/repository`.
-2. **Hash-based diffing** — Each document's SHA-256 hash (first 16 chars) is compared against a cache at `~/.cache/raphael_rag_hashes.json`. Only changed or new documents are queued for indexing.
-3. **Deletion detection** — Stale keys (present in the previous hash cache but absent from the current scan) are sent as deleted document paths to Qdrant, ensuring removed files don't pollute search results.
-4. **Secret redaction** — All document text passes through `redact_text()` before indexing, stripping secrets and credentials.
-5. **Index push** — Changed documents are POSTed to `{RAG_URL}/index` for embedding and storage in Qdrant.
+1. **Collect** — `_collect_repo_docs()` walks each local repo, skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`. `_collect_wiki_docs()` SSHes to `WIKI_HOST` and collects markdown files remotely.
+2. **Hash & diff** — Each document is SHA-256 hashed (first 16 chars). A local cache at `~/.cache/raphael_rag_hashes.json` stores previous hashes. Only documents with changed hashes are re-indexed.
+3. **Deleted file detection** — Keys present in the old hash cache but absent from the current scan are sent as deleted document paths to Qdrant for removal.
+4. **Push to Qdrant** — Changed/new documents are sent to `RAG_URL/index`. The `reset=True` flag forces a full re-index.
+
+All text passes through `redact_text()` before indexing to strip secrets.
 
 ---
 
 ## 5. Wiring & Data Flow
 
-The full request pipeline in `web.py` (FastAPI, port 8090) orchestrates these components:
+The components are orchestrated in `web.py` (FastAPI app on port **8090**):
 
-1. **User prompt** arrives at `/api/chat` → `classify_tier()` selects the model tier.
-2. **Capability gate** evaluates tool availability → if `ACTION_AVAILABLE`, tools are invoked; if `ACTION_MISSING`, the user is informed.
-3. **Context budget** packs thread history within the 32% allocation → overflow is compacted into a rolling summary.
+1. User prompt arrives at `/api/chat`
+2. `classify_tier()` selects the model tier
+3. `evaluate_capability_gate()` determines tool availability
+4. `pack_history_for_ctx()` assembles the context window
+5. The request is forwarded to the appropriate model via `ROUTER_URL`
+6. If tools are needed, the harness executes them (4-phase state machine: PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
+7. `sync_rag` runs on every commit to keep Qdrant current
+
+The CLI client (`runner.py`) hits the same `/api/chat` endpoint and polls `/api/tasks/{task_id}` for async tool execution results.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:40 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|-----------|-----------|---------------------|
+| RAG
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:25 PM EST.*
