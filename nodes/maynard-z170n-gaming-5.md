@@ -37,45 +37,53 @@ Both defined and detected roles match, confirming **zero drift** — the node is
 
 ---
 
-## Services & Deployment
+## Services
 
 ### llama-server (Primary Service)
 
-The node runs a single service:
+The sole running service on this node is **llama-server**, the HTTP inference server from the llama.cpp project.
 
-- **Service name:** `llama-server`
 - **Port:** `8080`
-- **State:** enabled (defined) / running (detected)
-- **Loaded model:** `qwen2.5-coder-7b`
-- **Systemd unit:** managed via a systemd service unit (referenced in `profile_infra.yaml` as `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`)
+- **Model:** `qwen2.5-coder-7b`
+- **State:** enabled (systemd) and running (detected)
+- **Unit:** managed via a systemd unit file (referenced in `profile_infra.yaml` as `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`)
 
-`llama-server` is the HTTP inference server from the llama.cpp project. It loads a GGUF-format model into GPU VRAM and exposes an OpenAI-compatible API on port 8080. Because this node runs **bare-metal** (no Docker), `llama-server` communicates directly with the GTX 1080 Ti's CUDA drivers, minimizing overhead and latency.
-
-### How It's Wired Together
-
-1. **Infrastructure as Code (IaC):** The node is declared in `homelab-iac/profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. This file is the single source of truth for what services should be running, on which ports, and in what state.
-2. **Hardware inventory:** `homelab-iac/hardware/maynard-z170n-gaming-5.yaml` stores probed hardware facts (CPU, RAM slots, block devices, NICs, PCI devices). This is machine-generated data refreshed by discovery probes (last probed: 2026-12-08).
-3. **Drift detection:** The `status.drift: none` field means the discovery process compared defined intent against detected reality and found them identical — the service is running, on the correct port, with the expected model.
-4. **Ansible playbooks:** Playbooks in `homelab-iac/playbooks/` (e.g., `tune-agx-architect.yml`) deploy systemd unit files and tune node-specific configurations via `ansible.builtin.copy`.
+**What it does in plain English:** `llama-server` loads a quantized large language model into GPU VRAM and exposes an OpenAI-compatible HTTP API on port 8080. Other nodes in the homelab (or the orchestrator) send prompts to this endpoint and receive generated completions. Because this node runs the **qwen2.5-coder-7b** model — a 7-billion-parameter model fine-tuned for code tasks — it's optimized for fast, code-focused inference rather than deep reasoning.
 
 ### Data Flow
 
-```
-Client request → maynard:8080 (llama-server) → qwen2.5-coder-7b on GTX 1080 Ti → response
-```
-
-This node is a pure inference endpoint. It does not run a vector database (Qdrant) or RAG service — those live on `agx-orin`. The maynard node receives inference requests, runs the model, and returns completions.
+1. **Model storage:** The qwen2.5-coder-7b GGUF model file resides on the Samsung 970 EVO Plus NVMe drive for fast I/O during load.
+2. **GPU inference:** At startup, `llama-server` loads model weights into the GTX 1080 Ti's 11 GB VRAM. The 7B model at typical quantization (Q4/Q5) fits comfortably within this budget.
+3. **API serving:** Incoming requests arrive on port 8080 via the wired GbE interface (`enp9s0`). The server processes them using GPU-accelerated matrix operations.
+4. **Integration:** The homelab's RAG pipeline (running on `agx-orin`) can route code-related queries to this node's endpoint for fast, specialized responses.
 
 ---
 
-## Network Interfaces
+## Deployment & Configuration
 
-| Interface | State | Speed | Driver |
-|---|---|---|---|
-| `enp9s0` (Killer E2400) | up | 1000 Mb/s | `alx` |
-| `wlp10s0` (Intel 8260) | up | n/a | `iwlwifi` |
+### Infrastructure as Code (IaC)
 
-The wired interface at 1 Gb/s is the primary path for inference traffic. The WiFi interface is up but likely serves as a fallback or management path.
+This node is fully described in two key files within the `homelab-iac` repository:
+
+- **`profile_infra.yaml`** — Declares the node's identity, roles, services, and expected state. The `defined` block is operator-authored intent; the `detected` block is machine-observed reality refreshed by discovery.
+- **`hardware/maynard-z170n-gaming-5.yaml`** — Contains probed hardware facts (last probed 2026-12-08T00:36:27Z), including full PCI device listings, block devices, NIC details, memory slot population, and CPU topology.
+
+### Drift Detection
+
+The `profile_infra.yaml` status block tracks three dimensions:
+
+- **defined:** active
+- **detected:** active
+- **drift:** none
+
+This means the discovery process has confirmed that the running services, loaded model, and port bindings match the declared intent exactly.
+
+### Network Configuration
+
+- **Primary interface:** `enp9s0` (Qualcomm Atheros Killer E2400) — state up, 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`, driver `alx`
+- **Fallback interface:** `wlp10s0` (Intel Wireless 8260) — state up, driver `iwlwifi`, MAC `44:85:00:b0:4d:de`
+
+The wired connection is the production path. The wifi interface is up but serves as a backup or management fallback.
 
 ---
 
@@ -84,25 +92,20 @@ The wired interface at 1 Gb/s is the primary path for inference traffic. The WiF
 | Device | Model | Size | Type |
 |---|---|---|---|
 | `nvme0n1` | Samsung 970 EVO Plus | 1.8 TB | NVMe |
-| `sda`–`sdc` | Hitachi HUA723020ALA641 | 1.8 TB each | SATA HDD |
+| `sda` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
 
-The NVMe drive is the fastest storage and is where the model weights live for quick loading into VRAM. The three HDDs provide bulk storage capacity.
+The NVMe drive is the performance-critical device — it hosts the OS and model files. The three 1.8 TB HDDs provide bulk storage capacity. The OCZ SSD is a smaller, older drive likely used for boot or swap.
 
 ---
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+## Why This Node Matters
 
-| TLA / Term | Full Name | Why It Matters Here |
-|---|---|---|
-| **IaC** | Infrastructure as Code | The node's desired state is declared in YAML files (`profile_infra.yaml`), not configured by hand. Changes are version-controlled and reproducible. |
-| **VRAM** | Video RAM | The GTX 1080 Ti's 11 GB VRAM determines which models fit on this node. The 7B model at quantized precision fits comfortably. |
-| **GGUF** | GPT-Generated Unified Format | The model file format used by llama.cpp. It packages weights, tokenizer, and metadata into a single file loadable by `llama-server`. |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's parallel computing platform. `llama-server` uses CUDA to offload model inference to the GPU. |
-| **NIC** | Network Interface Card | The physical network hardware. This node has two: wired (primary) and wireless (fallback). |
-| **GbE** | Gigabit Ethernet | The wired NIC's speed class — 1000 Mb/s, sufficient for inference API traffic. |
-| **NVMe** | Non-Volatile Memory Express | A fast storage protocol over PCIe. The Samsung 970 EVO Plus loads model weights into VRAM much faster than SATA drives. |
-| **
+This node fills a specific niche in the homelab's inference architecture: **speed over depth**. While the `agx-orin` node runs a larger 35B-parameter model for deep strategic reasoning, maynard handles quick code-focused tasks where latency matters more than raw capability. The GTX 1080 Ti, despite being a 2017-era GPU, remains viable for 7B models thanks to its 11 GB VRAM — a generous allocation that was ahead of its time.
+
+The `code-scout` role (currently in `future
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:21 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:09 PM EST.*
