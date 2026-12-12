@@ -29,86 +29,78 @@ The playbook `deploy_tier0_router.yml` is a two-phase deployment:
 
 **Phase 1 — Package binaries from `agx-orin`:**
 - Archives `/opt/llama.cpp/build/bin` (precompiled ARM64 SM87 `llama-server` binaries) into `/tmp/llama-bin-orin.tar.gz`.
-- Fetches the archive to the Ansible control plane via `ansible.builtin.fetch`.
+- Fetches the archive to the Ansible control plane.
 
 **Phase 2 — Deploy on `orin-nano`:**
 - Creates `/opt/llama.cpp/build` and `/opt/models` directories (owned by `maynard`).
 - Unarchives the precompiled ARM64 SM87 binaries into `/opt/llama.cpp/build/`.
 - Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face into `/opt/models/`.
 - Installs a systemd unit `raphael-router.service` that launches `llama-server` with:
-
-| Setting | Value |
-|---|---|
-| Model | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Port | `8085` |
-| Context size | `8192` tokens |
-| GPU layers | `99` (full offload) |
-| Bind | `0.0.0.0` (all interfaces) |
-
-The service runs as user `maynard`, sets `LD_LIBRARY_PATH` to include the CUDA library path, and is configured with `Restart=always` / `RestartSec=5` for automatic recovery.
+  - Model: `Qwen2.5-3B-Instruct-Q4_K_M.gguf`
+  - Context size: **8192 tokens**
+  - GPU offload: `--n-gpu-layers 99` (all layers to GPU)
+  - Listening on `0.0.0.0:8085`
+  - `LD_LIBRARY_PATH` includes CUDA libs at `/usr/local/cuda/lib64`
+- Enables and starts the service immediately.
 
 ---
 
 ## 2. What Each Service Does in Plain English
 
-### Tailscale Subnet Router (Pi-hole)
+| Component | Host | Purpose |
+|-----------|------|---------|
+| `tailscaled` (subnet router) | `pihole` (`192.168.1.2`) | Advertises LAN to mesh VPN |
+| `raphael-router.service` | `orin-nano` | Fast LLM triage & routing |
 
-Pi-hole sits on the LAN at `192.168.1.2` and also runs a Tailscale client. By enabling IP forwarding and advertising the `192.168.1.0/24` subnet, any device connected to the Tailscale mesh (laptop, phone, remote server) can reach every machine on the local network without a traditional VPN concentrator. The `--accept-dns=false` flag is critical: it ensures Tailscale does not hijack DNS resolution away from Pi-hole, which is the homelab's authoritative DNS sinkhole.
+**Tailscale Subnet Routing** turns the Pi-hole box into a gateway. Any device on the Tailscale network can reach `192.168.1.0/24` resources (Pi-hole itself, other LAN devices) without needing individual Tailscale installs on each LAN device. The `--accept-dns=false` flag is critical: Pi-hole is the authoritative DNS server, and Tailscale must not hijack DNS resolution.
 
-### Tier-0 Router LLM (Orin Nano)
-
-The `raphael-router.service` runs a small but fast language model (Qwen2.5-3B at 4-bit quantization) that acts as a **triage router**. When a request arrives, this model quickly classifies intent or routes the task to the appropriate downstream handler—avoiding expensive calls to larger models for simple decisions. It exposes an OpenAI-compatible API on port `8085`, making it a drop-in replacement for any client expecting a `/v1/completions` endpoint.
-
-### Health Monitoring Integration
-
-The `cluster_health.py` tool in the lab-runner includes a specific check: if `pihole` reports `tailscale: unhealthy`, it fires a push notification titled *"Raphael // Tailscale Alert"* with the message that the subnet route `192.168.1.0/24` has dropped or `tailscaled` is unhealthy. This closes the loop—hardening ensures the route persists, and monitoring alerts if it ever fails.
+**Tier-0 Router LLM** provides a low-latency, locally-hosted language model used for quick triage decisions—classifying incoming requests, routing tasks to the appropriate worker, and making lightweight judgments before escalating to larger models. The 3B parameter Qwen2.5 model with Q4_K_M quantization strikes a balance between speed and reasoning quality on edge hardware.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Ports & Network Flow
 
-```
-┌─────────────┐       ┌──────────────┐       ┌──────────────┐
-│  agx-orin   │──────▶│ Control Plane │──────▶│   orin-nano  │
-│ (build host)│ fetch │  (Ansible)    │ push  │  (edge node) │
-└─────────────┘       └──────────────┘       └──────────────┘
-```
+| Service | Port | Protocol |
+|---------|------|----------|
+| `llama-server` (router) | 8085 | HTTP |
+| `tailscaled` | 41641 | UDP (WireGuard) |
 
-1. **Binary packaging** — `agx-orin` compiles `llama.cpp` for ARM64 SM87 (Jetson Orin GPU architecture). The playbook archives and fetches the binaries to the control plane.
-2. **Model download** — `orin-nano` pulls the GGUF model directly from `huggingface.co` (300s timeout).
-3. **Service activation** — systemd enables and starts `raphael-router.service` immediately after deployment.
+The router LLM listens on port **8085** across all interfaces, making it accessible to other homelab nodes over both LAN and Tailscale. Tailscale's WireGuard tunnel uses UDP 41641 by default.
 
-### Port & Data Flow Summary
+### Systemd Units
 
-| Node | Service | Port |
-|---|---|---|
-| `pihole` (`192.168.1.2`) | `tailscaled` | 41641 (WireGuard) |
-| `orin-nano` | `raphael-router.service` | 8085 |
+- **`tailscaled.service.d/advertise-routes.conf`** — A drop-in override on the existing `tailscaled.service`. Uses `ExecStartPost` (not `ExecStart`) so it runs *after* the main daemon starts, issuing the `tailscale up` command with route advertisement flags.
+- **`raphael-router.service`** — A standalone unit with `Restart=always` and `RestartSec=5`, ensuring the LLM server auto-recovers from crashes within 5 seconds.
 
-### Key File Paths
+### Data Flow
 
-- `/etc/sysctl.d/99-tailscale.conf` — kernel forwarding persistence
-- `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` — route advertisement drop-in
-- `/etc/systemd/system/raphael-router.service` — Tier-0 LLM unit
-- `/opt/llama.cpp/build/bin/llama-server` — inference binary
-- `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` — model weights
+1. **Ansible control plane** runs `harden-tailscale-router.yml` → SSHes to `pihole` → writes sysctl + systemd drop-in → reloads systemd.
+2. **Ansible control plane** runs `deploy_tier0_router.yml` → archives binaries from `agx-orin` → fetches to control node → SSHes to `orin-nano` → unarchives, downloads model, installs unit, starts service.
+3. **Health monitoring** — `cluster_health.py` checks all nodes in parallel (8-thread pool). If `pihole` reports `tailscale: unhealthy`, it fires a Push notification alerting that the subnet route `192.168.1.0/24` has dropped.
 
-### Idempotency & Drift Prevention
+### IaC Principles
 
-Both playbooks are fully idempotent. Re-running `harden-tailscale-router.yml` will not duplicate the drop-in or re-enable forwarding—it simply confirms the desired state. The `notify: Reload systemd` handler ensures that any change to the drop-in triggers a daemon reload without requiring a manual intervention.
+Both playbooks live in `~/homelab-iac` and are committed to Git before execution. All configuration is declarative—no manual SSH edits. The `lan_subnet` variable (`192.168.1.0/24`) is defined once at the play level, making it easy to audit or change.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
-|---|---|---|
-| **VPN** | Virtual Private Network | Tailscale creates an encrypted mesh VPN so remote devices reach LAN services without port-forwarding. |
-| **LAN** | Local Area Network | The `192.168.1.0/24` subnet that Tailscale advertises into the mesh. |
-| **DNS** | Domain Name System | Pi-hole is the DNS sinkhole; `--accept-dns=false` prevents Tailscale from overriding it. |
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by `llama.cpp` for efficient CPU/GPU inference.
+|------------|-----------|---------------------|
+| **IaC** | Infrastructure as Code | Both deployments are declarative Ansible playbooks in Git—no snowflake servers |
+| **LLM** | Large Language Model | The Tier-0 router runs a 3B-parameter LLM for fast triage |
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp |
+| **Q4_K_M** | 4-bit K-quant Medium | Quantization scheme reducing model size ~4× with minimal quality loss |
+| **SM87** | Streaming Multiprocessor 8.7 | NVIDIA GPU architecture target for the ARM64 CUDA binaries |
+| **sysctl** | System Control | Linux kernel parameter interface; used to enable IP forwarding |
+| **systemd** | System Daemon | Linux init system; manages service lifecycle and drop-in overrides |
+| **ExecStartPost** | — | Systemd directive running a command *after* the main process starts |
+| **WireGuard** | — | The VPN protocol Tailscale uses under the hood (UDP-based) |
+| **DNS** | Domain Name System | Pi-hole's role; `--accept-dns=false` prevents Tailscale from overriding it |
+| **LAN** | Local Area Network | The `192.168.1.0/2
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:14 PM EST.*
