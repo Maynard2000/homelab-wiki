@@ -46,11 +46,11 @@ Three systemd services are defined, enabled, and confirmed running:
 
 **What each service does:**
 
-- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a 35-billion-parameter Mixture-of-Experts model quantized to IQ4_XS format, split across 2 GGUF shards). The model is loaded at `:8080` and bound to `0.0.0.0` for network-wide access. Context window is set to **65,536 tokens**, enabling deep-strategist reasoning over long documents.
+- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a 35-billion-parameter Mixture-of-Experts model quantized to IQ4_XS, split across 2 GGUF shards). The model file lives at `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`. The server binds to `0.0.0.0:8080` with a context window of **65,536 tokens**, making it the homelab's deep-reasoning engine for high-context strategic tasks.
 
-- **qdrant** — A vector database that stores and retrieves high-dimensional embeddings. It powers semantic search across the homelab's knowledge base, enabling the RAG pipeline to find relevant document chunks by meaning rather than keyword matching.
+- **qdrant** — A vector database that stores and indexes embeddings for semantic search. Port `6333` exposes both its REST API and gRPC interface. It acts as the retrieval backbone for the RAG pipeline, enabling the node to find relevant documents by meaning rather than keyword matching.
 
-- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service. It orchestrates the flow: ingest documents → chunk → embed → store in Qdrant → retrieve relevant chunks at query time → augment the LLM prompt with retrieved context. Recent commits show it now handles incremental sync (including deleted document paths) and syncs Qdrant on every commit.
+- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service on port `8002`. It orchestrates the flow: ingest documents → chunk → embed → store in Qdrant → retrieve relevant chunks at query time → augment LLM prompts with retrieved context. Recent commits show it now handles **incremental sync** (including deleted document paths), syncs with OtterWiki, and keeps `rag_search` inline when verified lessons match.
 
 ---
 
@@ -58,72 +58,64 @@ Three systemd services are defined, enabled, and confirmed running:
 
 ### Ansible Playbooks
 
-The node is configured through two primary playbooks:
+Two key playbooks manage this node:
 
 **`setup-agx-orin.yml`** — Baseline provisioning:
-- Sets static IP `192.168.1.128/24` via NetworkManager (`nmcli`) on interface `eno1`
-- Configures DNS to `192.168.1.2` (Pi-hole) and `1.1.1.1` (Cloudflare)
-- Grants passwordless sudo to user `maynard`
-- Installs build toolchain: `cmake`, `build-essential`, `python3-venv`, `git`, `curl`, `htop`, `tmux`
-- Sets CUDA environment variables (`PATH`, `LD_LIBRARY_PATH`) via `/etc/profile.d/cuda.sh`
-- Locks Jetson power mode to **MAXN** (mode 0) for maximum GPU/CPU performance
-- Creates a `jetson-clocks.service` oneshot unit to lock clocks at boot
+- Sets static IP `192.168.1.128/24` on `eno1` via `nmcli` (gateway `192.168.1.1`, DNS `192.168.1.2` and `1.1.1.1`)
+- Configures passwordless sudo for the `maynard` user
+- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+- Sets CUDA `PATH` and `LD_LIBRARY_PATH` via `/etc/profile.d/cuda.sh`
+- Locks Jetson power mode to **MAXN** (mode 0) via `nvpmodel -m 0`
+- Creates a `jetson-clocks.service` oneshot unit to lock CPU/GPU clocks at maximum on every boot
 - Ensures Docker is started and enabled
 
 **`tune-agx-architect.yml`** — Role-specific tuning:
-- Re-applies `nvpmodel -m 0` and `jetson_clocks` for sustained performance
-- Deploys the `llama-server.service` systemd unit configured for the Architect role
-- Points to model path: `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-- Binds to `0.0.0.0:8080` with 65536 context size
-- Runs as user `maynard`
+- Re-applies MAXN power mode and `jetson_clocks`
+- Deploys the `llama-server.service` systemd unit configured for the Architect role with the Qwen4-35B model, 65K context, and `0.0.0.0:8080` binding
 
-### Systemd Unit Architecture
+### Systemd Unit Details
 
-```
-jetson-clocks.service (oneshot, boot-time)
-    └── Locks CPU/GPU clocks to max frequency
+The `llama-server.service` unit is deployed as a systemd service with:
+- **Description:** llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)
+- **Dependency:** `After=network.target`
+- **Binary:** `/opt/llama.cpp/build/bin/llama-server`
+- **Service user:** `maynard`
 
-llama-server.service (persistent)
-    └── /opt/llama.cpp/build/bin/llama-server
-        --model /opt/models/.../Qwen4-35B-A3B-UD-IQ4_XS-*.gguf
-        --host 0.0.0.0 --port 8080 --ctx-size 65536
-
-qdrant.service (persistent)
-    └── Vector DB on port 6333
-
-raphael-rag.service (persistent)
-    └── RAG pipeline on port 8002
-```
+The `jetson-clocks.service` is a `Type=oneshot` unit with `RemainAfterExit=yes`, ensuring clocks are locked once at boot and the unit stays in an "active" state.
 
 ### Data Flow
 
-1. **Document ingestion** → `raphael-rag` chunks and embeds documents, stores vectors in `qdrant`
-2. **Query time** → `raphael-rag` retrieves top-k relevant chunks from `qdrant`
-3. **Generation** → Retrieved context is injected into the prompt sent to `llama-server` on port 8080
-4. **Response** → LLM generates a grounded answer using the retrieved knowledge
+```
+User Query → raphael-rag (:8002)
+                ├── Embed query → Qdrant (:6333) → retrieve top-k chunks
+                └── Augment prompt → llama-server (:8080) → streamed response
+```
 
-### Network Wiring
-
-- **Inbound**: Port 8080 (LLM API), 6333 (Qdrant API), 8002 (RAG API) — all accessible on the `192.168.1.0/24` LAN
-- **DNS**: Resolves via Pi-hole at `192.168.1.2`
-- **Gateway**: `192.168.1.1`
-- **Interface**: `eno1` at 1 Gb/s (wired only; WiFi is down)
+Document ingestion flows through `sync_rag`, which now performs incremental syncs (including deletions) and syncs Qdrant on every commit.
 
 ---
 
-## Recent Changes (from Git)
+## Future Plans
 
-Recent commits reflect ongoing hardening and RAG pipeline improvements:
-- **Tool safety invariant** synced with harness policy for mutating tools
-- **Watchdog hardening**: 2-stage stall abort, ticket deduplication, max-sequence IDs, and secret redaction
-- **Harness refactor**: 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
-- **RAG sync improvements**: Incremental sync now sends deleted document paths; OtterWiki included in sync; Qdrant synced on every commit
+The node YAML declares two future roles not yet active:
+- **`vision-inference`** — A vision model service (on-demand, port/unit TBD via inventory variables)
+- **`ml-offload`** — General ML offloading workloads
+
+These are excluded from drift calculations and represent planned expansion of the node's capabilities.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **LLM** | Large Language Model | The core workload — agx-orin runs Qwen4-35B for deep reasoning tasks |
+| **RAG** | Retrieval-Augmented Generation | Combines LLM generation with document retrieval from Qdrant for grounded, factual answers |
+| **GPU** | Graphics Processing Unit | The Orin GPU accelerates llama.cpp inference via CUDA |
+| **CPU** | Central Processing Unit | 12 Cortex-A78AE cores handle orchestration and pre/post-processing |
+| **NVMe** | Non-Volatile Memory Express | Fast SSD interface — the Fanxiang S501 NVMe stores models and Qdrant data |
+| **eMMC** | Embedded MultiMediaCard | Onboard flash storage (59.3 GB) — typically holds the OS |
+| **MoE** | M
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:18 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:07 PM EST.*
