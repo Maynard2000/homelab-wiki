@@ -32,69 +32,63 @@ The homelab runs a **multi-hop voice pipeline** that converts spoken input to te
 - **Custom DSP layer:** A `raphael_dsp.json` applies mathematically fitted post-processing:
   - Pitch lift: 1.08
   - Pre-emphasis: 0.085
-  - 3-tap comb filter at 8.0 / 15.5 / 24.0 ms with gains 0.315 / 0.2163 / 0.1275
+  - Three-tap comb filter at 8.0 / 15.5 / 24.0 ms with gains 0.315 / 0.2163 / 0.1275
   - Stereo widening: 6.8 ms
   - Fitted MSE loss: 0.20101
 
 ### Neural Voice Conversion — `raphael-rvc` on `z170n:8890`
 
-- **Model:** Custom RVC v2 (`great_sage_en.pth` + `great_sage_en.index`), IVF298, 40 kHz, trained 400 epochs on 68 verified Mallorie Rodak English dub clips.
-- **Runtime:** CUDA GPU (`cuda:0`, `is_half=True`), co-resident with `llama-server` at ~10,485 / 11,264 MiB VRAM (~0.4% headroom).
+- **Model:** Custom RVC v2 (`great_sage_en.pth` + `great_sage_en.index`, IVF298, 40 kHz, 400 epochs trained on 68 verified Mallorie Rodak English dub clips).
+- **Runtime:** CUDA GPU (`cuda:0`, `is_half=True`), co-resident with `llama-server.service` at ~10,485 / 11,264 MiB VRAM (~0.4 GB headroom).
+- **Role:** Takes Kokoro's base prosody output and converts it to the final "Great Sage" persona voice.
 
 ### Nightly Voice Training — `raphael-tts-nightly-train` on `orin-nano`
 
-- **Systemd unit:** `raphael-tts-nightly-train.service` (Type=oneshot), triggered daily at **03:00** via `raphael-tts-nightly-train.timer`.
-- **Script:** `autonomous_voice_optimizer.py` in `/opt/raphael-tts-dataset/train_sage/`.
-- **GPT-SoVITS venv:** `/opt/gpt-sovits/venv` with CUDA library paths for aarch64.
-- **Sudoers:** Passwordless `systemctl` control scoped to `gpt-sovits-backend` and `raphael-tts` only.
+- **Systemd unit:** `raphael-tts-nightly-train.service` (Type=oneshot), triggered daily at 03:00 via `raphael-tts-nightly-train.timer`.
+- **Script:** `autonomous_voice_optimizer.py` at `/opt/raphael-tts-dataset/train_sage/`.
+- **Framework:** GPT-SoVITS with its own venv at `/opt/gpt-sovits/venv`.
+- **Sudoers:** Scoped passwordless `systemctl` access for `gpt-sovits-backend` and `raphael-tts` only (via `/etc/sudoers.d/raphael-tts-train`).
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
+### Multi-Hop Audio Flow
+
+```
+Mic Input → STT (orin-nano:8001) → LLM (z170n:8080) → TTS Hop 1 (orin-nano:8880) → RVC Hop 2 (z170n:8890) → Speaker
+```
+
+1. **Hop 0 — Opener Playback:** Pre-recorded openers served from `/static/openers/` at 0 ms latency, followed by a 380 ms cadence pause. The spoken body is capped to the first 2 declarative sentences (≤260 chars) and fetched in parallel while the opener plays.
+2. **Hop 1 — Base Prosody:** Kokoro-82M on `orin-nano:8880` synthesises 24 kHz mono WAV.
+3. **Hop 2 — Voice Conversion:** RVC on `z170n:8890` applies the Great Sage timbre.
+
 ### Ansible Playbooks
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy-orin-multimodal.yml` | `agx-orin` | STT + TTS + Vision sidecars |
-| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M ONNX TTS + DSP |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 voice + RAG stack |
+| `deploy-orin-multimodal.yml` | `agx-orin` | STT + TTS + on-demand vision sidecars |
+| `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M ONNX TTS with DSP |
+| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 stack (STT, TTS, RAG) |
 | `migrate-raphael-voice.yml` | `thinkpad-p53` → `agx-orin` | Export fine-tuned ONNX, retire legacy |
 | `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS nightly optimizer |
 | `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | Legacy Piper TTS (retired) |
 | `deploy_raphael_tts_alpine.yml` | `worker-01` | Legacy Alpine TTS (retired) |
 
-### Data Flow (Multi-Hop Pipeline)
+### Key Ports & Endpoints
 
-1. **Hop 0 — Opener playback:** Pre-recorded openers served from `/static/openers/` at 0 ms, followed by a 380 ms cadence pause. Spoken body capped to first 2 declarative sentences (≤ 260 chars), fetched in parallel.
-2. **Hop 1 — Base prosody synthesis** (`orin-nano:8880`): Kokoro-82M generates 24 kHz mono WAV.
-3. **Hop 2 — Neural voice conversion** (`z170n:8890`): RVC v2 transforms Kokoro output into the Great Sage persona voice.
+- **STT:** `http://192.168.1.116:8001/v1/audio/transcriptions`
+- **TTS:** `http://192.168.1.116:8880/v1/audio/speech`
+- **RVC:** `http://192.168.1.103:8890`
+- **Config references:** `STT_URL` and `TTS_URL` in `config.py` point to `ORIN_NANO_HOST` (`192.168.1.116`).
 
-### Configuration in `config.py`
+### Directory Layout on `orin-nano`
 
-- `STT_URL` → `http://192.168.1.116:8001/v1/audio/transcriptions`
-- `TTS_URL` → `http://192.168.1.116:8880/v1/audio/speech`
-- Both resolved from `ORIN_NANO_HOST` env var (default `192.168.1.116`).
-
-### Systemd Units
-
-- `raphael-stt.service` — FastAPI/Uvicorn on port 8001, venv at `/opt/raphael-multimodal/venv`.
-- `raphael-tts.service` — Kokoro TTS on port 8880, same venv.
-- `raphael-rvc.service` — RVC v2 on `z170n` port 8890.
-- `raphael-tts-nightly-train.service` — Oneshot, 03:00 daily timer.
+- `/opt/raphael-multimodal/venv` — shared Python venv (faster-whisper, kokoro-onnx, FastAPI, Uvicorn, soundfile, numpy)
+- `/opt/raphael-multimodal/stt/server.py` — STT FastAPI app
+- `/opt/raphael-multimodal/tts/server.py` — Kokoro TTS FastAPI app
+- `/opt/raphael-multimodal/tts/kokoro/` — model files + `raphael_dsp.json`
+- `/opt/raphael-multimodal/tts/voices/` — fine
 
 ---
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-|---|---|---|
-| **STT** | Speech-to-Text | Converts voice input to text for the LLM pipeline |
-| **TTS** | Text-to-Speech | Synthesises spoken responses from LLM output |
-| **RVC** | Retrieval-based Voice Conversion | Transforms base TTS voice into the Great Sage persona |
-| **ONNX** | Open Neural Network Exchange | Portable model format enabling CPU/GPU inference without framework dependencies |
-| **DSP** | Digital Signal Processing | Post-processing (pitch, reverb, EQ) applied to raw TTS output |
-| **MSE** |
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:58 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:48 PM EST.*
