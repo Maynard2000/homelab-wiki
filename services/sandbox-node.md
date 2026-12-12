@@ -40,7 +40,7 @@ A single Nginx container is deployed as a staging test workload:
 | **Container port** | `80` |
 | **Restart policy** | `unless-stopped` |
 
-Port `8080` was originally attempted but failed with `address already in use` because a `python3` service already listens on `0.0.0.0:8080`. Port `8088` was chosen as the free alternative.
+Port `8080` was originally attempted but failed with `address already in use` because a `python3` service already listens on `0.0.0.0:8080`. Port `8088` was chosen as the next available binding.
 
 ---
 
@@ -48,42 +48,49 @@ Port `8080` was originally attempted but failed with `address already in use` be
 
 ### Ansible Playbook: `sandbox_nginx.yml`
 
-The entire sandbox setup is codified in a single Ansible playbook (`sandbox_nginx.yml`) that runs from `ai-master` over SSH. Here is the task flow:
+The entire sandbox setup is codified in a single Ansible playbook. Here is the task flow:
 
 1. **Ensure Docker is installed** — Uses `ansible.builtin.package` to install `docker.io` with `update_cache: true`.
-2. **Add user to docker group** — Appends `maynard` to the `docker` group so the user can run `docker` commands without `sudo`.
+2. **Add user to docker group** — Appends `maynard` to the `docker` group so container commands run without `sudo`.
 3. **Start Docker service** — Enables and starts the `docker` systemd unit so it survives reboots.
 4. **Run Nginx container** — Uses `community.docker.docker_container` to pull `nginx:alpine`, bind host port `8088` to container port `80`, and set `restart_policy: unless-stopped`.
-5. **Wait for Nginx to respond** — A verification task uses `ansible.builtin.uri` to hit `http://192.168.1.99:8088` from `localhost` (delegated), retrying up to 10 times with a 2-second delay, expecting HTTP `200`.
-6. **Report status** — A final `debug` task prints the verification result.
+5. **Wait for Nginx to respond** — A `delegate_to: localhost` task polls `http://192.168.1.99:8088` from `ai-master` (up to 10 retries, 2-second delay) and expects HTTP `200`.
+6. **Report verification status** — Prints the final HTTP status code for confirmation.
 
 ### Inventory & Connection
 
-The inventory file lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. It uses a standard YAML structure (`all → children → sandbox / appliance`) with `ansible_connection: ssh` and the SSH key at `/home/maynard/.ssh/id_ed25519`. An earlier version mistakenly used `ansible_connection: local`, which would have run tasks on `ai-master` instead of the remote Pi — a lesson learned and corrected.
+The inventory file lives at `/home/maynard/.hermes/inventories/sandbox/hosts.yml`. It uses a standard YAML structure:
 
-### Data Flow Summary
+```
+all → children → sandbox / appliance
+```
+
+- **`ansible_connection`** is set to `ssh` (never `local`) to ensure commands execute on the Pi, not on `ai-master`.
+- **SSH key:** `/home/maynard/.ssh/id_ed25519` is used for authentication.
+- **`become: true`** is set at the play level so tasks requiring root (package install, service management) escalate via `sudo`.
+
+### Data Flow
 
 ```
 ai-master (Ansible control node)
   │
-  ├─ SSH (id_ed25519) ──► sandbox (192.168.1.99)
-  │                         ├─ docker.io (systemd)
-  │                         └─ nginx_sandbox container
-  │                              └─ :8088 → :80 (Nginx)
+  ├── SSH ──► sandbox (192.168.1.99)
+  │              ├── docker.io (systemd)
+  │              └── nginx_sandbox container
+  │                    └── :8088 → :80 (Nginx)
   │
-  └─ HTTP probe (localhost delegate) ──► 192.168.1.99:8088
+  └── HTTP poll ──► 192.168.1.99:8088 (verification)
 ```
 
-The verification step is deliberately delegated back to `localhost` (the control node) so the HTTP check originates from outside the Pi, confirming the port is reachable on the LAN — not just bound internally.
+The verification step runs **from `ai-master`** (via `delegate_to: localhost`), confirming the container is reachable over the LAN, not just running locally on the Pi.
 
----
+### Lessons Learned & Guardrails
 
-## Lessons Learned & Operational Notes
+From `homelab-iac/docs/LESSONS.md`:
 
-- **ARM64 image check:** Always verify that container images have `linux/arm64` manifests before deploying. The `nginx:alpine` image does; many others do not.
-- **Port conflicts:** A `python3` process occupies port `8080` on the sandbox. Always check `ss -tlnp` before assigning new host ports.
-- **Inventory discipline:** The `ansible_connection` must be `ssh` (never `local`) when targeting `192.168.1.99`. This was a documented mistake in the lessons-learned log.
-- **Hardware inventory source of truth:** Hardware specs live in `~/homelab-iac/hardware/sandbox.yaml` (`hardware_inventory`). Keep `profile_infra.yaml` declarative for roles and intended services only.
+- **Inventory syntax matters.** An early mistake used play-level list syntax and `ansible_connection: local`, which would have run tasks on `ai-master` instead of the Pi. This was corrected to proper YAML hierarchy with SSH.
+- **ARM64 image check.** Always verify container images support `linux/arm64` before deploying to `sandbox`.
+- **`appliance-pi` (`192.168.1.167`)** is a separate node running Alpine Linux with OpenRC (no systemd). Playbooks targeting it use `community.general.apk` and `ansible.builtin.service` differently.
 
 ---
 
@@ -91,17 +98,19 @@ The verification step is deliberately delegated back to `localhost` (the control
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **ARM64 / aarch64** | 64-bit ARM architecture | The Pi 4 uses ARM64, so container images must have ARM64 variants — x86-only images will fail. |
-| **eMMC** | embedded MultiMediaCard | The Pi's onboard 7.4 GB storage (`mmcblk0`). Limited space means lean images (e.g., `alpine`) are preferred. |
-| **zram** | Compressed RAM block device | Provides swap in RAM without writing to the slow eMMC card, extending storage life. |
-| **SSH** | Secure Shell | The protocol Ansible uses to remotely execute tasks on the sandbox over the LAN. |
-| **IaC** | Infrastructure as Code | The entire sandbox setup is defined in Git-tracked Ansible playbooks, not manual commands. |
-| **MAC** | Media Access Control | The unique hardware address of each network interface (`eth0`, `wlan0`), used for DHCP reservations and network identification. |
-| **NUMA** | Non-Uniform Memory Access | The Pi 4 reports two NUMA nodes; relevant for understanding CPU/memory topology on ARM boards. |
-| **systemd** | System and Service Manager | Linux init system that manages the `docker` service lifecycle (start on boot, restart on failure). |
-| **LAN** | Local Area Network | The `192.168.1.x` private network the sandbox is attached to. |
-| **YAML** | Yet Another Markup Language | The format used for Ansible inventories and playbooks. |
-| **TLA** | Three-Letter Acronym | A shorthand convention used throughout this wiki for quick reference. |
+| **IaC** | Infrastructure as Code | The sandbox is fully defined in Ansible playbooks and YAML inventories — no manual setup. |
+| **SSH** | Secure Shell | The protocol used by `ai-master` to remotely manage the sandbox over the LAN. |
+| **YAML** | Yet Another Markup Language | The format for Ansible playbooks, inventories, and hardware profiles. |
+| **ARM64 / AArch64** | 64-bit ARM Architecture | The Pi 4's CPU architecture; container images must be built for this platform. |
+| **eMMC** | embedded MultiMediaCard | The Pi's onboard 7.4 GB flash storage (`mmcblk0`). |
+| **zram** | Compressed RAM Swap | Provides swap space in compressed memory, reducing eMMC wear. |
+| **NUMA** | Non-Uniform Memory Access | Memory architecture detail; the Pi reports two NUMA nodes sharing 4 CPUs. |
+| **MAC** | Media Access Control | Unique hardware address for each network interface (`eth0`, `wlan0`). |
+| **HTTP** | HyperText Transfer Protocol | Used by the verification task to confirm Nginx is serving on port `8088`. |
+| **LAN** | Local Area Network | The `192.168.1.x` private network connecting all homelab nodes. |
+| **systemd** | System Daemon | The init system on the Pi that manages the Docker service lifecycle. |
+| **OpenRC** | Open Run Command | The init system on `appliance-pi` (Alpine Linux) — different from systemd. |
+| **TLA** | Three-Letter Acronym | Shorthand used throughout homelab documentation for brevity. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:08 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 12:55 AM EST.*
