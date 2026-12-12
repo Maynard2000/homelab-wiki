@@ -40,84 +40,55 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node's service lists in both `profile_infra.yaml` and `worker-01.yaml` show empty arrays for `defined`, `detected`, and `future`. The node is in a clean, idle state with no running workloads.
+Currently, **no services are defined or detected** on `worker-01`. The node's service lists in both `profile_infra.yaml` and `worker-01.yaml` show empty arrays for `defined`, `detected`, and `future`. The node is in a clean, idle state with no running daemons.
 
-## Telemetry & Monitoring
+## Telemetry & Discovery
 
-The `lab-runner/telemetry_payload.py` script collects telemetry across all nodes. For `worker-01`, the telemetry metadata defaults to:
+The node is registered in the homelab inventory and is probed by the telemetry pipeline (`lab-runner/telemetry_payload.py`). The telemetry system:
 
-- **Role badge:** `WORKER`
-- **Purpose:** "Cluster node."
-- **Expected services:** `[]` (empty)
+- Reads `inventory.json` to enumerate all registered nodes
+- Merges metadata from `profile_infra.yaml` (role badges, expected services)
+- Collects live telemetry or falls back to cached snapshots
+- Builds a topology JSON for dashboard and triage consumption
 
-The telemetry system merges `expected_services` from both the inventory metadata and any `services.defined` entries in `profile_infra.yaml`. Since `worker-01` has no defined services, its expected services list remains empty.
+For `worker-01`, the telemetry entry defaults to a `WORKER` role badge with an empty `expected_services` list, which matches the empty service arrays in the node YAML.
 
 ## Deployment & Wiring
 
-### How It's Managed
+`worker-01` is managed through the `homelab-iac` Ansible repository. Per the **Service Bringup SOP** (`service-bringup-sop.md`), deploying a service to this node would follow these steps:
 
-`worker-01` is registered in the `homelab-iac` inventory and managed through:
+1. **Select node** — `worker-01` is listed as a valid target alongside `orin` and `appliance`.
+2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible** — Use playbooks from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start service** — Enable and start using OpenRC (Alpine's init system, not systemd).
+5. **Verify** — Health check, log review, and rollback if needed.
 
-- **`profile_infra.yaml`**: Declares the node's role, hardware specs, and service intent
-- **`worker-01.yaml`**: Stores probed hardware facts (CPU, NIC, memory) from discovery
-- **`inventory.ini`**: Provides IP, SSH port, and FQDN resolution
+Because the node uses OpenRC rather than systemd, service units are OpenRC init scripts rather than `.service` unit files. Any future service deployment must account for this difference.
 
-### Service Bringup SOP (If Needed)
+## Drift Status
 
-Per the `service-bringup-sop.md` runbook, if services are added to `worker-01` in the future:
+Per `profile_infra.yaml`, the node's drift status is **none** — defined, detected, and future states are all aligned. The node is healthy and matches its declared intent.
 
-1. **Select node:** `worker-01` is already registered
-2. **Prepare directory:** Create `/opt/<service>` on the node
-3. **Deploy service:** Use Ansible playbooks (`~/homelab-iac/playbooks/<service>.yml`)
-4. **Start service:** Enable via OpenRC (Alpine's init system)
-5. **Verify:** Check status and logs
+## Summary
 
-### Data Flow
-
-- **Inbound:** SSH from control nodes (via inventory-resolved IP/port)
-- **Outbound:** None currently (no services running)
-- **Telemetry:** Probed facts (`worker-01.yaml`) are refreshed by discovery scripts
-
-## State Semantics
-
-Per `profile_infra.yaml`:
-
-- **`defined`**: Operator-authored intent; authoritative
-- **`detected`**: Machine-observed reality; read-only, refreshed by discovery
-- **`future`**: Planned work; excluded from drift calculations
-
-`worker-01` shows **drift: none**—defined and detected states are aligned.
-
-## Recent Git Changes
-
-Recent commits touching `worker-01` or related infrastructure:
-
-- `f29edaa`: Sync TOOL SAFETY INVARIANT with harness policy
-- `dac8ccd`: 2-stage stall abort, ticket dedup, secret redaction
-- `3b90bcc`: Extract 4-phase state machine (PLAN→VALIDATE→EXECUTE→UPDATE_STATE)
-- `dfe0085`: Send deleted document paths during incremental sync_rag
-- `aafa184`: Include OtterWiki in sync_rag and sync Qdrant on every commit
-
-These changes affect the broader homelab orchestration but do not alter `worker-01`'s current stateless configuration.
+`worker-01` is a minimal, stateless Raspberry Pi 4 node. It runs no services today but is fully registered in inventory, reachable at `192.168.1.196`, and ready to accept workloads via Ansible. Its diskless overlayroot design guarantees a clean slate on every reboot, making it a reliable sandbox or ephemeral compute target.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA/Term | Full Name | Why It Matters Here |
+| TLA / Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | `homelab-iac` repo declares all node configs; no manual SSH changes |
-| **RAM** | Random Access Memory | `worker-01` runs entirely in RAM via overlayroot |
-| **NIC** | Network Interface Card | eth0 @ 1000 Mb/s is the only network path |
-| **SSH** | Secure Shell | Remote access protocol; port resolved via inventory |
-| **FQDN** | Fully Qualified Domain Name | Inventory variable for DNS resolution |
-| **SOP** | Standard Operating Procedure | Service bringup runbook ensures repeatable deployments |
-| **RAG** | Retrieval-Augmented Generation | Recent commits sync RAG data; `worker-01` could host RAG services |
-| **Qdrant** | (vector DB name) | Vector database for RAG; currently on `agx-orin`, not `worker-01` |
-| **MAC** | Media Access Control | Hardware address `dc:a6:32:4e:56:be` identifies the Pi on the network |
-| **OpenRC** | (init system name) | Alpine Linux uses OpenRC instead of systemd for service management |
-| **overlayroot** | (kernel feature) | Mounts root as RAM overlay; all writes vanish on reboot |
-| **drift** | (state concept) | Difference between `defined` (intent) and `detected` (reality); `worker-01` has none |
-| **Ansible** | (automation tool) | Playbooks in `homelab-iac` deploy services to nodes like `worker-01` |
-| **YAML** | YAML Ain't Markup Language | Config format for `profile_infra.yaml` and `worker-01.yaml` |
+| **IaC** | Infrastructure as Code | The entire homelab, including `worker-01`, is declared in `homelab-iac` using YAML and Ansible. |
+| **SOP** | Standard Operating Procedure | The Service Bringup SOP defines the exact steps to deploy anything to `worker-01`. |
+| **NIC** | Network Interface Card | `worker-01`'s NIC (bcmgenet driver) provides its 1 Gb/s eth0 connection. |
+| **RAM** | Random-Access Memory | The overlayroot filesystem lives entirely in RAM, making writes ephemeral. |
+| **YAML** | YAML Ain't Markup Language | Node configs (`worker-01.yaml`, `profile_infra.yaml`) use YAML format. |
+| **JSON** | JavaScript Object Notation | Telemetry topology and inventory snapshots use JSON. |
+| **MAC** | Media Access Control | The MAC address `dc:a6:32:4e:56:be` uniquely identifies `worker-01` on the network. |
+| **SSH** | Secure Shell | Remote access to `worker-01` uses SSH, with the port resolved via inventory variables. |
+| **FQDN** | Fully Qualified Domain Name | Each node's FQDN resolves through inventory variables for consistent addressing. |
+| **Drift** | Configuration Drift | Drift = mismatch between declared intent (`defined`) and observed reality (`detected`). `worker-01` has zero drift. |
+| **OpenRC** | Open Run Control | Alpine Linux's init system; manages services via init scripts instead of systemd units. |
+| **Overlayroot** | RAM-based root overlay | Mounts a writable RAM layer over a read-only base, ensuring all writes vanish on reboot. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:37 AM EST.*
