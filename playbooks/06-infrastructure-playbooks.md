@@ -24,61 +24,68 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing.
 
 ### Tailscale Subnet Router
-The playbook `harden-tailscale-router.yml` persists Tailscale subnet routing on the Pi-hole node. It:
-
-- Writes `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding` to `/etc/sysctl.d/99-tailscale.conf` so the kernel forwards packets between the Tailscale mesh and the LAN (`192.168.1.0/24`).
-- Creates a systemd drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` that enforces `--advertise-routes` on every `tailscaled` start, ensuring the node always advertises the LAN subnet to the tailnet.
+The playbook `harden-tailscale-router.yml` persists Tailscale subnet routing on the Pi-hole node. It writes a systemd drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` that forces `--advertise-routes=192.168.1.0/24` on every `tailscaled` start. It also sets `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding` to `1` via sysctl so the Pi-hole can route LAN traffic for remote Tailscale clients.
 
 ### Alpine Appliance
-The `appliance.yml` playbook provisions a minimal Alpine Linux edge node. It installs a curated package set (dnsmasq, iptables, openssh, python3, git, curl, openssl, py3-pip, py3-virtualenv, and filesystem tools), configures passwordless sudo for the `maynard` user and `wheel` group, and enables essential OpenRC services (`sshd`, `acpid`, `syslog`). This node acts as a lightweight network utility box—DNS caching via dnsmasq, firewall rules via iptables, and a secure remote-access point.
+A minimal edge node configured by `appliance.yml`. Installs `dnsmasq` (lightweight DNS/DHCP), `iptables` (firewall), `openssh`, `python3`, `git`, and `sudo`. Grants passwordless sudo to user `maynard` and the `wheel` group. Enables OpenRC services: `sshd`, `acpid`, and `syslog`.
 
 ### z170n — LLM Inference & Piper Voice Training
-The `deploy_raphael_train_z170n.yml` playbook sets up the full Piper voice-model training pipeline on the GPU workstation:
+The GPU node runs `llama-server` for local LLM inference. The playbook `deploy_raphael_train_z170n.yml` deploys a full Piper voice-model training pipeline:
 
-- **System dependencies:** ffmpeg, espeak-ng, libsndfile, build-essential, python3-venv, git, curl.
-- **Python ML stack** (in `/opt/raphael-train/.venv`): numpy, scipy, soundfile, librosa, demucs, speechbrain, faster-whisper, pytorch-lightning, onnxruntime.
-- **Piper source** cloned from `github.com/rhasspy/piper` into `/opt/raphael-train/piper`, with `piper-train` installed in editable mode and the `monotonic_align` Cython extension compiled.
-- **Base checkpoint:** downloads the `en_US-amy-medium` checkpoint (epoch 1999, step 164000) from Hugging Face for transfer learning.
-- **Training runner:** a `run_training.sh` wrapper that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
+- **System deps**: `ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`
+- **Python venv** at `/opt/raphael-train/.venv` with `numpy`, `scipy`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, `onnxruntime`
+- **Piper repo** cloned to `/opt/raphael-train/piper` with `piper-train` installed and the `monotonic_align` Cython extension built
+- **Base checkpoint**: `en_US-amy-medium` downloaded for transfer learning
+- **Training wrapper** (`run_training.sh`) that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward
 
 ### OtterWiki
-A self-hosted wiki deployed via Docker Compose at `/opt/otterwiki/`. Application data lives in `/opt/otterwiki/app-data/`. OtterWiki content is synced into the RAG pipeline on every commit (see `sync_rag` automation), making wiki pages searchable by the AI assistant. Migration between nodes is documented in `migrate-otterwiki.md`: stop the container, rsync app-data with `--numeric-ids`, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify `http://wiki.home`.
+A self-hosted wiki running via Docker Compose at `/opt/otterwiki/docker-compose.yml`. Application data lives in `/opt/otterwiki/app-data/`. OtterWiki content is synced into the RAG pipeline on every commit (`sync_rag`), making wiki pages searchable by the AI assistant.
 
 ### Cluster Health
-The `cluster-health.yml` playbook runs against **all hosts** and collects uptime, disk usage (`df -h`), and memory usage (`free -h`), printing results via `debug` tasks. This provides a quick, zero-dependency observability snapshot across the entire fleet.
+The playbook `cluster-health.yml` runs against all hosts. It checks system uptime (`uptime`), disk usage (`df -h`), and memory usage (`free -h`), displaying results via `debug` output. This provides a quick baseline observability snapshot across the entire fleet.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Ansible Playbook Structure
 
-1. **Inventory & Hardware Profiles:** `inventory.ini` maps hostnames to IP addresses. Hardware profiles under `hardware/` describe CPU, GPU, and disk topology per node.
-2. **Playbook Execution:** Run `ansible-playbook -i ~/homelab-iac/inventory.ini playbooks/<name>.yml`. Use `--check --diff` for dry-run validation before applying.
-3. **Idempotency:** Every task uses `state: present`, `creates:` guards, or `changed_when: false` so re-runs are safe and fast.
+All playbooks live under `~/homelab-iac/playbooks/` and are invoked with:
 
-### Key Playbook-to-Service Mapping
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini playbooks/<name>.yml
+```
 
-| Playbook | Target | What It Configures |
+Key playbooks and their targets:
+
+| Playbook | Target Host(s) | What It Does |
 |---|---|---|
-| `pihole.yml` | pihole | Pi-hole v6, Docker Compose stack |
-| `harden-tailscale-router.yml` | pihole | sysctl forwarding, systemd drop-in |
-| `appliance.yml` | appliance | Alpine packages, sudo, OpenRC services |
-| `deploy_raphael_train_z170n.yml` | z170n | Piper training pipeline, ML venv |
-| `otterwiki.yml` | otterwiki node | OtterWiki Docker Compose |
-| `cluster-health.yml` | all | Uptime, disk, memory check |
+| `pihole.yml` | `pihole` | Installs Pi-hole v6, Docker, companion containers |
+| `appliance.yml` | `appliance` | Configures Alpine edge node with dnsmasq, iptables |
+| `otterwiki.yml` | OtterWiki node | Deploys OtterWiki via Docker Compose |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper training pipeline on GPU node |
+| `harden-tailscale-router.yml` | `pihole` | Persists Tailscale subnet routing + sysctl |
+| `cluster-health.yml` | `all` | Uptime, disk, memory health check |
 
-### Data Flows
+### Data Flow: OtterWiki → RAG
 
-- **DNS:** All LAN devices point to the Pi-hole node for DNS. Tailscale subnet routing lets remote devices reach LAN services (including `wiki.home`) through the tailnet.
-- **RAG Sync:** On every Git commit, `sync_rag` ingests OtterWiki content and syncs vectors to Qdrant, keeping the AI assistant's knowledge base current. Deleted document paths are sent during incremental sync to keep the index clean.
-- **GPU Arbitration:** The training runner on z170n pauses `llama-server` before training and resumes it after, preventing VRAM contention on the single GTX 1080 Ti.
+1. Wiki content is edited and committed to the OtterWiki Git repo.
+2. On every commit, `sync_rag` runs and includes OtterWiki pages.
+3. Deleted document paths are sent during incremental sync to keep the vector store clean.
+4. Qdrant (vector database) is synced on every commit to stay current.
 
-### Recent Hardening (from commits)
+### OtterWiki Migration Procedure
 
-- **Watchdog & Tickets:** 2-stage stall abort, ticket deduplication, max-sequence IDs, and secret redaction prevent runaway processes and credential leaks.
-- **Harness State Machine:** The AI harness now uses a 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) for safer, auditable tool execution.
-- **Tool Safety Invariant:** `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS` to ensure destructive operations are gated.
+When migrating OtterWiki to a new node:
+
+1. **Stop** the container on the source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync** data with `rsync -aHAX --numeric-ids` to preserve container UIDs/GIDs
+3. **Update** `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
+4. **Verify** with `--check --diff` dry run, then apply and confirm `http://wiki.home` loads correctly
+
+### GPU Resource Coordination on z170n
+
+The training wrapper script (`run_training.sh`) detects whether `llama-server` is running, pauses it before training begins, and resumes it after training completes. This prevents VRAM contention between inference and training workloads on the single GTX 1080 Ti.
 
 ---
 
@@ -86,7 +93,14 @@ The `cluster-health.yml` playbook runs against **all hosts** and collects uptime
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The
+| **IaC** | Infrastructure as Code | The entire homelab is defined in Git-tracked Ansible playbooks — no manual server config |
+| **DNS** | Domain Name System | Pi-hole intercepts DNS queries to block ads and trackers network-wide |
+| **VPN** | Virtual Private Network | Tailscale creates an encrypted mesh VPN connecting all nodes remotely |
+| **VRAM** | Video RAM | GPU memory on the z170n; llama-server and Piper training compete for it |
+| **LLM** | Large Language Model | llama-server runs local LLMs for AI inference on the GPU node |
+| **RAG** | Retrieval-Augmented Generation | Wiki and doc content is indexed into a vector store so the AI can search it |
+| **DHCP** | Dynamic Host Configuration Protocol | dnsmasq on the Alpine appliance can assign IPs to devices on the LAN |
+| **
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:00 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:45 AM EST.*
