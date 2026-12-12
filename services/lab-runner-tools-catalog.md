@@ -34,19 +34,19 @@ The following tools are registered and available to the agent harness:
 
 ### `inspect_docker`
 
-Runs read-only Docker inspection over SSH on a target cluster node. It resolves the target hostname against `~/lab-runner/inventory.json`, then executes Docker commands remotely.
+Runs read-only Docker inspection over SSH on a target cluster node. It resolves the target hostname against `inventory.json`, then executes safe Docker commands remotely.
 
 - **Args:** `hostname` (required), `container` (optional — omit unless user names a specific container), `tail` (default 50 log lines)
-- **Safety:** Container names are validated against a strict regex (`^[A-Za-z0-9_.-]+$`) to prevent injection.
-- **Data flow:** Reads inventory → resolves node IP/credentials → SSHs to node → runs `docker inspect` / `docker logs`.
+- **Safety:** Container names are validated against a strict regex (`^[A-Za-z0-9_.-]+$`) to prevent injection
+- **Node resolution:** Looks up the hostname in `~/lab-runner/inventory.json` and retrieves SSH connection details
 
 ### `code_audit_indexer`
 
-Audits a source file across cluster nodes, building an index of code presence and versions. Useful for verifying that IaC playbooks or service code are deployed consistently.
+Audits a source file across cluster nodes, building an index of code presence and versions. Useful for tracking which services are deployed where.
 
 ### `reset_sandbox`
 
-Performs an immutable overlayroot reset with boot-timestamp verification. This is a **mutating** tool — it changes node state — and is governed by the `harness_policy.MUTATING_TOOLS` safety invariant. The tool verifies the boot timestamp post-reset to confirm the overlay was cleanly applied.
+Performs an immutable overlayroot reset with boot-timestamp verification. This is a **mutating** tool — it changes node state and is gated behind the harness safety policy.
 
 ---
 
@@ -54,49 +54,57 @@ Performs an immutable overlayroot reset with boot-timestamp verification. This i
 
 ### 4-Phase State Machine
 
-Every tool invocation passes through four phases:
+Every tool invocation flows through four phases:
 
-1. **PLAN** — The LLM proposes a tool call with arguments.
-2. **VALIDATE** — The harness checks the call against safety policies (e.g., mutating-tool gates, argument schema validation).
-3. **EXECUTE** — The tool runs (SSH command, local operation, etc.).
-4. **UPDATE_STATE** — Results are logged, inventory may be updated, and the conversation state advances.
-
-This ensures no tool fires without a safety check, and every action is auditable.
+1. **PLAN** — The LLM proposes a tool call with arguments
+2. **VALIDATE** — Safety checks run against `harness_policy.MUTATING_TOOLS`; read-only tools pass freely, mutating tools require explicit confirmation
+3. **EXECUTE** — The tool runs (SSH command, local operation, etc.)
+4. **UPDATE_STATE** — Results are logged, inventory updated, and the next cycle begins
 
 ### Watchdog & Ticket Engine
 
-- A **180-second background hang-watchdog** monitors task heartbeats. If a tool stalls beyond the threshold, a 2-stage stall abort fires (warning → kill).
-- The **ticket engine** autonomously generates root-cause service tickets with deduplication, max-sequence IDs, and secret redaction to prevent credential leakage in ticket bodies.
+- A **180-second background hang-watchdog** monitors task heartbeats. If a task stalls, a 2-stage abort sequence fires.
+- The **ticket engine** generates root-cause service tickets with deduplication, max-sequence IDs, and secret redaction to prevent credential leakage in logs.
 
-### RAG Sync Pipeline
+### Tool Safety Invariant
 
-Recent commits added incremental `sync_rag` that sends deleted document paths, includes OtterWiki in sync, and syncs Qdrant on every commit. The `rag_search` tool stays inline when verified lessons match, reducing unnecessary round-trips.
+The harness maintains a `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`. Any tool not in the read-only allowlist is treated as potentially destructive and requires additional validation before execution.
 
 ---
 
-## Safety Invariants
+## RAG & Knowledge Sync
 
-The `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS`. Any tool classified as mutating (like `reset_sandbox`) requires explicit validation before execution. Read-only tools (`audit_node`, `cluster_health`, `inspect_docker`, etc.) bypass this gate but still pass through VALIDATE for argument schema checks.
+The Lab-Runner integrates with a RAG pipeline for contextual knowledge retrieval:
+
+- **`sync_rag`** runs on every commit, syncing documentation and wiki content into the vector store
+- **Qdrant** is the vector database backend, updated in lockstep with document changes
+- **Deleted document paths** are sent during incremental sync to keep the index clean
+- **OtterWiki** is included in the sync pipeline, ensuring wiki content stays current
+
+The `_wiki_planner.py` module reads from `profile_infra.yaml` to build per-node knowledge subjects, scanning `docs/` for runbooks and operational documentation.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **LLM** | Large Language Model | The AI agent that decides which tools to invoke and in what order. |
-| **SSH** | Secure Shell | Protocol used to remotely execute commands on cluster nodes. |
-| **KV-cache** | Key-Value Cache | GPU memory cache for transformer attention; the 4-zone architecture manages context windows across nodes. |
-| **IaC** | Infrastructure as Code | Declarative configs (YAML, Ansible) that define desired node state; Lab-Runner audits against these. |
-| **RAG** | Retrieval-Augmented Generation | Pattern where the LLM retrieves relevant documents before answering; `sync_rag` keeps the vector store fresh. |
-| **LAN** | Local Area Network | The homelab's private network that `discover_nodes` scans for SSH-accessible machines. |
-| **Docker** | — (container platform) | `inspect_docker` queries running containers on nodes to verify service health. |
-| **Qdrant** | — (vector DB) | Stores embeddings for RAG retrieval; synced on every commit to stay current. |
-| **CPU** | Central Processing Unit | Temperature and load metrics collected by `cluster_temps` and `cluster_uptime`. |
-| **GPU** | Graphics Processing Unit | Temperature monitored on `agx-orin` and other GPU-equipped nodes. |
-| **overlayroot** | — (Linux mechanism) | Immutable root filesystem overlay; `reset_sandbox` restores nodes to a known-good state via this mechanism. |
-| **YAML** | YAML Ain't Markup Language | Config format used for `profile_infra.yaml` and IaC definitions. |
-| **regex** | Regular Expression | Pattern-matching used to validate container names and prevent command injection. |
+| TLA / Term | Meaning | Why It Matters Here |
+|------------|---------|---------------------|
+| **LLM** | Large Language Model | The AI agent that drives tool selection and orchestration |
+| **SSH** | Secure Shell | Protocol used to remotely execute commands on cluster nodes |
+| **RAG** | Retrieval-Augmented Generation | Lets the agent pull relevant docs before answering, reducing hallucination |
+| **KV-cache** | Key-Value Cache | GPU memory storing attention keys/values; the 4-zone architecture optimizes context routing |
+| **LAN** | Local Area Network | The network `discover_nodes` scans to find SSH-accessible machines |
+| **Docker** | Container runtime | `inspect_docker` queries container state across nodes |
+| **API** | Application Programming Interface | How tools expose functionality to the LLM harness |
+| **YAML** | YAML Ain't Markup Language | Config format for `profile_infra.yaml` node definitions |
+| **IaC** | Infrastructure as Code | The `IAC_DIR` path holds declarative infra configs the planner reads |
+
+**Key Concepts:**
+
+- **Overlayroot** — A read-only root filesystem with a writable overlay layer. `reset_sandbox` wipes the overlay, returning the node to a known-good state without touching the base image.
+- **Heartbeat** — A periodic signal from a running task proving it's alive. The watchdog uses missed heartbeats to detect hangs.
+- **Tool Safety Invariant** — A policy boundary ensuring mutating tools can't fire without validation, preventing accidental cluster damage.
+- **Incremental Sync** — Only changed/deleted documents are pushed to the vector store, keeping RAG updates fast and efficient.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:54 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:44 AM EST.*
