@@ -52,24 +52,21 @@ Three baseline services are enabled and started by the playbook:
 
 | Service | Purpose |
 |---|---|
-| `sshd` | Remote SSH access for management |
-| `acpid` | ACPI event daemon (power events) |
-| `syslog` | System logging |
+| `sshd` | Remote SSH access for Ansible and admin sessions |
+| `acpid` | ACPI event daemon (power-button handling) |
+| `syslog` | System logging (Alpine's built-in syslogd) |
 
-No application-level services are defined or detected. The `services.defined` and `services.detected` arrays in the node YAML are both empty.
+No application-level services are currently defined or detected. The `services.defined` and `services.detected` arrays in the node YAML are both empty.
 
 ---
 
-## Role & Future Plans
+## What Each Component Does (Plain English)
 
-| Field | Value |
-|---|---|
-| **Defined Role** | `diskless-alpine-node` |
-| **Detected Role** | `diskless-alpine-node` |
-| **Future Role** | `seaweedfs-volume` |
-| **Drift** | None |
-
-The node's defined and detected roles match perfectly — no configuration drift. Its future role as a **SeaweedFS volume** node suggests it may eventually serve as a distributed storage target, leveraging its network connectivity and low power draw.
+- **`dnsmasq`** — A lightweight DNS forwarder and DHCP server. Installed but not yet enabled as a service; likely staged for future network utility work.
+- **`iptables`** — Packet-filter firewall rules. Provides network-level access control; installed as a security baseline.
+- **`dosfstools` / `e2fsprogs`** — Utilities for creating and checking FAT32 and ext filesystems. Useful for SD-card or USB maintenance on the Pi.
+- **`python3` + `py3-pip` + `py3-virtualenv`** — Python runtime and package tooling, required for Ansible module execution on the target node.
+- **`openssl`** — TLS/crypto library and CLI for certificate operations.
 
 ---
 
@@ -77,37 +74,39 @@ The node's defined and detected roles match perfectly — no configuration drift
 
 ### Ansible Playbook
 
-The node is provisioned via `appliance.yml` in the `homelab-iac` repository. The playbook targets `hosts: appliance` with `become: true` (root escalation). It performs three categories of tasks:
+The node is provisioned by `appliance.yml` in the `homelab-iac` repository:
 
-1. **Package installation** — Uses `community.general.apk` (Alpine's package manager) to install the full package list with `update_cache: true`.
-2. **Sudo hardening** — Ensures `/etc/sudoers` includes the `#includedir` directive, then writes a drop-in file at `/etc/sudoers.d/wheel` with mode `0440`. Both tasks validate with `visudo -cf %s` to prevent syntax errors.
-3. **Service enablement** — Loops over `sshd`, `acpid`, and `syslog`, enabling and starting each via the `ansible.builtin.service` module (which maps to OpenRC on Alpine).
+```yaml
+- name: Configure lightweight Alpine appliance node
+  hosts: appliance
+  become: true
+```
 
-### Inventory & Registration
+The playbook uses `community.general.apk` (Alpine's package manager) to install packages, then configures sudo and enables OpenRC services. It targets the `appliance` host group defined in `inventory.json`.
 
-The node is registered in `profile_infra.yaml` with:
+### Deployment Flow
 
-- **Endpoint:** Address resolved from `${INVENTORY.appliance.ip}` (192.168.1.167)
-- **Status:** `active` across defined, detected, and future states
-- **No loaded models** — consistent with its role as a utility node, not an inference node
+1. **Node Selection** — `appliance` is listed in the homelab inventory alongside `pihole`, `ai-master`, `agx-orin`, `worker-01`, and others.
+2. **Directory Prep** — Create `/opt/<service>` if deploying future workloads.
+3. **Deploy** — Run `ansible-playbook appliance.yml` from the control node.
+4. **Verify** — Check `rc-service sshd status` and review logs.
+
+### Role & Future Plans
+
+Per the node YAML in `profile_infra.yaml`:
+
+| Field | Value |
+|---|---|
+| Role (defined) | `diskless-alpine-node` |
+| Role (future) | `seaweedfs-volume` |
+| Drift | `none` |
+| Status | `active` |
+
+The node is currently **drift-free** — its defined state matches detected reality. When promoted to a SeaweedFS volume node, it will need a new playbook task to install the SeaweedFS volume server binary, open the appropriate port, and register an OpenRC service unit.
 
 ### Data Flow
 
-Currently, the `appliance` node does not participate in any active data flows. It is reachable via SSH on the homelab LAN at `192.168.1.167`. When the SeaweedFS volume role is activated, it will likely:
-
-- Accept block/file storage requests from other cluster nodes
-- Communicate over eth0 at 1 Gb/s
-- Require a dedicated port for SeaweedFS volume server traffic (TBD)
-
-### Service Bringup Path
-
-Per the homelab's **Service Bringup SOP**, when a new service is deployed to `appliance`:
-
-1. Select `appliance` as the target node from inventory
-2. Create the service directory (e.g., `/opt/<service>`)
-3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
-4. Start and enable using OpenRC
-5. Verify health, review logs, commit to `homelab-iac`
+Currently, `appliance` has **no inbound or outbound service traffic** beyond SSH management. It does not run any listeners on application ports. Once SeaweedFS is deployed, it will expose a volume server port (typically `8080`) for chunk storage and replication with other SeaweedFS nodes in the cluster.
 
 ---
 
@@ -115,20 +114,19 @@ Per the homelab's **Service Bringup SOP**, when a new service is deployed to `ap
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **NIC** | Network Interface Card | The physical network hardware; `appliance` uses eth0 at 1 Gb/s for all LAN traffic |
-| **ACPI** | Advanced Configuration and Power Interface | `acpid` handles power button and lid events; relevant on Pi for clean shutdowns |
-| **SSH** | Secure Shell | The only remote access method to this node; `sshd` is the sole enabled service |
-| **IaC** | Infrastructure as Code | The entire node config is declarative in `appliance.yml` — no manual setup |
-| **SOP** | Standard Operating Procedure | The documented bringup process ensures consistent service deployment across all nodes |
-| **Drift** | Configuration Drift | When detected state diverges from defined intent; `appliance` has zero drift |
-| **MAC** | Media Access Control | Hardware-level network address; used for DHCP reservations and network identification |
-| **PCI** | Peripheral Component Interconnect | Bus standard for expansion cards; none present, confirming minimal hardware |
-| **FS** | File System | `e2fsprogs` and `dosfstools` provide tools for managing ext and FAT filesystems |
-| **ACID** | Atomicity, Consistency, Isolation, Durability | Database transaction properties; relevant when SeaweedFS is eventually deployed |
-| **YAML** | YAML Ain't Markup Language | The config format used for `profile_infra.yaml`, `appliance.yaml`, and all inventory files |
-| **Gb/s** | Gigabits per second | Network throughput unit; eth0 operates at 1000 Mb/s (1 Gb/s) |
-
-**Key Concept — Diskless Boot:** The `appliance` node boots without local block devices. This means the OS likely loads into RAM (common with Alpine's "diskless" profile), making it fast to boot but requiring network availability for any persistent state. This is why it's currently idle — it has no local storage to serve until SeaweedFS provides
+| **ACPI** | Advanced Configuration and Power Interface | The `acpid` daemon handles power events (e.g., shutdown button) on the Pi. |
+| **DHCP** | Dynamic Host Configuration Protocol | `dnsmasq` can provide DHCP; relevant if `appliance` takes on network utility roles. |
+| **DNS** | Domain Name System | `dnsmasq` also forwards DNS queries; a lightweight resolver for the lab. |
+| **IaC** | Infrastructure as Code | The entire node is provisioned declaratively via Ansible playbooks in `homelab-iac`. |
+| **NIC** | Network Interface Card | The Pi's `eth0` port is its primary network path at 1 Gb/s. |
+| **OpenRC** | Open Run-C init system | Alpine's service manager (lighter than systemd); manages `sshd`, `acpid`, `syslog`. |
+| **PCI** | Peripheral Component Interconnect | No PCI devices detected — confirms the diskless, minimal-hardware nature of this node. |
+| **SOP** | Standard Operating Procedure | The service bringup SOP governs how new services are deployed to `appliance`. |
+| **SSH** | Secure Shell | The primary remote-access and Ansible transport mechanism. |
+| **TLS** | Transport Layer Security | `openssl` provides the crypto primitives for encrypted communications. |
+| **USB** | Universal Serial Bus | `usb0` is a USB gadget interface (unused), showing the Pi can act as a USB device. |
+| **VLAN** | Virtual Local Area Network | Not currently configured, but `iptables` and `dnsmasq` are staged for network segmentation work. |
+| **YAML** | Yet Another Markup Language | The configuration format for Ansible playbooks and node profiles. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:04 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:49 AM EST.*
