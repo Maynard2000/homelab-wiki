@@ -40,40 +40,40 @@ The FastAPI app receives a tarball of a repository via file upload, extracts it,
 **Endpoints:**
 
 - `GET /health` — returns `{"status": "ok"}` for liveness checks.
-- `POST /parse` — accepts a `.tar.gz` upload, extracts it, routes each file to the correct parser, runs contract checks, and returns a structured JSON report plus a rendered Markdown summary.
+- `POST /parse` — accepts a `.tar.gz` upload, extracts it, runs all parsers, builds a contract report, and returns a Markdown summary.
 
 ### `py_parser.py` — Python AST Parser
 
 Uses Python's stdlib `ast` module to walk each `.py` file and extract:
 
 - **Classes** — name, base classes, methods (with argument lists, async flag, line ranges).
-- **Top-level functions** — name, arguments, return type, async flag, line ranges.
-- **HTTP routes** — detects decorators like `@app.get("/path")` and records method, path, router owner, handler name, and line number.
-- **Syntax errors** — captures `SyntaxError` with line number and message.
+- **Functions** — name, arguments, return type, async flag, line range.
+- **Routes** — detects FastAPI/Flask-style decorators (`@app.get`, `@router.post`, etc.) and records HTTP method, path, router owner, handler name, and line number.
+- **Syntax errors** — reports the first `SyntaxError` with line number instead of crashing.
 
 ### `web_parser.py` — HTML, CSS & JavaScript Parser
 
 Handles three file types:
 
 - **HTML** — extracts all `id` attributes via BeautifulSoup.
-- **CSS** — parses stylesheets via `tinycss2`.
+- **CSS** — parses stylesheets with `tinycss2`.
 - **JavaScript** — uses `tree-sitter` with the JavaScript grammar to find:
-  - `getElementById` / `#id` DOM references.
-  - `fetch()` and `EventSource` endpoint URLs.
+  - `document.getElementById("...")` and `#id` selector references (`dom_ids`).
+  - `fetch()` and `EventSource()` call URLs (`fetches`).
 
 ### `config_parser.py` — Config Key Map
 
-For `.json` and YAML-like files, extracts top-level keys with line numbers (capped at 40 entries) and the total line count. This gives Raphael a quick inventory of configuration surface area without reading the full file.
+For `.json` files, it parses the top-level keys. For YAML/INI-style files, it scans for `key:` patterns at the top level (no indentation, not comments). Returns up to 40 top-level keys with line numbers.
 
-### `contract.py` — Web Contract Checker & Markdown Renderer
+### `contract.py` — Web Contract Report Builder
 
-This is the **cross-reference engine**. After all parsers run, `build_contract_report()` performs three checks:
+This is the cross-file validation engine. It takes all parsed output and checks for **broken contracts**:
 
-1. **MISSING_HTML_ID** — JS files reference `#someId` that doesn't exist in any HTML template.
-2. **MISSING_API_ROUTE** — JS `fetch()` or `EventSource` calls a URL that has no matching FastAPI route (parameterized routes like `/items/{id}` are handled via regex matching).
-3. **PYTHON_SYNTAX_ERROR** — any `.py` file that failed to parse.
+- **`MISSING_HTML_ID`** — JavaScript queries a `#id` that doesn't exist in any HTML template.
+- **`MISSING_API_ROUTE`** — JavaScript calls `fetch()` or `EventSource()` against a URL that has no matching FastAPI route (with support for parameterized routes like `/items/{item_id}`).
+- **`PYTHON_SYNTAX_ERROR`** — any Python file that fails to parse.
 
-`render_markdown()` then produces a human-readable Markdown document summarizing all parsed modules, routes, classes, functions, and contract warnings.
+It then renders a full Markdown report with all parsed modules, routes, classes, functions, and warnings.
 
 ---
 
@@ -81,17 +81,18 @@ This is the **cross-reference engine**. After all parsers run, `build_contract_r
 
 ### Deployment Flow (Ansible)
 
-The `deploy_mapper.yml` playbook runs against the `orin-nano` host with `become: true` (root):
+The `deploy_mapper.yml` playbook automates the full lifecycle:
 
-1. **Creates system user** `raphael` with `/usr/sbin/nologin` shell.
-2. **Creates** `/opt/raphael-mapper` directory owned by `raphael`.
-3. **Builds Python venv** at `/opt/raphael-mapper/venv`.
-4. **Installs pip dependencies** into the venv.
-5. **Copies application files** from `files/raphael-mapper/` into the install directory.
-6. **Writes systemd unit** to `/etc/systemd/system/raphael-mapper.service`.
-7. **Enables and starts** the service.
+1. **Create system user** `raphael` with `nologin` shell.
+2. **Create install directory** `/opt/raphael-mapper` owned by `raphael`.
+3. **Create Python venv** and install all dependencies via `pip`.
+4. **Copy application files** from `files/raphael-mapper/` into the install directory.
+5. **Install systemd unit** at `/etc/systemd/system/raphael-mapper.service`.
+6. **Enable and start** the service.
 
-### Systemd Unit Details
+Handlers reload systemd and restart the service on file changes.
+
+### Systemd Unit
 
 ```ini
 ExecStart=/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003
@@ -99,14 +100,15 @@ Restart=always
 RestartSec=3
 ```
 
-The service runs as the unprivileged `raphael` user, binds to all interfaces on port **8003**, and auto-restarts on failure with a 3-second backoff.
+The service runs as the unprivileged `raphael` user, binds to all interfaces on port `8003`, and auto-restarts on failure with a 3-second backoff.
 
 ### Data Flow
 
-1. **Raphael (Scout pipeline)** packages a target repository into a `.tar.gz` and POSTs it to `http://orin-nano:8003/parse`.
-2. `main.py` extracts the tarball, hashes each file's content, checks the LRU cache, and dispatches to the correct parser based on file extension.
-3. Parsed results are collected into a dictionary, passed through `contract.py` for cross-reference checks, and returned as JSON + Markdown.
-4. Raphael's Surgeon pipeline consumes the compact AST summary (~1.5k–3k tokens) to plan surgical code edits without loading entire files into context.
+1. **Raphael (Scout pipeline)** packages a target repo as a `.tar.gz` and POSTs it to `http://192.168.1.116:8003/parse`.
+2. `main.py` extracts the tarball, hashes each file's content, and checks the LRU cache.
+3. Uncached files are dispatched to the correct parser based on extension (`.py`, `.html`, `.css`, `.js`, `.json`, `.yml`/`.yaml`).
+4. All parsed results are fed into `contract.py` to build the cross-file contract report.
+5. A Markdown summary is returned to the caller — compact enough to fit in an LLM context window.
 
 ---
 
@@ -116,14 +118,16 @@ The service runs as the unprivileged `raphael` user, binds to all interfaces on 
 |------|-----------|---------------------|
 | **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code that lets Raphael understand code structure without reading raw text. |
 | **API** | Application Programming Interface | The HTTP interface (`/parse`, `/health`) that other services call to use the mapper. |
-| **LRU** | Least Recently Used | The cache eviction policy — oldest unused entries are dropped when the 16-entry cache is full. |
+| **LRU** | Least Recently Used | The cache eviction strategy — oldest unused entries are dropped when the 16-entry cache is full. |
 | **ASGI** | Asynchronous Server Gateway Interface | The Python web server spec that `uvicorn` implements, enabling async request handling. |
-| **venv** | Virtual Environment | An isolated Python environment so mapper dependencies don't conflict with system packages. |
-| **IaC** | Infrastructure as Code | The Ansible playbook (`deploy_mapper.yml`) that provisions and configures the service declaratively. |
-| **DOM** | Document Object Model | The browser's tree of HTML elements — JS `getElementById` calls are checked against actual DOM IDs. |
-| **YAML** | YAML Ain't Markup Language | A config file format parsed by `config_parser.py` for top-level key extraction. |
-| **JSON** | JavaScript Object Notation | The response format returned by the mapper API and also parsed by the config parser. |
-| **CSS** | Cascading Style Sheets | Parsed via `tinycss2` to map stylesheet structure alongside HTML and JS. |
+| **YAML** | YAML Ain't Markup Language | Config file format parsed by `config_parser.py` for top-level key extraction. |
+| **DOM** | Document Object Model | The browser's tree of HTML elements — the mapper checks JS `getElementById` calls against actual DOM IDs. |
+| **IaC** | Infrastructure as Code | The Ansible playbook approach — the entire service is defined declaratively and reproducible. |
+| **venv** | Virtual Environment | An isolated Python environment preventing dependency conflicts with other services on the host. |
+| **tar.gz** | Tape Archive (gzip-compressed) | The upload format — repos are bundled into a single compressed archive for transport. |
+| **HTTP** | HyperText Transfer Protocol | The protocol used for all mapper communication. |
+| **JSON** | JavaScript Object Notation | One of the config formats parsed by `config_parser.py`. |
+| **CSS** | Cascading Style Sheets | Parsed by `tinycss2` to understand frontend styling structure. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:23 AM EST.*
