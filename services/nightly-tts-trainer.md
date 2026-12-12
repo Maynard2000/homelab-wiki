@@ -29,85 +29,80 @@ The Nightly TTS Trainer is an autonomous voice-model optimization pipeline runni
 
 ### The Optimizer Script (`autonomous_voice_optimizer.py`)
 
-This is the brain of the operation. It performs a full retrain-and-evaluate cycle:
+This is the brain of the operation. It performs a full retrain-evaluate-promote cycle:
 
-1. **Data preparation** — Trims and normalizes raw WAV clips using `ffmpeg` (highpass filter at 80 Hz, silence removal, resample to 32 kHz mono PCM). Outputs go to the `wavs/` directory.
-2. **MFCC profiling** — Extracts Mel-frequency cepstral coefficients (20 coefficients) from reference clips using `librosa`. These vectors serve as a fingerprint of voice quality for comparison.
-3. **Model training** — Invokes GPT-SoVITS training stages (S1 and S2) via subprocess calls, producing new `.ckpt` and `.pth` weight files.
-4. **Evaluation** — Calls the local GPT-SoVITS inference API at `127.0.0.1:9880` with three benchmark prompts, generating candidate WAVs. Compares MFCC profiles of candidates against verified reference clips.
-5. **Promotion or rollback** — If quality passes threshold, new weights are promoted to production. Previous weights are backed up to `backup_prev/`. Results are logged to `state.json` and `history.jsonl`.
+1. **Data preparation** — Trims and normalizes raw WAV clips from the isolated dataset using `ffmpeg` (high-pass filter at 80 Hz, silence removal, resample to 32 kHz mono PCM). Outputs go to `train_sage/wavs`.
+2. **MFCC profiling** — Extracts Mel-frequency cepstral coefficients (20 coefficients, mean + std) from reference clips using `librosa`. These vectors serve as a fingerprint for voice-quality comparison.
+3. **Model training** — Invokes GPT-SoVITS training for two stages: S1 (`.ckpt`) and S2 (`.pth`), writing outputs to `custom_weights`.
+4. **Evaluation** — Calls the running GPT-SoVITS inference API on `127.0.0.1:9880` with three benchmark prompts. Generated WAVs are compared against reference MFCC profiles to score quality.
+5. **Promotion or rollback** — If quality passes, new weights are promoted to production. Previous weights are backed up to `backup_prev`. Results are logged to `state.json` and `history.jsonl`.
 
-### Verified Clips
+The script also maintains a set of **verified clips** (8 specific text-to-clip mappings) that serve as ground-truth references for the voice model.
 
-The script maintains a hardcoded set of **verified clips** (IDs `0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`) with known-good transcriptions. These serve as ground-truth references for voice quality evaluation.
+### The Ansible Playbooks
 
-### Benchmark Prompts
+Two playbooks manage deployment:
 
-Three fixed English-language prompts are synthesized each night to test consistency:
+- **`nightly-tts-train.yml`** — The primary deployment playbook. It removes the deprecated `nightly_tts_trainer.py`, deploys the new `autonomous_voice_optimizer.py`, installs the sudoers rule, writes the systemd service unit, and enables the 03:00 daily timer.
+- **`fix_jetson_units.yml`** — A remediation playbook that creates the systemd drop-in directory and sets `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` to fix checkpoint loading issues on the Jetson platform. It also reloads systemd and clears any failed state.
 
-- "Notice, power distribution across all cluster nodes is stable…"
-- "Confirmed, analysis of the storage array is complete…"
-- "Answer, thermal limits on all worker nodes remain well below threshold."
+### The Sudoers Rule
 
-### Sudoers Rule
+The optimizer needs to restart the GPT-SoVITS backend service after promoting new weights. Rather than running the entire script as root, a narrowly scoped sudoers rule grants user `maynard` passwordless access to exactly six commands: `start`, `stop`, and `restart` for both `gpt-sovits-backend` and `raphael-tts`.
 
-Grants user `maynard` passwordless control over exactly two services:
+### The Torch Compatibility Drop-In
 
-- `gpt-sovits-backend` (start/stop/restart)
-- `raphael-tts` (start/stop/restart)
-
-This is scoped tightly — no general sudo access.
-
-### Torch Compatibility Drop-in
-
-The `fix_jetson_units.yml` playbook adds a systemd drop-in that sets `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`. This tells PyTorch to load checkpoints without requiring the full model architecture to be importable, which is necessary on the Jetson's ARM64 CUDA environment.
+The Jetson Orin Nano's ARM64 CUDA stack sometimes fails to load PyTorch checkpoints with the default weights-only loader. The drop-in sets `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` to force full checkpoint deserialization, ensuring training resumes correctly.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Deployment via Ansible
+### Deployment Flow
 
-Two playbooks manage this service:
+```
+Git commit → Ansible playbook → orin-nano
+```
 
-**`nightly-tts-train.yml`** (primary deployment):
-- Removes the deprecated `nightly_tts_trainer.py`
-- Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`
-- Installs the sudoers rule
-- Writes the systemd `oneshot` service unit
-- Enables and starts the 03:00 daily timer
+The `nightly-tts-train.yml` playbook copies the optimizer script, writes the systemd unit, and enables the timer. The `fix_jetson_units.yml` playbook handles platform-specific fixes.
 
-**`fix_jetson_units.yml`** (patch/fix):
-- Creates the systemd drop-in directory
-- Writes `torch-compat.conf` with the `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD` env var
-- Reloads systemd and resets any failed state
+### Systemd Unit Configuration
 
-### Systemd Unit Details
+The service unit is a `oneshot` type (runs once and exits), configured with:
 
-The service unit runs as user `maynard` with:
-
-- **Type**: `oneshot` (runs once per trigger, not a daemon)
+- **User**: `maynard` (non-root, with scoped sudo for service restarts)
 - **Working directory**: `/opt/raphael-tts-dataset/train_sage`
-- **LD_LIBRARY_PATH**: Includes CUDA 12.6 paths for aarch64, NVIDIA cuDSS, cuSPARSELt, and CUPTI libraries
+- **LD_LIBRARY_PATH**: Includes paths for CUDA 12.6, cuDSS, cuSPARSE LT, and NVIDIA ARM64 libraries
 - **ExecStart**: `/opt/gpt-sovits/venv/bin/python3 -u autonomous_voice_optimizer.py`
+
+The timer fires daily at **03:00**, triggering the service.
 
 ### Data Flow
 
 ```
-Raw WAVs → ffmpeg trim → wavs/ → GPT-SoVITS training → custom_weights/
-                                                          ↓
-Inference API (127.0.0.1:9880) ← benchmark prompts ← eval script
-        ↓
-Candidate WAVs → MFCC comparison → promote or rollback
-        ↓
-state.json + history.jsonl (audit trail)
+Raw WAVs (isolated/) → ffmpeg trim → train_sage/wavs/
+                                          ↓
+                              GPT-SoVITS training (S1 + S2)
+                                          ↓
+                              custom_weights/ (new .ckpt + .pth)
+                                          ↓
+                              Inference API (127.0.0.1:9880)
+                                          ↓
+                              MFCC comparison vs. benchmarks
+                                          ↓
+                              Promote or rollback weights
 ```
 
-### Key Ports
+### Key Ports and Services
 
-| Service | Port | Role |
-|---|---|---|
-| GPT-SoVITS inference API | `9880` | Local TTS synthesis for evaluation |
+- **9880** — GPT-SoVITS inference API (localhost only), used by the optimizer to generate evaluation samples
+- **gpt-sovits-backend** — The production TTS service that serves voice synthesis requests
+- **raphael-tts** — The higher-level TTS service that wraps GPT-SoVITS
+
+### Environment Variables
+
+- `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` — Set via systemd drop-in to fix ARM64 checkpoint loading
+- `LD_LIBRARY_PATH` — Set in the service unit to point to CUDA 12.6 and NVIDIA ARM64 libraries on the Jetson Orin Nano
 
 ---
 
@@ -115,13 +110,10 @@ state.json + history.jsonl (audit trail)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The core capability — converting text to spoken audio using a trained voice model |
-| **MFCC** | Mel-frequency Cepstral Coefficients | Audio fingerprinting technique used to compare voice quality objectively |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; required for model training on the Jetson |
-| **PCM** | Pulse-Code Modulation | Raw digital audio format (s16le = 16-bit little-endian) used for training clips |
-| **CUPTI** | CUDA Profiling Tools Interface | NVIDIA profiling library included in LD_LIBRARY_PATH for GPU performance monitoring |
-| **cuDSS** | CUDA Direct Sparse Solver | NVIDIA sparse linear algebra library needed by PyTorch on Jetson |
-| **cuSPARSELt** | CUDA Sparse Tensor Library |
+| **TTS** | Text-to-Speech | The core capability — converting text into spoken audio using a trained voice model |
+| **MFCC** | Mel-frequency Cepstral Coefficients | A compact numerical representation of audio timbre; used to compare voice quality between model versions |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; the Jetson Orin Nano uses CUDA for accelerated model training |
+| **PCM** | Pulse-Code Mod
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 08:41 AM EST.*
