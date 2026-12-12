@@ -56,73 +56,61 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself; used to push playbooks to every other node
-- **git** — version-control client for pulling/pushing the `homelab-iac` repository
-- **python3** and supporting libraries — runtime dependencies for Ansible modules and Raphael tooling
+- **ansible** — the orchestration engine itself, used to push configuration to every other node in the lab.
+- **git** — version-control client for pulling and syncing the `homelab-iac` repository.
+- **python3 / pip** — runtime dependencies for Ansible modules and any Python-based tooling.
 
-### Phase 2 — Raphael Web Service
+### Phase 2 — Service Configuration
 
-The `raphael-web.service` systemd unit is installed and enabled. It binds to port **8090** and serves the Raphael dashboard—a lightweight web application that provides:
-
-- A chat interface for interacting with the AI stack
-- Visibility into node health, loaded models, and service status
-- Tool invocation routing (delegating inference to `maynard-Z170N-Gaming-5` and `agx-orin`)
+- **raphael-web.service** — a systemd unit that launches the Raphael web UI on port `8090`. This is the only persistent service declared for this node.
 
 ---
 
-## How It Is Wired Together
+## How It Wires Together
+
+### Ansible Orchestration
+
+`ai-master` hosts the `homelab-iac` repository at `~/homelab-iac`. This repo contains:
+
+- **`inventory.json`** — live addresses, SSH ports, and hardware specs for every node.
+- **`profile_infra.yaml`** — the canonical infrastructure profile defining roles, services, and drift status for each node.
+- **Playbooks** — per-node YAML playbooks (e.g., `playbooks/ai-master.yml`) that define what gets installed and configured.
+
+When a configuration change is needed, the operator (or Raphael itself) runs an Ansible playbook from `ai-master`, which SSHes into target nodes and applies the desired state.
+
+### Raphael Control Plane
+
+The `raphael-web` service on port `8090` serves as the operational dashboard. It handles:
+
+- **PI (Personal Intelligence) routing** — directing user requests to the appropriate inference tier.
+- **Tool registries** — managing which tools are available and their safety invariants.
+- **State management** — tracking lab status, drift, and service health.
+
+Recent commits show active development on the harness state machine (a 4-phase pipeline: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`), watchdog hardening with 2-stage stall abort, and RAG sync improvements including incremental document deletion and OtterWiki integration.
 
 ### Data Flow
 
 ```
-User Browser
-    │
-    ▼
-ai-master:8090 (raphael-web)
-    │
-    ├──► maynard-Z170N-Gaming-5:8080 (Tier-1 fast inference)
-    ├──► agx-orin:8080 (Tier-2 deep reasoning)
-    └──► orin-nano:8002 (RAG retrieval / OtterWiki)
+User → raphael-web (:8090)
+         ↓
+   Harness State Machine (PLAN→VALIDATE→EXECUTE→UPDATE_STATE)
+         ↓
+   Tool Registry / PI Router
+         ↓
+   Ansible playbooks → SSH → target nodes
 ```
 
-`ai-master` never runs a model locally. It acts as a **reverse proxy and orchestrator**: incoming requests hit `raphael-web`, which routes inference calls to the appropriate GPU node based on task complexity.
+`ai-master` never runs model weights or vector databases. It routes requests outward to:
 
-### Configuration Management
-
-The `homelab-iac` repository (checked out at `~/homelab-iac`) is the single source of truth. Key files:
-
-- **`inventory.json`** — live IP addresses, SSH ports, and FQDNs for every node
-- **`profile_infra.yaml`** — declarative state: defined roles, services, and drift detection
-- **`playbooks/ai-master.yml`** — the provisioning playbook for this node
-
-Ansible runs from `ai-master` against all other nodes via SSH. The `profile_infra.yaml` file tracks three state layers:
-
-- **Defined** — operator-authored intent (authoritative)
-- **Detected** — machine-observed reality (read-only, refreshed by discovery)
-- **Future** — planned work (excluded from drift calculations)
-
-Currently, `ai-master` reports **zero drift**: defined state matches detected state perfectly.
-
-### Recent Changes (from Git log)
-
-Recent commits show active hardening of the control plane:
-
-- **Tool safety invariant** synced with `harness_policy.MUTATING_TOOLS` — ensures the AI cannot invoke destructive tools without validation
-- **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) — refactored harness for safer tool execution
-- **RAG sync improvements** — `sync_rag` now sends deleted document paths during incremental syncs and includes OtterWiki in Qdrant synchronization on every commit
-- **Watchdog hardening** — 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction
+- **`orin-nano`** — for RAG search, STT/TTS, and fast triage routing.
+- **`maynard-Z170N-Gaming-5`** — for Tier-1 fast inference (code & ops tasks).
+- **`agx-orin`** — for Tier-2 deep reasoning and high-context tasks.
 
 ---
 
-## Why This Node Matters
+## Drift Status
 
-`ai-master` is the **single pane of glass** for the entire homelab. Without it:
-
-- No unified dashboard for monitoring nodes and models
-- No Ansible orchestration — configuration drift would go undetected
-- No central routing layer to dispatch inference requests intelligently
-
-It is intentionally lightweight (no GPU, no model weights, no vector database) to keep the control plane fast, reliable, and easy to maintain.
+Per `profile_infra.yaml`, `ai-master` shows **zero drift**: defined state matches detected state perfectly. No models are loaded (`loaded_models: []`), confirming this node stays purely in the control plane.
 
 ---
 
@@ -130,21 +118,17 @@ It is intentionally lightweight (no GPU, no model weights, no vector database) t
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **IaC** | Infrastructure as Code | The entire lab is defined in Git (`homelab-iac`); `ai-master` is the IaC execution engine |
-| **RAG** | Retrieval-Augmented Generation | `ai-master` routes RAG queries to `orin-nano` and `agx-orin` for knowledge retrieval |
-| **SSH** | Secure Shell | Ansible uses SSH to remotely configure all other nodes from `ai-master` |
-| **NVMe** | Non-Volatile Memory Express | The fast SSD interface on `ai-master`'s storage; ensures quick playbook execution |
-| **GPU** | Graphics Processing Unit | `ai-master` has none—deliberately excluded from inference to stay lightweight |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU compute platform; absent here, confirming no GPU workloads |
-| **FQDN** | Fully Qualified Domain Name | Each node's canonical hostname used in inventory and DNS resolution |
-| **YAML** | YAML Ain't Markup Language | The format for `profile_infra.yaml` and all Ansible playbooks |
-| **JSON** | JavaScript Object Notation | Format of `inventory.json`—the live address registry |
-| **Drift** | Configuration Drift | Difference between defined (intended) and detected (actual) state; `ai-master` has zero drift |
-| **Systemd** | System Daemon | Linux init system; manages `raphael-web.service` lifecycle on this node |
-| **APT** | Advanced Package Tool | Debian/Ubuntu package manager used to install control-plane dependencies |
-| **MoE** | Mixture of Experts | Model architecture (e.g., Qwen4-35B-A3B) served on other nodes, not here |
-| **STT/TTS** | Speech-to-Text / Text-to-Speech | Services on `orin-nano`; `ai-master` may route voice requests but hosts none locally |
-| **OOM** | Out of Memory | Risk avoided by keeping heavy models off this 16 GB node |
+| **NVMe** | Non-Volatile Memory Express | The fast SSD protocol on `ai-master`'s storage—ensures quick playbook execution and git operations. |
+| **SSH** | Secure Shell | The protocol Ansible uses to remotely configure every other node from `ai-master`. |
+| **PI** | Personal Intelligence | The routing layer that decides which inference tier handles a user request. |
+| **RAG** | Retrieval-Augmented Generation | A technique where relevant documents are fetched before generating a response; `ai-master` triggers RAG syncs but doesn't host the vector DB itself. |
+| **STT** | Speech-to-Text | Converting audio to text; hosted on `orin-nano`, not on `ai-master`. |
+| **TTS** | Text-to-Speech | Converting text to audio; also on `orin-nano`. |
+| **IaC** | Infrastructure as Code | The practice of defining server configuration in version-controlled files (like `profile_infra.yaml`) rather than manual setup. |
+| **Drift** | Configuration Drift | When a node's actual state diverges from its declared intent; `ai-master` has zero drift. |
+| **Systemd Unit** | — | A service definition file managed by systemd (Linux's init system); `raphael-web.service` keeps the web UI alive. |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; absent on `ai-master`, which is why it runs no inference. |
+| **NUMA** | Non-Uniform Memory Access | A memory architecture detail; `ai-master` has a single NUMA node, meaning all cores access memory uniformly. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:41 AM EST.*
