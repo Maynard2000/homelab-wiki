@@ -49,37 +49,34 @@ Other co-located services on the same host:
 
 ### How Content Gets Written
 
-Raphael writes wiki pages via the **`wiki_write`** tool, which:
+Raphael writes wiki pages via the **`wiki_write`** tool. The data flow is:
 
-1. Validates the page path and Markdown content (minimum 10 chars).
-2. Base64-encodes the body and SSHes into the wiki host.
-3. Creates the directory, writes the file, then runs `git add` + `git commit` as user `Raphael <raphael@homelab.local>`.
-4. Returns the published URL (e.g., `http://wiki.home/services/otterwiki`).
+1. **Input validation** — `lint_wiki_path()` sanitizes the page slug; `lint_markdown()` enforces a minimum of 10 characters.
+2. **Base64 encoding** — The Markdown body is base64-encoded to safely traverse SSH.
+3. **Remote execution** — An SSH command runs on the wiki host:
+   - `mkdir -p` creates any subdirectories.
+   - `base64 -d` decodes and writes the `.md` file into the Git repo.
+   - `git add` + `git commit` (author: `Raphael <raphael@homelab.local>`) commits the change.
+4. **Result** — The page is immediately live at `http://wiki.home/<path>`.
 
 ### Automated Curation (`curate_wiki`)
 
-The **`curate_wiki`** tool runs a continuous low-priority learner loop:
+The **`curate_wiki`** tool runs a continuous low-priority loop that:
 
-- **Discovery:** Tracks `git_changed_files` across `homelab-iac` and `lab-runner` repos, building a pending-files queue (max 50).
-- **RAG enrichment:** Queries the RAG service (`raphael-rag`, port `8002`) for context on each subject.
-- **LLM synthesis:** Picks a healthy LLM endpoint — tries `agx-orin` first, falls back to `z170n` — to generate page content.
-- **State tracking:** Persists progress to `~/.cache/raphael_wiki_state.json` (paused flag, last curated SHA, cursor position, tracks).
-- **User-awareness:** Pauses curation when the user is actively running tasks (checks `web.TASKS` and a 20-second idle window).
-- **Home page:** Auto-generates `index.md` with a timestamped header and organized subject tracks.
+- **Discovers new subjects** by diffing Git HEADs in `homelab-iac` and `lab-runner` repos (`_refresh_pending_commits`).
+- **Queries RAG** (`query_rag` at `RAG_URL/search`) for context on each subject.
+- **Picks an LLM** — probes `agx-orin` then `z170n` health endpoints, using whichever responds first.
+- **Writes pages** via `wiki_write`, then updates the wiki home page with a timestamped index.
+- **Respects user activity** — pauses curation when the user has active tasks (`is_user_busy()`).
+- **State persistence** — curation state is saved to `~/.cache/raphael_wiki_state.json` (pending files, last curated slugs, cursor position, paused flag).
 
 ---
 
-## `raphael-mapper` (AST Repo Mapper)
+## `raphael-mapper` (Port `8003`)
 
 ### What It Is
 
-A stateless FastAPI microservice that parses source code on the fly. Instead of reading entire files (which burns tokens), Raphael's **Scout & Surgeon** pipeline calls the mapper to get a compact structural summary: ~1.5k–3k tokens per file.
-
-### Supported Parsers
-
-1. **Python** (`parsers/py_parser.py` via stdlib `ast`): Extracts classes, functions, imports, decorators, and docstrings from the AST.
-2. **Web Contract Map:** Identifies API endpoints, routes, and HTTP method bindings.
-3. **Config Key Map:** Extracts configuration keys and their default values from YAML/INI files.
+A stateless FastAPI microservice that parses source code repositories on the fly. Instead of reading entire files (which can cost 10k+ tokens), Raphael's **Scout & Surgeon** pipeline calls the mapper to get a compact structural summary — typically **1.5k–3k tokens**.
 
 ### Deployment Details
 
@@ -92,45 +89,61 @@ A stateless FastAPI microservice that parses source code on the fly. Instead of 
 | **Systemd Unit** | `raphael-mapper.service` |
 | **Ansible Playbook** | `~/homelab-iac/deploy_mapper.yml` |
 
-### Data Flow
+### Supported Parsers
+
+1. **Python** (`parsers/py_parser.py` via stdlib `ast`) — extracts classes, functions, imports, and decorators into a structured AST summary.
+2. **Web Contract Map** — identifies API endpoints, request/response shapes, and route definitions.
+3. **Config Key Map** — extracts configuration keys and their default values from YAML/INI/env files.
+
+### How It Fits Into the Pipeline
+
+When Raphael needs to understand or edit code:
+
+1. **Scout phase** — calls `raphael-mapper` to get the AST/contract summary of the target file(s).
+2. **Surgeon phase** — uses the compact summary to plan precise edits without loading full file contents into the LLM context window.
+3. **Result** — dramatically reduced token usage, faster iteration, and fewer context-window overflows.
+
+---
+
+## Co-Located Services on `agx-orin` (`192.168.1.116`)
+
+The `profile_infra.yaml` inventory confirms these services running on the same host:
+
+| Service | Port | Unit | State |
+| :--- | :--- | :--- | :--- |
+| `raphael-mapper` | `8003` | `raphael-mapper.service` | running |
+| `otterwiki` | `8080` | `otterwiki.service` | running |
+| `raphael-router` | `8085` | `raphael-router.service` | running |
+| `raphael-tts` | `8880` | `raphael-tts.service` | running |
+
+Additional detected services on the network:
+
+- **`nfs-server`** — port `2049`, running
+- **`qdrant`** — port `6333`, running (vector store)
+- **`raphael-stt`** — port `8001`, running (speech-to-text)
+- **`raphael-rag`** — port `8002`, running (RAG search API)
+
+---
+
+## Data Flow Summary
 
 ```
-Raphael (lab-runner)
-  → POST http://192.168.1.116:8003/parse
-    → raphael-mapper (FastAPI)
-      → AST / Contract / Config extraction
-  ← JSON structural summary (~1.5k–3k tokens)
+Git commits (homelab-iac / lab-runner)
+  → curate_wiki detects changed files
+    → query_rag (port 8002) for context
+      → LLM (agx-orin or z170n) synthesizes page
+        → wiki_write SSHes to wiki host, commits .md
+          → OtterWiki (port 8080) serves updated page
+
+Code inspection request
+  → Scout & Surgeon calls raphael-mapper (port 8003)
+    → AST / Contract / Config summary returned (~1.5k–3k tokens)
+      → LLM plans precise edit
 ```
 
-The mapper is **stateless** — no database, no caching. Each request parses the requested file or repo path and returns immediately.
-
 ---
 
-## How They Wire Together
-
-| Component | Port | Protocol |
-| :--- | :--- | :--- |
-| OtterWiki | `8080` | HTTP (web UI + Git-backed) |
-| raphael-mapper | `8003` | HTTP (FastAPI JSON) |
-| raphael-rag | `8002` | HTTP (vector search) |
-| raphael-router | `8085` | HTTP (LLM routing) |
-| raphael-tts | `8880` | HTTP (text-to-speech) |
-
-**OtterWiki ↔ RAG sync:** Recent commits (`aafa184`, `dfe0085`) added OtterWiki pages to `sync_rag` and `sync Qdrant` on every commit. Deleted document paths are sent during incremental sync, keeping the vector store in sync with the wiki.
-
-**Mapper ↔ Wiki curation:** The `_wiki_planner.py` module uses Python's `ast` module internally to scan tool files in `lab-runner/tools/`, extracting `TOOL_NAME`, `TOOL_DESC`, and function signatures — the same AST technique the mapper service uses, but applied locally for wiki subject discovery.
+## Learning
 
 ---
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-| :--- | :--- | :--- |
-| **AST** | Abstract Syntax Tree | Core data structure the mapper parses; also used locally by `_wiki_planner.py` to introspect tool signatures without executing code. |
-| **RAG** | Retrieval-Augmented Generation | The `curate_wiki` tool queries the RAG service to enrich wiki pages with relevant context before LLM synthesis. |
-| **TTS** | Text-to-Speech | `raphael-tts` (port `8880`) is co-located on the same host; enables voice output of wiki content or responses. |
-| **STT** | Speech-to-Text | `raphael-stt` (port `8001`) runs on the same host, completing the voice I/O pair. |
-| **KV-cache** | Key-Value Cache | In
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:11 AM EST.*
