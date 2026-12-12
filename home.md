@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 12:58 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 01:01 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -94,7 +94,7 @@
 | AI Master Node | [`services/ai-master-node`](/services/ai-master-node) | 2026-12-12 12:49 AM EST |
 | Appliance Node | [`services/appliance-node`](/services/appliance-node) | 2026-12-12 12:52 AM EST |
 | Sandbox Node | [`services/sandbox-node`](/services/sandbox-node) | 2026-12-12 12:55 AM EST |
-| Raphael Mapper Contract & Orchestration | [`services/raphael-mapper-contract`](/services/raphael-mapper-contract) | 2026-12-11 09:14 PM EST |
+| Raphael Mapper Contract & Orchestration | [`services/raphael-mapper-contract`](/services/raphael-mapper-contract) | 2026-12-12 01:01 AM EST |
 | SAGE Dataset Filtering & Finetuning Pipeline | [`services/sage-dataset-pipeline`](/services/sage-dataset-pipeline) | 2026-12-11 09:17 PM EST |
 | Nightly TTS Trainer Service | [`services/nightly-tts-trainer`](/services/nightly-tts-trainer) | 2026-12-11 09:19 PM EST |
 | Tier-0 Router Service | [`services/tier0-router`](/services/tier0-router) | 2026-12-11 09:22 PM EST |
