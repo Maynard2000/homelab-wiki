@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 03:54 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 03:57 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -82,7 +82,7 @@
 | OtterWiki Migration Runbook | [`docs/10-otterwiki-migration-runbook`](/docs/10-otterwiki-migration-runbook) | 2026-12-12 03:26 AM EST |
 | Raphael Mapper Service | [`services/raphael-mapper`](/services/raphael-mapper) | 2026-12-12 03:38 AM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-12 03:54 AM EST |
-| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-12 12:07 AM EST |
+| Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-12 03:57 AM EST |
 | Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-12 12:21 AM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-12 12:24 AM EST |
 | Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-12 12:27 AM EST |
