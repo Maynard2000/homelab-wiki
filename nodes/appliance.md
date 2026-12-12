@@ -52,9 +52,9 @@ Three baseline services are enabled and started by the playbook:
 
 | Service | Purpose |
 |---|---|
-| `sshd` | Remote SSH access for Ansible and admin sessions |
-| `acpid` | ACPI event daemon (power-button handling) |
-| `syslog` | System logging daemon |
+| `sshd` | Remote SSH access for management |
+| `acpid` | ACPI event daemon (power events) |
+| `syslog` | System logging |
 
 No application-level services are defined or detected. The `services.defined` and `services.detected` arrays in the node YAML are both empty.
 
@@ -64,12 +64,12 @@ No application-level services are defined or detected. The `services.defined` an
 
 | Field | Value |
 |---|---|
-| **Defined role** | `diskless-alpine-node` |
-| **Detected role** | `diskless-alpine-node` |
-| **Future role** | `seaweedfs-volume` |
+| **Defined Role** | `diskless-alpine-node` |
+| **Detected Role** | `diskless-alpine-node` |
+| **Future Role** | `seaweedfs-volume` |
 | **Drift** | None |
 
-The node is currently aligned with its defined role. The future role `seaweedfs-volume` indicates a planned expansion where this Pi will host a **SeaweedFS** volume server — a distributed object/file store. This would require a block device (USB SSD or SD card) and a new service unit, but nothing of that sort is deployed yet.
+The node's defined and detected roles match perfectly — no configuration drift. Its future role as a **SeaweedFS volume** node suggests it may eventually serve as a distributed storage target, leveraging its network connectivity and low power draw.
 
 ---
 
@@ -77,30 +77,37 @@ The node is currently aligned with its defined role. The future role `seaweedfs-
 
 ### Ansible Playbook
 
-The file `appliance.yml` in `~/homelab-iac/playbooks/` targets `hosts: appliance` with `become: true` (root escalation). It performs four tasks in sequence:
+The node is provisioned via `appliance.yml` in the `homelab-iac` repository. The playbook targets `hosts: appliance` with `become: true` (root escalation). It performs three categories of tasks:
 
-1. **Install packages** via `community.general.apk` (Alpine's package manager) with `update_cache: true`.
-2. **Patch `/etc/sudoers`** to include the `#includedir` directive, validated with `visudo -cf`.
-3. **Write `/etc/sudoers.d/wheel`** with passwordless sudo rules, mode `0440`, owner `root`.
-4. **Enable and start** `sshd`, `acpid`, and `syslog` via the `ansible.builtin.service` module (which maps to OpenRC on Alpine).
+1. **Package installation** — Uses `community.general.apk` (Alpine's package manager) to install the full package list with `update_cache: true`.
+2. **Sudo hardening** — Ensures `/etc/sudoers` includes the `#includedir` directive, then writes a drop-in file at `/etc/sudoers.d/wheel` with mode `0440`. Both tasks validate with `visudo -cf %s` to prevent syntax errors.
+3. **Service enablement** — Loops over `sshd`, `acpid`, and `syslog`, enabling and starting each via the `ansible.builtin.service` module (which maps to OpenRC on Alpine).
 
-### Network Wiring
+### Inventory & Registration
 
-The node is reachable at `192.168.1.167` over SSH on the standard port. It sits on the same `192.168.1.0/24` LAN as the rest of the cluster. No reverse-proxy, firewall rules, or port-forwarding are configured — it is a pure internal node.
+The node is registered in `profile_infra.yaml` with:
+
+- **Endpoint:** Address resolved from `${INVENTORY.appliance.ip}` (192.168.1.167)
+- **Status:** `active` across defined, detected, and future states
+- **No loaded models** — consistent with its role as a utility node, not an inference node
 
 ### Data Flow
 
-Currently there is **no inbound or outbound data flow** beyond SSH management traffic. The node does not run any containers, does not serve HTTP, and does not participate in the RAG pipeline or inference workloads. It is a blank slate awaiting its SeaweedFS role.
+Currently, the `appliance` node does not participate in any active data flows. It is reachable via SSH on the homelab LAN at `192.168.1.167`. When the SeaweedFS volume role is activated, it will likely:
 
-### Service Bringup Path (Future)
+- Accept block/file storage requests from other cluster nodes
+- Communicate over eth0 at 1 Gb/s
+- Require a dedicated port for SeaweedFS volume server traffic (TBD)
 
-Per the homelab's **Service Bringup SOP**, when the SeaweedFS volume role is activated:
+### Service Bringup Path
 
-1. Select `appliance` as the target node.
-2. Create `/opt/seaweedfs` on the node.
-3. Write a new playbook (e.g., `seaweedfs.yml`) in `~/homelab-iac/playbooks/`.
-4. Deploy and enable the service via OpenRC.
-5. Verify health, commit to Git, and update the wiki.
+Per the homelab's **Service Bringup SOP**, when a new service is deployed to `appliance`:
+
+1. Select `appliance` as the target node from inventory
+2. Create the service directory (e.g., `/opt/<service>`)
+3. Deploy via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`)
+4. Start and enable using OpenRC
+5. Verify health, review logs, commit to `homelab-iac`
 
 ---
 
@@ -108,16 +115,20 @@ Per the homelab's **Service Bringup SOP**, when the SeaweedFS volume role is act
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **SOP** | Standard Operating Procedure | The homelab uses documented SOPs (like Service Bringup) to ensure repeatable, safe deployments across all nodes. |
-| **ACPI** | Advanced Configuration and Power Interface | `acpid` handles power events (e.g., shutdown button) on the Pi; critical for unattended headless operation. |
-| **NIC** | Network Interface Card | The Pi has three NICs (eth0, usb0, wlan0); only eth0 is active, providing the 1 Gb/s wired connection. |
-| **SSH** | Secure Shell | The only remote access method; `sshd` is the sole enabled service for management. |
-| **IaC** | Infrastructure as Code | The entire node configuration lives in `appliance.yml` — no manual changes; everything is reproducible from Git. |
-| **OpenRC** | Open Run Command | Alpine's init system (lighter than systemd); manages service start/stop/enable on this node. |
-| **APK** | Alpine Package Keeper | Alpine's package manager, analogous to `apt` or `dnf`; used by the Ansible playbook to install software. |
-| **SeaweedFS** | Seaweed File System | A distributed file/object store planned as the future role for this node; would add volume-serving capability to the cluster. |
-| **Drift** | Configuration Drift | The difference between defined (intended) state and detected (actual) state; `appliance` has zero drift, meaning reality matches intent. |
-| **MAC** | Media Access Control (address) | A unique hardware identifier for each network interface; used for DHCP reservations and network auditing. |
+| **NIC** | Network Interface Card | The physical network hardware; `appliance` uses eth0 at 1 Gb/s for all LAN traffic |
+| **ACPI** | Advanced Configuration and Power Interface | `acpid` handles power button and lid events; relevant on Pi for clean shutdowns |
+| **SSH** | Secure Shell | The only remote access method to this node; `sshd` is the sole enabled service |
+| **IaC** | Infrastructure as Code | The entire node config is declarative in `appliance.yml` — no manual setup |
+| **SOP** | Standard Operating Procedure | The documented bringup process ensures consistent service deployment across all nodes |
+| **Drift** | Configuration Drift | When detected state diverges from defined intent; `appliance` has zero drift |
+| **MAC** | Media Access Control | Hardware-level network address; used for DHCP reservations and network identification |
+| **PCI** | Peripheral Component Interconnect | Bus standard for expansion cards; none present, confirming minimal hardware |
+| **FS** | File System | `e2fsprogs` and `dosfstools` provide tools for managing ext and FAT filesystems |
+| **ACID** | Atomicity, Consistency, Isolation, Durability | Database transaction properties; relevant when SeaweedFS is eventually deployed |
+| **YAML** | YAML Ain't Markup Language | The config format used for `profile_infra.yaml`, `appliance.yaml`, and all inventory files |
+| **Gb/s** | Gigabits per second | Network throughput unit; eth0 operates at 1000 Mb/s (1 Gb/s) |
+
+**Key Concept — Diskless Boot:** The `appliance` node boots without local block devices. This means the OS likely loads into RAM (common with Alpine's "diskless" profile), making it fast to boot but requiring network availability for any persistent state. This is why it's currently idle — it has no local storage to serve until SeaweedFS provides
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:14 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:04 AM EST.*
