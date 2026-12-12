@@ -2,7 +2,7 @@
 
 ## Overview
 
-`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) running a diskless Alpine Linux configuration in the homelab. It carries the role **diskless-alpine-worker** and is designed to run stateless workloads via an immutable overlayroot filesystem, with a verified `reset_sandbox` tool for clean-slate recovery. The node was renamed from `pi4-worker-01` to `worker-01` across telemetry metadata, triage, and inventory.
+`worker-01` is a Raspberry Pi 4 Model B (Rev 1.1) running a diskless Alpine Linux configuration in the homelab. It carries the role **diskless-alpine-worker** and is designed to run stateless workloads via an immutable overlayroot filesystem. The node was renamed from `pi4-worker-01` to `worker-01` across telemetry metadata, triage, and inventory.
 
 ## Hardware Profile
 
@@ -22,7 +22,7 @@ No GPU, PCI devices, or block devices are detected—consistent with a diskless 
 
 | Node | IP | SSH Port |
 |---|---|---|
-| `worker-01` (`192.168.1.196`) | via inventory | via inventory |
+| `worker-01` | `192.168.1.196` | via inventory |
 
 All addressing resolves through the `homelab-iac` inventory (`~/homelab-iac/inventory.ini`). No hardcoded IPs or port literals are used in service configs—everything resolves through inventory variables.
 
@@ -40,71 +40,56 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node's service lists in `profile_infra.yaml` and the Node YAML both show empty arrays for `defined`, `detected`, and `future` services. This is by design: the node's role is to execute ephemeral tasks, not to host persistent daemons.
-
-When services are eventually deployed (e.g., the planned `seaweedfs-volume` role), the standard bringup procedure from `service-bringup-sop.md` applies:
-
-1. **Select node** — confirm `worker-01` is the target.
-2. **Prepare directory** — create `/opt/<service>` on the node.
-3. **Deploy via Ansible** — run the relevant playbook from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start & enable** — use OpenRC (not systemd) since this is Alpine Linux.
-5. **Verify** — health check, review logs, rollback if needed.
-6. **Post-deploy hygiene** — commit to `homelab-iac`, update wiki.
-
-## Telemetry & Monitoring
-
-The `telemetry_payload.py` script in `lab-runner` collects data from all registered nodes. For `worker-01`, the telemetry metadata defaults to:
-
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** `[]` (empty, matching the zero-service state)
-
-The script merges defined services from `profile_infra.yaml` into the telemetry entry. Since `worker-01` has no defined services, no unit names are appended. The topology JSON is built from `INV_JSON` (the inventory snapshot) and refreshed on each telemetry run.
-
-## State Semantics
-
-The homelab uses a three-state model for all nodes:
-
-- **Defined** — Operator-authored intent; authoritative.
-- **Detected** — Machine-observed reality; read-only, refreshed by discovery.
-- **Future** — Planned work; excluded from drift calculations.
-
-For `worker-01`, all three states are `active` with **zero drift**, meaning the node's observed state matches its declared intent perfectly. The `loaded_models` list is empty—no LLM or inference workloads run here.
-
-## How It Fits the Cluster
-
-`worker-01` is a lightweight edge node in a cluster that includes:
-
-- **`agx-orin`** — Tier-2 deep strategist running Qdrant, Raphael-RAG, and llama-server (Qwen4-35B MoE model)
-- **`maynard-Z170N-Gaming-5`** — Tier-1 fast tactician running llama-server (qwen2.5-coder-7b)
-- **`worker-01`** — Stateless worker, no persistent services
-
-The Pi 4's limited CPU (4×1.5 GHz ARM) and lack of GPU make it unsuitable for inference workloads. Its value is as a clean-slate execution environment—spin up tasks, run them, reboot, and the filesystem resets. This is useful for CI-style jobs, sandboxed experiments, or any workload where you want guaranteed reproducibility without cleanup scripts.
+Currently, **no services are defined or detected** on `worker-01`. The node's service lists in both `profile_infra.yaml` and `worker-01.yaml` show empty arrays for `defined`, `detected`, and `future` services. The node is registered and active but operates as a bare worker node without persistent daemons.
 
 ## Deployment & Wiring
 
-- **Init system:** OpenRC (Alpine Linux default, not systemd)
-- **Configuration management:** Ansible playbooks in `~/homelab-iac/playbooks/`
-- **Inventory:** All endpoints resolve via `~/homelab-iac/inventory.ini` variables—no hardcoded addresses
-- **Profile:** `profile_infra.yaml` declares the node with `registered: true`, role `diskless-alpine-worker`, and empty service arrays
-- **Probed:** Last hardware probe at `2026-12-06T08:51:43Z`
+### How It's Managed
+
+`worker-01` is governed through the `homelab-iac` repository:
+
+- **Inventory:** Node metadata lives in `~/homelab-iac/inventory.ini` and is referenced via `${INVENTORY.worker-01.*}` variables in `profile_infra.yaml`.
+- **Node YAML:** `worker-01.yaml` contains probed hardware facts (CPU, NIC, MAC) captured at `2026-12-06T08:51:43Z`.
+- **Telemetry:** The `lab-runner/telemetry_payload.py` script reads inventory JSON, merges node metadata, and builds a topology map. `worker-01` appears with `role_badge: "WORKER"` and an empty `expected_services` list.
+
+### Service Bringup (When Needed)
+
+Per the Service Bringup SOP (`homelab-iac/docs/runbooks/service-bringup-sop.md`), deploying a service to `worker-01` would follow:
+
+1. Create service directory on the node (e.g., `/opt/<service>`)
+2. Deploy via Ansible playbooks (`~/homelab-iac/playbooks/<service>.yml`)
+3. Start and enable using OpenRC (Alpine's init system)
+4. Verify health and logs
+5. Commit changes to `homelab-iac`
+
+### State Semantics
+
+The homelab uses a three-state model for drift tracking:
+
+- **Defined:** Operator-authored intent (authoritative)
+- **Detected:** Machine-observed reality (read-only, refreshed by discovery)
+- **Future:** Planned work (excluded from drift calculations)
+
+`worker-01` shows **drift: none**—defined and detected states are aligned.
+
+## Data Flow
+
+Since no services run on `worker-01`, it does not participate in active data flows (no RAG sync, no inference, no vector DB queries). It functions as a clean-slate execution target that can be provisioned on demand via Ansible.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
+| TLA/Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **MoE** | Mixture of Experts | The Qwen4-35B model on `agx-orin` uses MoE architecture—only a subset of parameters activate per token, enabling large models on constrained hardware. |
-| **LLM** | Large Language Model | Inference workloads (llama-server) run on GPU-equipped nodes, not on `worker-01`. |
-| **CI** | Continuous Integration | `worker-01`'s stateless nature makes it ideal for CI-style disposable task execution. |
-| **NIC** | Network Interface Card | `worker-01` has one NIC (eth0) at 1 Gb/s via the bcmgenet driver. |
-| **RAM** | Random Access Memory | Overlayroot uses RAM as the writable layer—reboots wipe all changes. |
-| **GPU** | Graphics Processing Unit | Not present on `worker-01`; required for inference nodes like `agx-orin` and `maynard`. |
-| **PCI** | Peripheral Component Interconnect | No PCI devices detected, consistent with the Pi 4's integrated design. |
-| **FQDN** | Fully Qualified Domain Name | Resolved via inventory variables for each node. |
-| **IaC** | Infrastructure as Code | The entire homelab (including `worker-01`) is managed via Ansible playbooks and YAML profiles in `homelab-iac`. |
-| **SOP** | Standard Operating Procedure | The `service-bringup-sop.md` runbook defines the process for deploying services to any node. |
-| **Drift** | Configuration Drift | The difference between defined (intent) and detected (reality) state. `worker-01` has zero drift. |
-| **RAG** | Retrieval-Augmented Generation | Knowledge retrieval system running on `agx-orin` (Qdrant + Raphael-RAG), not on this node. |
+| **IaC** | Infrastructure as Code | The entire homelab (including `worker-01`) is declared in `homelab-iac`—no manual config |
+| **RAG** | Retrieval-Augmented Generation | `worker-01` currently has no RAG services; other nodes (agx-orin) handle this |
+| **SOP** | Standard Operating Procedure | The service bringup SOP defines how to safely deploy to nodes like this one |
+| **NIC** | Network Interface Card | `worker-01` has one NIC (eth0) at 1 Gb/s via the bcmgenet driver |
+| **YAML** | Yet Another Markup Language | Node profiles and inventory are stored as YAML files for human readability |
+| **Ansible** | (proper noun) Automation tool | Used to deploy and configure services across nodes from `homelab-iac` playbooks |
+| **OpenRC** | (proper noun) Init system | Alpine Linux uses OpenRC instead of systemd; service management differs |
+| **Drift** | Configuration drift | Difference between defined intent and detected reality; `worker-01` has zero drift |
+| **RAM overlay** | overlayroot filesystem | Root FS lives in memory; all writes are lost on reboot—key to statelessness |
+| **MAC** | Media Access Control | Hardware address `dc:a6:32:4e:56:be` used for network identification |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:17 PM EST.*
