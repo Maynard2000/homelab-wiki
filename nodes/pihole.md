@@ -34,59 +34,50 @@
 
 Pi-hole v6 is configured to load drop-in files from `/etc/dnsmasq.d/` (enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`). Two custom configs are deployed by the playbook:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` for non-Raspberry-Pi machines. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged separately to avoid receiving x86 boot images.
-- **`05-raphael-dns.conf`** — Pins `raphael.home` to `192.168.1.2`.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS and EFI x86_64 clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` for non-Raspberry-Pi machines. Raspberry Pi MAC addresses (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`) are tagged separately and receive a "Raspberry Pi Boot" prompt instead.
+- **`05-raphael-dns.conf`** — Adds a local DNS override mapping `raphael.home` to `192.168.1.2`.
 
 ## PXE Boot Server
 
-The playbook creates `/opt/infra/pxe` and downloads Alpine Linux netboot images. The dnsmasq PXE logic works as follows:
+The PXE subsystem uses dnsmasq's built-in TFTP server rooted at `/opt/infra/pxe`. The playbook downloads Alpine Linux netboot images and netboot.xyz bootloaders into this directory. Client architecture is detected via DHCP option 93 (client-arch):
 
-1. A client broadcasts a DHCP request.
-2. dnsmasq inspects `option:client-arch` — `0` = BIOS, `7`/`9` = EFI x86_64.
-3. If the client MAC does **not** match a Raspberry Pi prefix, it is served `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI) via TFTP from `192.168.1.2`.
-4. Raspberry Pi clients receive a custom PXE prompt ("Raspberry Pi Boot") instead.
+- **Arch 0** → BIOS clients receive `netboot.xyz.kpxe`
+- **Arch 7 / 9** → EFI x86_64 clients receive `netboot.xyz.efi`
+
+Raspberry Pi devices are excluded from netboot.xyz and get their own boot path.
 
 ## SSH Tunnels
 
-An `autossh` tunnel named **raphael-tunnel** forwards port **8090** to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This allows external access to the AI orchestration layer through the Pi-hole node.
+An autossh tunnel named `raphael-tunnel` forwards port 8090 to the Raphael Web Runner on `ai-master` (`192.168.1.102`). This allows external access to the AI orchestration layer through the Pi-hole node.
 
-## Deployment & Automation
+## Deployment & Wiring
 
-The entire node is provisioned by the Ansible playbook `pihole.yml`, which:
+The `pihole.yml` Ansible playbook manages this node end-to-end:
 
-1. Installs packages: `autossh`, `docker.io`, `docker-compose`, `tailscale`.
-2. Enables Pi-hole v6 drop-in loading and sets upstream DNS servers.
-3. Deploys local DNS host entries for all `*.home` services.
-4. Copies dnsmasq drop-in configs (`02-pxe.conf`, `05-raphael-dns.conf`).
-5. Creates the `/opt/infra` directory tree (caddy, caddy/data, caddy/config, pxe) owned by user `maynard`.
-6. Downloads PXE boot images into `/opt/infra/pxe`.
-7. Sets up the autossh tunnel to `ai-master`.
+1. **Package install** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt.
+2. **Pi-hole config** — Upstream DNS, local host overrides, and dnsmasq drop-in files are set via `pihole-FTL --config` CLI commands and file copies.
+3. **Directory scaffolding** — `/opt/infra/{caddy,caddy/data,caddy/config,pxe}` created under user `maynard`.
+4. **PXE images** — Alpine and netboot.xyz files downloaded to `/opt/infra/pxe`.
+5. **Tunnel** — autossh tunnel established for port 8090 → ai-master.
 
-The node's state is tracked in `profile_infra.yaml` with defined/detected/future role and service entries. Current drift is **none** — all defined services are running and match intent.
-
-## Data Flow Summary
-
-- **DNS queries** from any device on the LAN → `pihole` port 53 → Pi-hole FTL filters against blocklists → forwards allowed queries upstream to Cloudflare → returns resolved IP.
-- **HTTP requests** to `*.home` → `pihole` port 80 → Caddy reverse-proxies to the appropriate backend service.
-- **PXE boot** from bare-metal x86 machines → DHCP broadcast → dnsmasq matches arch tag → TFTP serves netboot.xyz image from `/opt/infra/pxe`.
-- **AI tunnel** → `autossh` on port 8090 → SSH tunnel to `ai-master` (`192.168.1.102`) → Raphael Web Runner.
+All services are managed by systemd and set to `enabled` state, ensuring they survive reboots. The node's drift status is **none** — defined intent matches detected reality exactly.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| DNS | Domain Name System | Translates human-readable hostnames (e.g., `wiki.home`) into IP addresses; Pi-hole intercepts all DNS to filter ads/trackers. |
-| PXE | Preboot Execution Environment | Lets machines boot from the network instead of a local disk — essential for provisioning bare-metal nodes without USB drives. |
-| TFTP | Trivial File Transfer Protocol | Lightweight, connectionless file transfer used by PXE clients to download boot images; no authentication needed. |
-| DHCP | Dynamic Host Configuration Protocol | Assigns IP addresses and boot parameters to clients on the network; dnsmasq (inside Pi-hole) handles this alongside DNS. |
-| FTL | FTLDNS (Faster Than Light DNS) | The core engine of Pi-hole v6 that performs DNS filtering, caching, and query logging. |
-| SSH | Secure Shell | Encrypted remote-access protocol; used here for the autossh tunnel to `ai-master`. |
-| IaC | Infrastructure as Code | The Ansible playbook (`pihole.yml`) declares the entire node configuration in code, enabling reproducible, version-controlled deployments. |
-| zram | Compressed RAM Block Device | A 2 GB compressed swap in memory — critical on a Pi with limited RAM to avoid OOM kills under load. |
-| OOM | Out of Memory | Condition where the kernel kills processes because RAM is exhausted; zram swap helps prevent this on the Pi 4. |
-| aarch64 | 64-bit ARM Architecture | The CPU instruction set of the Raspberry Pi 4; all packages and binaries must be compiled for this architecture. |
-| TLA (in context) | Three-Letter Acronym | This section's purpose — defining shorthand terms so the homelab documentation stays accessible. |
-| Drift | Configuration Drift | The difference between declared intent (defined) and actual running state (detected); zero drift means the node matches its IaC perfectly. |
+| DNS | Domain Name System | Core service — pihole resolves all `.home` names for the lab |
+| PXE | Preboot Execution Environment | Lets bare-metal machines boot from the network without physical media |
+| TFTP | Trivial File Transfer Protocol | Lightweight protocol used by dnsmasq to serve PXE bootloaders |
+| FTL | FTLDNS (Faster Than Light DNS) | Pi-hole v6's DNS engine that replaces dnsmasq internally |
+| DHCP | Dynamic Host Configuration Protocol | Assigns IPs and delivers PXE boot instructions to clients |
+| EFI | Extensible Firmware Interface | Modern UEFI boot standard; pihole serves EFI-specific bootloaders |
+| BIOS | Basic Input/Output System | Legacy firmware; pihole also serves BIOS clients via PXE |
+| IaC | Infrastructure as Code | The entire pihole config is declarative via Ansible playbooks |
+| SSH | Secure Shell | Used for encrypted tunneling between nodes |
+| zram | Compressed RAM-backed swap | Provides 2 GB swap on the Pi without wearing the SD card |
+| aarch64 | 64-bit ARM architecture | The Pi 4's CPU architecture; affects binary/package selection |
+| TLA | Three-Letter Acronym | General term for shorthand abbreviations used in technical docs |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:43 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:28 AM EST.*
