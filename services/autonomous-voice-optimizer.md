@@ -28,57 +28,68 @@ The Autonomous Voice Optimizer is a self-tuning pipeline that continuously impro
 
 ### 1. Dataset Mining (`mine_and_align_sage.py`)
 
-Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`). This produces the raw material the TTS model trains on.
+Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`). This produces the raw material the model trains on.
 
-### 2. Nightly Evaluation Cycle
+### 2. Benchmark Prompts & Evaluation
 
-The optimizer synthesizes three benchmark prompts through the live GPT-SoVITS backend on port `9880`. Each prompt is a technical-sounding sentence chosen to stress-test prosody, pacing, and clarity. The generated WAVs are scored using:
+The optimizer uses three fixed benchmark prompts — technical-sounding sentences designed to stress-test pronunciation of numbers, jargon, and cadence. Each nightly cycle synthesizes these prompts through the running TTS backend at `127.0.0.1:9880`, then scores the output.
 
-- **Word Accuracy** — a dynamic-programming edit-distance metric comparing the expected text against what a STT engine transcribes back from the synthesized audio.
-- **Audio Fingerprint** — a 24-band log-mel-spectrum vector (mean + std) extracted via framing, Hanning windowing, and FFT. This fingerprint is compared across runs to detect drift or regression.
+### 3. Audio Fingerprinting (`load_fingerprint`)
 
-Results are appended to `history.jsonl` as a JSONL record per run.
+A custom DSP function computes a 48-dimensional spectral fingerprint from each generated WAV:
 
-### 3. Hyperparameter Grid Sweep
+- Frames the signal at 25 ms windows with 10 ms hop
+- Applies a Hann window, filters to the top 60% RMS energy frames
+- Runs a 1024-point FFT, takes the log-magnitude spectrum
+- Splits into 24 frequency bands, computes mean and std per band
+- L2-normalizes the resulting vector
 
-The script uses `itertools` to generate a combinatorial grid of hyperparameters (e.g., learning rate, batch size, epochs). Each combination triggers a training run via `subprocess` calls into the GPT-SoVITS training pipeline, with `PYTHONPATH` set to include both the repo root and the `GPT_SoVITS` package directory.
+This fingerprint enables cosine-similarity comparison across runs to detect drift or improvement without needing a full reference transcript.
 
-### 4. Model Promotion
+### 4. Word Accuracy Scoring (`word_accuracy`)
 
-After evaluation, the best-scoring configuration's weights are copied into `/opt/gpt-sovits/custom_weights`, and a `best_voice_profile.json` is written as a machine-readable snapshot. The TTS backend service is then restarted via `sudo systemctl restart` to pick up the new weights.
+Implements a classic Levenshtein distance (edit distance) between the expected benchmark text and the STT-transcribed output. Returns a 0–1 score. This is the primary quality metric the optimizer uses to decide whether a new model checkpoint is better than the current one.
 
-### 5. Service Control
+### 5. Service Control (`svc_ctl`)
 
-The `svc_ctl` helper wraps `systemctl` calls (start, stop, restart) for the relevant systemd units, ensuring the inference backend reloads with fresh model files after promotion.
+Wraps `sudo systemctl` to restart or reload the GPT-SoVITS inference service after promoting new weights, ensuring the live TTS endpoint picks up the latest model without manual intervention.
+
+### 6. Hyperparameter Sweep & Promotion
+
+The script iterates over a grid of training hyperparameters (learning rate, batch size, epochs, etc.), trains each configuration, evaluates against the benchmark prompts, and promotes the best-scoring weights to `/opt/gpt-sovits/custom_weights/`. The winning configuration is saved as `best_voice_profile.json` for reproducibility.
 
 ---
 
 ## How It Is Deployed and Wired Together
 
-### Data Flow
+### Execution Model
 
-1. **Mining** → `mine_and_align_sage.py` produces WAVs + `sage_train.list` in `/opt/raphael-tts-dataset/train_sage/`.
-2. **Training** → GPT-SoVITS training script consumes the list, writes checkpoints to `…/logs/raphael_sage/`.
-3. **Evaluation** → Optimizer hits `127.0.0.1:9880` (GPT-SoVITS API), synthesizes benchmark prompts, scores output.
-4. **Promotion** → Best weights copied to `custom_weights/`, profile JSON updated, service restarted.
-5. **History** → Every run's scores appended to `history.jsonl` for longitudinal tracking.
+The optimizer runs as a standalone Python script — not a long-running systemd service. It is invoked (likely via cron or a systemd timer) on a nightly schedule. Each invocation:
+
+1. **Mines** fresh or cached training data via `mine_and_align_sage.py`
+2. **Trains** multiple model variants using the GPT-SoVITS venv
+3. **Synthesizes** benchmark audio through the live TTS API at `127.0.0.1:9880`
+4. **Scores** each variant using word accuracy and spectral fingerprinting
+5. **Promotes** the best variant's weights and restarts the inference service
+
+### Key Data Flows
+
+- **Training data**: Source audio → `mine_and_align_sage.py` → `/opt/raphael-tts-dataset/train_sage/wavs/` + `sage_train.list`
+- **Model weights**: Training output → `/opt/raphael-tts-dataset/train_sage/logs/raphael_sage/` → promoted to `/opt/gpt-sovits/custom_weights/`
+- **Evaluation audio**: TTS API (`127.0.0.1:9880`) → `/opt/raphael-tts-dataset/nightly_eval/` → scored and logged to `history.jsonl`
+- **Profile snapshot**: Best config → `best_voice_profile.json` (consumed by the TTS service on restart)
 
 ### Ports and Services
 
-- **Port 9880** — GPT-SoVITS inference API on localhost. The optimizer connects here for synthesis during evaluation.
-- **systemd units** — The optimizer calls `systemctl` to restart the TTS backend after weight promotion.
+- **`127.0.0.1:9880`** — The GPT-SoVITS inference API. The optimizer hits this endpoint to generate benchmark audio. After promoting new weights, it restarts the underlying systemd unit to load them.
+- **`PYTHONPATH`** — Set to include both `/opt/gpt-sovits/repo` and the `GPT_SoVITS` subdirectory so that training scripts can import model internals.
 
 ### Environment Isolation
 
-Two separate Python virtualenvs are used:
-- `/opt/gpt-sovits/venv/` — for model training and inference (heavy ML dependencies).
-- `/opt/raphael-tts-dataset/venv/` — for dataset mining (audio processing, alignment tools).
+Two separate virtualenvs prevent dependency conflicts:
 
-This prevents dependency conflicts between the training stack and the data-prep tooling.
-
-### Recent Hardening (from Git history)
-
-Recent commits show the optimizer's surrounding harness has been hardened: a 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`), 2-stage stall abort in the watchdog, ticket deduplication, and secret redaction in logs. The `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS` to prevent unsafe operations.
+- `/opt/gpt-sovits/venv` — GPT-SoVITS inference and training (PyTorch, CUDA, model code)
+- `/opt/raphael-tts-dataset/venv` — Dataset mining (audio processing, alignment tools)
 
 ---
 
@@ -86,21 +97,20 @@ Recent commits show the optimizer's surrounding harness has been hardened: a 4-p
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| TTS | Text-to-Speech | The core capability being optimized — converting text into Raphael's voice |
-| STT | Speech-to-Text | Used in reverse to verify TTS output quality via transcription accuracy |
-| GPT-SoVITS | Generative Pre-trained Transformer + SoftVC VITS | The TTS model architecture powering Raphael's voice synthesis |
-| RVC | Retrieval-based Voice Conversion | A secondary voice conversion model (`great_sage_en.pth`) used in the pipeline |
-| JSONL | JSON Lines | File format for `history.jsonl` — one JSON object per line, ideal for append-only logs |
-| FFT | Fast Fourier Transform | Mathematical operation used to extract frequency-domain audio fingerprints |
-| RMS | Root Mean Square | Audio energy metric used to identify active speech frames |
-| API | Application Programming Interface | The HTTP endpoint on port 9880 that the optimizer queries for synthesis |
-| venv | Virtual Environment | Isolated Python environments preventing dependency conflicts |
-| systemd | System and Service Manager | Linux init system managing service lifecycle (start/stop/restart) |
-| prosody | — | The rhythm, stress, and intonation of speech — a key quality dimension |
-| checkpoint | — | A saved snapshot of model weights at a point during training |
-| hyperparameter | — | A configurable training setting (learning rate, batch size) swept by the optimizer |
-| edit distance | — | Minimum number of edits to transform one string into another; basis of word accuracy scoring |
-| log-mel spectrum | — | A perceptually-motivated frequency representation of audio used for fingerprinting |
+| **TTS** | Text-to-Speech | The core capability being optimized — converting text into Raphael's voice |
+| **STT** | Speech-to-Text | Used to transcribe generated audio back to text for word-accuracy scoring |
+| **DSP** | Digital Signal Processing | The fingerprinting function applies DSP techniques (FFT, framing, windowing) |
+| **FFT** | Fast Fourier Transform | Converts audio frames from time domain to frequency domain for spectral analysis |
+| **RMS** | Root Mean Square | Measures signal energy per frame; used to filter silence from active speech |
+| **JSONL** | JSON Lines | One JSON object per line — used for `history.jsonl` so each eval run is append-only |
+| **API** | Application Programming Interface | The TTS backend exposes an HTTP API at port 9880 |
+| **GPU** | Graphics Processing Unit | Required for GPT-SoVITS training and inference acceleration |
+| **WAV** | Waveform Audio File Format | The audio container format for training data and eval outputs |
+| **L2** | L2 Norm (Euclidean) | Normalization applied to fingerprint vectors for cosine-similarity comparison |
+| **Hann** | Hann Window | A taper function applied before FFT to reduce spectral leakage |
+| **IaC** | Infrastructure as Code | The homelab uses Ansible playbooks (e.g., `deploy-orin-kokoro.yml`) to deploy related services |
+| **Levenshtein** | Edit Distance Algorithm | Measures minimum edits between two strings; basis of the word-accuracy metric |
+| **JSON** | JavaScript Object Notation | Used for `
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:28 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:13 AM EST.*
