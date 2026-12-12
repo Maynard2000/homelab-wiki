@@ -40,38 +40,39 @@ The FastAPI app receives a tarball of a repository via file upload, extracts it,
 **Endpoints:**
 
 - `GET /health` — returns `{"status": "ok"}` for liveness checks.
-- `POST /parse` — accepts a `.tar.gz` upload, extracts it, runs all parsers, builds a contract report, and returns a Markdown summary.
+- `POST /parse` — accepts a `.tar.gz` upload, extracts it, routes each file to the correct parser, runs contract checks, and returns a structured JSON report plus a rendered Markdown summary.
 
-### `parsers/py_parser.py` — Python AST Parser
+### `py_parser.py` — Python Source Parser
 
-Uses Python's stdlib `ast` module to walk each `.py` file and extract:
+Uses Python's stdlib `ast` module to walk the syntax tree of every `.py` file. It extracts:
 
-- **Classes** with base classes, method signatures (including `async`), and line ranges.
-- **Top-level functions** with arguments, return types, and decorators.
-- **HTTP routes** by detecting decorators like `@app.get(...)`, `@router.post(...)`, etc.
-- **Syntax errors** — if a file fails to parse, the error is captured and reported rather than crashing the service.
+- **Classes** — name, base classes, methods (with argument lists, async flag, line ranges).
+- **Top-level functions** — name, arguments, return type, async flag, line range.
+- **HTTP routes** — detects decorators like `@app.get("/path")` and records method, path, router owner, handler name, and line number.
+- **Syntax errors** — captures `SyntaxError` with line number instead of crashing.
 
-### `parsers/web_parser.py` — HTML, CSS, and JS Parser
+### `web_parser.py` — HTML, CSS, and JavaScript Parser
 
-Handles three web asset types:
+Handles front-end files:
 
-- **HTML** — extracts element IDs via `beautifulsoup4`, useful for cross-referencing DOM queries in JavaScript.
-- **CSS** — parsed with `tinycss2` for selector extraction.
-- **JavaScript** — parsed with `tree-sitter` to find `getElementById` / `#id` selectors and `fetch` / `EventSource` endpoint calls.
+- **HTML** — extracts element IDs via `beautifulsoup4`.
+- **CSS** — parses selectors using `tinycss2`.
+- **JavaScript** — uses `tree-sitter-javascript` to find `document.getElementById` calls, `fetch()` / `EventSource` endpoint URLs, and DOM ID references.
 
-### `parsers/config_parser.py` — Config Key Map
+### `config_parser.py` — Config Key Map
 
-Extracts top-level keys from `.json` and YAML-like config files (line-based `key: value` detection). Caps output at 40 keys per file to keep token counts low.
+For `.json` and YAML-like config files, it extracts the top-level keys (capped at 40) and the file's line count. This gives Raphael a quick inventory of configuration surface area without reading the full file.
 
-### `contract.py` — Web Contract Report Builder
+### `contract.py` — Web Contract Checker & Markdown Renderer
 
-This is the **cross-reference engine**. It takes the parsed output from all parsers and checks for broken contracts:
+This is the glue that turns parsed data into actionable intelligence:
 
-- **`MISSING_HTML_ID`** — JavaScript references a DOM element ID that doesn't exist in any HTML template.
-- **`MISSING_API_ROUTE`** — JavaScript calls a `fetch` or `EventSource` URL that has no matching FastAPI route.
-- **`PYTHON_SYNTAX_ERROR`** — a Python file failed to parse.
-
-It also renders a full **Markdown report** with all routes, classes, functions, and warnings — this is the compact output consumed by the Scout & Surgeon pipeline.
+- **`build_contract_report()`** cross-references parsed data to detect mismatches:
+  - `MISSING_HTML_ID` — JS queries a `#id` that doesn't exist in any HTML template.
+  - `MISSING_API_ROUTE` — JS calls `fetch()` or `EventSource` on a URL with no matching FastAPI route.
+  - `PYTHON_SYNTAX_ERROR` — a `.py` file failed to parse.
+- **`render_markdown()`** produces a human-readable Markdown document summarizing all modules, routes, classes, functions, and contract warnings — the compact output consumed by the Scout & Surgeon pipeline.
+- **`render_config_section()`** appends config key maps to the Markdown report.
 
 ---
 
@@ -79,54 +80,47 @@ It also renders a full **Markdown report** with all routes, classes, functions, 
 
 ### Deployment Flow (Ansible)
 
-The `deploy_mapper.yml` playbook handles everything:
+The `deploy_mapper.yml` playbook automates the full lifecycle:
 
-1. **Creates** the `raphael` system user (nologin, no home).
-2. **Creates** `/opt/raphael-mapper` with `0755` permissions.
-3. **Builds** a Python venv inside the install directory.
-4. **Installs** all pip dependencies into the venv.
-5. **Copies** application files from `files/raphael-mapper/` in the repo.
-6. **Writes** the systemd unit file to `/etc/systemd/system/raphael-mapper.service`.
-7. **Enables and starts** the service.
+1. **Create system user** `raphael` with `nologin` shell and no home directory.
+2. **Create install directory** `/opt/raphael-mapper` owned by `raphael`.
+3. **Create Python venv** at `/opt/raphael-mapper/venv`.
+4. **Install dependencies** via `pip` into the venv.
+5. **Copy application files** from `files/raphael-mapper/` in the IaC repo to the install directory.
+6. **Write systemd unit** to `/etc/systemd/system/raphael-mapper.service`.
+7. **Enable and start** the service with `daemon_reload`.
 
-Handlers reload systemd and restart the service on any file change.
+Handlers restart the service on file changes and reload systemd on unit changes.
 
-### Systemd Unit
+### Systemd Unit Details
 
-The service runs as:
-
-```
-ExecStart=/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003
-```
-
-- **Type:** `simple` (foreground process)
-- **Restart:** `always` with 3-second delay
-- **User/Group:** `raphael` (unprivileged)
-- **Binds:** `0.0.0.0:8003` — accessible on the local network
+The unit runs `uvicorn main:app --host 0.0.0.0 --port 8003` as the `raphael` user. It is configured with `Restart=always` and `RestartSec=3`, so any crash or OOM kill triggers an automatic restart after 3 seconds. The unit starts after `network.target` and is enabled at `multi-user.target`.
 
 ### Data Flow
 
-1. **Raphael's Scout pipeline** packages a repo as a `.tar.gz` and POSTs it to `http://192.168.1.116:8003/parse`.
-2. `main.py` extracts the tarball, hashes each file, checks the LRU cache, and dispatches to the correct parser based on file extension.
-3. All parser results are fed into `contract.py` which builds the cross-reference report.
-4. A Markdown summary is returned — typically 1.5k–3k tokens — giving Raphael a compact, structured view of the entire codebase without reading raw files.
+1. **Raphael (Scout pipeline)** packages a target repository into a `.tar.gz` tarball.
+2. It `POST`s the tarball to `http://192.168.1.116:8003/parse`.
+3. `main.py` extracts the tarball, hashes each file's content, and checks the LRU cache.
+4. Uncached files are dispatched to `py_parser`, `web_parser`, or `config_parser` based on extension.
+5. `contract.py` cross-references all parsed results and generates warnings.
+6. The response contains both structured JSON and a rendered Markdown summary (~1.5k–3k tokens).
+7. Raphael's Scout & Surgeon pipeline consumes this compact map to plan and execute code edits without reading full source files.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code that lets Raphael understand code structure without reading raw text. |
+| Term | Full Name | Why It Matters Here |
+|------|-----------|---------------------|
+| **AST** | Abstract Syntax Tree | A tree representation of source code's syntactic structure. `raphael-mapper` parses files into ASTs so Raphael can understand code structure without reading raw text. |
 | **API** | Application Programming Interface | The HTTP interface (`/parse`, `/health`) that other services call to use the mapper. |
-| **LRU** | Least Recently Used | The cache eviction strategy — oldest unused entries are dropped when the 16-entry cache is full, keeping memory bounded. |
-| **ASGI** | Asynchronous Server Gateway Interface | The Python web server spec that `uvicorn` implements, enabling async request handling. |
-| **DOM** | Document Object Model | The browser's tree of HTML elements — the contract checker verifies JS DOM queries match actual HTML IDs. |
-| **YAML** | YAML Ain't Markup Language | The config format for Ansible playbooks and many config files parsed by `config_parser.py`. |
-| **venv** | Virtual Environment | An isolated Python environment so `raphael-mapper`'s dependencies don't conflict with system packages. |
-| **Tarball** | Tape Archive (`.tar.gz`) | The compressed upload format — repos are bundled into a single file for transport to the mapper. |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach — the entire service deployment is defined in version-controlled YAML, not manual setup. |
-| **Systemd** | System Daemon | The init system managing the service lifecycle (start, restart, enable on boot). |
+| **ASGI** | Asynchronous Server Gateway Interface | The Python spec for async web servers. `uvicorn` is an ASGI server that runs the FastAPI app. |
+| **CSS** | Cascading Style Sheets | Stylesheet language parsed by `tinycss2` to extract selectors from front-end code. |
+| **DOM** | Document Object Model | The tree of HTML elements in a browser. The JS parser finds `getElementById` calls that reference DOM IDs. |
+| **HTML** | HyperText Markup Language | Markup language for web pages. The parser extracts element IDs for contract checking. |
+| **HTTP** | HyperText Transfer Protocol | The protocol used by the mapper's API endpoints. |
+| **IaC** | Infrastructure as Code | The practice of defining infrastructure in version-controlled files. The `deploy_mapper.yml` Ansible playbook is this homelab's IaC for the mapper. |
+| **JSON** | JavaScript Object Notation | Data format used for API responses
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:58 PM EST.*
