@@ -26,46 +26,46 @@ Recent commits have hardened the pipeline significantly: a 4-phase state machine
 
 **Port assignments:**
 
-- `ai-master:8090` — Raphael web UI & API (FastAPI + Uvicorn)
+- `ai-master:8090` — Raphael web UI & API (FastAPI + uvicorn)
 - `orin-nano:8003` — AST mapper service (`POST /map`)
 - `z170n:8080` — Scout LLM inference (`Qwen2.5-Coder-14B`)
 - `agx-orin:8080` — Surgeon LLM inference (`Qwen2.5-32B`)
 
 ---
 
-## The 5-Stage Pipeline in Detail
+## The 5-Stage Pipeline in Plain English
 
 ### Stage 1 — Map (`orin-nano`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory in memory, excluding `.git`, `venv`, `__pycache__`, and `*.log`, then streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans — a structural blueprint of the entire repository without sending raw source to the LLMs.
+`mapper_client.build_repo_tarball()` packages the live working directory **in memory** (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown **AST/Contract map** plus structured line spans — a bird's-eye view of every file's syntax tree and cross-file dependencies.
 
 ### Stage 2 — Scout (`z170n`)
 
-The Scout receives the compact map and the user's task description. Running `Qwen2.5-Coder-14B`, it identifies only the **minimal target files and line ranges**, returning a structured JSON response like:
+The compact map and user task are sent to `z170n:8080`, which runs **Qwen2.5-Coder-14B**. The Scout identifies only the **minimal target files and line ranges** needed for the edit, returning structured JSON like:
 
 ```json
 {"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
 ```
 
-`mapper_client.slice_lines()` then extracts numbered code slices from those ranges. When a file is ≤ 140 lines, the full file is returned to preserve surrounding block context — a deliberate design choice to avoid the Surgeon losing track of function boundaries.
+`mapper_client.slice_lines()` then extracts numbered code slices. When a file is ≤ 140 lines, the full file is returned to preserve surrounding block context.
 
 ### Stage 3 — Surgeon (`agx-orin`)
 
-The Surgeon receives the Contract Map and exact code slices. Running `Qwen2.5-32B`, it generates verbatim `search` / `replace` hunks:
+The Contract Map and exact code slices are sent to `agx-orin:8080`, running **Qwen2.5-32B**. The Surgeon generates verbatim `search` / `replace` hunks:
 
 ```json
 {"summary": "...", "edits": [...]}
 ```
 
-A **1-shot automatic self-heal retry** is built in: if a search block fails to match on pass 1, the Surgeon gets one additional attempt to produce a corrected hunk before the pipeline aborts.
+A **1-shot automatic self-heal retry** fires if a search block fails to match on the first pass — the Surgeon re-examines the context and re-attempts the edit.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`.
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using **whitespace-tolerant span matching** and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. The system:
 
 - **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
 - **Reports** any broken HTML/JS/FastAPI contracts
-- Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
+- **Writes** verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
 
 ### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
 
@@ -73,26 +73,29 @@ Raphael renders the unified diff in the web UI with **Approve & Apply Patch** an
 
 ---
 
-## Recent Hardening Changes
+## Recent Hardening (from Git Commits)
 
-Recent commits have tightened the pipeline's safety and reliability:
+| Commit | What Changed |
+|--------|-------------|
+| `3b90bcc` | Extracted 4-phase state machine (`PLAN→VALIDATE→EXECUTE→UPDATE_STATE`) into the harness |
+| `dac8ccd` | 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction in the watchdog |
+| `f29edaa` | Synced `TOOL SAFETY INVARIANT` with `harness_policy.MUTATING_TOOLS` |
+| `aafa184` | Included OtterWiki in `sync_rag` and synced Qdrant on every commit |
+| `dfe0085` | Send deleted document paths during incremental `sync_rag` |
 
-- **4-Phase State Machine** (`3b90bcc`): The harness now runs through `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`, making each phase's entry and exit conditions explicit and auditable.
-- **2-Stage Stall Abort** (`dac8ccd`): The watchdog detects hung LLM calls and aborts after two consecutive stalls. Ticket deduplication prevents duplicate alerts, and secret redaction ensures no credentials leak into logs or tickets.
-- **Tool Safety Invariant** (`f29edaa`): The `TOOL SAFETY INVARIANT` prompt is now synced with `harness_policy.MUTATING_TOOLS`, ensuring the LLM cannot invoke file-mutating tools outside the approved pipeline.
-- **RAG Sync** (`aafa184`, `dfe0085`): `sync_rag` now includes OtterWiki and sends deleted document paths during incremental syncs, keeping the retrieval index consistent with the live repository.
+The **4-phase state machine** ensures every tool invocation follows a strict lifecycle: the harness plans the action, validates it against the safety policy, executes it, and then updates internal state — preventing runaway loops or unauthorized mutations.
+
+The **2-stage stall abort** in the watchdog detects when a pipeline stage hangs, aborts it, files a deduplicated ticket, and redacts any secrets that may have leaked into logs.
 
 ---
 
 ## Data Flow Summary
 
-1. **Tarball** → `orin-nano` (AST map)
-2. **Map + task** → `z170n` (Scout identifies slices)
-3. **Slices + map** → `agx-orin` (Surgeon generates hunks)
-4. **Hunks** → `ai-master` sandbox (verify, diff, stage)
-5. **Diff** → Human (approve or discard via web UI)
-
-Each stage is stateless and idempotent — the pipeline can be re-run from any stage without side effects on the live repository.
+1. **Tarball** → `ai-master` builds, `orin-nano` parses into AST map
+2. **Map + task** → `z170n` Scout selects minimal slices
+3. **Slices + map** → `agx-orin` Surgeon generates search/replace hunks
+4. **Hunks** → `ai-master` sandbox-applies, `orin-nano` re-verifies syntax/contracts
+5. **Diff** → Human approves via web UI → files written to disk → hot-reload
 
 ---
 
@@ -100,12 +103,11 @@ Each stage is stateless and idempotent — the pipeline can be re-run from any s
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | The mapper builds an AST/Contract map so LLMs reason about code structure, not raw text — reducing hallucinated edits. |
-| **LLM** | Large Language Model | The Scout (`Qwen2.5-Coder-14B`) and Surgeon (`Qwen2.5-32B`) are specialized LLMs for code tasks. |
-| **API** | Application Programming Interface | All inter-node communication uses HTTP APIs (`POST /map`, `POST /api/approve-patch`). |
-| **UI** | User Interface | The web UI (Stage 5) is the human approval gate — no edits apply without it. |
-| **JSON** | JavaScript Object Notation | Structured data format for slices, hunks, and patch files exchanged between stages. |
-| **IaC** | Infrastructure as Code | `homelab-iac` is one of the target
+| **AST** | Abstract Syntax Tree | The mapper on `orin-nano` builds ASTs so the Scout and Surgeon understand code structure, not just raw text — enabling precise, syntax-aware edits |
+| **LLM** | Large Language Model | Both the Scout (`Qwen2.5-Coder-14B`) and Surgeon (`Qwen2.5-32B`) are LLMs running on dedicated nodes |
+| **API** | Application Programming Interface | All inter-node communication uses HTTP APIs (`POST /map`, `POST /api/approve-patch`) |
+| **UI** | User Interface | The web UI on `ai-master:8090` is the human approval gate |
+| **JSON** | JavaScript Object Notation | Structured data format
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:40 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:25 PM EST.*
