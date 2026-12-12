@@ -38,11 +38,14 @@ A small but capable neural TTS model. It converts input text into natural-soundi
 
 ### DSP Pipeline
 
-A post-processing stage that normalizes stereo channels and applies a clipping guard. If the peak amplitude exceeds 0.96, the signal is scaled down to prevent distortion in downstream stages.
+A lightweight post-processing stage built into the FastAPI server. It performs:
 
-### Hop 2 — Neural Voice Conversion (Z170)
+- **Stereo normalization** — ensures left and right channels are balanced.
+- **Clipping guard** — checks peak amplitude across both channels; if the peak exceeds `0.96`, the signal is scaled down to prevent audible distortion.
 
-The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversion) using a custom model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. It uses IVF298 indexing at 40 kHz output and runs on CUDA GPU (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` at ~10,485 / 11,264 MiB VRAM.
+### Downstream Voice Conversion (Hop 2 — Z170)
+
+The Z170 node runs **RVC v2** (Retrieval-based Voice Conversion) using a custom model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. It uses an `IVF298` index at 40 kHz output. The RVC service runs on CUDA GPU (`cuda:0`, `is_half=True`) and co-resides with `llama-server.service` at approximately 10,485 / 11,264 MiB VRAM usage.
 
 ---
 
@@ -50,23 +53,22 @@ The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversio
 
 ### Deployment
 
-The Ansible playbook `homelab-iac/playbooks/deploy-orin-kokoro.yml` handles:
+The Ansible playbook `deploy-orin-kokoro.yml` handles:
 
-- Installing Python dependencies and model weights
-- Configuring the FastAPI server with the `/v1/audio/speech` endpoint
-- Setting up the systemd unit `raphael-tts.service`
-- Applying DSP normalization logic (peak guard at 0.96 threshold)
+1. Installing Python dependencies and model weights on the Orin Nano.
+2. Configuring the FastAPI server with the Kokoro-82M engine.
+3. Setting up the `raphael-tts.service` systemd unit for automatic startup.
 
-### Voice Pipeline Data Flow
+### Data Flow Through the Voice Pipeline
 
-1. **Opener playback** — Pre-recorded openers served from `/static/openers/` with Whisper `word_end` trimming, followed by a 380 ms cadence pause.
-2. **Hop 1 — Base Prosody Synthesis** (`orin-nano:8880`) — Kokoro-82M synthesizes the spoken body (capped to first 2 declarative sentences, up to 260 characters) in parallel while the opener plays.
-3. **Hop 2 — Neural Voice Conversion** (`z170n:8890`) — RVC v2 reshapes the timbre to the target voice profile.
+1. **Opener playback** — Pre-recorded audio clips served from `/static/openers/` with 0 ms latency, followed by a 380 ms cadence pause. Whisper `word_end` trimming is used for timing.
+2. **Hop 1 — Base Prosody Synthesis** (`orin-nano:8880`) — The lab-runner sends text to the Kokoro TTS endpoint. The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays. Output: 24 kHz mono WAV.
+3. **Hop 2 — Neural Voice Conversion** (`z170n:8890`) — The WAV from Hop 1 is forwarded to the RVC service, which reshapes the timbre to match the target voice profile. Output: 40 kHz converted audio.
 
-### Ports & Endpoints
+### Ports & Services
 
-- **`orin-nano:8880`** — `raphael-tts.service` (Kokoro-82M TTS)
-- **`z170n:8890`** — `raphael-rvc.service` (RVC v2 voice conversion)
+- **Port 8880** — `raphael-tts.service` on `orin-nano` (Kokoro TTS)
+- **Port 8890** — `raphael-rvc.service` on `z170n` (RVC voice conversion)
 
 ---
 
@@ -74,18 +76,20 @@ The Ansible playbook `homelab-iac/playbooks/deploy-orin-kokoro.yml` handles:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | Core function of this node — converts text to audible speech |
-| **STT** | Speech-to-Text | The inverse pipeline stage (Whisper) that feeds text into the agent |
-| **DSP** | Digital Signal Processing | The normalization/clipping guard stage ensuring clean audio output |
-| **RVC** | Retrieval-based Voice Conversion | Hop 2 model that reshapes TTS output into a target voice timbre |
-| **IVF** | Inverted File Index | Indexing structure used by RVC for efficient voice feature retrieval |
-| **WAV** | Waveform Audio File Format | The audio container format produced by Kokoro (24 kHz mono) |
-| **VRAM** | Video RAM | GPU memory — RVC and llama-server share ~10.5 GiB on the Z170 |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform used for inference acceleration |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach used to deploy and manage this node |
-| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) exposed by FastAPI |
-| **MoE** | Mixture of Experts | Not used here, but relevant to the broader lab's LLM architecture |
-| **F0** | Fundamental Frequency (pitch) | The `F0_UP_KEY` parameter controls pitch shifting in RVC |
+| **TTS** | Text-to-Speech | The core function of this node — converting written text into spoken audio. |
+| **STT** | Speech-to-Text | The inverse pipeline stage; used elsewhere in the lab for voice input processing. |
+| **DSP** | Digital Signal Processing | The post-processing stage that normalizes audio levels and prevents clipping distortion. |
+| **RVC** | Retrieval-based Voice Conversion | The Hop 2 model that transforms generic TTS output into a specific target voice timbre. |
+| **IVF** | Inverted File (index) | The search index structure used by RVC to efficiently match voice characteristics during conversion. |
+| **WAV** | Waveform Audio File Format | The uncompressed audio container used for intermediate pipeline output. |
+| **VRAM** | Video RAM | Memory on the GPU; the Z170 node tightly manages VRAM between RVC and llama-server. |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both RVC and llama-server use CUDA acceleration. |
+| **IaC** | Infrastructure as Code | The Ansible playbook approach — all node configuration is version-controlled and reproducible. |
+| **FastAPI** | — | A modern Python web framework used to wrap the Kokoro model behind a simple HTTP API. |
+| **Hz / kHz** | Hertz / kilohertz | Audio sample rate — 24 kHz (Hop 1 output) and 40 kHz (Hop 2 output) determine audio fidelity. |
+| **MoE** | Mixture of Experts | Not used here, but relevant in the broader lab context for model architecture discussions. |
+
+**Key Concept — Multi-Hop Pipeline:** Rather than running one monolithic model, the voice pipeline splits work across two specialized nodes. Hop 1 (Orin Nano) handles prosody and clarity with a lightweight model; Hop 2 (Z170) handles voice identity with a heavier GPU model. This separation allows each node to use hardware appropriate to its workload and keeps latency low by parallelizing opener playback with synthesis.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:19 PM EST.*
