@@ -53,100 +53,83 @@ Pi-hole acts as the network's DNS resolver. Every DNS query from any device on t
 | `raphael.home` | `192.168.1.2` |
 | `wiki.home` | `192.168.1.2` |
 
-The playbook enables Pi-hole v6's loading of `/etc/dnsmasq.d` via `pihole-FTL --config misc.etc_dnsmasq_d true`, allowing custom dnsmasq drop-in files to extend DNS and DHCP behavior.
+The playbook enables Pi-hole v6's `/etc/dnsmasq.d` integration so custom dnsmasq drop-in files are loaded automatically.
 
 ### 2. dnsmasq Drop-in Configurations
 
 Two custom configuration files are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf` — PXE Boot Server**
+- **`02-pxe.conf`** — Configures PXE boot support. It matches client architectures (BIOS, EFI x86_64), identifies Raspberry Pi MAC address ranges to exclude them from netboot, enables TFTP serving from `/opt/infra/pxe`, and directs non-Pi clients to `netboot.xyz.kpxe` or `netboot.xyz.efi` boot images.
+- **`05-raphael-dns.conf`** — Adds a DNS address override mapping `raphael.home` to `192.168.1.2`.
 
-This file turns the Pi-hole node into a PXE boot server. It:
+### 3. PXE/TFTP Boot Server
 
-- Matches client architectures (BIOS, EFI x86_64) via DHCP option 93
-- Identifies Raspberry Pi devices by MAC address prefix (`dc:a6:32:`, `e4:5f:01:`, `d8:3a:dd:`, `2c:cf:67:`)
-- Enables TFTP serving from `/opt/infra/pxe`
-- Serves **netboot.xyz** boot images (`netboot.xyz.kpxe` for BIOS, `netboot.xyz.efi` for EFI) to non-RPi clients
-- Excludes Raspberry Pis from netboot.xyz (they use their own boot flow)
+The node serves network boot files from `/opt/infra/pxe`. This allows bare-metal machines on the LAN to boot via PXE (Preboot Execution Environment) using netboot.xyz images, enabling OS installation or rescue environments without physical media.
 
-**`05-raphael-dns.conf` — Raphael DNS Entry**
+### 4. Caddy Reverse Proxy
 
-A simple address override mapping `raphael.home` to `192.168.1.2`.
+Caddy runs as a reverse proxy on port **80** (systemd unit: `caddy.service`). Its configuration and data directories live under `/opt/infra/caddy/`, owned by user `maynard`. Caddy forwards requests to internal services based on hostname.
 
-### 3. autossh — Persistent SSH Tunnel
+### 5. autossh — Persistent SSH Tunnel
 
-An autossh tunnel named **`raphael-tunnel`** maintains a persistent SSH connection to `ai-master` (`192.168.1.102`), forwarding port **8090** for the Raphael Web Runner. The tunnel runs under the `maynard` user account.
+An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection to `ai-master` (`192.168.1.102`), forwarding local port **8090** to the Raphael Web Runner service. The tunnel user is `maynard`.
 
-### 4. Caddy — Reverse Proxy
+### 6. Docker & Tailscale
 
-Caddy is configured as a reverse proxy with its data and config directories under `/opt/infra/caddy/`. It listens on port **80** and is managed via `caddy.service`.
-
-### 5. PXE/TFTP Infrastructure
-
-The directory `/opt/infra/pxe` serves as the TFTP root for network booting. The playbook downloads Alpine Linux netboot images into this directory.
+- **Docker/docker-compose** provides container runtime capability for workloads that need isolation.
+- **Tailscale** provides mesh VPN access, allowing the node to be reached securely from outside the LAN.
 
 ---
 
-## How It's Deployed & Wired Together
+## How It Is Deployed & Wired Together
 
-### Deployment Method
+### Ansible Playbook: `pihole.yml`
 
-The entire node is provisioned via a single Ansible playbook:
+The playbook targets `hosts: pihole` with `become: true` (root privileges). It loads secrets from `../vars/secrets.yml` and defines key variables:
 
-```
-homelab-iac/playbooks/pihole.yml
-```
+- `pihole_ip`: `192.168.1.2`
+- `family_apps_ip`: `192.168.1.10`
+- `ai_master_ip`: `192.168.1.102`
+- `tunnel_user`: `maynard`
 
-- **Target host:** `piole` (defined in inventory)
-- **Privilege escalation:** `become: true` (runs as root)
-- **Secrets:** loaded from `../vars/secrets.yml`
-- **Key variables:** `pihole_ip`, `family_apps_ip` (`192.168.1.10`), `ai_master_ip` (`192.168.1.102`), `tunnel_user` (`maynard`)
+### Task Flow
 
-### Playbook Task Flow
-
-1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale`
-2. **Enable dnsmasq.d loading** in Pi-hole v6
-3. **Configure upstream DNS** servers (Cloudflare)
-4. **Configure local DNS host entries** (pihole.home, jellyfin.home, etc.)
-5. **Deploy dnsmasq drop-in files** (PXE config, Raphael DNS)
-6. **Create directory structure** under `/opt/infra/` (caddy, pxe)
-7. **Download Alpine Linux netboot images** for PXE serving
+1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt.
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
+3. **Configure upstream DNS** — Sets Cloudflare resolvers via `pihole-FTL --config dns.upstreams`.
+4. **Configure local DNS hosts** — Registers `.home` domain entries via `pihole-FTL --config dns.hosts`.
+5. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, triggers handler to restart `pihole-FTL`.
+6. **Create directory structure** — Ensures `/opt/infra/{caddy,caddy/data,caddy/config,pxe}` exist with correct ownership.
 
 ### Service & Port Summary
 
 | Service | Port | Systemd Unit | State |
 |---------|------|--------------|-------|
-| pihole-FTL | 53 | `pihole-FTL.service` | enabled |
-| caddy | 80 | `caddy.service` | enabled |
+| pihole-FTL | 53 (DNS) | `pihole-FTL.service` | enabled |
+| Caddy | 80 (HTTP) | `caddy.service` | enabled |
 
 ### Data Flow
 
 ```
 LAN Device → DNS query → Pi-hole (192.168.1.2:53)
-                            ├─ Blocked (ad/tracker domain)
-                            └─ Forwarded → 1.1.1.1 / 1.0.0.1
-                            
-LAN Device → DHCP request → Pi-hole dnsmasq
-                            └─ PXE boot → TFTP /opt/infra/pxe → netboot.xyz
+  ├─ Blocked? → Sinkhole (NXDOMAIN)
+  └─ Allowed? → Forward to 1.1.1.1 / 1.0.0.1
 
-Local HTTP → Caddy (:80) → reverse proxy → upstream services
-Remote access → autossh tunnel (:8090) → ai-master (192.168.1.102)
+LAN Device → HTTP → Caddy (:80) → Reverse proxy → Internal service
+
+PXE Client → DHCP request → dnsmasq → TFTP boot from /opt/infra/pxe
+
+pihole → autossh → ai-master (192.168.1.102) :8090 (Raphael Web Runner)
 ```
-
-### Roles Defined in Infrastructure Profile
-
-Per `profile_infra.yaml`, the Pi-hole node has these defined and detected roles:
-
-- **dns-sinkhole** — ad-blocking DNS resolver
-- **reverse-proxy** — Caddy HTTP proxy
-- **pxe-boot-server** — network boot via TFTP
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
-|------------
+|------------|-----------|---------------------|
+| **DNS** | Domain Name System | Translates domain names to IP addresses; Pi-hole intercepts all DNS queries on the network |
+| **DHCP** | Dynamic
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:44 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:30 PM EST.*
