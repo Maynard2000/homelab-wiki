@@ -27,114 +27,90 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force their respective tiers.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5-second timeout and `max_tokens: 6`. The model returns a single word: CHAT, CODE, or STRATEGY.
-4. **Default** — Falls back to STRATEGY if strategy triggers are found; otherwise CODE.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the appropriate tier.
+3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` with a 2.5-second timeout and `max_tokens: 6` to classify it.
+4. **Default** — Falls back to STRATEGY if strategy keywords exist, otherwise CODE.
 
 ---
 
-## Tool Categories
+## Complete Tool Table
+
+Tools are grouped by functional domain. All tools live in `~/lab-runner/tools/` and are invoked by the control plane's 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE).
 
 ### Infrastructure & Cluster Monitoring
 
-| Tool | Purpose |
-|------|---------|
-| `cluster_health.py` | Role-aware health check across all nodes |
-| `cluster_temps.py` | CPU/GPU temperatures in °C |
-| `cluster_uptime.py` | Uptime and 1-min load average |
-| `audit_node.py` | Read-only baseline and disk audit per node |
-| `check_docker.py` | Docker service status and running containers |
-| `inspect_docker.py` | SSH-based Docker inspection on a target node |
-| `read_inventory.py` | List all cluster machines, IPs, OS, hardware |
-| `hardware_inventory.py` | Hardware specs discovery |
-| `discover_nodes.py` | Network node discovery |
-| `du_disk_usage.py` | Disk usage reporting |
+| Tool File | `TOOL_NAME` | Description |
+|-----------|-------------|-------------|
+| `audit_node.py` | `audit_node` | Read-only baseline/disk audit on a target node |
+| `check_docker.py` | `check_docker` | Docker service status + running containers on all nodes |
+| `cluster_health.py` | `cluster_health` | Role-aware health check across all cluster nodes |
+| `cluster_temps.py` | `cluster_temps` | CPU/GPU temperatures across all nodes |
+| `cluster_uptime.py` | `cluster_uptime` | Uptime and 1-min load average across all nodes |
+| `hardware_inventory.py` | `hardware_inventory` | Hardware specs (RAM, DIMM, motherboard, GPU) |
+| `read_inventory.py` | `read_inventory` | List all cluster machines, IPs, OS, hardware from inventory.json |
+| `inspect_docker.py` | `inspect_docker` | Read-only Docker inspection over SSH on a target node |
+| `discover_nodes.py` | `discover_nodes` | Discover and enumerate cluster nodes |
+| `du_disk_usage.py` | `du_disk_usage` | Disk usage analysis |
 
 ### Code & Repository Operations
 
-| Tool | Purpose |
-|------|---------|
-| `git_sync.py` | Stage, commit, tag, and push (non-destructive) |
-| `grep_repo.py` | Regex search across repos with context |
-| `read_file.py` | Read local text/YAML/Python files |
-| `repo_map.py` | Full file list, AST functions, web contracts |
-| `code_audit_indexer.py` | Graph-augmented RAG for source patching |
-| `scout_and_surgery.py` | Multi-file code surgery |
-| `scan_source_directories.py` | Source directory scanning |
+| Tool File | `TOOL_NAME` | Description |
+|-----------|-------------|-------------|
+| `code_audit_indexer.py` | `code_audit_indexer` | Graph-augmented RAG audit of source files with symbol/import/reference indexing |
+| `git_sync.py` | `git_sync` | Non-destructive stage, commit, tag, and push (refuses file deletions) |
+| `grep_repo.py` | `grep_repo` | Regex search across homelab-iac or lab-runner repos |
+| `read_file.py` | `read_file` | Read local text/Markdown/YAML/Python files |
+| `repo_map.py` | `repo_map` | Full file list, AST functions/routes, web contracts, config keys |
+| `scout_and_surgery.py` | `scout_and_surgery` | Multi-file code surgery operations |
+| `scan_source_directories.py` | `scan_source_directories` | Scan source directories for analysis |
 
-### Knowledge & Memory
+### Knowledge & RAG
 
-| Tool | Purpose |
-|------|---------|
-| `rag_search.py` | Vector similarity search over indexed docs |
-| `sync_rag.py` | Sync documents to Qdrant (incl. deleted paths) |
-| `remember_fact.py` | Persist facts to long-term memory |
-| `search_history.py` | Search past conversation history |
-| `save_skill.py` | Append validated runbooks to SKILLS.md |
+| Tool File | `TOOL_NAME` | Description |
+|-----------|-------------|-------------|
+| `rag_search.py` | `rag_search` | Search the RAG knowledge base |
+| `sync_rag.py` | `sync_rag` | Sync documents to RAG (includes OtterWiki, sends deleted paths) |
+| `remember_fact.py` | `remember_fact` | Persist a fact to long-term memory |
+| `search_history.py` | `search_history` | Search conversation/command history |
+| `save_skill.py` | `save_skill` | Append validated runbooks to SKILLS.md |
 
-### Wiki Management (`wiki.home`)
+### Wiki Management
 
-| Tool | Purpose |
-|------|---------|
-| `wiki_read.py` | List or read Markdown pages |
-| `wiki_write.py` | Create/update pages and commit to Git |
-| `wiki_manage.py` | Move, delete, or trigger Qdrant re-index |
-| `wiki_search.py` | Search wiki content |
-| `curate_wiki.py` | Wiki curation and maintenance |
+| Tool File | `TOOL_NAME` | Description |
+|-----------|-------------|-------------|
+| `wiki_read.py` | `wiki_read` | List or read Markdown pages in wiki.home |
+| `wiki_write.py` | `wiki_write` | Create/update Markdown pages and commit to Git |
+| `wiki_manage.py` | `wiki_manage` | Move/rename/delete pages or trigger Qdrant re-index |
+| `wiki_search.py` | `wiki_search` | Search wiki pages |
+| `curate_wiki.py` | `curate_wiki` | Curate and organize wiki content |
 
-### Web & External
+### Web, Output & Utilities
 
-| Tool | Purpose |
-|------|---------|
-| `web_search.py` | Public web search for docs/releases |
-| `fetch_url.py` | Extract readable text from a URL |
-| `vision_analyze.py` | Image analysis via Qwen2.5-VL-7B on agx-orin |
-
-### Service & Deployment
-
-| Tool | Purpose |
-|------|---------|
-| `restart_service.py` | Restart allowlisted services (requires confirmation) |
-| `reset_sandbox.py` | Reset sandbox environment |
-| `stage_netboot.py` | Stage network boot configurations |
-| `update_topology_cfg.py` | Edit node roles, services, mounts, alert thresholds |
-| `create_tool.py` | Scaffold a new tool module |
-| `find_tool.py` | Locate tools by name/description |
+| Tool File | `TOOL_NAME` | Description |
+|-----------|-------------|-------------|
+| `web_search.py` | `web_search` | Public web search for docs, releases, troubleshooting |
+| `fetch_url.py` | `fetch_url` | Fetch and extract readable text from an HTTP/HTTPS URL |
+| `read_output.py` | `read_output` | Read line ranges from spooled logs in /tmp/raphael_out/ |
+| `search_output.py` | `search_output` | Search spooled command output |
+| `vision_analyze.py` | `vision_analyze` | Analyze images via Qwen2.5-VL-7B on agx-orin |
+| `restart_service.py` | `restart_service` | Restart allowlisted service (requires operator confirmation) |
+| `update_topology_cfg.py` | `update_topology_cfg` | Track node services, mounts, alert thresholds on topology |
+| `create_tool.py` | `create_tool` | Create new tool modules |
+| `find_tool.py` | `find_tool` | Find and locate tools in the registry |
+| `reset_sandbox.py` | `reset_sandbox` | Reset the sandbox environment |
+| `stage_netboot.py` | `stage_netboot` | Stage netboot/PXE provisioning artifacts |
 
 ---
 
 ## Deployment & Wiring
 
-### Control Plane (`ai-master`)
+### Control Plane (ai-master)
 
-The FastAPI app (`web.py`) binds to `127.0.0.1` on the configured `raphael_port`. It is deployed by the `deploy_ai_master.yml` Ansible playbook, which installs the systemd unit, virtual environment, and dependencies. The 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) governs tool execution, with a 2-stage stall abort and ticket deduplication for reliability.
+The Raphael control plane is deployed via `deploy_ai_master.yml` (Ansible). It installs a Python virtual environment, copies the `lab-runner` source tree, and creates a user-level systemd unit that binds uvicorn to `127.0.0.1` on the configured `raphael_port`. The service auto-restarts on failure.
 
-### Auxiliary Services
+### TTS Pipeline (thinkpad-p53)
 
-| Service | Host | Port |
-|---------|------|------|
-| Raphael TTS (Piper) | `thinkpad-p53` | — |
-| AST Repo Mapper | `orin-nano` | 8003 |
-
-- **Raphael TTS** — Deployed via `deploy_raphael_tts_ubuntu.yml`. Installs `ffmpeg`, `espeak-ng`, `yt-dlp`, and the Piper voice engine with the `en_US-amy-medium` ONNX model at `/opt/raphael-tts`.
-- **AST Repo Mapper** — Deployed via `deploy_mapper.yml` on `orin-nano` at `/opt/raphael-mapper`, port 8003. Runs as a system user `raphael` with a dedicated Python venv. Provides symbol/import/reference graph indexing used by `code_audit_indexer.py`.
-
-### Data Flow
-
-1. User prompt arrives at the FastAPI control plane.
-2. `router_triage.py` classifies the tier and selects the backend model.
-3. The model generates a tool call (function name + arguments).
-4. The harness validates the call against `TOOL SAFETY INVARIANT` (synced with `harness_policy.MUTATING_TOOLS`).
-5. The tool's `run()` executes; results are spooled to `/tmp/raphael_out/` and readable via `read_output.py`.
-6. `sync_rag.py` keeps Qdrant in sync on every commit, including deleted document paths.
+A separate playbook `deploy_raphael_tts_ubuntu.yml` deploys a Piper-based text-to-speech server on `thinkpad-p53`. It installs
 
 ---
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | `repo_map.py` and `code_audit_indexer.py` parse Python ASTs to map
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:37 PM EST.*
