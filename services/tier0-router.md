@@ -38,22 +38,19 @@ A 3-billion-parameter instruction-tuned language model, quantized to 4-bit (Q4_K
 
 ### llama-server
 
-The HTTP inference server from the llama.cpp project. It loads the GGUF model file, exposes an OpenAI-compatible API (`/v1/chat/completions`, `/health`), and handles token generation with full GPU offload. It listens on port `8085` across all interfaces so any node on the LAN can reach it.
+The HTTP inference server from the llama.cpp project. It loads the GGUF model file, exposes an OpenAI-compatible `/v1/chat/completions` endpoint, and handles token generation with full GPU offload (`--n-gpu-layers 99`). It listens on port **8085** across all interfaces so any node on the LAN can reach it.
 
 ### raphael-router.service
 
-A systemd unit that ensures `llama-server` starts on boot, restarts automatically on failure (5-second cooldown), and runs under the unprivileged `maynard` user. It sets `LD_LIBRARY_PATH` to include both the llama.cpp build directory and CUDA libraries so the binary can find its shared dependencies.
+A systemd unit that ensures `llama-server` starts on boot, restarts on failure (5-second backoff), and runs under the `maynard` user. It sets `LD_LIBRARY_PATH` to include both the llama.cpp build directory and `/usr/local/cuda/lib64` so the CUDA-accelerated kernels are found at runtime.
 
-### Tier-0 Sidecar Services (Co-located on Orin Nano)
+### Tier-0 Sidecar Services (co-located on Orin Nano)
 
-The same Orin Nano also hosts sensory and voice sidecars deployed by `migrate-tier0-to-orin-nano.yml`:
+The same `orin-nano` node also hosts three companion sidecars deployed by `migrate-tier0-to-orin-nano.yml`:
 
-- **STT (Speech-to-Text)** — `faster-whisper` small.en model on port `8001`
-- **TTS (Text-to-Speech)** — Kokoro-82M ONNX model on port `8880`
-- **Qdrant Vector DB** — on port `6333`
-- **RAG API** — on port `8002`
-
-These share the node's NVMe storage and GPU but run in isolated Python venvs and separate processes.
+- **STT (Speech-to-Text)** — `faster-whisper` small.en model on port **8001**, transcribing audio with a homelab-specific vocabulary prompt.
+- **TTS (Text-to-Speech)** — Kokoro-82M ONNX model on port **8880**, with custom DSP parameters for the "Great Sage" voice profile.
+- **RAG API** — Qdrant vector store on port **6333** with a FastAPI wrapper on port **8002**, providing retrieval-augmented generation context.
 
 ---
 
@@ -63,44 +60,39 @@ These share the node's NVMe storage and GPU but run in isolated Python venvs and
 
 The Ansible playbook executes in two phases:
 
-1. **Package from `agx-orin`:** Archives `/opt/llama.cpp/build/bin` into a tarball and fetches it to the control plane.
-2. **Deploy to `orin-nano`:**
-   - Creates `/opt/llama.cpp/build` and `/opt/models` directories.
-   - Unarchives the precompiled ARM64 SM87 binaries.
-   - Downloads the Qwen2.5-3B Q4_K_M GGUF from Hugging Face (300 s timeout).
-   - Writes the `raphael-router.service` systemd unit.
-   - Enables and starts the service; a handler restarts it if the unit file changes.
+1. **Package phase** (host: `agx-orin`): Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz` and fetches it to the Ansible control plane.
+2. **Deploy phase** (host: `orin-nano`): Unarchives the binaries, downloads the Qwen2.5-3B GGUF model from Hugging Face, writes the systemd unit, and enables/starts the service.
 
 ### Request Routing Flow (lab-runner/web.py)
 
 The `lab-runner` classifies incoming prompts into tiers (`CHAT`, `CODE`, `STRATEGY`) and routes accordingly:
 
-- **CHAT tier** → health-checks `ROUTER_URL` (port `8085` on Orin Nano). If healthy, sends the request to Qwen2.5-3B with `max_tokens: 1024`.
+- **CHAT tier** → health-checks `ROUTER_URL` (port 8085 on `192.168.1.116`); if healthy, sends the request to the Tier-0 router with `max_tokens: 1024`.
 - **CODE tier** → falls back to `z170n` running `qwen2.5-coder-7b`.
-- **STRATEGY tier** → routes to the main model on port `8080` with optional "think" mode (unless `@nothink` is present).
+- **STRATEGY tier** → routes to the main model on port **8080** of `ORIN_HOST`.
 
 If the router health-check fails, CHAT requests degrade gracefully to the CODE path.
 
-### Port Map
+### Key Ports on Orin Nano (`192.168.1.116`)
 
-| Service | Port | Protocol |
-|---------|------|----------|
-| Tier-0 Router (llama-server) | `8085` | HTTP (OpenAI-compat) |
-| STT Sidecar | `8001` | HTTP (multipart) |
-| TTS Sidecar | `8880` | HTTP |
-| Qdrant | `6333` | HTTP/gRPC |
-| RAG API | `8002` | HTTP |
+| Service | Port |
+|---------|------|
+| Tier-0 Router (llama-server) | 8085 |
+| STT Sidecar | 8001 |
+| TTS Sidecar | 8880 |
+| Qdrant Vector DB | 6333 |
+| RAG API | 8002 |
 
 ### Data Flow Summary
 
 ```
-User Prompt → lab-runner classify_tier()
-  ├─ CHAT → orin-nano:8085 (Qwen2.5-3B router)
-  ├─ CODE → z170n (Qwen2.5-Coder-7B)
-  └─ STRATEGY → orin-nano:8080 (main model)
+User Request → lab-runner classify_tier()
+  → CHAT: orin-nano:8085 (Qwen2.5-3B router)
+  → CODE: z170n (Qwen2.5-Coder-7B)
+  → STRATEGY: orin-nano:8080 (main model)
 ```
 
-The router's fast inference (3B params, full GPU offload, 8K context) keeps latency low enough for real-time triage while the heavier models handle complex code generation and strategic reasoning.
+The router's fast inference (3B params, full GPU offload, 8192-token context) makes it ideal for quick classification and lightweight chat without waking heavier models.
 
 ---
 
@@ -108,14 +100,17 @@ The router's fast inference (3B params, full GPU offload, 8K context) keeps late
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp; stores weights + metadata in a single file optimized for CPU/GPU inference. |
-| **Q4_K_M** | 4-bit K-quant Medium | A quantization scheme that compresses model weights to ~4 bits per parameter, reducing memory from ~6 GB (FP16) to ~2 GB while retaining most quality. |
-| **LLM** | Large Language Model | The core AI component; here a 3B-parameter model acts as a fast triage layer. |
-| **STT** | Speech-to-Text | Converts voice input to text using Whisper; deployed as a sidecar on the same node. |
-| **TTS** | Text-to-Speech | Converts text responses to audio using Kokoro-82M; enables voice output. |
-| **RAG** | Retrieval-Augmented Generation | Combines LLM generation with vector-store lookups (Qdrant) to ground answers in homelab documentation. |
-| **KV-cache** | Key-Value Cache | Stores attention key/value tensors during inference; the 8192-token context window determines how much KV-cache memory is needed. |
-| **GPU offload** | — | Running all transformer layers on GPU
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp; stores weights + metadata in a single file |
+| **Q4_K_M** | 4-bit K-quant Medium | Quantization scheme that compresses the model to ~4 bits per weight, reducing memory from ~6 GB to ~2 GB |
+| **LLM** | Large Language Model | The core AI component; here a 3B-parameter model for fast triage |
+| **STT** | Speech-to-Text | Converts voice input to text using Whisper; enables voice-driven homelab interaction |
+| **TTS** | Text-to-Speech | Converts text responses to audio using Kokoro-82M; gives the assistant a voice |
+| **RAG** | Retrieval-Augmented Generation | Injects relevant documents into prompts via vector search (Qdrant) to ground answers |
+| **GPU** | Graphics Processing Unit | The Orin Nano's GPU handles all 99 layers of model inference for speed |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's parallel computing platform; required for GPU-accelerated inference |
+| **GGUF** | GPT-Generated Unified Format | Single-file model packaging that llama.cpp loads directly |
+| **API** | Application Programming Interface | The HTTP interface (OpenAI-compatible) that allows any client to query the model |
+| **KV-cache** | Key-Value Cache | In-memory storage of attention keys/values during
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:09 AM EST.*
