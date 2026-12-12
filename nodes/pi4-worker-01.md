@@ -43,52 +43,47 @@ No persistent services, containers, or daemons are configured on this node. It i
 
 ### Boot & Provisioning Flow
 
-1. **PXE Boot:** On power-on, the Pi 4's ROM-based PXE bootloader broadcasts a DHCP request on `eth0`. A PXE server on the network responds with a boot image.
-2. **RAM Disk Load:** The node downloads a minimal boot image (initramfs) over the network. The entire root filesystem is loaded into RAM — no SD card or USB storage is required.
-3. **OpenRC Init:** Alpine Linux uses **OpenRC** as its init system (not systemd). Services are managed via OpenRC runlevels and `/etc/init.d/` scripts.
-4. **Ephemeral Lifecycle:** Because the root filesystem lives only in RAM, all state is lost on reboot. The node is a clean slate every boot cycle.
-
-### Network Identity
-
-- **IP Address:** `192.168.1.196`
-- **Interface:** `eth0` at 1000 Mb/s (gigabit Ethernet)
-- **MAC Address:** `dc:a6:32:4e:56:be`
-- **Driver:** `bcmgenet` (Broadcom Gigabit Ethernet, native to Pi 4)
+1. **PXE Boot:** On power-on, the Pi 4's ROM-based PXE bootloader broadcasts a DHCP request on `eth0`. A DHCP server (likely Pi-hole or a dedicated DHCP service on the cluster) assigns IP **192.168.1.196** and points the node to a PXE boot server.
+2. **TFTP / Boot Image:** The node downloads a lightweight Alpine Linux aarch64 netboot image via TFTP. This image contains a minimal kernel and initramfs — just enough to mount a root filesystem over the network.
+3. **RAM Root:** The initramfs loads the entire root filesystem into a RAM disk (tmpfs). No writes go to local storage. The node is fully ephemeral — a reboot wipes all state.
+4. **OpenRC Init:** Alpine uses OpenRC as its init system (not systemd). Services, if any, are managed via OpenRC runlevels and `/etc/init.d/` scripts.
 
 ### Role in the Cluster
 
-`worker-01` is a **bare compute target**. Unlike other nodes in the homelab — such as `agx-orin` (which runs Qdrant, Raphael-RAG, and llama-server) or `maynard-Z170N-Gaming-5` (which runs llama-server with qwen2.5-coder-7b) — `worker-01` has **no registered services, no defined roles, and no persistent daemons** in `profile_infra.yaml`. It is provisioned on demand for transient workloads.
+`worker-01` is a **provisioned-on-demand compute target**. It does not run any persistent roles defined in `profile_infra.yaml`. Unlike the always-on nodes (`agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`), `worker-01` has no registered services, no defined roles, and no drift tracking. It exists as a flexible resource that can be booted when extra compute is needed and powered down when idle.
 
-### Deployment Model
+### Network Wiring
 
-Per the homelab's **Service Bringup SOP** (runbook), deploying work to a node like `worker-01` follows this pattern:
+- **IP Address:** `192.168.1.196`
+- **Interface:** `eth0` at 1000 Mb/s (gigabit Ethernet via the Pi 4's onboard NIC)
+- **MAC Address:** `dc:a6:32:4e:56:be`
+- **Driver:** `bcmgenet` (Broadcom Gigabit Ethernet)
 
-1. **Select the node** from the inventory (`worker-01` is listed as a valid target).
-2. **Prepare a directory** on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible playbooks** from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start the service** using OpenRC (since this is Alpine, not systemd).
-5. **Verify** via health checks and log review.
-6. **Rollback** if issues arise — trivially easy on a diskless node, since a reboot returns it to a clean state.
+The node sits on the same LAN as the rest of the cluster. When provisioned, it would communicate with other nodes over standard SSH and HTTP/HTTPS ports.
 
-### Data Flow & Integration
+### Deployment Method
 
-Since `worker-01` runs no persistent services, it does not expose any ports or participate in ongoing data flows. When provisioned for a task, it would:
+Per the homelab's **Service Bringup SOP**, any service deployed to `worker-01` would follow this workflow:
 
-- Receive workloads via SSH (Ansible push or manual invocation).
-- Communicate results back to the control plane or other cluster nodes.
-- Discard all state on reboot.
+1. Select the node (`worker-01`) as the target.
+2. Create a service directory (e.g., `/opt/<service>`).
+3. Deploy via Ansible playbooks from `~/homelab-iac/playbooks/`.
+4. Start and enable the service using OpenRC.
+5. Verify health, review logs, and commit changes to the `homelab-iac` repo.
+
+Since no services are currently defined, this node is in a **clean, unprovisioned state** — ready for workloads but not actively running any.
 
 ---
 
 ## Key Differences from Other Cluster Nodes
 
-| Node | Role | Persistent Services |
+| Node | Role | Persistence |
 |---|---|---|
-| `worker-01` (`192.168.1.196`) | Diskless worker | None |
-| `agx-orin` | Edge AI worker | Qdrant, Raphael-RAG, llama-server |
-| `maynard-Z170N-Gaming-5` | Fast tactician | llama-server (qwen2.5-coder-7b) |
+| `agx-orin` | AI inference (Qdrant, RAG, LLM) | Always-on, systemd |
+| `maynard-Z170N-Gaming-5` | Fast tactical inference (llama-server) | Always-on, systemd |
+| `worker-01` | On-demand compute | Diskless, ephemeral |
 
-`worker-01` is the most minimal node in the cluster — no GPU, no storage, no services. Its value is in providing clean, disposable compute cycles without the overhead of maintaining a persistent OS.
+`worker-01` trades persistence for flexibility. It boots in seconds, runs from RAM, and leaves no trace on shutdown. This makes it ideal for burst workloads, testing, or CI/CD tasks that don't require persistent state.
 
 ---
 
@@ -96,17 +91,17 @@ Since `worker-01` runs no persistent services, it does not expose any ports or p
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **PXE** | Preboot Execution Environment | The network boot protocol that allows `worker-01` to start without any local storage. PXE is how diskless nodes get their initial boot image. |
-| **RAM** | Random Access Memory | `worker-01`'s entire OS lives in RAM. This makes it fast but ephemeral — all state is lost on power cycle. |
-| **OS** | Operating System | Alpine Linux is the minimal OS loaded into RAM on this node. |
-| **MAC** | Media Access Control | The hardware address (`dc:a6:32:4e:56:be`) uniquely identifies `worker-01` on the local network, used by DHCP for IP assignment. |
-| **DHCP** | Dynamic Host Configuration Protocol | Assigns IP addresses to nodes on boot. `worker-01` relies on DHCP to get `192.168.1.196`. |
-| **IaC** | Infrastructure as Code | The homelab uses `profile_infra.yaml` and Ansible playbooks to define and deploy infrastructure declaratively. |
-| **SOP** | Standard Operating Procedure | The Service Bringup SOP defines the repeatable steps for deploying services to any node, including `worker-01`. |
-| **GPU** | Graphics Processing Unit | `worker-01` has no GPU detected, unlike `agx-orin` (Jetson Orin) or `maynard` (GTX 1080 Ti). |
-| **PCI** | Peripheral Component Interconnect | A bus standard for expansion cards. The Pi 4 has no PCI bus, so no add-in cards are possible. |
-| **SOC** | System on a Chip | The integrated circuit design of the Pi 4 (Broadcom BCM2711), combining CPU, GPU, and I/O on a single chip. |
-| **aarch64** | ARM 64-bit
+| **PXE** | Preboot Execution Environment | The protocol `worker-01` uses to boot from the network with no local OS. Without PXE, a diskless Pi 4 cannot start. |
+| **TFTP** | Trivial File Transfer Protocol | The lightweight protocol used during PXE to download the boot image. Faster and simpler than HTTP for small files. |
+| **DHCP** | Dynamic Host Configuration Protocol | Assigns the IP address (192.168.1.196) and provides PXE boot server info during the initial network handshake. |
+| **RAM disk / tmpfs** | Random Access Memory filesystem | The entire root filesystem lives in RAM. This is why the node is ephemeral — all data vanishes on reboot. |
+| **OpenRC** | Open Run Control | Alpine Linux's init system. Manages service startup/shutdown via runlevels. Different from systemd used on other cluster nodes. |
+| **aarch64** | ARM 64-bit architecture | The CPU architecture of the Pi 4. All software (kernel, packages) must be compiled for aarch64, not x86_64. |
+| **NIC** | Network Interface Card | The `eth0` interface on the Pi 4, capable of 1000 Mb/s gigabit speeds. |
+| **IaC** | Infrastructure as Code | The homelab uses Ansible playbooks and `profile_infra.yaml` to define node states. `worker-01`'s clean state is tracked here. |
+| **CI/CD** | Continuous Integration / Continuous Deployment | A likely use case for `worker-01` — ephemeral nodes are perfect for running disposable build/test pipelines. |
+| **SOP** | Standard Operating Procedure | The documented runbook (`service-bringup-sop.md`) that governs how services are deployed to any node, including `worker-01`. |
+| **Drift** | Configuration drift | The difference between defined intent (`profile_infra.yaml`) and detected reality. `worker-01` has no drift because
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:10 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:55 AM EST.*
