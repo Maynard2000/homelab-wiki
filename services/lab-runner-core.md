@@ -41,92 +41,91 @@ The app mounts multiple **routers** that extend its surface area:
 - **`profile_router`** — user/profile management
 - **`harness_router`** — proxy to the tool harness system
 - **`ui_version_router`** — tracks and serves UI version metadata
-- **`metrics_router`** — exposes telemetry and health metrics
+- **`metrics_router`** — exposes telemetry and health data
 
-### Harness State Machine (`runner.py`)
+### Harness & 4-Phase State Machine (`runner.py`)
 
-The runner executes a **4-phase state machine** (recently refactored in commit `3b90bcc`):
+The harness is the execution brain. Recent refactoring extracted a clean **4-phase state machine**:
 
 1. **PLAN** — the LLM proposes which tool(s) to call and with what arguments.
-2. **VALIDATE** — arguments are checked against the tool contract; safety invariants are enforced (see `TOOL_CONTRACT.md`).
-3. **EXECUTE** — the validated tool call is dispatched to the appropriate tool module.
+2. **VALIDATE** — arguments are checked against the tool contract; safety invariants are enforced (e.g., `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`).
+3. **EXECUTE** — the validated tool call is dispatched to the appropriate tool function.
 4. **UPDATE_STATE** — results are recorded, conversation state is advanced, and the next turn is prepared.
 
-This replaces the older monolithic loop and makes each phase independently testable and auditable.
+This separation makes the harness auditable and prevents unsafe mutations from reaching production tools without passing validation.
 
-### Tool System (`tools/`)
+### Tool Registry (`tools/`)
 
-Each tool is a standalone Python module in `/home/maynard/lab-runner/tools/` that exposes a `TOOL_NAME`, `TOOL_DESC`, and a `run()` function. The tool registry is auto-discovered. Key tools include:
+Each tool is a standalone Python module in `/home/maynard/lab-runner/tools/`. Tools follow a strict **Tool Contract** (`TOOL_CONTRACT.md`): only valid Python code, no markdown explanations outside the contract. Each tool exposes:
 
-- **`update_topology_cfg.py`** — manages node metadata, services, mounts, and alert thresholds in `telemetry_cfg/`. Writes to `node_metadata.json` and `thresholds.json`.
-- **`sync_rag.py`** — synchronizes wiki content into the RAG vector store (Qdrant). Now includes OtterWiki and sends deleted document paths for incremental sync (commits `dfe0085`, `aafa184`).
-- **`capability_gate.py`** — gates which tools the LLM can invoke based on context.
-- **`router_triage.py`** — routes incoming requests to the correct tool or handler.
-- **`history_budget.py`** — manages conversation history token budgets.
+- `TOOL_NAME` — unique identifier string
+- `TOOL_DESC` — description string used by the LLM for tool selection
+- `run(**kwargs)` — the entry-point function
 
-### Watchdog & Ticketing
+**Example tools from the registry:**
 
-A watchdog subsystem monitors for stalls and aborts hung operations using a **2-stage stall abort** mechanism (commit `dac8ccd`). Ticket deduplication and max-sequence IDs prevent duplicate alerts, and secret redaction ensures sensitive data never leaks into tickets.
+- **`update_topology_cfg`** — tracks, adds, or removes node services/mounts, sets alert thresholds, or edits node role/purpose on the topology. Writes to `~/lab-runner/telemetry_cfg/node_metadata.json` and `thresholds.json`.
+- **`sync_rag`** — synchronizes the RAG (Retrieval-Augmented Generation) knowledge base. Now includes OtterWiki and sends deleted document paths during incremental sync. Syncs to **Qdrant** on every commit.
 
-### Wiki Parser (`web_parser.py`)
+### Wiki Planner (`_wiki_planner.py`)
 
-A static analysis module that parses HTML, CSS, and JavaScript to extract structural metadata:
+The wiki planner generates educational deep-dive pages. It watches key source files for changes:
 
-- **HTML** — extracts element IDs, classes, `data-*` attributes, script sources, and stylesheet links via BeautifulSoup.
-- **CSS** — extracts custom properties (`--vars`), class selectors, and ID selectors via `tinycss2`.
-- **JavaScript** — parses function declarations, DOM selectors, and `fetch()` calls using `tree-sitter` with the JavaScript grammar.
+- `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, `sync_rag.py`
 
-This powers the wiki's ability to understand and index front-end code.
+When a watched file changes, the planner triggers regeneration of the corresponding wiki page, ensuring documentation stays in sync with code.
 
-### RAG Pipeline
+### Web Parser (`web_parser.py`)
 
-The RAG (Retrieval-Augmented Generation) system keeps Qdrant in sync with the wiki. On every commit, `sync_rag.py` runs and:
+A static analysis module that parses HTML, CSS, and JavaScript source files using:
 
-- Indexes OtterWiki content alongside the main wiki.
-- Sends deleted document paths so stale vectors are pruned.
-- Keeps `rag_search` inline when verified lessons match (commit `c3af6f0`).
+- **BeautifulSoup** — HTML parsing (extracts IDs, classes, data attributes, scripts, stylesheets)
+- **tinycss2** — CSS parsing (extracts custom properties, class/ID selectors)
+- **tree-sitter** — JavaScript AST parsing (extracts functions, DOM selectors, fetch calls)
+
+This powers the UI version router and helps track frontend changes across deployments.
+
+### Watchdog & Ticket System
+
+Recent hardening added:
+
+- **2-stage stall abort** — the watchdog detects hung tool executions and can abort in two escalation stages
+- **Ticket dedup** — prevents duplicate tickets from being filed for the same issue
+- **Max-seq IDs** — ensures ticket IDs use sequential numbering with a maximum bound
+- **Secret redaction** — automatically redacts secrets from logs and ticket content
 
 ---
 
-## How It's Wired Together
+## How It Is Deployed & Wired Together
+
+### Deployment Flow
+
+1. **Ansible** (`ai-master.yml`) provisions the host, installs system packages, creates the `maynard` user, and clones/pulls the `lab-runner` repo.
+2. A **Python venv** is created at `/home/maynard/lab-runner/.venv`; dependencies are installed via `pip`.
+3. **Systemd user units** in `~/.config/systemd/user/` manage the FastAPI process and any background workers.
 
 ### Data Flow
 
 ```
-User Browser → FastAPI (port 8090)
-  → router_triage.py (routes request)
-    → runner.py (4-phase state machine)
-      → capability_gate.py (tool permission check)
-      → tools/*.py (tool execution)
-      → sync_rag.py → Qdrant (vector store)
-  → web_parser.py (static analysis for wiki indexing)
+User Browser → :8090 (FastAPI/web.py)
+                  ├── /api/threads → conversation DB
+                  ├── harness_router → runner.py (4-phase state machine)
+                  │                      └── tools/*.py (tool execution)
+                  ├── metrics_router → telemetry_cfg/
+                  └── / (index.html SPA)
+                        └── sw.js (service worker)
 ```
 
-### Key File Relationships
+- **RAG sync** runs on every git commit, pushing updated embeddings to **Qdrant** (vector database).
+- **Telemetry config** lives in `~/lab-runner/telemetry_cfg/` with `node_metadata.json` and `thresholds.json` as the source of truth for node alerting.
+- **Wiki pages** are regenerated by `_wiki_planner.py` when watched source files change, keeping documentation current.
 
-| File | Role |
-|------|------|
-| `web.py` | FastAPI app, port 8090 |
-| `runner.py` | 4-phase harness state machine |
-| `router_triage.py` | Request routing & tool dispatch |
-| `capability_gate.py` | Tool permission enforcement |
-| `history_budget.py` | Token budget management |
-| `sync_rag.py` | Wiki → Qdrant vector sync |
-| `web_parser.py` | HTML/CSS/JS static analysis |
-| `TOOL_CONTRACT.md` | Tool authoring rules |
+### Key Ports & Services
 
-### Telemetry Config
-
-The `telemetry_cfg/` directory holds two JSON files:
-
-- **`node_metadata.json`** — tracks each node's hostname, role badge, purpose, services, and mounts.
-- **`thresholds.json`** — defines warning/critical alert thresholds per metric (`ram_pct`, `disk_pct`, `temp_c`, `load_1m`, `gpu_pct`, `vram_pct`).
-
-These are managed via the `update_topology_cfg` tool and consumed by the metrics router.
-
-### Deployment
-
-Ansible (`ai-master.yml`) handles full provisioning: system packages, user setup, venv creation, and systemd user service registration. The service runs under the `maynard` user account and is managed via `systemctl --user`.
+| Service | Port | Protocol |
+|---------|------|----------|
+| Raphael Web UI | `8090` | HTTP |
+| Qdrant (vector DB) | standard | gRPC/HTTP |
 
 ---
 
@@ -134,15 +133,15 @@ Ansible (`ai-master.yml`) handles full provisioning: system packages, user setup
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **API** | Application Programming Interface | The FastAPI server exposes REST endpoints that the browser and internal services call. |
-| **CSS** | Cascading Style Sheets | Parsed by `web_parser.py` to extract custom properties and selectors for wiki indexing. |
-| **DOM** | Document Object Model | The JS parser extracts DOM selectors to understand how front-end code interacts with the page. |
-| **HTML** | HyperText Markup Language | Parsed for IDs, classes, and data attributes to build structural wiki metadata. |
-| **LLM** | Large Language Model | The brain behind the runner — it plans tool calls and generates responses. |
-| **PWA** | Progressive Web App | The service worker (`sw.js`) enables offline/PWA capabilities in the browser. |
-| **RAG** | Retrieval-Augmented Generation | The pipeline that keeps Qdrant vectors in sync with wiki content so the LLM can retrieve relevant context. |
-| **SPA** | Single Page Application | `index.html` serves as the SPA shell; all routing happens client-side. |
-| **SQL** | Structured Query Language | Not used
+| **API** | Application Programming Interface | The FastAPI server exposes REST endpoints that the SPA and external tools call to interact with the lab. |
+| **AST** | Abstract Syntax Tree | `tree-sitter` parses JavaScript into an AST so the system can statically analyze frontend code for functions, selectors, and fetch calls. |
+| **CSS** | Cascading Style Sheets | Parsed via `tinycss2` to extract custom properties and selectors for UI version tracking. |
+| **DOM** | Document Object Model | The JS parser extracts DOM selectors to understand how frontend code interacts with the page. |
+| **FastAPI** | — (framework name) | The async Python web framework powering the Raphael web server on port 8090. |
+| **HTML** | HyperText Markup Language | Parsed via BeautifulSoup to extract structural metadata (IDs, classes, scripts) for the wiki planner and UI tracking. |
+| **IaC** | Infrastructure as Code | Ansible playbooks (`ai-master.yml`) define the entire server setup as code — reproducible, version-controlled. |
+| **LLM** | Large Language Model | The core AI model that drives tool selection, planning, and conversation in the harness. |
+| **PWA
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:51 AM EST.*
