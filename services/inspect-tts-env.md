@@ -34,48 +34,41 @@ A self-contained Python HTTP server providing text-to-speech using the **Piper O
   - **+4% pitch lift** for a youthful, crystalline tone.
   - **11 ms harmonic shimmer** (18% wet mix) for a subtle "Voice of the World" echo effect.
 - Uses tuned inference scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
-- Outputs 16-bit PCM WAV with a hand-crafted RIFF header.
+- Returns raw PCM wrapped in a WAV header.
 - Exposes a `/health` endpoint for liveness checks.
 
-Deployed via the `deploy_tts.yml` Ansible playbook, which writes the full `server.py` in-place and restarts the service.
+Deployed via the `deploy_tts.yml` Ansible playbook, which pushes the full `server.py` script to `/opt/piper/` and restarts the service.
 
 ### GPT-SoVITS v2 Engine (`orin-nano`, port 9880)
 
-The heavy-weight neural TTS backend running on the Orin Nano's GPU. It provides:
+The heavyweight neural TTS backend running on the Orin Nano's GPU. It provides:
 
-- **Zero-shot voice cloning** from a reference audio clip + its transcript.
-- **Streaming WAV output** for low-latency playback.
-- **Hot-swappable weights** via `set_gpt_weights` and `set_sovits_weights` API endpoints.
-- Configurable generation parameters: `top_k`, `top_p`, `temperature`, `speed_factor`.
+- **Zero-shot voice cloning** from a reference audio clip plus its transcript.
+- **Streaming synthesis** — returns audio in chunks for low-latency playback.
+- **Hot-swappable weights** via `set_gpt_weights` and `set_sovits_weights` API endpoints, allowing the nightly trainer to promote new checkpoints without restarting the server.
 
 ### TTS Adapter Sidecar (`tts_adapter_server.py` on orin-nano)
 
 A **FastAPI** reverse-proxy that sits in front of the GPT-SoVITS backend and adds:
 
-- **Voice profile management** — reads `/opt/gpt-sovits/custom_weights/best_voice_profile.json` for the active reference audio, weights, and generation parameters.
-- **Automatic weight syncing** — detects when the profile points to new GPT or SoVITS weight files and calls the backend's weight-loading endpoints before synthesizing.
-- **Cadence normalization** — rewrites Great Sage's signature prefixes ("Notice.", "Answer.", "Confirmed.") into comma-separated form for natural prosody.
-- **Streaming passthrough** — chunks the backend's WAV response in 4 KB blocks for real-time playback.
+- **Voice profile management** — reads `/opt/gpt-sovits/custom_weights/best_voice_profile.json` for the current best weights, reference audio, and generation parameters (top_k, top_p, temperature, speed).
+- **Cadence normalization** — rewrites Sage-style prefixes ("Notice.", "Answer.", "Confirmed.") into comma-separated form for more natural prosody.
+- **Automatic weight syncing** — before each synthesis request, checks whether the backend has the latest GPT and SoVITS weights and hot-loads them if changed.
+- **Streaming passthrough** — chunks the backend's response (4 KB at a time) for real-time playback.
 - Exposes `/health` and `/v1/audio/speech` endpoints.
 
-### Nightly Trainer (`nightly_tts_trainer.py` on orin-nano)
+### Nightly TTS Trainer (`nightly_tts_trainer.py` on orin-nano)
 
-A Python script that runs a nightly fine-tuning and evaluation loop:
+A Python script that runs a nightly training and evaluation loop:
 
-1. **Prepares training data** — trims and normalizes WAVs (highpass at 80 Hz, silence removal, resample to 32 kHz mono) using `ffmpeg`.
-2. **Extracts MFCC profiles** from verified reference clips using `librosa` for quality comparison.
-3. **Evaluates the current model** against three benchmark prompts, comparing output MFCC profiles to the reference.
-4. **Promotes or rolls back weights** — if the new model scores better, it's saved to `custom_weights/`; the previous best is backed up to `backup_prev/`.
-5. **Tracks history** in `state.json` and `history.jsonl` for longitudinal quality tracking.
+1. **Prepares training data** — trims and normalizes WAV files (highpass at 80 Hz, silence removal, resample to 32 kHz mono PCM).
+2. **Trains** GPT-SoVITS on the curated dataset in `/opt/raphael-tts-dataset/train_sage/`.
+3. **Evaluates** the new model against benchmark prompts using **MFCC** (Mel-frequency cepstral coefficients) similarity scoring against verified reference clips.
+4. **Promotes or rolls back** — if the new model scores better, it copies weights to `/opt/gpt-sovits/custom_weights/` and backs up the previous best. State is tracked in `state.json` and `history.jsonl`.
 
-Uses a curated set of **verified clips** (8 specific WAVs with known transcripts) as ground-truth references.
+### Dataset Curation Scripts (`curate_refs.py`, `filter_pure_sage.py`)
 
-### Dataset Curation Scripts (`orin-nano`)
-
-- **`curate_refs.py`** — selects and prepares reference audio clips for training.
-- **`filter_pure_sage.py`** — filters the dataset to include only clips with clean Great Sage voice characteristics.
-
-Fetched to the control node via the `inspect-tts-env.yml` Ansible playbook for review.
+Utility scripts fetched via the `inspect-tts-env.yml` playbook for reviewing and filtering the training dataset — ensuring only clean, verified "Great Sage" audio clips are used for training.
 
 ---
 
@@ -85,36 +78,39 @@ Fetched to the control node via the `inspect-tts-env.yml` Ansible playbook for r
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy_tts.yml` | `worker-01` | Writes `server.py`, restarts Piper service |
-| `deploy-orin-kokoro.yml` | `orin-nano` | Deploys TTS adapter, restarts `raphael-tts` systemd unit |
+| `deploy_tts.yml` | `worker-01` | Pushes `server.py` + restarts Piper |
+| `deploy-orin-kokoro.yml` | `orin-nano` | Deploys/restarts `raphael-tts` systemd service |
 | `inspect-tts-env.yml` | `orin-nano` | Fetches curation scripts for review |
 
 ### Data Flow
 
-1. **Text input** arrives at the TTS adapter (`orin-nano`) or directly at the Piper server (`worker-01`).
-2. The adapter normalizes cadence, syncs weights if needed, then forwards the request to GPT-SoVITS on `127.0.0.1:9880`.
-3. GPT-SoVITS generates audio using the reference clip and current weights, streaming WAV chunks back through the adapter.
-4. On `worker-01`, the Piper server runs a faster, lighter inference path — no streaming, single-shot WAV response.
-5. **Nightly**, the trainer script evaluates model quality, potentially promoting new weights that the adapter will pick up on the next request.
+1. **Text input** arrives at the TTS adapter (`tts_adapter_server.py`) on orin-nano.
+2. The adapter normalizes cadence, syncs weights if needed, and forwards the request to the **GPT-SoVITS backend** on `127.0.0.1:9880`.
+3. The backend streams audio chunks back through the adapter to the caller.
+4. For lightweight/low-latency use cases, **worker-01's Piper server** handles synthesis independently using the ONNX model.
+5. **Nightly**, the trainer retrains on new data, evaluates against MFCC benchmarks, and promotes the best weights — the adapter picks them up automatically on the next request.
 
 ### Key Ports
 
-- **9880** — GPT-SoVITS inference API on `orin-nano` (localhost only, behind the adapter).
-- **TTS adapter** — FastAPI sidecar port on `orin-nano` (exposed to the homelab).
-- **Piper server** — HTTP port on `worker-01` (exposed to the homelab).
+- **9880** — GPT-SoVITS inference API (orin-nano, localhost)
+- **Piper server** — HTTP on worker-01 (standard port, systemd-managed)
 
 ### Systemd Units
 
-- **`raphael-tts`** on `orin-nano` — manages the TTS adapter sidecar process; restarted by `deploy-orin-kokoro.yml`.
-- Piper service on `worker-01` — restarted by `deploy_tts.yml` after writing the updated server script.
+- `raphael-tts` — manages the TTS adapter/service on orin-nano, restarted by `deploy-orin-kokoro.yml`.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
+| Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech |
+| **TTS** | Text-to-Speech | The core capability — converting text into the Great Sage voice |
+| **ONNX** | Open Neural Network Exchange | Portable model format used by Piper for CPU inference on the Pi 4 |
+| **DSP** | Digital Signal Processing | The custom post-processing (pitch lift, shimmer) that gives Sage its character |
+| **IPA** | International Phonetic Alphabet | Intermediate representation between text and phoneme IDs in Piper |
+| **MFCC** | Mel-frequency Cepstral Coefficients | Audio feature vectors used to score similarity between generated and reference clips |
+| **PCM** |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:46 PM EST.*
