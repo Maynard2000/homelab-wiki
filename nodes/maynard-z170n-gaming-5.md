@@ -33,40 +33,40 @@ The GTX 1080 Ti's 11 GB of VRAM is the key constraint and enabler — it's what 
 | `bare-metal-inference` | Defined & Detected | Runs inference directly on hardware (no containerization) |
 | `code-scout` | Future (planned) | Planned role for code-focused scouting/analysis |
 
-Both defined and detected roles match, confirming **zero drift** — the node is doing exactly what the operator intended.
+Both defined and detected roles match, confirming **zero drift**. The `code-scout` future role is excluded from drift calculations per the `profile_infra.yaml` state semantics.
 
 ---
 
-## Services & Deployment
-
-### What's Running
+## Service: llama-server
 
 The node runs exactly one service:
 
-- **`llama-server`** — A `llama.cpp`-based HTTP inference server exposing an OpenAI-compatible API on **port 8080**. It is currently serving the **qwen2.5-coder-7b** model (a 7-billion-parameter code-specialized LLM). The service is managed as a **systemd unit** (state: `enabled`), meaning it starts automatically on boot and is supervised by the system init manager.
+- **Name:** `llama-server`
+- **Port:** `8080`
+- **State:** enabled (defined) / running (detected)
+- **Model:** `qwen2.5-coder-7b`
+- **Loaded model mapping:** `:8080 → qwen2.5-coder-7b`
 
-### How It's Wired Together
+`llama-server` is the HTTP inference endpoint built on the llama.cpp framework. It exposes an OpenAI-compatible API on port 8080, allowing other homelab components (such as the RAG pipeline on `agx-orin`) to send prompts and receive completions. The `qwen2.5-coder-7b` model is a 7-billion-parameter code-focused LLM, chosen to fit within the GTX 1080 Ti's 11 GB VRAM budget while delivering fast, low-latency responses — hence the `tier-1-fast-tactician` role.
 
-1. **Infrastructure-as-Code (IaC) declaration**: The node's intent is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. This file specifies the node's hardware profile, roles, services (name, port, systemd unit), and expected state.
+### How It's Wired
 
-2. **Hardware discovery**: A separate YAML file (`maynard-z170n-gaming-5.yaml`) captures machine-observed reality — actual CPU, RAM slots, GPU, block devices, NICs, and PCI devices. This is refreshed by automated discovery probes (last probed: 2026-12-08).
+- The service is managed as a **systemd unit** (referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` in the IaC profile).
+- It runs **bare-metal** — no Docker or container wrapper — which eliminates containerization overhead and maximizes GPU memory availability.
+- The node communicates over the wired GbE interface (`enp9s0`) at `192.168.1.103`.
+- Other nodes (e.g., `agx-orin` at its own endpoint) can reach this node's inference API at `192.168.1.103:8080`.
 
-3. **Drift detection**: The system compares `defined` (operator intent) against `detected` (observed reality). For this node, drift is `none` — the running `llama-server` on port 8080 with `qwen2.5-coder-7b` matches the declared intent exactly.
+---
 
-4. **Ansible playbooks**: Configuration management uses Ansible (`.yml` playbooks) to deploy systemd unit files and service configurations to nodes. The `llama-server` systemd unit is pushed to `/etc/systemd/system/` via `ansible.builtin.copy`.
+## Infrastructure-as-Code Integration
 
-5. **RAG integration**: The node's inference endpoint feeds into the broader homelab RAG pipeline. The `sync_rag` process (referenced in recent commits) keeps the vector database (Qdrant on `agx-orin`) updated with document embeddings, and `llama-server` instances across nodes serve as the LLM backbone for retrieval-augmented generation queries.
+This node is fully declared in the homelab's IaC repository (`~/homelab-iac`):
 
-### Data Flow
+- **Hardware profile:** `homelab-iac/hardware/maynard-z170n-gaming-5.yaml` — captures probed hardware facts (last probed 2026-12-08).
+- **Service/role profile:** `homelab-iac/profile_infra.yaml` — declares defined intent (roles, services, ports) and records detected reality for drift comparison.
+- **Inventory source:** `~/homelab-iac/inventory.json` — referenced via `${INVENTORY.*}` variable interpolation for IP, SSH port, FQDN, RAM, OS, init system, and Docker status.
 
-```
-User/Agent Query
-  → raphael-rag (agx-orin:8002) — retrieves context from Qdrant
-    → llama-server (maynard:8080) — generates response using qwen2.5-coder-7b
-      → Response returned to caller
-```
-
-This node handles the **generation** step — it receives prompts (with or without retrieved context) and produces token-by-token completions. Its role as `tier-1-fast-tactician` means it's optimized for low-latency responses on smaller, faster models rather than deep reasoning on large models (that's `agx-orin`'s job with its 35B MoE model).
+The drift detection mechanism compares `defined` (operator-authored intent) against `detected` (machine-observed reality). For maynard, both match perfectly: `drift: none`.
 
 ---
 
@@ -75,29 +75,32 @@ This node handles the **generation** step — it receives prompts (with or witho
 | Device | Model | Size | Type |
 |---|---|---|---|
 | `nvme0n1` | Samsung 970 EVO Plus | 1.8 TB | NVMe |
-| `sda` | Hitachi HUA723020ALA641 | 1.8 TB | HDD (SATA) |
-| `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | HDD (SATA) |
-| `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | HDD (SATA) |
-| `sdd` | OCZ-Vector180 | 112 GB | SSD (SATA) |
+| `sda` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
+| `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
 
-The NVMe drive is the primary boot/model storage — fast sequential reads mean the 7B model loads quickly into VRAM. The three 1.8 TB HDDs provide bulk storage capacity, likely used for model archives, datasets, or backups.
+The NVMe drive is the primary boot/model storage. The three 1.8 TB HDDs provide bulk rotational storage. The OCZ SSD likely serves as a secondary boot or cache device.
 
 ---
 
 ## Network Configuration
 
-- **Primary interface**: `enp9s0` (Qualcomm Atheros Killer E2400) — 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`, driver `alx`
-- **Secondary interface**: `wlp10s0` (Intel Wireless 8260) — up, MAC `44:85:00:b0:4d:de`, driver `iwlwifi`
+- **Primary:** `enp9s0` — Qualcomm Atheros Killer E2400, state up, 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`, driver `alx`
+- **Secondary:** `wlp10s0` — Intel Wireless 8260, state up, driver `iwlwifi`
 
-The wired connection at 1 Gb/s is the production path for inference traffic. WiFi is available as a fallback or management interface.
-
----
-
-## Key Observations
-
-- **No containerization**: This is a `bare-metal-inference` node — `llama-server` runs directly on the host OS, not inside Docker or another container runtime. This eliminates container overhead and simplifies GPU access.
-- **Single-model focus**: Only one model is loaded (`qwen2.5-coder-7b`), keeping VRAM usage well within the 11 GB budget and leaving headroom for context windows.
-- **Upgrade path**: Two empty DIMM slots allow RAM expansion to 32–64 GB if needed
+The wired connection is the production path for inference traffic. WiFi is available as a fallback or management interface.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:00 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|---|---|---|
+| **IaC** | Infrastructure as Code | The node's entire config (roles, services, hardware) is declared in YAML files in `~/homelab-iac`, enabling version-controlled, reproducible infrastructure management. |
+| **LLM** | Large Language Model | The `qwen2.5-coder-7b` model served by llama-server is a 7B-parameter LLM specialized for code tasks. |
+| **VRAM** | Video Random-Access Memory | The GTX 1080 Ti's 11 GB VRAM is the hard constraint determining which model sizes can run on this node. |
+| **NVMe** | Non-Volatile Memory Express | The Samsung 970 EVO Plus uses the NVMe protocol for fast sequential
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:47 AM EST.*
