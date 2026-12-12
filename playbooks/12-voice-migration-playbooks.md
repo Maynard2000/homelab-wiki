@@ -29,19 +29,19 @@ A minimal Python HTTP server using `ThreadingHTTPServer` that loads the `en_US-a
 
 A neural text-to-speech engine cloned from the `RVC-Boss/GPT-SoVITS` repository into `/opt/gpt-sovits/repo`. It runs inside a dedicated Python venv at `/opt/gpt-sovits/venv` with JetPack 6 CUDA 12.6 PyTorch 2.8.0 wheels built for aarch64. The engine listens on port **9880** and serves high-quality speech using fine-tuned weights stored in `/opt/gpt-sovits/custom_weights`.
 
-### Raphael TTS Sidecar (`orin-nano`)
+### Raphael TTS Sidecar (`orin-nano`, port 8880)
 
-A fast Piper-based sidecar on port **8880** that provides low-latency speech synthesis for time-sensitive responses. It acts as a fallback when the heavier GPT-SoVITS engine is busy or during training windows.
+A fast Piper-based sidecar that provides low-latency speech synthesis for quick responses, complementing the higher-quality but slower GPT-SoVITS engine.
 
 ### Nightly Voice Optimizer (`orin-nano`)
 
-An autonomous retraining script (`autonomous_voice_optimizer.py`) deployed to `/opt/raphael-tts-dataset/train_sage/`. It runs nightly at 03:00 AM via the `raphael-tts-nightly-train.timer` systemd unit. The script stops inference services, runs fine-tuning, then restarts them with updated weights.
+An `autonomous_voice_optimizer.py` script deployed to `/opt/raphael-tts-dataset/train_sage/` that runs nightly at 03:00 AM via the `raphael-tts-nightly-train.timer` systemd unit. It autonomously retrains the GPT-SoVITS model on the "Great Sage" voice clips, stopping inference services during training and restarting them afterward.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Ansible Playbooks
+### Playbook Pipeline
 
 | Playbook | Target | Role |
 |----------|--------|------|
@@ -51,41 +51,40 @@ An autonomous retraining script (`autonomous_voice_optimizer.py`) deployed to `/
 
 ### `deploy-gpt-sovits.yml` — Engine Installation
 
-1. **System packages:** Installs `git`, `git-lfs`, `cmake`, `build-essential`, `ffmpeg`, `sox`, CUDA 12.6 libraries, and cuDNN 9.
+1. **System packages:** Installs `git`, `git-lfs`, `cmake`, `build-essential`, `ffmpeg`, `sox`, CUDA 12.6 libraries (`cuda-libraries-12-6`, `libcudnn9-cuda-12`, `cuda-cupti-12-6`).
 2. **Repository clone:** Shallow-clones `RVC-Boss/GPT-SoVITS` into `/opt/gpt-sovits/repo`.
-3. **Python venv:** Creates `/opt/gpt-sovits/venv` and installs JetPack 6 PyTorch 2.8.0 + Torchaudio aarch64 wheels from `nicolofranceschi/jetson-wheels` (jp6-cu126 release).
-4. **Dependency lock:** Strips `torch`/`torchaudio` from upstream `requirements.txt`, installs remaining deps, then force-reinstalls the JetPack wheels to prevent version drift. Also locks `nvidia-cudss-cu12<0.6` and `nvidia-cusparselt-cu12` runtime libs.
-5. **Verification:** Imports `torch`, `torchaudio`, and `transformers` with explicit `LD_LIBRARY_PATH` to confirm CUDA availability, then touches `.jp6_cudss0_locked` as an idempotency marker.
+3. **Venv + PyTorch:** Creates a Python 3.10 venv, installs JetPack 6 aarch64 wheels for `torch 2.8.0` and `torchaudio 2.8.0` from the `nicolofranceschi/jetson-wheels` release.
+4. **Dependency lock:** Filters out `torch`/`torchaudio` from the repo's `requirements.txt`, installs remaining deps, then force-reinstalls the JetPack wheels to prevent pip from overwriting them with x86 builds.
+5. **CUDA validation:** Sets `LD_LIBRARY_PATH` to include cuDSS, cuSPARSELt, and CUDA 12.6 paths, then asserts `torch.cuda.is_available()`.
 
 ### `finetune-gpt-sovits.yml` — Fine-Tuning Pipeline
 
-1. **Stop services:** Halts `raphael-tts` and `gpt-sovits-backend` to free Orin Nano unified memory.
+1. **Stop services:** Halts `raphael-tts` and `gpt-sovits-backend` to free Orin Nano's unified memory.
 2. **Deploy script:** Copies `run_sage_finetune.py` to `/opt/raphael-tts-dataset/train_sage/`.
-3. **Execute training:** Runs the script with a 1800-second async timeout. The script performs a 5-phase pipeline:
-   - **[1/5]** Extract phonemes & BERT features from isolated vocal WAVs (highpass-filtered, resampled to 32 kHz mono PCM).
-   - **[2/5]** Fine-tune SoVITS (singer/voice encoder) using pretrained `s2G2333k.pth`.
-   - **[3/5]** Fine-tune GPT (text-to-semantic-token model) using `s1bert25hz` checkpoint.
-   - **[4/5]** Export fine-tuned weights to `/opt/gpt-sovits/custom_weights`.
-   - **[5/5]** Validate inference with exported weights.
-4. **Restart services:** Brings `gpt-sovits-backend` and `raphael-tts` back online.
-5. **Health check:** Waits up to 120 seconds for port 9880 to open.
+3. **Execute training:** Runs the script with a 1800-second async timeout. The script:
+   - Preprocesses 8 verified "Great Sage" voice clips from `/opt/raphael-tts-dataset/isolated/` using `ffmpeg` (highpass filter at 80 Hz, resample to 32 kHz mono PCM).
+   - Builds a `train.list` file mapping WAV paths to speaker ID and transcript text.
+   - Runs a 5-phase pipeline: phoneme/BERT extraction → SoVITS fine-tuning → GPT fine-tuning → weight export to `/opt/gpt-sovits/custom_weights`.
+4. **Restart services:** Restarts both systemd units and waits for port 9880 to open (120s timeout).
 
 ### `nightly-tts-train.yml` — Autonomous Retraining
 
-1. **Cleanup:** Removes deprecated `nightly_tts_trainer.py`.
+1. **Cleanup:** Removes the deprecated `nightly_tts_trainer.py`.
 2. **Deploy optimizer:** Copies `autonomous_voice_optimizer.py` to the training directory.
-3. **Sudoers rule:** Grants `maynard` passwordless `systemctl` control over only `gpt-sovits-backend` and `raphael-tts` (start/stop/restart).
-4. **Systemd service:** Installs `raphael-tts-nightly-train.service` as a `oneshot` unit running as `maynard` with full CUDA `LD_LIBRARY_PATH`.
+3. **Sudoers rule:** Grants user `maynard` passwordless `systemctl` control over only `gpt-sovits-backend` and `raphael-tts` (start/stop/restart).
+4. **Systemd service:** Installs `raphael-tts-nightly-train.service` as a `oneshot` unit running as `maynard` with the full CUDA `LD_LIBRARY_PATH`.
 5. **Timer:** Enables `raphael-tts-nightly-train.timer` for daily 03:00 AM execution.
 
 ### Data Flow Summary
 
 ```
-Isolated vocal clips (/opt/raphael-tts-dataset/isolated/)
-  → ffmpeg highpass + resample → train_sage/wavs/
-  → BERT/HuBERT feature extraction
-  → SoVITS fine-tune → GPT fine-tune
-  → custom_weights/ → gpt-sovits-backend (port 9880)
+Isolated WAV clips (UVR-stripped vocals)
+  → ffmpeg preprocessing (32kHz mono)
+    → train.list + phoneme extraction
+      → SoVITS v2 fine-tune (FP32)
+        → GPT fine-tune
+          → custom_weights/ export
+            → gpt-sovits-backend reload (port 9880)
 ```
 
 ---
@@ -95,10 +94,11 @@ Isolated vocal clips (/opt/raphael-tts-dataset/isolated/)
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
 | TTS | Text-to-Speech | Core capability—converts text to audible speech for Raphael's voice |
-| ONNX | Open Neural Network Exchange | Portable model format used by Piper for lightweight inference |
-| CUDA | Compute Unified Device Architecture | NVIDIA's GPU computing platform; JetPack 6 ships CUDA 12.6 |
-| cuDNN | CUDA Deep Neural Network library | Accelerates neural network primitives on GPU |
-| BERT |
+| STT | Speech-to-Text | Complementary pipeline (Whisper) that lets Raphael hear voice input |
+| ONNX | Open Neural Network Exchange | Portable model format used by the legacy Piper TTS engine |
+| CUDA | Compute Unified Device Architecture | NVIDIA's GPU computing platform; JetPack 6 ships CUDA 12.6 for Orin Nano |
+| venv | Virtual Environment | Isolates Python dependencies so GPT-SoVITS doesn't conflict with system packages |
+| UVR | Universal Voice Remover | Tool used to strip vocals from source audio, isol
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:00 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:45 AM EST.*
