@@ -31,48 +31,54 @@ Two dedicated nodes form the testing and deployment pipeline for containerized s
 
 **Problem:** The inventory file at `/home/maynard/.hermes/inventories/sandbox/hosts.yml` used play-level list syntax and `ansible_connection: local`, risking local execution on `ai-master` instead of SSH to `sandbox-pi`.
 
-**Fix:** Converted inventory to standard YAML `all → children → sandbox / appliance` structure using SSH with the homelab key. Always verify with `ansible -i … sandbox -m ping` before running new staging playbooks.
+**Fix:** Converted inventory to standard YAML `all → children → sandbox / appliance` structure using SSH with the dedicated homelab key.
 
-### 2. Reserved Port 8080 on `sandbox-pi` (2026-11-30)
+**Pattern:** Always run `ansible -i …/hosts.yml sandbox -m ping` before executing new staging playbooks.
 
-**Problem:** Binding a container port to host port `8080` failed with `address already in use` because an existing `python3` service already listens on `0.0.0.0:8080`. Additionally, `ansible.builtin.docker_container` is invalid — the correct module is `community.docker.docker_container`.
+### 2. Reserved Port `8080` on `sandbox-pi` (2026-11-30)
 
-**Fix:** Switched sandbox staging port to `8088:80` and delegated the `ansible.builtin.uri` HTTP check to `localhost` (`ai-master`) to verify end-to-end LAN reachability. Always run `ss -tulpn` before assigning sandbox ports.
+**Problem:** Binding a container to host port `8080` failed — an existing `python3` service already listened on `0.0.0.0:8080`. Additionally, `ansible.builtin.docker_container` is invalid (must use `community.docker.docker_container`), and Docker port mappings must follow `HOST:CONTAINER` order.
+
+**Fix:** Switched to port `8088:80` and delegated the HTTP check to `localhost` (`ai-master`) via `delegate_to: localhost` to verify LAN reachability.
+
+**Pattern:** Run `ss -tulpn` before assigning sandbox ports; use `community.docker.docker_container` exclusively.
 
 ### 3. SSH Key & `host_vars` Precedence (2026-11-30)
 
-**Problem:** A leftover `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently overrode `hosts.yml`, causing playbooks to execute on `ai-master` (`192.168.1.102`) instead of the target node.
+**Problem:** A leftover `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently overrode `hosts.yml`, causing playbooks to execute on `ai-master` (`192.168.1.102`) instead of the intended target.
 
-**Fix:** Removed the stale `host_vars` override and installed the public key onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker are now active on `sandbox-pi`.
+**Fix:** Removed the stale `host_vars` override and installed the public key onto `maynard@192.168.1.99` via `ssh-copy-id`. Passwordless `sudo` and Docker are now active.
 
 ### 4. Close Resolved Test Tickets (2026-12-10)
 
 **Problem:** Resolved tickets in `tickets.json` were not being closed automatically.
 
-**Fix:** Added entries for resolved tickets with a `status` of `"closed"` to ensure proper recording. Guardrail: all resolved tickets must be marked `"closed"` in `tickets.json`.
+**Fix:** Added entries with `status: "closed"` for resolved tickets. Guardrail: all resolved tickets must be explicitly marked closed to maintain accurate tracking.
 
 ### 5. Large Tool Output Spooling & Secret Redaction (2026-12-10)
 
-**Problem:** Large tool outputs risked flooding context windows and leaking secrets in logs.
+**Problem:** Large tool outputs risked flooding context windows and leaking secrets into logs.
 
-**Fix:** Implemented output spooling for oversized tool responses and added secret redaction to prevent credential leakage in ticket and log data.
+**Fix:** Implemented output spooling for oversized tool results and added secret redaction to prevent credential leakage in ticket and log data.
 
 ---
 
 ## Recent Hardening Work (Current Commits)
 
-Recent commits reflect three major engineering threads:
-
-- **4-Phase State Machine Refactor** (`3b90bcc`): The harness was refactored to extract a clean `PLAN → VALIDATE → EXECUTE → UPDATE_STATE` state machine, improving reliability and debuggability of automated workflows.
-- **2-Stage Stall Abort & Ticket Dedup** (`dac8ccd`): Watchdog and ticketing subsystems now support a two-stage stall abort mechanism, ticket deduplication, max-sequence IDs, and secret redaction for safer automated operations.
-- **RAG Sync Improvements** (`aafa184`, `dfe0085`, `c3af6f0`): OtterWiki was added to `sync_rag`, Qdrant is synced on every commit, deleted document paths are sent during incremental sync, and `rag_search` is kept inline when verified lessons match.
-- **Tool Safety Invariant** (`f29edaa`): The prompt-level tool safety invariant was synced with `harness_policy.MUTATING_TOOLS` to ensure consistent guardrails.
+| Commit | Area | Summary |
+|:---|:---|:---|
+| `f29edaa` | Prompt / Safety | Synced `TOOL SAFETY INVARIANT` with `harness_policy.MUTATING_TOOLS` |
+| `dac8ccd` | Watchdog / Tickets | 2-stage stall abort, ticket dedup, max-seq IDs, secret redaction |
+| `3b90bcc` | Harness | Extracted 4-phase state machine (`PLAN→VALIDATE→EXECUTE→UPDATE_STATE`) |
+| `dfe0085` | RAG Sync | Send deleted document paths during incremental `sync_rag` |
+| `aafa184` | RAG Sync | Include OtterWiki in `sync_rag`; sync Qdrant on every commit |
+| `c3af6f0` | RAG Search | Keep `rag_search` inline when verified lessons match |
 
 ---
 
 ## Future Projects
 
-The `future-projects.md` file in `homelab-iac/docs/` remains a placeholder. No active future project entries have been committed yet. This section will be populated as new initiatives are scoped and documented.
+The file `future-projects.md` in `homelab-iac/docs/` remains a placeholder. No active future project entries are currently defined. This section will be populated as new initiatives are scoped.
 
 ---
 
@@ -80,19 +86,17 @@ The `future-projects.md` file in `homelab-iac/docs/` remains a placeholder. No a
 
 | TLA / Term | Full Name | Why It Matters Here |
 |:---|:---|:---|
-| **IaC** | Infrastructure as Code | All homelab services are provisioned declaratively via Ansible playbooks in `homelab-iac`, ensuring reproducibility and Git-tracked changes. |
-| **RAG** | Retrieval-Augmented Generation | Lessons and documentation are synced to a vector database (Qdrant) so the AI can retrieve relevant context during task execution. |
-| **SSH** | Secure Shell | Passwordless SSH with dedicated keys (`id_ed25519_homelab`) enables automated Ansible playbooks across nodes without interactive login. |
-| **YAML** | YAML Ain't Markup Language | The format used for Ansible inventory files (`hosts.yml`, `host_vars`); syntax errors here silently break deployment targets. |
-| **DNS** | Domain Name System | Referenced in service bringup SOPs; port and hostname resolution must be verified before deploying new services. |
-| **SOP** | Standard Operating Procedure | The `service-bringup-sop.md` runbook defines the repeatable checklist for safely adding new services to the cluster. |
-| **ARM64** | 64-bit ARM Architecture | `sandbox-pi` runs on ARM64, so every container image must have a `linux/arm64` build — a common source of deployment failures. |
-| **DSP** | Digital Signal Processing | Used in the homelab's speech synthesis pipeline (Great Sage DSP); relevant to voice-enabled services. |
-| **VRAM** | Video RAM | Dedicated GPU memory on nodes like `z170n` and `agx-orin` determines which inference models can run where. |
-| **LAN** | Local Area Network | All services run locally on the LAN (and over Tailscale HTTPS) for privacy and resilience — no cloud dependencies. |
-| **KV-cache** | Key-Value Cache | In LLM inference, caching key-value attention states speeds up repeated token generation; relevant to inference node tuning. |
-| **OOM** | Out of Memory | A critical failure mode when a process exceeds available RAM; spooling large tool outputs (Lesson 5) helps prevent OOM conditions. |
-| **TTL** | Time to Live | A value
+| **IaC** | Infrastructure as Code | All homelab services are provisioned declaratively via Ansible playbooks in `homelab-iac`; nothing is configured by hand. |
+| **SSH** | Secure Shell | Passwordless SSH with a dedicated Ed25519 key enables automated Ansible runs across sandbox and appliance nodes. |
+| **RAG** | Retrieval-Augmented Generation | `sync_rag` keeps the vector store (Qdrant) in sync with wiki content so the LLM can retrieve accurate, up-to-date context. |
+| **YAML** | Yet Another Markup Language | Inventory files, playbooks, and host vars are all YAML — syntax errors or precedence mistakes (like stale `host_vars`) silently break deployments. |
+| **SOP** | Standard Operating Procedure | The service bringup SOP ensures consistent, repeatable steps when adding new services to any node. |
+| **DSP** | Digital Signal Processing | Great Sage DSP handles speech synthesis locally on the LAN — part of the local-first privacy architecture. |
+| **VRAM** | Video RAM | Dedicated GPU memory on `z170n` enables high-speed inference for everyday queries without competing with system RAM. |
+| **LAN** | Local Area Network | All services — RAG, inference, voice — run 100% locally on the LAN, never depending on cloud APIs. |
+| **TLS/HTTPS** | Transport Layer Security / HTTP Secure | Tailscale provides encrypted HTTPS tunnels for remote access while keeping data local-first. |
+| **Dedup** | Deduplication | Ticket deduplication prevents duplicate entries from inflating ticket counts or triggering redundant actions. |
+| **State Machine** | Finite State Machine | The 4-phase harness (`PLAN→VALIDATE→EXECUTE→UPDATE_STATE`) enforces disciplined, auditable tool execution with no skipped validation steps. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:28 PM EST.*
