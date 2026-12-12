@@ -13,7 +13,7 @@ The Orin Nano is an NVIDIA Jetson Orin NX Engineering Reference Developer Kit �
 | **Storage** | 465.8 GB FLEXXON PCIe M.2 NVMe |
 | **Ethernet** | Realtek RTL8111/8168 @ 1000 Mb/s (`enP8p1s0`) |
 | **Wi-Fi** | Realtek RTL8822CE 802.11ac (present, currently down) |
-| **IP** | 192.168.1.116 |
+| **IP** | `orin-nano` (`192.168.1.116`) |
 | **BIOS** | 36.4.4 (L4T-based, dated 2025-06-16) |
 
 ## Roles
@@ -26,7 +26,7 @@ The Orin Nano is an NVIDIA Jetson Orin NX Engineering Reference Developer Kit �
 
 ## Installed Services
 
-Eight services are defined, enabled, and confirmed running:
+Eight services are defined, enabled, and confirmed running with zero drift:
 
 | Service | Port | Systemd Unit |
 |---------|------|-------------|
@@ -42,75 +42,59 @@ Eight services are defined, enabled, and confirmed running:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data directories.
-- **qdrant** — Vector similarity database storing embeddings for semantic search across the homelab's knowledge base.
-- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantised) via FastAPI/Uvicorn. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms.
-- **raphael-rag** — RAG API server providing retrieval-augmented generation endpoints. Queries Qdrant for relevant context chunks and assembles prompts for downstream LLM tiers.
-- **raphael-mapper** — Mapping/graph service for code and document relationship traversal (Graph-Augmented Code RAG pattern).
-- **otterwiki** — Lightweight wiki for homelab documentation; content is synced into Qdrant via `sync_rag` on every commit.
-- **raphael-router** — Tier-0 fast-triage LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port 8085. Performs quick intent classification to route requests to the appropriate tier (tier-1 on maynard or tier-2 on agx-orin).
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) for the Great Sage voice profile.
+- **qdrant** — Vector similarity search engine. Stores embeddings for RAG retrieval. Data lives at `/opt/raphael-rag/qdrant_storage`.
+- **raphael-stt** — Speech-to-text sidecar running **faster-whisper** (`small.en` model, int8 quantized). Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, etc.).
+- **raphael-rag** — RAG API server. Queries Qdrant for relevant document chunks and assembles context for LLM inference.
+- **raphael-mapper** — Entity/concept mapper that enriches RAG results with structured knowledge links.
+- **otterwiki** — Lightweight wiki engine. Serves as the human-readable knowledge base that feeds into `sync_rag` for embedding ingestion.
+- **raphael-router** — Fast triage LLM running **Qwen2.5-3B-Instruct-Q4_K_M.gguf** on port 8085. Performs lightweight intent classification before routing requests to heavier tier-1 or tier-2 models.
+- **raphael-tts** — Text-to-speech sidecar using **Kokoro-82M** (ONNX format). Applies custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) for the "Great Sage" voice profile.
 
 ## Deployment & Wiring
 
 ### Directory Layout (NVMe)
 
-All services are rooted under `/opt/` on the 465 GB NVMe:
+All services are deployed via the `migrate-tier0-to-orin-nano.yml` Ansible playbook:
 
 - `/opt/raphael-multimodal/` — STT and TTS sidecars
   - `stt/server.py` — faster-whisper FastAPI app
   - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
-  - `venv/` — isolated Python virtualenv (faster-whisper, kokoro-onnx, FastAPI, uvicorn, onnxruntime, soundfile, numpy)
-- `/opt/raphael-rag/` — RAG API and Qdrant data
-  - `qdrant_storage/` — Qdrant persistence directory
-  - `cache/` — embedding and retrieval cache
-
-### Ansible Playbook
-
-The `migrate-tier0-to-orin-nano.yml` playbook handles full provisioning:
-
-1. Installs system packages (ffmpeg, libsndfile1, python3-venv, curl)
-2. Creates the directory tree owned by user `maynard`
-3. Builds the Python venv and installs ML/audio dependencies
-4. Copies pre-staged Kokoro ONNX model and voices from ai-master
-5. Writes DSP parameters and server scripts
-6. Enables all systemd units
+  - `venv/` — Isolated Python virtualenv with all dependencies
+- `/opt/raphael-rag/` — RAG stack
+  - `qdrant_storage/` — Qdrant vector data
+  - `cache/` — Embedding and query cache
 
 ### Data Flow
 
-```
-Microphone → raphael-stt (:8001) → transcript
-                                      ↓
-OtterWiki (:8080) → sync_rag → Qdrant (:6333)
-                                      ↓
-raphael-rag (:8002) ← context query ← raphael-router (:8085)
-                                      ↓
-                        tier-1 (maynard) or tier-2 (agx-orin)
-                                      ↓
-raphael-tts (:8880) → audio response
-```
+1. **Voice input** → `raphael-stt` (port 8001) transcribes audio → text sent to `raphael-router` (port 8085) for intent classification → routed to appropriate LLM tier.
+2. **Knowledge retrieval** → `raphael-rag` (port 8002) queries `qdrant` (port 6333) for relevant chunks → context assembled and passed to LLM.
+3. **Knowledge ingestion** → `otterwiki` (port 8080) content is synced via `sync_rag` (incremental, sends deleted document paths) → embeddings stored in Qdrant on every commit.
+4. **Voice output** → LLM response text → `raphael-tts` (port 8880) synthesizes speech with Great Sage DSP → audio streamed back.
 
-### Recent Changes (from Git)
+### Dependencies Installed
 
-- **sync_rag** now includes OtterWiki content and sends deleted document paths during incremental syncs
-- **raphael-router** uses a 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
-- Watchdog hardened with 2-stage stall abort and ticket deduplication
+- System: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`
+- Python (in venv): `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`
+
+### Recent Changes
+
+- **sync_rag enhancements**: Now includes OtterWiki in sync scope and sends deleted document paths during incremental sync to keep Qdrant in sync with wiki edits.
+- **raphael-router model**: Confirmed running Qwen2.5-3B-Instruct-Q4_K_M.gguf — a small, fast model suitable for tier-0 triage on edge hardware.
+- **Drift status**: None — all eight defined services are detected and running.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA/Term | Full Name | Why It Matters Here |
-|----------|-----------|---------------------|
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
 | **SoC** | System on a Chip | The Orin NX integrates CPU, GPU, and memory controller on one chip — enables compact edge AI |
-| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; 465 GB NVMe holds all model weights and vector data |
-| **STT** | Speech-to-Text | Converts voice input to text for Raphael's pipeline |
-| **TTS** | Text-to-Text | Converts Raphael's responses to spoken audio |
-| **RAG** | Retrieval-Augmented Generation | Fetches relevant documents before LLM inference to reduce hallucination |
-| **NFS** | Network File System | Lets other homelab nodes mount orin-nano's storage remotely |
-| **ONNX** | Open Neural Network Exchange | Portable model format allowing Kokoro-82M to run on ARM without PyTorch |
-| **DSP** | Digital Signal Processing | Post-processing (pitch, reverb) applied to TTS output for voice characterisation |
-| **MoE** | Mixture of Experts | Architecture used by larger models on other tiers (not on orin-nano itself) |
-| **KV-cache** | Key-Value Cache | GPU memory storing attention keys/values during LLM inference |
-| **IaC** | Infrastructure as Code | Ansible playbooks and YAML profiles define this node's entire configuration declaratively |
-| **aarch64** | 64-bit ARM Architecture | The CPU instruction set; differs from x86_64 nodes
+| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; the 465 GB NVMe drive holds all RAG data and models |
+| **NFS** | Network File System | Protocol for sharing storage over the network; lets other nodes access orin-nano's data |
+| **RAG** | Retrieval-Augmented Generation | Pattern where an LLM retrieves relevant documents before generating a response — the core purpose of this node |
+| **STT** | Speech-to-Text | Converting audio to text; handled by faster-whisper on this node |
+| **TTS** | Text-to-Speech | Converting text to audio; handled by Kokoro-82M with custom DSP |
+| **DSP** | Digital Signal Processing | Audio post-processing (pitch, reverb, emphasis) applied to TTS output for the Great Sage voice |
+| **ONNX** | Open Neural Network Exchange | Portable model format allowing inference across hardware; used for Kokoro TTS |
+| **LLM** | Large Language Model | The AI models that
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:24 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:12 PM EST.*
