@@ -56,66 +56,56 @@ The Ansible playbook `playbooks/ai-master.yml` provisions the node in two phases
 
 Installed via `apt`:
 
-- **ansible** — the orchestration engine itself, used to push configuration to every other node in the lab.
-- **git** — version-control client for pulling and pushing the `homelab-iac` repository.
+- **ansible** — the orchestration engine itself, used to push configuration to all other nodes.
+- **git** — version-control client for pulling/pushing the `homelab-iac` repository.
 
 ### Phase 2 — Raphael Web Service
 
 - The `raphael-web.service` systemd unit is installed and enabled, binding to port **8090**.
-- The service runs as a user-space process under the `maynard` account.
+- This service serves the Raphael dashboard and acts as the user-facing entry point for the entire lab.
 
 ---
 
 ## How It Is Wired Together
 
-### Ansible Orchestration
+### Ansible Orchestrator
 
-`ai-master` hosts the `~/homelab-iac` repository, which is the single source of truth for the entire lab's configuration. From here, Ansible playbooks target every registered node:
+`ai-master` hosts the `homelab-iac` repository at `~/homelab-iac`. This repo contains:
 
-- **`orin-nano`** — Sensory & RAG Hub (router, STT/TTS, Qdrant, OtterWiki, NFS)
-- **`maynard-Z170N-Gaming-5`** — Tier-1 Fast Tactician (bare-metal GPU inference via `llama-server`)
-- **`agx-orin`** — Tier-2 Deep Strategist (high-context deep reasoning, Qdrant/RAG mirror)
+- **`inventory.json`** — live addresses and specs for every node, resolved dynamically.
+- **`profile_infra.yaml`** — the canonical infrastructure profile defining roles, services, and drift status for all nodes.
+- **Playbooks** — per-node YAML playbooks (e.g., `playbooks/ai-master.yml`) that define what gets installed and configured.
 
-The `profile_infra.yaml` file defines each node's roles, services, and expected state. Ansible reads this profile and reconciles actual machine state against it—any mismatch is flagged as **drift**.
+When a configuration change is needed, the operator runs an Ansible playbook from `ai-master`, which SSHes into target nodes and applies the desired state.
 
-### Raphael Control Plane
+### Network Position
 
-The `raphael-web` service on port 8090 serves as the operational dashboard. It handles:
+`ai-master` sits on the `192.168.1.0/24` LAN at `192.168.1.102`. It communicates with:
 
-- **PI routing** — directing incoming requests to the appropriate inference tier.
-- **Tool registries** — managing which tools the AI can invoke.
-- **State management** — tracking the lab's current configuration and health.
+- **`orin-nano`** — for RAG sync, OtterWiki ingestion, and Qdrant vector database operations.
+- **`maynard-Z170N-Gaming-5`** — Tier-1 inference node for fast code/ops tasks.
+- **`agx-orin`** — Tier-2 deep reasoning node with high-context models.
 
-It never handles heavy model weights or vector databases; those live on `orin-nano` and `agx-orin`.
+### Recent Activity
 
-### Data Flow Summary
+Recent commits show active development on the control plane:
 
-1. **Configuration changes** flow from `ai-master` → Ansible → all nodes.
-2. **User interactions** hit `raphael-web` on `:8090`, which routes inference requests to `maynard-Z170N-Gaming-5` (fast tasks) or `agx-orin` (deep reasoning).
-3. **RAG queries** are served by Qdrant instances on `orin-nano` and `agx-orin`; `ai-master` does not store vectors.
-4. **Drift detection** compares `profile_infra.yaml` (defined state) against machine-observed reality (detected state) on every node.
-
-### Recent Changes
-
-Recent commits show active hardening of the control plane:
-
-- **Tool safety invariant** synced with `harness_policy.MUTATING_TOOLS` to prevent unsafe tool execution.
-- **Watchdog improvements** — 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction.
-- **Harness refactor** — extracted a 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`).
-- **RAG sync** — incremental `sync_rag` now sends deleted document paths; OtterWiki included in sync; Qdrant synced on every commit.
+- **Harness refactoring** — a 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) was extracted for cleaner tool execution.
+- **RAG sync improvements** — `sync_rag` now includes OtterWiki and sends deleted document paths during incremental syncs.
+- **Watchdog hardening** — 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction were added.
+- **Tool safety** — `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`.
 
 ---
 
 ## Drift Status
 
-| Metric | Value |
-|--------|-------|
-| Defined Status | active |
-| Detected Status | active |
-| Drift | **none** |
-| Loaded Models | none (by design) |
+Per `profile_infra.yaml`, `ai-master` reports **zero drift**:
 
-The node is fully reconciled. No configuration drift detected.
+| Defined | Detected | Future | Drift |
+|---------|----------|--------|-------|
+| active | active | active | none |
+
+No models are loaded on this node (`loaded_models: []`), confirming its role as a pure orchestration and control node.
 
 ---
 
@@ -123,18 +113,18 @@ The node is fully reconciled. No configuration drift detected.
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **NVMe** | Non-Volatile Memory Express | `ai-master` uses an NVMe SSD for fast local storage of the IaC repo and service logs. |
-| **RAG** | Retrieval-Augmented Generation | The lab's knowledge-retrieval pipeline; `ai-master` triggers RAG syncs but does not host vector databases itself. |
-| **STT** | Speech-to-Text | Hosted on `orin-nano`; `ai-master` routes voice inputs but does not run STT locally. |
-| **TTS** | Text-to-Speech | Same as STT—runs on `orin-nano`, not on the control plane. |
-| **PI** | Personal Intelligence | The routing layer managed by `raphael-web` that directs requests to the right inference tier. |
-| **IaC** | Infrastructure as Code | The `homelab-iac` repo on `ai-master` is the IaC source of truth—every node's config is version-controlled and reproducible. |
-| **Drift** | Configuration Drift | The difference between *defined* state (what `profile_infra.yaml` says) and *detected* state (what the machine actually runs). Zero drift = healthy lab. |
-| **Systemd Unit** | — | Linux service manager; `raphael-web.service` ensures the web interface starts on boot and restarts on failure. |
-| **NFS** | Network File System | Hosted on `orin-nano`; provides shared filesystem access across nodes. |
-| **MoE** | Mixture of Experts | The model architecture loaded on `agx-orin` (Qwen4-35B-A3B); `ai-master` never loads these weights. |
-| **OOM** | Out of Memory | A failure mode where a process exceeds available RAM; `ai-master`'s 16 GB is sufficient because it runs no models. |
-| **TTL** | Time to Live | Relevant to cache entries and DNS; not a primary concern on this stateless control node. |
+| **NVMe** | Non-Volatile Memory Express | Fast SSD protocol; `ai-master` uses a 238.5 GB NVMe drive for quick I/O during Ansible runs. |
+| **RAG** | Retrieval-Augmented Generation | The lab's knowledge pipeline; `ai-master` triggers `sync_rag` to keep vector stores current. |
+| **IaC** | Infrastructure as Code | The `homelab-iac` repo is the IaC source of truth; `ai-master` is the machine that executes it. |
+| **SSH** | Secure Shell | Protocol Ansible uses to remotely configure other nodes from `ai-master`. |
+| **YAML** | YAML Ain't Markup Language | Config format for `profile_infra.yaml` and Ansible playbooks. |
+| **Drift** | Configuration Drift | Difference between defined intent and detected reality; `ai-master` reports zero drift. |
+| **GPU** | Graphics Processing Unit | `ai-master` has none (only integrated Intel UHD 630), keeping it off the inference path. |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU compute platform; absent here, confirming no GPU workloads. |
+| **LAN** | Local Area Network | The `192.168.1.0/24` network where all homelab nodes communicate. |
+| **Systemd** | System Daemon | Linux init system; `raphael-web.service` is managed as a systemd unit. |
+| **APT** | Advanced Package Tool | Debian/Ubuntu package manager used to install ansible and git. |
+| **OTTER** | Open Transcription & Transcription Extraction Repository | OtterWiki is the wiki content synced into RAG for knowledge retrieval. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:12 PM EST.*
