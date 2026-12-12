@@ -28,101 +28,110 @@ Key components in place:
 
 ### Inventory System
 
-The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where Ansible silently falls back to `ansible_connection: local` and executes tasks on the control node instead of the intended remote target.
+The inventory file is the single source of truth for which hosts Ansible targets. It uses a proper YAML group structure rather than play-level list syntax. This prevents the critical misconfiguration where Ansible silently runs tasks on the control node instead of the intended remote target.
 
-**Verified working pattern:** Always run a connectivity check before executing any new playbook:
+**Verified working structure:**
+
+```yaml
+all:
+  children:
+    sandbox:
+      hosts:
+        sandbox-pi:
+          ansible_host: 192.168.1.99
+          ansible_user: maynard
+          ansible_ssh_private_key_file: /home/maynard/.ssh/id_ed25519_homelab
+    appliance:
+      hosts:
+        appliance-pi:
+          ansible_host: 192.168.1.167
+          ansible_user: maynard
+          ansible_ssh_private_key_file: /home/maynard/.ssh/id_ed25519_homelab
+```
+
+**Pre-flight check (always run before a new playbook):**
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-This confirms SSH reachability and key authentication before any mutating tasks fire.
+### Host Variables & Override Pitfalls
 
-### SSH Key & Passwordless Access
+A stale `host_vars/sandbox-pi.yml` file containing `ansible_connection: local` was discovered overriding `hosts.yml` and causing playbooks to execute locally on `ai-master` (`192.168.1.102`) instead of SSH-ing to `sandbox-pi` (`192.168.1.99`). The fix was to remove the stale override file entirely.
 
-The Ed25519 key pair at `/home/maynard/.ssh/id_ed25519_homelab` is the backbone of all remote execution. The public key is pushed to both `sandbox-pi` and `appliance-pi` via `ssh-copy-id`. Both nodes have passwordless `sudo` configured, which allows Ansible to install packages, manage Docker, and modify system files without interactive prompts.
+**Lesson:** Always audit `/home/maynard/.hermes/inventories/sandbox/host_vars/` for leftover overrides before running playbooks.
+
+### SSH Key Deployment
+
+The Ed25519 key pair at `/home/maynard/.ssh/id_ed25519_homelab` is the sole authentication mechanism for Ansible-to-target communication. It was installed on both nodes via:
+
+```bash
+ssh-copy-id -i /home/maynard/.ssh/id_ed25519_homelab.pub maynard@192.168.1.99
+ssh-copy-id -i /home/maynard/.ssh/id_ed25519_homelab.pub maynard@192.168.1.167
+```
+
+Both nodes now have passwordless `sudo` enabled, allowing Ansible tasks to escalate privileges without interactive prompts.
 
 ### Docker on `sandbox-pi`
 
-Docker is active on `sandbox-pi` (`192.168.1.99`) and is the deployment mechanism for containerized services. A critical constraint: **port `8080` is already bound** by a `python3` process on `0.0.0.0:8080`. Any container port mapping targeting host port `8080` will fail with `address already in use`. Plan container ports accordingly.
+Docker is active on `sandbox-pi` (`192.168.1.99`) and is the container runtime for prototyping services. A critical constraint: **port `8080` is already bound** by a `python3` process on `0.0.0.0:8080`. Any container port mapping must avoid this port or it will fail with `address already in use`.
 
 ### Playbook Storage & Execution
 
-Playbooks live under `/home/maynard/.hermes/playbooks/`. Each playbook is a YAML file describing a sequence of tasks targeting specific inventory groups. The `deploy-gpt-sovits.yml` playbook is one example — it deploys a GPT-SoVITS voice-cloning service onto the sandbox node.
+Playbooks live under `/home/maynard/.hermes/playbooks/`. The known playbook `deploy-gpt-sovits.yml` deploys a GPT-SoVITS (text-to-speech) container stack. Execution pattern:
+
+```bash
+ansible-playbook -i /home/maynard/.hermes/inventories/sandbox/hosts.yml \
+  /home/maynard/.hermes/playbooks/deploy-gpt-sovits.yml
+```
 
 ### `reset_sandbox` Tool
 
-Located at `lab-runner/tools/reset_sandbox.py`, this is a **mutating tool** registered in the harness policy. It performs an overlayroot reset on `sandbox-pi`, returning the node to a known-good immutable base state. It is gated behind a confirmation fence — the harness will not execute it without explicit approval, preventing accidental destructive resets.
+Located at `lab-runner/tools/reset_sandbox.py`, this is a **verified mutating tool** that performs an overlayroot reset on `sandbox-pi`. It is gated behind a confirmation fence — the harness will not execute it without explicit approval. This protects the sandbox from accidental destructive resets during automated workflows.
 
 ### IaC Gate (`lab-runner/iac_gate.py`)
 
-The `iac_gate.py` module acts as a safety layer between the LLM harness and Ansible execution. It imports `call_harness_llm` from `harness_client_example` and uses pattern matching (`re`) and subprocess calls to validate that proposed infrastructure changes are safe before they execute. This is part of the broader 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) that governs all mutating operations.
+The `iac_gate.py` module acts as a safety layer between the harness LLM and Ansible execution. It imports `call_harness_llm` from `harness_client_example` and uses subprocess calls to validate and gate playbook execution, ensuring that infrastructure changes pass through a controlled pipeline.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Data Flow: Control Node → Target Nodes
+### Data Flow
 
 ```
 ai-master (192.168.1.102)
   │
-  ├── hosts.yml (inventory)
-  │     └── groups: sandbox, appliance
+  ├── Ansible Control Node
+  │     ├── Inventory: ~/.hermes/inventories/sandbox/hosts.yml
+  │     ├── Playbooks: ~/.hermes/playbooks/*.yml
+  │     └── SSH Key:   ~/.ssh/id_ed25519_homelab
   │
-  ├── SSH key: id_ed25519_homelab
-  │     └── passwordless → sandbox-pi, appliance-pi
+  ├── SSH ──────────────► sandbox-pi (192.168.1.99)
+  │                         ├── Docker runtime
+  │                         ├── overlayroot (immutable FS)
+  │                         └── python3 on :8080 (reserved)
   │
-  ├── Playbooks: ~/.hermes/playbooks/*.yml
-  │     └── ansible-playbook -i hosts.yml <playbook>
-  │
-  └── lab-runner/
-        ├── iac_gate.py (safety validation)
-        └── tools/reset_sandbox.py (overlayroot reset)
+  └── SSH ──────────────► appliance-pi (192.168.1.167)
+                            └── Alpine Linux / OpenRC
 ```
 
-### Inventory Structure (hosts.yml)
+### Key Ports & Bindings
 
-The inventory uses standard YAML grouping:
+- **`sandbox-pi:8080`** — occupied by `python3`; do not map containers here.
+- **SSH (port 22)** — standard on both targets; the only ingress path for Ansible.
 
-- **`all`** — top-level group containing all children
-- **`children`** — splits into `sandbox` and `appliance`
-- Each child group maps to its target node with SSH connection variables pointing to the Ed25519 key
+### Safety & Gating
 
-**Critical lesson learned:** A stale `host_vars/sandbox-pi.yml` file containing `ansible_connection: local` once overrode the inventory and caused playbooks to execute on `ai-master` instead of `sandbox-pi`. Always audit `host_vars/` directories when debugging unexpected execution targets.
+The harness uses a **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) for all mutating operations. The `reset_sandbox` tool and any playbook execution flow through `iac_gate.py`, which validates intent before allowing subprocess execution. Recent hardening commits added:
 
-### Port Constraints on `sandbox-pi`
+- **2-stage stall abort** — prevents hung Ansible runs from blocking the harness indefinitely.
+- **Ticket dedup and max-seq IDs** — ensures `tickets.json` entries are unique and properly sequenced.
+- **Secret redaction** — sensitive values (SSH keys, tokens) are stripped from logs and ticket bodies.
 
-| Port | Status | Owner |
-|---|---|---|
-| `8080` | **Occupied** | `python3` on `0.0.0.0` |
-| Other ports | Available | Container mappings OK |
+### RAG Sync Integration
 
-When writing Docker deployment tasks, avoid binding to host port `8080`. Use alternative ports (e.g., `8081`, `9090`) for new container services.
-
-### Harness Integration & Safety
-
-The harness enforces a 4-phase state machine for all infrastructure changes:
-
-1. **PLAN** — LLM proposes the Ansible task or playbook execution
-2. **VALIDATE** — `iac_gate.py` checks the proposal against safety rules
-3. **EXECUTE** — Ansible runs the playbook against the target node
-4. **UPDATE_STATE** — Results are logged and state is updated
-
-Mutating tools like `reset_sandbox` require explicit confirmation fences. The `harness_policy.MUTATING_TOOLS` list (synced in commit `f29edaa`) defines which tools are classified as mutating and require this extra gate.
-
-### Ticket System Integration
-
-The `tickets.json` system tracks issues discovered during deployments. Recent hardening (commit `dac8ccd`) added ticket deduplication, max-sequence IDs, and secret redaction to prevent sensitive data from leaking into ticket logs. Resolved tickets are now closed automatically.
+Playbooks and documentation changes trigger `sync_rag`, which keeps the Qdrant vector store up to date. Deleted document paths are sent during incremental sync to prevent stale entries. This
 
 ---
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-|---|---|---|
-| **IaC** | Infrastructure as Code | The entire Ansible layer — playbooks, inventory, and gate scripts — treats infrastructure as version-controlled code, not manual setup. |
-| **SSH** | Secure Shell | The protocol used for all remote execution from `ai-master` to target nodes. Passwordless SSH via Ed25519 keys is required for Ansible
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:54 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:45 PM EST.*
