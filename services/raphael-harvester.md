@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Raphael Harvester Service** is a batch data-collection pipeline deployed on the homelab's Alpine worker node. Its job is to download specific segments from YouTube videos, slice them into individual WAV clips using silence detection, and stage them as a training dataset for the **Raphael Piper TTS** voice model. It is entirely provisioned and managed through an Ansible playbook—no manual setup is required on the worker.
+The **Raphael Harvester Service** is a batch data-collection pipeline deployed on the homelab's Alpine worker node (`worker-01`). Its job is to download specific segments from YouTube videos, slice them into individual WAV clips using silence detection, and stage them as a training dataset for the **Raphael Piper TTS** voice model. It is entirely provisioned and managed through an Ansible playbook—no manual setup is required on the worker.
 
 ---
 
@@ -26,19 +26,24 @@ All files and directories are owned by `raphael_user` (defaults to `maynard`, th
 
 ### `sources.txt` — The Source Manifest
 
-A simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook generates this file from base64-encoded URL variables (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`), decoding them at deploy time and writing the expanded manifest.
+A simple text file where each line pairs a YouTube URL with one or more comma-separated time ranges in `HH:MM:SS-HH:MM:SS` format. It tells the harvester exactly which parts of which videos to extract. The playbook generates this file from base64-encoded URL variables (`ep1_url_b64`, `raphael_s2_clip_b64`, `ep2_url_b64`, `s1_full_url_b64`), decoding them at deploy time via `base64 -d`.
+
+The current manifest covers four source videos from the "English Dub Great Sage / Raphael" series:
+
+- **EP1** — five segments (e.g., `00:03:25-00:04:45`, `00:09:40-00:11:45`, etc.)
+- **S2 Clip** — one segment (`00:00:00-00:02:15`)
+- **EP2** — one segment (`00:01:30-00:08:30`)
+- **S1 Full** — five segments spanning hours (e.g., `00:50:00-00:56:00`, `09:08:00-09:20:00`)
 
 ### `harvest_dataset.py` — The Harvester Script
 
-A self-contained Python 3 script that:
+A Python 3 script that performs three jobs in sequence:
 
-1. **Parses** `sources.txt` into a list of `(url, [ranges])` tuples.
-2. **Downloads** each specified segment from YouTube (via `yt-dlp` or similar subprocess call).
-3. **Slices** the downloaded audio into individual clips using ffmpeg silence detection.
-4. **Numbers** output clips sequentially (`raphael_001.wav`, `raphael_002.wav`, …) by scanning existing files in the `wavs/` directory.
-5. **Logs** completed work in `.sliced_raw.log` so re-runs are incremental—already-processed raw files are skipped.
+1. **Parse** — Reads `sources.txt`, splits each line on `|` to extract the URL and its time ranges. Skips comments and blank lines.
+2. **Download** — Pulls the specified time segments from YouTube (via `yt-dlp` or `ffmpeg` subprocess calls) into `/opt/raphael-tts/dataset/raw/`.
+3. **Slice** — Uses `ffmpeg` silence detection to chop each raw audio file into individual WAV clips, writing them to `/opt/raphael-tts/dataset/wavs/` with sequential names like `raphael_0001.wav`, `raphael_0002.wav`, etc.
 
-The script uses `argparse` for CLI flags and `pathlib` for all filesystem paths, keeping it portable and idempotent.
+The script is **incremental**: it maintains a done log (`.sliced_raw.log`) and a `next_clip_index()` function that scans existing WAV files to determine the next sequential number, so re-runs never overwrite or duplicate clips.
 
 ---
 
@@ -46,44 +51,38 @@ The script uses `argparse` for CLI flags and `pathlib` for all filesystem paths,
 
 ### Deployment Flow
 
-The entire service is deployed via a single Ansible playbook targeting `worker-01` (configurable via `target_worker` variable). The playbook runs with `become: true` (root privileges) and executes these tasks in order:
+The entire service is deployed via a single Ansible playbook:
 
-1. **Create directories** — `dataset/`, `dataset/raw/`, `dataset/wavs/` are created with correct ownership.
-2. **Populate `sources.txt`** — Base64-encoded YouTube URLs are decoded via shell, then a heredoc writes the manifest with hardcoded time ranges.
-3. **Deploy `harvest_dataset.py`** — The full Python script is written inline via `ansible.builtin.copy` with `mode: "0755"`.
+```
+homelab-iac/playbooks/deploy_raphael_harvester.yml
+```
+
+**Target:** `worker-01` (configurable via `target_worker` variable).
+
+**Task sequence:**
+
+1. **Create directories** — `ansible.builtin.file` loop creates `dataset/`, `dataset/raw/`, and `dataset/wavs/` with correct ownership and `0755` mode.
+2. **Populate `sources.txt`** — `ansible.builtin.shell` decodes four base64 URL variables, writes the manifest via a heredoc, and sets ownership.
+3. **Deploy `harvest_dataset.py`** — `ansible.builtin.copy` writes the full Python script inline to `/opt/raphael-tts/scripts/`, mode `0755`.
+
+### Key Variables
+
+| Variable | Default | Role |
+|---|---|---|
+| `target_worker` | `worker-01` | Ansible host target |
+| `raphael_user` | `maynard` | File ownership |
+| `raphael_dir` | `/opt/raphael-tts` | Root install path |
+| `dataset_dir` | `/opt/raphael-tts/dataset` | Data staging root |
 
 ### Data Flow
 
 ```
-YouTube URLs (base64 vars)
-        │
-        ▼
-  sources.txt  ──parsed by──▶  harvest_dataset.py
-                                      │
-                                      ▼
-                              dataset/raw/  (downloaded segments)
-                                      │
-                                      ▼  (ffmpeg silence-slice)
-                              dataset/wavs/  (raphael_NNN.wav clips)
-                                      │
-                                      ▼
-                              Piper TTS training pipeline
+sources.txt → harvest_dataset.py → raw/ → ffmpeg slice → wavs/
+                                                        ↓
+                                              Piper TTS training
 ```
 
-### Key Variables
-
-| Variable | Default Value |
-|---|---|
-| `target_worker` | `worker-01` |
-| `raphael_user` | `maynard` (from `ansible_user`) |
-| `raphael_dir` | `/opt/raphael-tts` |
-| `dataset_dir` | `/opt/raphael-tts/dataset` |
-
-### Incremental & Idempotent Design
-
-- The `.sliced_raw.log` file acts as a checkpoint—raw files already listed there are skipped on subsequent runs.
-- Clip numbering uses `next_clip_index()` which scans existing `raphael_*.wav` files and picks the next sequential number, preventing collisions.
-- Re-running the playbook is safe: directories use `state: directory` (no-op if they exist), and the script itself is overwritten atomically.
+The output WAVs in `/opt/raphael-tts/dataset/wavs/` are the final product—clean, individually-named audio clips ready to feed into the Piper TTS training pipeline. No systemd unit or cron job is defined in the playbook; the harvester is run manually or on-demand after deployment.
 
 ---
 
@@ -91,16 +90,15 @@ YouTube URLs (base64 vars)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The end goal—this pipeline produces training data for Piper TTS so Raphael can speak. |
+| **TTS** | Text-to-Speech | The end goal—these WAV clips train a voice model that can speak as "Raphael." |
 | **IaC** | Infrastructure as Code | The entire harvester is defined in an Ansible playbook, making it reproducible and version-controlled. |
 | **WAV** | Waveform Audio File Format | The output format for TTS training clips—uncompressed, high-quality audio. |
-| **CLI** | Command-Line Interface | The harvester script is invoked manually or via cron using CLI arguments. |
-| **ID** | Identifier | Each clip gets a sequential numeric ID (`raphael_001`) for ordering in training. |
 | **URL** | Uniform Resource Locator | Each source video is identified by its YouTube URL in the manifest. |
-| **HH:MM:SS** | Hours:Minutes:Seconds | The timestamp format used to define which segments to extract from each video. |
-| **ffmpeg** | Fast Forward Moving Picture Experts Group | The external tool used for silence detection and audio slicing. |
-| **base64** | Base-64 Encoding | URLs are stored base64-encoded in the playbook to avoid shell-escaping issues with special characters. |
-| **idempotent** | — | A design property where re-running a deployment produces the same result without side effects—critical for safe repeated Ansible runs. |
+| **YML** | YAML (YAML Ain't Markup Language) | The file format of the Ansible playbook (`.yml` extension). |
+| **B64** | Base64 Encoding | Source URLs are stored base64-encoded in playbook variables to avoid plaintext exposure in the repo. |
+| **Piper** | Piper TTS | The open-source neural TTS engine that will consume these WAV clips for voice model training. |
+| **Silence Detection** | — | An `ffmpeg` feature that finds pauses in audio, used to automatically split continuous recordings into individual utterances. |
+| **Incremental** | — | The script tracks what's already been processed (via `.sliced_raw.log` and file scanning), so it can be safely re-run without duplicating work. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:56 AM EST.*
