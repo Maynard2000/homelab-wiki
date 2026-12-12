@@ -25,75 +25,76 @@ The architecture promotes five core principles:
 | `pihole` (`192.168.1.2`) | Raspberry Pi 4B, no GPU | 3.7 GB | DNS / Ad-blocking |
 | `sandbox` (`192.168.1.99`) | Raspberry Pi 4B, no GPU | 3.7 GB | Isolated Testing |
 | `appliance` (`192.168.1.167`) | Raspberry Pi 4B, no GPU | 7.6 GB | Utility / Edge |
-| `worker-01` (`192.168.1.196`) | Raspberry Pi 4B, no GPU | 3.7 GB | Edge Worker |
+| `worker-01` (`192.168.1.196`) | Raspberry Pi 4B, no GPU | 3.7 GB | General Worker |
 
 ---
 
-## The 3-Tier Inference Architecture
-
-Each tier runs a dedicated `llama-server` instance serving a specific model class. The control plane on `ai-master` routes requests via `router_triage.py` based on query complexity.
+## The Three Inference Tiers
 
 ### Tier-0 — Sensory & Memory (`orin-nano`)
 
-- **Router/Triage model** — `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port **8085**. A small, fast model that classifies incoming queries and decides which tier should handle them.
-- **STT (Speech-to-Text)** — Whisper-based transcription service on port **8001**.
-- **TTS (Text-to-Speech)** — Speech synthesis service on port **8880**.
-- **Mapper** — Knowledge-mapping service on port **8003** for wiki/graph construction.
+The Orin Nano handles all **non-LLM I/O**: speech-to-text (STT), text-to-speech (TTS), semantic search routing, and wiki/mapper services. It runs a lightweight 3B model for quick classification tasks.
+
+- **STT** — `http://192.168.1.116:8001/v1/audio/transcriptions`
+- **TTS** — `http://192.168.1.116:8880/v1/audio/speech`
+- **Router** — `http://192.168.1.116:8085/v1` (capability gate / triage)
+- **Mapper** — `http://192.168.1.116:8003`
+- **Model** — `Qwen2.5-3B-Instruct-Q4_K_M.gguf`
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
 
-- **Model**: `qwen2.5-coder-7b` served via `llama-server` on port **8080**.
-- **Hardware**: GTX 1080 Ti with dedicated VRAM (11 GB), running bare-metal (no Docker).
-- **Purpose**: High-speed code generation, routine queries, and tactical execution. The discrete GPU provides fast token throughput without competing with system RAM.
+The GTX 1080 Ti node runs a **7B coding model** for everyday code generation, file edits, and tactical queries. It serves as the default LLM for most interactive work.
+
+- **LLM** — `http://192.168.1.103:8080/v1`
+- **Model** — `qwen2.5-coder-7b`
+- **Systemd unit** — `llama-server.service`
 
 ### Tier-2 — Deep Strategist (`agx-orin`)
 
-- **Model**: `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B Mixture-of-Experts model, quantized to IQ4_XS) served via `llama-server` on port **8080**.
-- **Qdrant** vector database on port **6333** — stores embeddings for semantic search.
-- **Raphael-RAG** service on port **8002** — the retrieval-augmented generation pipeline that queries Qdrant and injects relevant context into prompts.
-- **Hardware**: Jetson AGX Orin with 30 GB unified memory, accommodating the large 35B model.
+The AGX Orin's 30 GB unified memory hosts the **35B Mixture-of-Experts reasoning model** for complex planning, architectural decisions, and multi-step problem solving. It also runs the vector database and RAG pipeline.
+
+- **LLM** — `http://192.168.1.128:8080/v1`
+- **Model** — `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **Qdrant** — `http://192.168.1.128:6333` (vector store)
+- **RAG API** — `http://192.168.1.128:8002`
+- **Systemd units** — `llama-server.service`, `qdrant.service`, `raphael-rag.service`
 
 ---
 
 ## Control Plane (`ai-master`)
 
-The `ai-master` node runs the **Raphael runner** — a Python/FastAPI application that:
+The `ai-master` node runs **no model weights**. It hosts:
 
-1. **Receives requests** via a web interface or API.
-2. **Routes** through `router_triage.py` to the appropriate tier.
-3. **Manages state** with a 4-phase state machine: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`.
-4. **Enforces tool safety** via `harness_policy.MUTATING_TOOLS` — a tool-safety invariant that gates destructive operations.
-5. **Syncs RAG** — `sync_rag` pushes document changes to Qdrant on every commit, including deleted document paths for incremental updates.
-
-Key config values from `config.py`:
-
-- `ROUTER_URL` → `http://192.168.1.116:8085/v1` (Tier-0 triage)
-- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1` (Tier-1 fast)
-- `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1` (Tier-2 deep)
-- `RAG_URL` → `http://192.168.1.128:8002` (RAG pipeline)
-- `STT_URL` → `http://192.168.1.116:8001/v1/audio/transcriptions`
-- `TTS_URL` → `http://192.168.1.116:8880/v1/audio/speech`
+- **Raphael runner** — Python/FastAPI orchestrator with a 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
+- **Tool registry** — declarative tool definitions with safety invariants
+- **Wiki planner** — automated documentation generation via `_wiki_planner.py`
+- **RAG sync** — incremental `sync_rag` pushes document paths to Qdrant on every commit
+- **Watchdog** — 2-stage stall abort with ticket dedup and secret redaction
 
 ---
 
-## IaC & Deployment
+## How It's Wired Together
 
-All services are declared in `~/homelab-iac/profile_infra.yaml` with a three-state model:
-
-- **Defined** — operator-authored intent (authoritative).
-- **Detected** — machine-observed reality (read-only, refreshed by discovery).
-- **Future** — planned work (excluded from drift calculations).
-
-Each node's services list both `defined` and `detected` states. Drift is computed as the diff between defined and detected. Currently all nodes report **drift: none**.
-
-Services are managed as **systemd units** (e.g., `qdrant.service`, `llama-server.service`, `raphael-rag.service`) on Ubuntu/Jetson nodes, or **openrc** on Alpine-based Raspberry Pi nodes.
+1. **User request** hits the control plane on `ai-master`.
+2. **Router triage** (`orin-nano:8085`) classifies the request and selects the appropriate tier.
+3. **Tier-1** handles fast queries; **Tier-2** escalates for deep reasoning.
+4. **RAG search** (`agx-orin:8002`) provides semantic context from Qdrant embeddings.
+5. **Ansible playbooks** in `~/homelab-iac` provision all services declaratively; `profile_infra.yaml` tracks defined vs. detected state with drift detection.
+6. **Tailscale** provides secure remote access without exposing ports to the internet.
 
 ---
 
-## Data Flow Summary
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-1. **User query** arrives at `ai-master` control plane.
-2. **Triage** (`orin-nano:8085`) classifies complexity
+| TLA / Term | Meaning | Why It Matters Here |
+|:---|:---|:---|
+| **IaC** | Infrastructure as Code | All services are declared in Ansible YAML, not manually configured |
+| **RAG** | Retrieval-Augmented Generation | Raphael searches Qdrant for relevant docs before answering |
+| **STT** | Speech-to-Text | Voice input is transcribed locally on `orin-nano` |
+| **TTS** | Text-to-Speech | Responses are spoken aloud via local synthesis |
+| **LLM** | Large Language Model | The core AI models powering reasoning and code generation |
+| **VRAM** | Video RAM | Dedicated GPU memory; isolation prevents contention between tiers |
+| **MoE** | Mixture of Experts
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:37 PM EST.*
