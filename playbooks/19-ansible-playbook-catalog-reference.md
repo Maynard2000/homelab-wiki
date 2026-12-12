@@ -27,12 +27,12 @@ The repository also includes **mutating tools** (e.g., `reset_sandbox`) gated be
 
 ### 1. `deploy_raphael_tts_ubuntu.yml`
 
-**What it does:** Deploys a Piper-based text-to-speech HTTP server on standard Ubuntu nodes. This is the lightweight TTS path for nodes that don't need the heavier GPT-SoVITS engine.
+**What it does:** Deploys a Piper-based text-to-speech HTTP server on standard Ubuntu nodes. This is the lightweight TTS path — fast, low-latency, suitable for short utterances and system notifications.
 
 **Key details:**
-- Target: Ubuntu nodes (not Orin-class hardware)
-- Engine: Piper (fast, CPU-friendly neural TTS)
-- Output: HTTP endpoint serving synthesized speech
+- Runs as a systemd service on Ubuntu hosts
+- Exposes an HTTP endpoint for TTS synthesis requests
+- Designed for nodes that don't need the heavier GPT-SoVITS pipeline
 
 ---
 
@@ -41,108 +41,95 @@ The repository also includes **mutating tools** (e.g., `reset_sandbox`) gated be
 **What it does:** Deploys the GPT-SoVITS v2/v3 TTS engine on `orin-nano`. This is the high-quality, voice-cloning TTS path used for Raphael's primary voice output.
 
 **Key details:**
-- Target: `orin-nano`
-- Engine: GPT-SoVITS v2/v3
-- Provides richer, more natural speech than Piper
+- Targets `orin-nano` specifically (ARM64 + CUDA capable)
+- Installs the GPT-SoVITS inference backend as a systemd service (`gpt-sovits-backend`)
+- The `raphael-tts` service wraps the backend for the homelab's API layer
 
 ---
 
 ### 3. `finetune-gpt-sovits.yml`
 
-**What it does:** Fine-tunes GPT-SoVITS v2 on specific voice clips. This allows customizing the voice character by training on reference audio samples.
+**What it does:** Fine-tunes a GPT-SoVITS v2 model on custom voice clips. This allows Raphael to develop a consistent, personalized voice over time.
 
 **Key details:**
-- Target: `orin-nano`
-- Input: Voice clip dataset
-- Output: Fine-tuned model weights
+- Runs on `orin-nano` where GPU training is feasible
+- Consumes voice clip datasets staged by the harvester playbook
+- Produces updated model weights that the inference backend loads on restart
 
 ---
 
 ### 4. `deploy_raphael_harvester.yml`
 
-**What it does:** Creates dataset staging directories on worker nodes. This prepares the filesystem layout for data collection pipelines (audio captures, training corpora, etc.).
-
-**Key details:**
-- Target: Worker node(s)
-- Creates directory structures for dataset staging
+**What it does:** Creates dataset staging directories on worker nodes. These directories serve as collection points for training data (voice clips, conversation logs, etc.) before being consumed by fine-tuning playbooks.
 
 ---
 
 ### 5. `deploy-orin-multimodal.yml`
 
-**What it does:** Deploys the full multimodal sidecar stack on `agx-orin`, including Speech-to-Text (STT), Text-to-Speech (TTS), and an on-demand vision model (Qwen2.5-VL-7B).
+**What it does:** Deploys the full multimodal sidecar stack on `agx-orin` — Speech-to-Text (STT), Text-to-Speech (TTS), and an on-demand vision model (Qwen2.5-VL-7B).
 
 **Key details:**
-- Target: `agx-orin`
-- Root directory: `/opt/raphael-multimodal`
-- Models directory: `/opt/models`
-- LLM binary: `/opt/llama.cpp/build/bin/llama-server`
-- **STT port:** `8001`
-- **TTS port:** `8880`
-- **Vision port:** `8082`
+- **Root directory:** `/opt/raphael-multimodal`
+- **Models directory:** `/opt/models`
+- **llama-server binary:** `/opt/llama.cpp/build/bin/llama-server`
+- **Service ports:**
+  - STT: port `8001`
+  - TTS: port `8880`
+  - Vision (Qwen2.5-VL-7B): port `8082`
 - Installs system dependencies: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`
-- Creates structured directories under `multimodal_root` (owned by `maynard`)
+- Creates structured directories under `multimodal_root` for each sidecar (stt, tts, vision)
+- Runs with `become: true` (root privileges) and files owned by `maynard`
 
 ---
 
 ### 6. `deploy-orin-llm.yml`
 
-**What it does:** Builds and deploys a CUDA-accelerated `llama-server` on `agx-orin` for running 32B-parameter language models locally.
+**What it does:** Builds and deploys a CUDA-accelerated `llama-server` running a 32B parameter model on `agx-orin`. This is the primary local LLM inference endpoint.
 
 **Key details:**
-- Target: `agx-orin`
-- Builds llama.cpp with CUDA support
-- Serves 32B models via OpenAI-compatible API
+- Compiles llama.cpp with CUDA support for the Orin GPU
+- Serves an OpenAI-compatible API for chat completions
+- 32B model balances capability vs. memory constraints on embedded hardware
 
 ---
 
 ### 7. `nightly-tts-train.yml`
 
-**What it does:** Sets up an autonomous nightly voice fine-tuning pipeline on `orin-nano`. This is a `oneshot` systemd service that runs after network is available, training the TTS model on fresh data.
+**What it does:** Runs an autonomous nightly voice fine-tuning job on `orin-nano`. This is the "Autonomous Voice & Delivery Optimizer" — it periodically retrains the TTS model to improve quality and consistency.
 
 **Key details:**
-- Target: `orin-nano`
 - Installs a sudoers rule at `/etc/sudoers.d/raphael-tts-train` (mode `0440`, validated with `visudo -cf`)
-- Grants user `maynard` passwordless control over:
-  - `gpt-sovits-backend` (start/stop/restart)
-  - `raphael-tts` (start/stop/restart)
-- Creates systemd unit: `/etc/systemd/system/raphael-tts-nightly-train.service`
-  - Type: `oneshot`
-  - User: `maynard`
-  - Working directory: `{{ train_dir }}`
-  - Sets `LD_LIBRARY_PATH` for the GPT-SoVITS venv
+- Grants user `maynard` passwordless sudo for specific systemctl commands:
+  - `start/stop/restart gpt-sovits-backend`
+  - `start/stop/restart raphael-tts`
+- Creates systemd service at `/etc/systemd/system/raphael-tts-nightly-train.service`
+- Service type: `oneshot` (runs to completion, not a daemon)
+- Runs as user `maynard` from the training directory (`{{ train_dir }}`)
+- Sets `LD_LIBRARY_PATH` to `/opt/gpt-sovits/venv/lib/` for proper library resolution
+- Triggers after `network.target`
 
 ---
 
 ### 8. `migrate-tier0-to-orin-nano.yml`
 
-**What it does:** Deploys Tier-0 sensory, voice, and core services to `orin-nano`. This is the foundational playbook that establishes the critical-path services (perception, speech, and core runtime) on the Orin Nano edge node.
+**What it does:** Deploys Tier-0 sensory, voice, and core services to `orin-nano`. This is the foundational playbook that establishes the base runtime environment — everything else layers on top.
 
 **Key details:**
-- Target: `orin-nano`
-- Tier-0 = highest priority services that must be running for the assistant to function
+- Targets `orin-nano` as the primary edge AI node
+- Establishes the directory structure and service units that other playbooks depend on
+- "Tier-0" designation means these services must be running before higher-tier services can function
 
 ---
 
-## Harness & Watchdog Architecture
+## Harness & Resilience Architecture
 
-Recent commits have significantly hardened the automation harness:
+The homelab's automation harness (not an Ansible playbook itself, but the system that orchestrates them) includes:
 
-- **4-Phase State Machine:** Every mutating operation now follows `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`, extracted from the monolithic harness into a clean state machine (`3b90bcc`).
-- **2-Stage Stall Abort:** The 180-second hang-watchdog now has two abort stages — a soft warning and a hard kill — preventing runaway tasks from blocking the pipeline (`dac8ccd`).
-- **Ticket Deduplication & Max-Seq IDs:** The ticket engine deduplicates alerts and assigns monotonically increasing sequence IDs to prevent confusion (`dac8ccd`).
-- **Secret Redaction:** Sensitive values (API keys, tokens) are automatically redacted from logs and ticket bodies (`dac8ccd`).
-- **Tool Safety Invariant:** The prompt's tool safety rules are synced with `harness_policy.MUTATING_TOOLS` to ensure the LLM never invokes destructive operations without confirmation (`f29edaa`).
-
----
-
-## RAG Sync Integration
-
-Recent commits also wired the playbook repository into the RAG (Retrieval-Augmented Generation) pipeline:
-
-- `sync_rag` now includes OtterWiki and sends deleted document paths during incremental syncs (`dfe0085`, `aafa184`).
-- Qdrant vector store is synced on every commit to keep embeddings fresh (`aafa184`).
-- `rag_search` stays inline when verified lessons match, avoiding redundant
+- **4-Phase State Machine:** Every mutating operation flows through `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`. This prevents partial or unvalidated changes from reaching production.
+- **180-Second Hang Watchdog:** Monitors task heartbeats. If a task stalls beyond 180 seconds, the watchdog triggers a 2-stage stall abort (first a soft warning, then a hard kill).
+- **Ticket Engine:** Generates tickets for failures with deduplication (no duplicate tickets for the same issue) and max-seq IDs (monotonically increasing identifiers).
+- **Secret Redaction:** Sensitive values (API keys, tokens) are automatically redacted from logs and ticket bodies.
+- **RAG Sync:** Recent commits added `sync_rag` integration with
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:40 PM EST.*
