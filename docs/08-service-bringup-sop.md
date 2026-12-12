@@ -38,67 +38,79 @@ Choose a node based on the service's hardware requirements. Compute-heavy worklo
 
 ## Step-by-Step Procedure
 
-### 1. Select the Target Node
+### 1. Select the Node
 
-Match the service's hardware profile to the right node. GPU workloads (e.g., LLM inference) go to `ai-master`. Lightweight network services (DNS, reverse proxy) go to `pihole`. General-purpose workloads land on `maynard-ThinkPad-P53`, `maynard-Z170N-Gaming-5`, or `worker-01`. Use `sandbox` for anything experimental before promoting to a production node.
+Match the service's hardware profile (CPU, RAM, GPU) against the inventory above. GPU-bound AI/ML workloads belong on `ai-master` or `agx-orin`; lightweight infra services like DNS go to `pihole`.
 
-### 2. Prepare the Service Directory
+### 2. Prepare the Directory
 
-Create a dedicated directory on the target node:
+Create the service directory on the selected node at the standard path:
 
 ```
-/opt/<service>/
+/opt/<service>
 ```
 
-This keeps each service self-contained — config files, data, and binaries all live under one root. Ansible handles directory creation idempotently, so re-running the playbook never clobbers existing state.
+This keeps all service artifacts in a predictable, auditable location.
 
-### 3. Deploy via Ansible Playbook
+### 3. Deploy via Ansible
 
-All deployment logic lives in `~/homelab-iac/playbooks/<service>.yml`. Run the playbook against the target node:
+Use the homelab IaC repository to deploy. The playbook lives at:
 
-```bash
-ansible-playbook ~/homelab-iac/playbooks/<service>.yml
+```
+~/homelab-iac/playbooks/<service>.yml
 ```
 
-The playbook handles package installation, configuration templating, file permissions, and any required dependencies. Because Ansible is idempotent, you can re-run it safely after config changes.
+Run the playbook against the target node. Ansible handles file placement, configuration templating, dependency installation, and user/group creation — all idempotently. Re-running the playbook on an already-deployed service should produce no changes (idempotency is the safety net).
 
 ### 4. Start and Enable the Service
 
-Ensure the service is running and will survive reboots. The homelab uses **systemd** on most nodes (and **OpenRC** on lighter/embedded systems like `agx-orin`):
+Ensure the service is started and **enabled** (so it survives reboots) using the appropriate init system:
 
-```bash
-systemctl enable --now <service>
-```
-
-This both starts the service immediately and registers it to launch on boot.
+- **systemd** — most nodes use `systemctl enable --now <service>`
+- **OpenRC** — some lighter/embedded nodes (e.g., `agx-orin`) may use `rc-service` / `rc-update`
 
 ### 5. Verify the Service
 
-Confirm the service is healthy:
+Check service status and logs to confirm it is running correctly:
 
-- **Status check:** `systemctl status <service>` — confirm it's `active (running)`.
-- **Logs:** `journalctl -u <service> -f` — watch for errors, warnings, or unexpected restarts.
-- **Health endpoint:** If the service exposes an HTTP health check (e.g., `curl http://localhost:<port>/health`), hit it to confirm the application layer is responsive, not just the process.
+```bash
+systemctl status <service>
+journalctl -u <service> -n 50
+```
 
 ---
 
 ## Verification & Rollback
 
-If anything looks wrong after deployment:
-
-1. **Health Check** — Run the service's health check command or endpoint.
-2. **Logs** — Review service logs for errors or warnings.
-3. **Rollback** — If issues are found, revert the deployment. Since everything is IaC-managed, rollback means reverting the Ansible playbook changes in `homelab-iac` and re-running the playbook to restore the previous known-good state.
+| Phase | Action |
+|---|---|
+| **Health Check** | Run a health check command or curl the service endpoint to verify it responds. |
+| **Logs** | Review service logs for errors, warnings, or unexpected restarts. |
+| **Rollback** | If issues are found, revert the deployment (git revert the playbook changes, re-run Ansible) and troubleshoot. |
 
 ---
 
 ## Post-Deployment Hygiene
 
-Once the service is live and verified, complete these three steps to keep the homelab's knowledge base in sync:
+After the service is live and verified, complete three housekeeping steps:
 
-1. **Git Commit** — Commit all changes to the `homelab-iac` repository. This ensures the deployment is fully reproducible and auditable.
-2. **Update Wiki** — Link the new service's runbook in `home.md` and update the `services/` section so the wiki reflects the current state of the cluster.
-3. **Reindex RAG** — Run `wiki_manage` with `action="reindex"` to update the **Qdrant** vector index. This ensures the **RAG** (Retrieval-Augmented Generation) pipeline can surface the new service documentation when you or the AI assistant query the knowledge base.
+1. **Git Commit** — Commit all playbook and configuration changes to the `homelab-iac` repository. This is the single source of truth for the cluster's desired state.
+2. **Update Wiki** — Link the new service's runbook in `home.md` and update the `services/` section so the knowledge base stays current.
+3. **Reindex RAG** — Run `wiki_manage` with `action="reindex"` to update the Qdrant vector index. This ensures the RAG pipeline can surface the new service documentation in future queries.
+
+---
+
+## How It All Wires Together
+
+The bring-up process follows a clean data flow:
+
+1. **IaC repo** (`~/homelab-iac`) → defines desired state in Ansible YAML playbooks.
+2. **Ansible** → pushes configuration to the target node, creates `/opt/<service>`, installs dependencies, writes systemd unit files.
+3. **systemd / OpenRC** → manages the service lifecycle (start, stop, restart, enable-at-boot).
+4. **Git** → records the change for auditability and rollback.
+5. **Qdrant RAG index** → reindexes wiki content so AI-assisted operations (via `wiki_manage`) can reference the new service.
+
+This loop ensures every service deployment is **reproducible, auditable, and searchable**.
 
 ---
 
@@ -106,19 +118,18 @@ Once the service is live and verified, complete these three steps to keep the ho
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **SOP** | Standard Operating Procedure | This page *is* the SOP — a repeatable checklist so every service deployment follows the same proven path. |
-| **IaC** | Infrastructure as Code | The core philosophy: all service configs live in Ansible playbooks in Git, not manual edits. Makes deployments reproducible and auditable. |
-| **RAM** | Random Access Memory | Part of the pre-flight budget check — services must fit in available memory. |
-| **VRAM** | Video RAM (GPU Memory) | Critical for GPU-bound workloads on `ai-master`; insufficient VRAM causes crashes. |
-| **OOM** | Out of Memory | The failure mode when a service exceeds available RAM; the pre-flight checklist prevents this. |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform — relevant when selecting nodes for GPU workloads. |
-| **DNS** | Domain Name System | The service role of `pihole` — resolves domain names to IPs across the network. |
-| **systemd** | System Daemon | The init system used on most homelab nodes to manage service lifecycle (start, stop, enable on boot). |
-| **OpenRC** | Open Run Control | A lighter init system used on embedded nodes like `agx-orin` where systemd isn't available. |
-| **RAG** | Retrieval-Augmented Generation | The AI pipeline that indexes wiki content into Qdrant for semantic search — updated after every deployment via `wiki_manage`. |
-| **GPU** | Graphics Processing Unit | Hardware accelerator used for AI/ML workloads; determines node selection. |
-| **HTTP** | HyperText Transfer Protocol | The protocol used for health check endpoints on many services. |
-| **API** | Application Programming Interface | Secrets handling in the checklist covers API keys and tokens that services need to function. |
+| **SOP** | Standard Operating Procedure | This page *is* the SOP — a repeatable checklist so every service bring-up follows the same proven path. |
+| **IaC** | Infrastructure as Code | The entire homelab is managed via code (Ansible playbooks in Git), not manual SSH-and-hope. IaC means reproducibility and rollback. |
+| **VRAM** | Video RAM | Dedicated memory on a GPU. Critical when deploying AI/ML workloads to `ai-master` or `agx-orin`. |
+| **OOM** | Out of Memory | When a process requests more RAM than available, the kernel kills it. The pre-flight memory budget check prevents this. |
+| **DNS** | Domain Name System | The service running on `pihole` — resolves domain names to IPs and can act as a network-wide sinkhole. |
+| **GPU** | Graphics Processing Unit | Specialized hardware for parallel compute. Required for CUDA workloads and AI inference. |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's platform for GPU-accelerated computing. Relevant when selecting nodes for AI workloads. |
+| **YAML** | Yet Another Markup Language | The configuration format used by Ansible playbooks. Human-readable data serialization. |
+| **RAG** | Retrieval-Augmented Generation | The system that indexes wiki/docs into a vector database (Qdrant) so AI agents can retrieve relevant context. Post-deployment reindexing keeps it fresh. |
+| **systemd** | System Daemon | The init system and service manager on most Linux nodes. Controls service start/stop/enable via `systemctl`. |
+| **OpenRC** | Open RunCompanion | A lighter init system used on some embedded/minimal nodes (e.g., `agx-orin`) as an alternative to systemd. |
+| **idempotent** | — | An operation that produces the same result whether run once or many times. Ansible playbooks are designed to be idempotent — re-running them won't break an existing deployment. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:21 AM EST.*
