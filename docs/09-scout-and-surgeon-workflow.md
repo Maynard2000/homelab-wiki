@@ -28,20 +28,20 @@ Recent commits have hardened the pipeline significantly: a 4-phase state machine
 
 - `ai-master:8090` — Raphael web UI & API (FastAPI/uvicorn)
 - `orin-nano:8003` — AST mapper service (`POST /map`)
-- `z170n:8080` — Scout LLM endpoint (`Qwen2.5-Coder-14B`)
-- `agx-orin:8080` — Surgeon LLM endpoint (`Qwen2.5-32B`)
+- `z170n:8080` — Scout LLM inference (`Qwen2.5-Coder-14B`)
+- `agx-orin:8080` — Surgeon LLM inference (`Qwen2.5-32B`)
 
 ---
 
-## The 5-Stage Pipeline in Plain English
+## The 5-Stage Pipeline in Detail
 
 ### Stage 1 — Map (`orin-nano`)
 
-`mapper_client.build_repo_tarball()` packages the live working directory **in memory** (excluding `.git`, `venv`, `__pycache__`, and `*.log`) and streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans — essentially a bird's-eye view of every file's syntax tree and cross-file dependencies.
+`mapper_client.build_repo_tarball()` packages the live working directory in memory, excluding `.git`, `venv`, `__pycache__`, and `*.log`, then streams it to `POST /map` on `orin-nano:8003`. The mapper returns a compact Markdown AST/Contract map plus structured line spans — a structural blueprint of the entire repository without sending raw source to the LLMs.
 
 ### Stage 2 — Scout (`z170n`)
 
-The compact map and the user's task description are sent to `z170n:8080`, which runs **Qwen2.5-Coder-14B**. The Scout acts as a tactician: it identifies only the **minimal target files and line ranges** needed for the edit, returning a structured JSON response like:
+The Scout receives the compact map and the user's task description. Running `Qwen2.5-Coder-14B`, it identifies only the **minimal target files and line ranges**, returning a structured response like:
 
 ```json
 {"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}
@@ -51,59 +51,63 @@ The compact map and the user's task description are sent to `z170n:8080`, which 
 
 ### Stage 3 — Surgeon (`agx-orin`)
 
-The Contract Map and exact code slices are forwarded to `agx-orin:8080`, running **Qwen2.5-32B**. The Surgeon generates verbatim `search` / `replace` hunks:
+The Surgeon receives the Contract Map and exact code slices. Running `Qwen2.5-32B`, it generates verbatim `search` / `replace` hunks:
 
 ```json
 {"summary": "...", "edits": [...]}
 ```
 
-A **1-shot automatic self-heal retry** fires if a search block fails to match on the first pass — the Surgeon gets one chance to re-examine the context and produce a corrected hunk.
+A **1-shot automatic self-heal retry** fires if a search block fails to match on the first pass, giving the Surgeon a second chance to produce a correct hunk without human intervention.
 
 ### Stage 4 — Sandbox Verification & Staging (`ai-master` → `orin-nano`)
 
-`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using **whitespace-tolerant span matching** and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`.
+`verify_and_diff_edits()` copies the repository into a temporary directory (`/tmp/raphael_surgery_*`), applies edits using whitespace-tolerant span matching and automatic indentation alignment, then re-POSTs the patched tree to `orin-nano:8003/map`. This catches:
 
-- **Rejects** any patch that introduces a `PYTHON_SYNTAX_ERROR`
-- **Reports** any broken HTML/JS/FastAPI contracts
-- Writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`
+- **`PYTHON_SYNTAX_ERROR`** — any patch that breaks Python syntax is rejected outright
+- **Broken HTML/JS/FastAPI contracts** — cross-file contract violations are reported
 
-### Stage 5 — Human Approval Gate (`web.py` + `static/app.js`)
+Verified unified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json` for human review.
 
-Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live repository files are **only** updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
+### Stage 5 — Human Approval Gate
+
+Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live repository files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading so the running system picks up changes immediately.
 
 ---
 
-## Harness Hardening (Recent Commits)
+## Recent Hardening (Git Commits)
 
 | Commit | What Changed |
 |--------|-------------|
-| `3b90bcc` | 4-phase state machine extracted: `PLAN → VALIDATE → EXECUTE → UPDATE_STATE` |
+| `3b90bcc` | Extracted 4-phase state machine (`PLAN→VALIDATE→EXECUTE→UPDATE_STATE`) into harness |
 | `dac8ccd` | 2-stage stall abort, ticket dedup, max-seq IDs, secret redaction in watchdog |
-| `f29edaa` | `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS` |
-| `dfe0085` | Deleted document paths sent during incremental `sync_rag` |
-| `aafa184` | OtterWiki included in `sync_rag`; Qdrant synced on every commit |
-| `c3af6f0` | `rag_search` kept inline when verified lessons match |
+| `f29edaa` | Synced `TOOL SAFETY INVARIANT` with `harness_policy.MUTATING_TOOLS` |
+| `dfe0085` | Send deleted document paths during incremental `sync_rag` |
+| `aafa184` | Include OtterWiki in `sync_rag` and sync Qdrant on every commit |
 
-The **4-phase state machine** ensures every tool invocation passes through a deterministic lifecycle: the harness first plans the action, validates it against policy, executes it, and only then updates internal state. The **2-stage stall abort** prevents runaway loops by detecting when a tool call has stalled and escalating through two abort stages before killing the process. **Ticket dedup** and **max-seq IDs** prevent duplicate or out-of-order ticket creation, while **secret redaction** scrubs sensitive values from logs and ticket bodies.
-
-The **TOOL SAFETY INVARIANT** sync with `harness_policy.MUTATING_TOOLS` is a critical guardrail: it ensures the harness only allows file-mutating tools that are explicitly whitelisted, preventing any LLM-generated tool call from accidentally modifying files outside the approved set.
+The state machine extraction is the most architecturally significant change: the harness now enforces a strict four-phase lifecycle for every tool invocation, preventing the agent from jumping directly to file mutations without first planning and validating. The `TOOL SAFETY INVARIANT` sync ensures that the list of mutating tools in the prompt matches the authoritative `harness_policy.MUTATING_TOOLS` set — closing a gap where the agent could theoretically invoke a file-write tool without the safety gate.
 
 ---
 
 ## Data Flow Summary
 
-1. **Tarball** → `ai-master` builds in-memory tarball → streams to `orin-nano:8003`
-2. **AST Map** → `orin-nano` returns Markdown map + line spans → sent to `z170n:8080`
-3. **Slices** → Scout returns minimal file/line targets → `mapper_client` extracts code
-4. **Edits** → Slices + map sent to `agx-orin:8080` → Surgeon returns search/replace hunks
-5. **Verify** → `ai-master` applies hunks in `/tmp/raphael_surgery_*` → re-maps on `orin-nano` → writes diff JSON to `.pending_tools/`
-6. **Approve** → Human clicks Approve in web UI → files patched on disk → `reload_registry()`
+1. **Tarball** → `ai-master` builds in-memory, streams to `orin-nano`
+2. **AST Map** → `orin-nano` returns structural blueprint to `ai-master`
+3. **Slices** → `ai-master` extracts minimal code ranges, sends to `z170n` (Scout)
+4. **Edits** → `z170n` returns target slices; `ai-master` forwards to `agx-orin` (Surgeon)
+5. **Hunks** → `agx-orin` returns search/replace pairs; `ai-master` applies in `/tmp` sandbox
+6. **Re-verify** → patched tree re-POSTed to `orin-nano` for syntax/contract check
+7. **Diff** → verified diff staged in `.pending_tools/` as JSON
+8. **Approval** → human clicks Approve in web UI; files written, registry hot-reloaded
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term |
+| Term | Definition | Why It Matters Here |
+|------|-----------|-------------------|
+| **AST** | Abstract Syntax Tree — a tree representation of code's structural grammar | The mapper parses repos into ASTs so LLMs reason about structure, not raw text |
+| **LLM** | Large Language Model — a neural network trained on code/text for generation tasks | Scout and Surgeon are both LLMs serving different pipeline roles |
+| **API** | Application Programming Interface — a defined way for software components to communicate | Each
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:43 PM EST.*
