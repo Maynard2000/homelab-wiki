@@ -36,55 +36,48 @@ The service is deployed via Ansible, which provisions the venv, copies the sourc
 The entry point. Exposes two endpoints:
 
 - **`GET /health`** — Returns service status and current cache size. Used for liveness checks.
-- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result immediately. On miss, it:
+- **`POST /map`** — The core endpoint. Accepts a tarball upload, computes a SHA-256 digest, and checks an in-memory LRU cache (`OrderedDict`, max 16 entries). On cache hit, it returns the stored result instantly with `cache_hit: true`. On miss, it:
   1. Extracts the tarball in memory (`io.BytesIO`, no disk writes).
-  2. Skips ignored directories (`.git`, `node_modules`, `venv`, etc.).
+  2. Skips ignored directories (`.git`, `node_modules`, `venv`, etc.) and dot-files.
   3. Routes each file by extension to the appropriate parser.
-  4. Builds a contract report and renders Markdown.
-  5. Caches and returns the full response.
+  4. Runs `build_contract_report()` to cross-reference frontend/backend.
+  5. Renders a Markdown summary via `render_markdown()` + `render_config_section()`.
+  6. Returns a JSON payload containing `sha256`, `files_parsed`, `contract`, `parsed` (structured data), and `markdown`.
 
-**Supported file extensions:** `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml`.
+The LRU cache evicts the oldest entry when capacity exceeds 16, keeping memory bounded.
 
-### `parsers/py_parser.py` — Python AST Extraction
+### `contract.py` — Cross-Reference Engine
 
-Uses the stdlib `ast` module to extract:
+This module performs **contract validation** — checking that frontend code actually references things that exist in the backend (and vice versa):
 
-- **Routes** — FastAPI/Flask route decorators (`@app.get`, `@router.post`, etc.) with method, path, handler name, and line number.
-- **Classes** — Name, base classes, line range, and all methods (including `async` detection).
-- **Functions** — Top-level functions with signatures and line ranges.
-- **Syntax errors** — Reports parse failures gracefully rather than crashing.
+- **HTML ↔ JS check:** Every `getElementById` or `#id` selector in JS is verified against IDs defined in HTML templates. Missing IDs produce `MISSING_HTML_ID` warnings.
+- **JS ↔ Python route check:** Every `fetch()` or `EventSource` URL in JS is matched against FastAPI route paths extracted from Python. Unmatched calls produce `MISSING_API_ROUTE` warnings.
+- **Python syntax check:** Files with syntax errors are flagged as `PYTHON_SYNTAX_ERROR`.
 
-### `parsers/web_parser.py` — HTML, CSS, & JS Parsing
+The `render_markdown()` function then produces a human-readable map with sections for Python modules (routes, classes, methods), HTML IDs, CSS selectors, JS references, and contract warnings.
 
-- **HTML** (`parse_html`): Extracts all `id` attributes via `BeautifulSoup` for DOM contract checking.
-- **CSS** (`parse_css`): Parses stylesheets via `tinycss2` for selector extraction.
-- **JS** (`parse_js`): Uses `tree-sitter-javascript` to find:
-  - `getElementById` / `#id` selector references (`dom_ids`).
-  - `fetch()` and `EventSource` URL calls (`fetches`) with HTTP method and line number.
+### Parsers
 
-### `parsers/config_parser.py` — Config Key Extraction
-
-Parses `.json`, `.yml`, and `.yaml` files to extract configuration keys and values, enabling the Config Key Map section of the output.
-
-### `contract.py` — Cross-Reference Engine & Markdown Renderer
-
-This is the **contract validation** brain. It cross-references parsed data to find mismatches:
-
-- **`MISSING_HTML_ID`** — JS code queries a `#id` that doesn't exist in any HTML template.
-- **`MISSING_API_ROUTE`** — JS `fetch`/`EventSource` calls a URL with no matching FastAPI route.
-- **`PYTHON_SYNTAX_ERROR`** — A Python file failed to parse.
-
-The `render_markdown()` function produces the final compact Markdown document with sections for contract warnings, Python modules (routes, classes, functions), and web assets. `render_config_section()` appends the config key map.
+| Parser | File | Extracts |
+|---|---|---|
+| Python | `parsers/py_parser.py` | Routes, classes, methods, functions |
+| HTML | `parsers/web_parser.py` | Element IDs via BeautifulSoup |
+| CSS | `parsers/web_parser.py` | Selectors via tinycss2 |
+| JS | `parsers/web_parser.py` | DOM IDs, fetch/EventSource URLs |
+| Config | `parsers/config_parser.py` | Keys from JSON/YAML files |
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Deployment Flow
 
-1. **Ansible** (`deploy_mapper.yml`) targets `orin-nano`, creates the `raphael` system user, provisions `/opt/raphael-mapper` with an isolated Python venv, copies the source tree, and enables `raphael-mapper.service`.
-2. **Systemd** manages the process lifecycle — start, restart on failure, and boot-time activation.
-3. The service binds to port `8003` on `orin-nano`.
+1. **Ansible playbook** (`deploy_mapper.yml`) targets `orin-nano` (`192.168.1.116`).
+2. Creates the `raphael` system user (nologin, no home).
+3. Provisions `/opt/raphael-mapper` with an isolated Python venv.
+4. Copies the source tree (main.py, contract.py, parsers/).
+5. Installs dependencies (FastAPI, uvicorn, BeautifulSoup, tinycss2, tree-sitter).
+6. Enables and starts `raphael-mapper.service` (systemd unit).
 
 ### Data Flow (Single Request)
 
@@ -92,22 +85,36 @@ The `render_markdown()` function produces the final compact Markdown document wi
 Raphael Orchestrator
   │  POST /map (tarball of repo)
   ▼
-raphael-mapper (orin-nano:8003)
+raphael-mapper :8003
   │  1. SHA-256 digest → LRU cache check
-  │  2. Tarball → in-memory extraction
-  │  3. File routing by extension → parsers
-  │  4. contract.py → cross-reference warnings
+  │  2. Extract tarball in memory
+  │  3. Route files → parsers (py, html, css, js, config)
+  │  4. build_contract_report() → cross-ref warnings
   │  5. render_markdown() → compact map
   ▼
-JSON response {sha256, cache_hit, files_parsed, contract, parsed, markdown}
+JSON response {sha256, parsed, contract, markdown}
+  │
+  ▼
+Downstream LLM stage (Scout/Surgeon)
+  consumes ~1.5k–3k token Markdown map
 ```
 
-### Key Design Decisions
+### Network & Security
 
-- **Stateless & ephemeral** — No database, no disk persistence. The LRU cache is in-memory only and lost on restart. This keeps the service simple and predictable.
-- **In-memory tarball processing** — The entire repo tarball is read into `io.BytesIO` and never written to disk, reducing I/O and avoiding cleanup.
-- **LRU cache with SHA-256 keys** — Identical repo snapshots return instantly without re-parsing. The cache holds up to 16 entries, evicting the oldest on overflow.
-- **Graceful degradation** — Syntax errors in Python files are reported as warnings rather than crashing the parse. Missing files or invalid tarballs return HTTP 400.
+- Listens on port `8003` on `orin-nano` only (not exposed externally).
+- Runs as unprivileged `raphael` user — no root access needed.
+- No persistent storage — all state is in-memory (cache is ephemeral, lost on restart).
+- Tarball is processed entirely in memory; no files are written to disk.
+
+### Integration with Other Services
+
+The mapper is called by Raphael's orchestration layer (running on `gb` / the AI master node at port `8090` via `raphael-web.service`). When the orchestrator needs to understand a repository, it:
+
+1. Creates a tarball of the target repo.
+2. POSTs it to `http://192.168.1.116:8003/map`.
+3. Receives the structured map and feeds the Markdown into the LLM context window.
+
+The SHA-256 cache means repeated analyses of the same repo state (e.g., during iterative code edits) return instantly without re-parsing.
 
 ---
 
@@ -115,14 +122,13 @@ JSON response {sha256, cache_hit, files_parsed, contract, parsed, markdown}
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree | The core data structure — `raphael-mapper` parses source code into ASTs to extract routes, classes, and functions without executing code. |
-| **API** | Application Programming Interface | The service exposes its functionality via HTTP API endpoints (`/health`, `/map`). |
-| **LRU** | Least Recently Used | The cache eviction policy — when the 16-entry cache is full, the least recently accessed entry is removed. |
-| **SHA-256** | Secure Hash Algorithm 256-bit | Used to fingerprint tarball contents for cache lookups — identical repos produce identical digests. |
-| **DOM** | Document Object Model | The browser's in-memory representation of HTML. JS `getElementById` calls are checked against actual DOM IDs. |
-| **JS** | JavaScript | One of the parsed languages — JS fetch/DOM references are cross-checked against backend routes and HTML templates. |
-| **IaC** | Infrastructure as Code | The Ansible playbook (`deploy_mapper.yml`) is the IaC artifact that provisions and deploys the service. |
-| **venv** | Virtual Environment | An isolated Python environment ensuring `raphael-m
+| **AST** | Abstract Syntax Tree | The core data structure — parsers convert source code into ASTs so the mapper can extract routes, classes, and functions without executing code. |
+| **API** | Application Programming Interface | The `/map` and `/health` endpoints are the API surface other services call. |
+| **LRU** | Least Recently Used | The cache eviction policy — oldest unused repo maps are dropped first, keeping memory bounded at 16 entries. |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used as a content-addressable key for the cache. Same tarball bytes → same digest → instant cache hit. |
+| **JSON** | JavaScript Object Notation | The response format — structured data the orchestrator can programmatically consume. |
+| **YAML** | Yet Another Markup Language | Config files parsed by `config_parser.py`; also the format of Ansible playbooks. |
+| **DOM** | Document Object Model | JS references to DOM elements (via `getElementById`) are checked against HTML IDs for contract validation
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:14 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:01 AM EST.*
