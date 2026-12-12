@@ -33,57 +33,40 @@ The GTX 1080 Ti's 11 GB of VRAM is the key constraint and enabler — it's what 
 | `bare-metal-inference` | Defined & Detected | Runs inference directly on hardware (no containerization) |
 | `code-scout` | Future (planned) | Planned role for code-focused scouting/analysis |
 
-Both defined and detected roles match, confirming **zero drift** — the node is doing exactly what the operator intends.
+Both defined and detected roles match, confirming **zero drift** — the node is doing exactly what the operator intended.
 
 ---
 
-## Services
+## Services & Deployment
 
-### llama-server (Primary Service)
+### What's Running
 
-The sole running service on this node is **llama-server**, the HTTP inference server from the llama.cpp project.
+The node runs exactly one service:
 
-- **Port:** `8080`
-- **Model:** `qwen2.5-coder-7b`
-- **State:** enabled (systemd) and running (detected)
-- **Unit:** managed via a systemd unit file (referenced in `profile_infra.yaml` as `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`)
+- **`llama-server`** — A `llama.cpp`-based HTTP inference server exposing an OpenAI-compatible API on **port 8080**. It is currently serving the **qwen2.5-coder-7b** model (a 7-billion-parameter code-specialized LLM). The service is managed as a **systemd unit** (state: `enabled`), meaning it starts automatically on boot and is supervised by the system init manager.
 
-**What it does in plain English:** `llama-server` loads a quantized large language model into GPU VRAM and exposes an OpenAI-compatible HTTP API on port 8080. Other nodes in the homelab (or the orchestrator) send prompts to this endpoint and receive generated completions. Because this node runs the **qwen2.5-coder-7b** model — a 7-billion-parameter model fine-tuned for code tasks — it's optimized for fast, code-focused inference rather than deep reasoning.
+### How It's Wired Together
+
+1. **Infrastructure-as-Code (IaC) declaration**: The node's intent is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. This file specifies the node's hardware profile, roles, services (name, port, systemd unit), and expected state.
+
+2. **Hardware discovery**: A separate YAML file (`maynard-z170n-gaming-5.yaml`) captures machine-observed reality — actual CPU, RAM slots, GPU, block devices, NICs, and PCI devices. This is refreshed by automated discovery probes (last probed: 2026-12-08).
+
+3. **Drift detection**: The system compares `defined` (operator intent) against `detected` (observed reality). For this node, drift is `none` — the running `llama-server` on port 8080 with `qwen2.5-coder-7b` matches the declared intent exactly.
+
+4. **Ansible playbooks**: Configuration management uses Ansible (`.yml` playbooks) to deploy systemd unit files and service configurations to nodes. The `llama-server` systemd unit is pushed to `/etc/systemd/system/` via `ansible.builtin.copy`.
+
+5. **RAG integration**: The node's inference endpoint feeds into the broader homelab RAG pipeline. The `sync_rag` process (referenced in recent commits) keeps the vector database (Qdrant on `agx-orin`) updated with document embeddings, and `llama-server` instances across nodes serve as the LLM backbone for retrieval-augmented generation queries.
 
 ### Data Flow
 
-1. **Model storage:** The qwen2.5-coder-7b GGUF model file resides on the Samsung 970 EVO Plus NVMe drive for fast I/O during load.
-2. **GPU inference:** At startup, `llama-server` loads model weights into the GTX 1080 Ti's 11 GB VRAM. The 7B model at typical quantization (Q4/Q5) fits comfortably within this budget.
-3. **API serving:** Incoming requests arrive on port 8080 via the wired GbE interface (`enp9s0`). The server processes them using GPU-accelerated matrix operations.
-4. **Integration:** The homelab's RAG pipeline (running on `agx-orin`) can route code-related queries to this node's endpoint for fast, specialized responses.
+```
+User/Agent Query
+  → raphael-rag (agx-orin:8002) — retrieves context from Qdrant
+    → llama-server (maynard:8080) — generates response using qwen2.5-coder-7b
+      → Response returned to caller
+```
 
----
-
-## Deployment & Configuration
-
-### Infrastructure as Code (IaC)
-
-This node is fully described in two key files within the `homelab-iac` repository:
-
-- **`profile_infra.yaml`** — Declares the node's identity, roles, services, and expected state. The `defined` block is operator-authored intent; the `detected` block is machine-observed reality refreshed by discovery.
-- **`hardware/maynard-z170n-gaming-5.yaml`** — Contains probed hardware facts (last probed 2026-12-08T00:36:27Z), including full PCI device listings, block devices, NIC details, memory slot population, and CPU topology.
-
-### Drift Detection
-
-The `profile_infra.yaml` status block tracks three dimensions:
-
-- **defined:** active
-- **detected:** active
-- **drift:** none
-
-This means the discovery process has confirmed that the running services, loaded model, and port bindings match the declared intent exactly.
-
-### Network Configuration
-
-- **Primary interface:** `enp9s0` (Qualcomm Atheros Killer E2400) — state up, 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`, driver `alx`
-- **Fallback interface:** `wlp10s0` (Intel Wireless 8260) — state up, driver `iwlwifi`, MAC `44:85:00:b0:4d:de`
-
-The wired connection is the production path. The wifi interface is up but serves as a backup or management fallback.
+This node handles the **generation** step — it receives prompts (with or without retrieved context) and produces token-by-token completions. Its role as `tier-1-fast-tactician` means it's optimized for low-latency responses on smaller, faster models rather than deep reasoning on large models (that's `agx-orin`'s job with its 35B MoE model).
 
 ---
 
@@ -92,20 +75,29 @@ The wired connection is the production path. The wifi interface is up but serves
 | Device | Model | Size | Type |
 |---|---|---|---|
 | `nvme0n1` | Samsung 970 EVO Plus | 1.8 TB | NVMe |
-| `sda` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
-| `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
-| `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
-| `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
+| `sda` | Hitachi HUA723020ALA641 | 1.8 TB | HDD (SATA) |
+| `sdb` | Hitachi HUA723020ALA641 | 1.8 TB | HDD (SATA) |
+| `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | HDD (SATA) |
+| `sdd` | OCZ-Vector180 | 112 GB | SSD (SATA) |
 
-The NVMe drive is the performance-critical device — it hosts the OS and model files. The three 1.8 TB HDDs provide bulk storage capacity. The OCZ SSD is a smaller, older drive likely used for boot or swap.
+The NVMe drive is the primary boot/model storage — fast sequential reads mean the 7B model loads quickly into VRAM. The three 1.8 TB HDDs provide bulk storage capacity, likely used for model archives, datasets, or backups.
+
+---
+
+## Network Configuration
+
+- **Primary interface**: `enp9s0` (Qualcomm Atheros Killer E2400) — 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`, driver `alx`
+- **Secondary interface**: `wlp10s0` (Intel Wireless 8260) — up, MAC `44:85:00:b0:4d:de`, driver `iwlwifi`
+
+The wired connection at 1 Gb/s is the production path for inference traffic. WiFi is available as a fallback or management interface.
 
 ---
 
-## Why This Node Matters
+## Key Observations
 
-This node fills a specific niche in the homelab's inference architecture: **speed over depth**. While the `agx-orin` node runs a larger 35B-parameter model for deep strategic reasoning, maynard handles quick code-focused tasks where latency matters more than raw capability. The GTX 1080 Ti, despite being a 2017-era GPU, remains viable for 7B models thanks to its 11 GB VRAM — a generous allocation that was ahead of its time.
-
-The `code-scout` role (currently in `future
+- **No containerization**: This is a `bare-metal-inference` node — `llama-server` runs directly on the host OS, not inside Docker or another container runtime. This eliminates container overhead and simplifies GPU access.
+- **Single-model focus**: Only one model is loaded (`qwen2.5-coder-7b`), keeping VRAM usage well within the 11 GB budget and leaving headroom for context windows.
+- **Upgrade path**: Two empty DIMM slots allow RAM expansion to 32–64 GB if needed
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:00 PM EST.*
