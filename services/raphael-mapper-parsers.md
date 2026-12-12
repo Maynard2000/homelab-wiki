@@ -25,67 +25,64 @@ curl -s "http://192.168.1.116:8003/health"
 
 ### Application Entry Point (`main.py`)
 
-The FastAPI application is initialized with the title *"Raphael AST Repo & Web Contract Mapper"* (version 1.0.0). It accepts tarball uploads via `UploadFile`, extracts the archive in memory using `tarfile`, and iterates over each file. Files in ignored directories (`.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`) are skipped. Each remaining file is dispatched to the correct parser based on its extension, and results are aggregated into a structured report.
+The FastAPI application is initialized with the title *"Raphael AST Repo & Web Contract Mapper"* (version 1.0.0). It accepts tarball uploads via `UploadFile`, extracts the archive in memory using `tarfile`, and iterates over each file. Files in ignored directories (`.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`) are skipped. Each remaining file is dispatched to the correct parser based on its extension, and results are aggregated into a structured dictionary.
 
 ### Python Parser (`parsers/py_parser.py`)
 
 Uses Python's stdlib `ast` module to parse `.py` files. It extracts:
 
-- **Classes** — name, inheritance bases, and all methods with argument lists, return annotations, and exact `start_line`–`end_line` spans.
-- **Functions** — top-level sync/async functions with the same metadata.
-- **HTTP Routes** — detects FastAPI-style decorators (`@app.get`, `@router.post`, etc.) by inspecting decorator AST nodes for calls whose attribute name matches an HTTP method (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`). Extracts the route path, router owner, handler name, and line number.
-- **Syntax Errors** — if `ast.parse()` raises a `SyntaxError`, the file is flagged with `PYTHON_SYNTAX_ERROR` including the line number and message.
-
-The `_unparse()` helper converts AST nodes back to readable strings (e.g., base class names, return annotations) using `ast.unparse()`.
+- **Classes** — name, inheritance bases, `start_line`–`end_line` spans, and all methods (sync/async) with argument lists and return annotations.
+- **Top-level functions** — name, async flag, arguments, return type, and line spans.
+- **HTTP routes** — detects FastAPI-style decorators (`@app.get`, `@router.post`, etc.) by inspecting `ast.Call` nodes whose attribute name matches an HTTP method (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`). Extracts the route path, router owner, handler name, and line number.
+- **Syntax errors** — if `ast.parse()` raises a `SyntaxError`, the file is flagged with `PYTHON_SYNTAX_ERROR` including the line and message.
 
 ### Web Parser (`parsers/web_parser.py`)
 
 Handles three web technologies using specialized libraries:
 
-- **HTML** (via `BeautifulSoup`): Maps every element's `id`, `class`, `data-*` attributes, `<script src>` references, and `<link href>` stylesheet references.
-- **CSS** (via `tinycss2`): Walks the parsed stylesheet AST to extract `--custom-properties` (`:root` variables), `.class` selectors, and `#id` selectors. Handles nested at-rules recursively.
-- **JavaScript** (via `tree-sitter-javascript`): Parses JS into a concrete syntax tree and walks it to find function declarations/arrow functions, `getElementById` calls, `querySelector`/`querySelectorAll` calls, `fetch()` URLs, and `EventSource` endpoints. Each reference is captured with its line number.
+- **HTML** (via `BeautifulSoup`): Maps every `id="..."`, collects all CSS classes, `data-*` attributes, `<script src>` references, and `<link href>` stylesheet references.
+- **CSS** (via `tinycss2`): Extracts `--custom-properties` (CSS variables in `:root`), `.class` selectors, and `#id` selectors by walking the parsed rule tree, including nested at-rules.
+- **JavaScript** (via `tree-sitter-javascript`): Parses the full JS AST to find function declarations/arrow functions, `getElementById` and `querySelector(All)` calls (capturing the DOM ID referenced), and `fetch()` / `EventSource` endpoint URLs.
 
 ### Config Parser (`parsers/config_parser.py`)
 
-Handles `.json`, `.yaml`, `.yml`, `.env`, `.toml`, `.ini`, and `.cfg` files. For JSON, it parses the file and extracts top-level keys. For other formats, it scans line-by-line for `key: value` patterns (skipping comments and indented lines), returning up to 40 top-level keys with line numbers. Every config file also reports its `line_count`.
+Handles `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`, `.env`, and similar config files. For JSON, it parses the file and extracts top-level keys. For other formats, it scans line-by-line for `key:` patterns (skipping comments and indented lines), returning up to 40 top-level keys with line numbers.
 
 ### Contract Report (`contract.py`)
 
-This is the cross-referencing engine. `build_contract_report()` takes all parsed results and performs three checks:
+After all files are parsed, `build_contract_report()` cross-references the results to find **broken contracts**:
 
-1. **JS → HTML ID Check**: Every `getElementById` or `#id` selector in JavaScript is verified against the set of `id` attributes found in HTML templates. Missing IDs produce `MISSING_HTML_ID` warnings.
-2. **JS → API Route Check**: Every `fetch()` or `EventSource` URL in JavaScript is matched against the set of FastAPI route paths extracted from Python. The `_route_matches()` function normalizes URLs (stripping query params, replacing template expressions like `${id}` with `{param}`) and handles parameterized FastAPI routes like `/items/{item_id}` via regex. Unmatched calls produce `MISSING_API_ROUTE` warnings.
-3. **Python Syntax Check**: Any file with a syntax error is surfaced as a `PYTHON_SYNTAX_ERROR` warning.
+- **`MISSING_HTML_ID`** — JavaScript queries a `#someId` via `getElementById` or `querySelector` that doesn't exist in any parsed HTML template.
+- **`MISSING_API_ROUTE`** — JavaScript calls `fetch()` or `EventSource` to a URL path that has no matching FastAPI route. The matcher normalizes template expressions like `${id}` to `{param}` and handles parameterized FastAPI routes like `/items/{item_id}`.
+- **`PYTHON_SYNTAX_ERROR`** — Any Python file that failed AST compilation.
 
-The `render_markdown()` function then produces a compact Markdown document titled *"Repo AST & Web Contract Map"* with sections for contract warnings, Python modules (routes, classes, methods, functions), and other parsed artifacts — all designed to fit within a tight token budget.
+The `render_markdown()` function then produces a compact Markdown document with sections for contract warnings, Python modules (routes, classes, methods, functions with line spans), and web assets — all designed to fit within a tight token budget.
 
 ## Data Flow
 
-1. **Upload** → Tarball of source tree sent to `POST /` on port `8003`.
-2. **Extract & Dispatch** → `main.py` extracts files, routes by extension to `py_parser`, `web_parser`, or `config_parser`.
-3. **Aggregate** → Parser results collected into a `parsed` dict keyed by language.
-4. **Contract** → `contract.py` cross-references JS DOM queries against HTML IDs and JS fetch calls against Python routes.
-5. **Render** → JSON response + Markdown summary returned to caller (Raphael's Scout & Surgeon pipeline).
+1. **Upload** → Tarball of source tree sent to `POST /map` on port `8003`.
+2. **Extract & Dispatch** → `tarfile` extracts in memory; each file routed to `py_parser`, `web_parser`, or `config_parser` by extension.
+3. **Aggregate** → Parsed results collected into a dictionary keyed by language.
+4. **Contract Check** → `contract.py` cross-references JS DOM queries against HTML IDs and JS fetch URLs against FastAPI routes.
+5. **Render** → JSON response with structured data + Markdown summary returned to caller.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition | Why It Matters Here |
+| Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree — a tree representation of code's syntactic structure | Core of all parsers; enables precise line-level code inspection without reading full files |
-| **API** | Application Programming Interface | The contract between JS frontend fetch calls and Python backend routes |
-| **CSS** | Cascading Style Sheets | Parsed to map selectors and custom properties for full-stack visibility |
-| **DOM** | Document Object Model | JS queries DOM elements; contract checks verify those IDs exist in HTML |
-| **FastAPI** | A modern Python web framework for building APIs | The framework `raphael-mapper` itself uses, and whose routes it inspects in target repos |
-| **HTML** | HyperText Markup Language | Parsed for element IDs, classes, and script/style references |
-| **HTTP** | HyperText Transfer Protocol | Route detection covers all standard HTTP methods |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files | The Ansible playbook (`deploy_mapper.yml`) is IaC; ensures reproducible deployments |
-| **JSON** | JavaScript Object Notation — a lightweight data interchange format | The structured output format returned by the service |
-| **LLM** | Large Language Model | The consumer of mapper output; token efficiency is the entire point |
-| **SDK** | Software Development Kit | Not directly used, but the parsers act as SDK-like tools for the pipeline |
-| **systemd** | Linux service manager | Manages `raphael-mapper.service` lifecycle (start, restart, logging) |
-| **TLA** | Three-Letter Acronym | This glossary section itself |
-| **venv** | Python Virtual Environment — an isolated dependency sandbox | Ensures `raphael-mapper`'s dependencies don
+| **AST** | Abstract Syntax Tree | The core data structure all parsers produce — a tree representation of code structure that enables precise extraction of classes, functions, and routes without executing code. |
+| **API** | Application Programming Interface | The HTTP interface `raphael-mapper` exposes; also the routes it discovers in FastAPI projects. |
+| **DOM** | Document Object Model | The browser's tree of HTML elements; JS `getElementById` calls are checked against it for contract validation. |
+| **CSS** | Cascading Style Sheets | Parsed to find custom properties and selectors that may be referenced by JS or HTML. |
+| **HTML** | HyperText Markup Language | Parsed to extract element IDs, classes, and asset references for contract checking. |
+| **JS** | JavaScript | Parsed via tree-sitter to find DOM queries and API calls that must match backend routes. |
+| **URL** | Uniform Resource Locator | The endpoint paths in `fetch()` calls that are validated against FastAPI routes. |
+| **venv** | Virtual Environment | Isolated Python environment at `/opt/raphael-mapper` preventing dependency conflicts with other services. |
+| **IaC** | Infrastructure as Code | The Ansible playbook (`deploy_mapper.yml`) that automates full deployment — no manual setup needed. |
+| **LLM** | Large Language Model | The consumer of mapper output; the token-efficient summary lets the LLM understand a repo without reading every file. |
+| **FastAPI** | A Python web framework | The framework `raphael-mapper` is built on, and also the framework whose routes are detected in parsed projects. |
+| **tree-sitter** | An incremental parsing library | Used for JavaScript parsing — produces a concrete syntax tree far more reliably than regex-based approaches. |
+| **stdlib** | Standard Library | Python's built-in `ast` module requires no external dependencies for Python parsing. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:02 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:54 PM EST.*
