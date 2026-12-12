@@ -42,82 +42,61 @@ Eight services are defined, enabled, and confirmed running with zero drift:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data directories.
-- **qdrant** — Vector database storing embeddings for RAG retrieval. Data lives at `/opt/raphael-rag/qdrant_storage`.
-- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` (`small.en` model, int8 quantized) via a FastAPI/Uvicorn server. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to bias recognition toward technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
-- **raphael-rag** — RAG API server providing retrieval-augmented generation endpoints. Queries Qdrant for relevant document chunks and returns context for LLM consumption.
-- **raphael-mapper** — Code/document mapping service that builds and maintains structural indexes of the codebase for graph-augmented code RAG.
-- **otterwiki** — Lightweight Markdown wiki for homelab documentation. Recent commits added OtterWiki to `sync_rag` so wiki content is indexed into Qdrant on every commit.
-- **raphael-router** — Tier-0 fast-triage LLM router running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (detected loaded model). Performs lightweight intent classification to route requests to the appropriate tier (tier-1 on maynard, tier-2 on agx-orin).
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb). Serves synthesized audio at port 8880.
+- **qdrant** — Vector database storing embeddings for RAG retrieval; listens on `:6333`.
+- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantization) via a FastAPI/Uvicorn server. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Uses a homelab vocabulary prompt to bias recognition toward technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+- **raphael-rag** — RAG API server providing retrieval-augmented generation endpoints; queries Qdrant and returns relevant context chunks.
+- **raphael-mapper** — Mapping/graph service for code-aware RAG (Graph-Augmented Code RAG pattern); assists in navigating codebase structure during retrieval.
+- **otterwiki** — Lightweight wiki engine serving documentation at `:8080`; integrated into the `sync_rag` pipeline so wiki content is indexed into Qdrant on every commit.
+- **raphael-router** — Tier-0 fast-triage LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port `:8085`. Performs lightweight intent classification to route requests to the appropriate tier (tier-0 fast triage → tier-1 tactician → tier-2 deep strategist).
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap delay). Serves synthesized audio at `:8880`.
 
 ## Deployment & Wiring
 
-### Directory Layout (NVMe)
+### Ansible Playbook: `migrate-tier0-to-orin-nano.yml`
 
-All services are rooted under `/opt` on the 465.8 GB NVMe drive:
+All services are provisioned via an Ansible playbook targeting `hosts: orin-nano` with `become: true`. Key deployment steps:
 
-- `/opt/raphael-multimodal/` — STT and TTS sidecars
-  - `stt/server.py` — faster-whisper FastAPI app
-  - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
-  - `venv/` — Isolated Python virtualenv with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`, `fastapi`, `uvicorn`
-- `/opt/raphael-rag/` — RAG stack
-  - `qdrant_storage/` — Qdrant vector DB persistence
-  - `cache/` — Embedding and retrieval cache
-
-### Ansible Playbook
-
-The `migrate-tier0-to-orin-nano.yml` playbook handles full provisioning:
-
-1. Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`, `curl`)
-2. Creates the directory tree owned by user `maynard`
-3. Builds an isolated Python venv at `/opt/raphael-multimodal/venv`
-4. Pip-installs ML/audio packages into the venv
-5. Copies pre-staged Kokoro-82M ONNX model and voices from `ai-master`
-6. Writes DSP parameter JSON and STT server script
-7. Enables all systemd units
+1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory structure** — Creates `/opt/raphael-multimodal/` (STT, TTS, venv) and `/opt/raphael-rag/` (Qdrant storage, cache) owned by user `maynard`.
+3. **Python venv** — Isolated virtualenv at `/opt/raphael-multimodal/venv` with packages: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master to `/opt/raphael-multimodal/tts/kokoro/`.
+5. **DSP configuration** — Writes `raphael_dsp.json` with mathematically fitted parameters (pitch_lift: 1.08, multi-tap delay gains, stereo width 6.8ms, MSE loss 0.201).
+6. **Service code** — Deploys FastAPI server scripts for STT and TTS, each exposing `/health` and inference endpoints.
 
 ### Data Flow
 
 ```
-Microphone → raphael-stt (:8001) → transcript
+Audio Input → raphael-stt (:8001) → Transcript
                                       ↓
-                              raphael-router (:8085)
-                              [Qwen2.5-3B triage]
+User Query → raphael-router (:8085) → Intent Classification
                                       ↓
-                    ┌─────────────────┼─────────────────┐
-                    ↓                 ↓                 ↓
-            maynard (:8080)    agx-orin (:8080)   raphael-rag (:8002)
-            [tier-1 fast]      [tier-2 deep]      [context retrieval]
-                    │                 │                 │
-                    └─────────────────┴─────────────────┘
+           → raphael-rag (:8002) → Qdrant (:6333) → Context Chunks
                                       ↓
-                              raphael-tts (:8880)
-                              [Kokoro-82M speech]
+           → LLM Tier (agx-orin or maynard) → Response
                                       ↓
-                                 Speaker
+           → raphael-tts (:8880) → Audio Output
 ```
 
 ### RAG Sync Pipeline
 
-Recent commits show the RAG indexing pipeline now includes:
-- **OtterWiki** content synced into Qdrant on every commit
-- **Deleted document paths** sent during incremental `sync_rag` to keep the vector store clean
-- **Inline `rag_search`** retained when verified lessons match (avoids redundant lookups)
+Recent commits show active RAG maintenance:
+- `sync_rag` now includes OtterWiki content and syncs to Qdrant on every commit.
+- Deleted document paths are sent during incremental sync to keep the vector store clean.
+- `rag_search` stays inline when verified lessons match, avoiding redundant lookups.
 
-### Network
+### Network Topology
 
-- Primary connectivity via `enP8p1s0` at 1000 Mb/s on `192.168.1.116`
-- SSH accessible on the standard port (defined in inventory)
-- NFS export on port 2049 allows other homelab nodes to mount Raphael's data directories
-- All service ports (8001, 8002, 8003, 8080, 8085, 8880, 6333) are reachable on the local network
+| Node | IP | Role in Flow |
+|------|-----|--------------|
+| `orin-nano` | `192.168.1.116` | STT, TTS, RAG, Router, Qdrant |
+| `agx-orin` | (see inventory) | Tier-2 deep LLM (Qwen4-35B) |
+| `maynard-Z170N-Gaming-5` | (see inventory) | Tier-1 fast LLM (qwen2.5-coder-7b) |
 
-## Drift Status
+The Orin Nano acts as the **ingress/egress point** for voice and retrieval, while heavier LLM inference is offloaded to the AGX Orin (35B MoE model) or the GTX 1080 Ti node depending on task complexity.
 
-**Zero drift.** All eight defined services are detected running. The `raphael-router` has a loaded model (`Qwen2.5-3B-Instruct-Q4_K_M.gguf`) confirming the tier-0 fast-triage role is operational beyond its "future" designation in the role list.
+### Drift Status
+
+All eight services show **zero drift** — defined state matches detected state perfectly. The `raphael-router` is detected running with `Qwen2.5-3B-Instruct-Q4_K_M.gguf` loaded on `:8085`, confirming the tier-0 fast-triage role is operational despite being listed as "
 
 ---
-
-## Learning
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:23 AM EST.*
