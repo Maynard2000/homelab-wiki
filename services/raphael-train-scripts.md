@@ -31,63 +31,59 @@ Raphael's voice training pipeline fine-tunes TTS models to produce the **Great S
 
 `run_sage_finetune.py` executes a **5-step pipeline** against eight verified Great Sage voice clips (IDs 0008–0161):
 
-1. **Dataset prep** — Each source clip from `/opt/raphael-tts-dataset/isolated/` (vocal-isolated via UVR-MDX-NET) is resampled to 32 kHz mono PCM via `ffmpeg` with an 80 Hz high-pass filter, then written into a `train.list` manifest.
-2. **Phoneme & BERT feature extraction** — Uses `chinese-roberta-wwm-ext-large` for BERT embeddings and `chinese-hubert-base` for HuBERT features.
-3. **SoVITS (s2) fine-tuning** — Trains the acoustic model from pretrained checkpoints `s2G2333k.pth` / `s2D2333k.pth` in FP32 mode (`is_half=False`).
-4. **GPT (s1) fine-tuning** — Trains the text-to-semantic-token model from `s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt`.
-5. **Weight export** — Copies final `.pth` / `.ckpt` into `/opt/gpt-sovits/custom_weights/`.
+1. **Dataset prep** — Each source clip from `/opt/raphael-tts-dataset/isolated/` (isolated via UVR-MDX-NET vocal separation) is resampled to 32 kHz mono PCM via `ffmpeg` with an 80 Hz high-pass filter. A `train.list` manifest is written mapping each WAV to the experiment name, language code `en`, and its ground-truth transcript.
+2. **Phoneme & BERT feature extraction** — GPT-SoVITS's built-in data-prep module extracts HuBERT features and BERT token embeddings using the `chinese-roberta-wwm-ext-large` and `chinese-hubert-base` pretrained models.
+3. **SoVITS (s2) training** — Fine-tunes the semantic-to-acoustic decoder (`s2G2333k.pth` / `s2D2333k.pth` pretrained weights) in FP32 mode (`is_half=False`) for the Orin Nano's ARM architecture.
+4. **GPT (s1) training** — Fine-tunes the autoregressive text-to-token model (`s1bert25hz-5kh-longer` checkpoint) to learn the Great Sage's prosody and pacing.
+5. **Weight export** — Final `.pth` and `.ckpt` files are copied into `/opt/gpt-sovits/custom_weights/` for the inference backend to load.
 
-The Ansible playbook `finetune-gpt-sovits.yml` orchestrates this end-to-end: it **stops** `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory, runs the script asynchronously (up to 1800 s), then **restarts** both services and waits for port **9880** to open.
+The Ansible playbook `finetune-gpt-sovits.yml` orchestrates this end-to-end: it **stops** the `raphael-tts` and `gpt-sovits-backend` systemd services to free the Orin Nano's unified memory, runs the training script asynchronously (up to 1800 s, polling every 15 s), then **restarts** both services and waits for port **9880** to open.
 
 ### Nightly Quality Evaluation (`nightly_tts_trainer.py`)
 
-A nightly loop that:
+This script runs a continuous **evaluate → decide → re-train** loop:
 
-- **Synthesizes** three benchmark prompts via the GPT-SoVITS backend on `127.0.0.1:9880`.
-- **Scores** each candidate WAV against a reference clip using **MFCC** (Mel-Frequency Cepstral Coefficients) profile cosine similarity (20 coefficients, mean + std, L2-normalized).
-- **Persists** results to `state.json` and appends to `history.jsonl` in `/opt/raphael-tts-dataset/nightly_eval/`.
-- **Backs up** previous weights to `backup_prev/` before any re-training cycle.
+- **Benchmark synthesis** — Three canonical Great Sage prompts are synthesized via the local GPT-SoVITS API at `127.0.0.1:9880` using the current weights.
+- **MFCC profiling** — Each candidate WAV is compared against a reference clip using 20-dimensional MFCC (Mel-frequency cepstral coefficients) vectors (mean + std, L2-normalized) extracted via `librosa`.
+- **State tracking** — Quality scores are appended to `history.jsonl` and the latest state is persisted in `state.json` under `/opt/raphael-tts-dataset/nightly_eval/`.
+- **Backup & rollback** — Previous weights are backed up to `custom_weights/backup_prev/` before any re-training cycle, enabling rollback if quality degrades.
 
 ### Piper Training (z170n)
 
-The `deploy_raphael_train_z170n.yml` playbook sets up a full Piper training environment:
+The `deploy_raphael_train_z170n.yml` playbook sets up a complete Piper training environment:
 
-- Installs system dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`, `build-essential`).
-- Clones the `rhasspy/piper` repo and installs `piper-train` in editable mode with a Cython-built `monotonic_align` extension.
-- Downloads the `en_US-amy-medium` checkpoint (epoch 1999, step 164000) as a transfer-learning base.
-- Deploys `run_training.sh`, a wrapper that **pauses `llama-server`** during training to reclaim GPU memory, then resumes it afterward.
+- **System deps** — Installs `ffmpeg`, `espeak-ng`, `libsndfile`, build tools, and Python 3 venv.
+- **Python stack** — Creates a virtualenv at `/opt/raphael-train/.venv` with PyTorch, `librosa`, `demucs` (vocal separation), `speechbrain`, `faster-whisper`, `pytorch-lightning`, and `onnxruntime`.
+- **Piper-train** — Clones the `rhasspy/piper` repo, installs `piper-train` in editable mode, and builds the `monotonic_align` Cython extension (required for VITS attention alignment).
+- **Base checkpoint** — Downloads `amy_medium.ckpt` (164k steps, en_US) from Hugging Face as the transfer-learning starting point.
+- **Resource management** — `run_training.sh` pauses `llama-server` during training to avoid GPU memory contention on the GTX 1080 Ti, then resumes it afterward.
 
 ### Two-Hop Acoustic Synthesis (Runtime)
 
-At inference time, Raphael uses a **frontend cue splitter**: responses open with one of 10 canonical markers (`Notice.`, `Answer.`, `Confirmed.`, etc.) served as pre-generated WAV files from `/static/openers/` (0 ms latency + 380 ms cadence pause). The spoken body is then synthesized by the fine-tuned model. Openers use comma-carrier prosody, 65% F0 pitch-contour flattening via `parselmouth`, RVC v2 conversion, and Whisper `word_end` trimming. Current similarity: **0.645** ECAPA-TDNN cosine against the 68-clip verified English dub centroid.
+At inference time, Raphael uses a **two-hop pipeline** with pre-cached openers:
+
+- Responses begin with one of 10 canonical markers (`Notice.`, `Answer.`, `Confirmed.`, etc.), each served as a pre-generated WAV from `/static/openers/` with 65% F0 pitch flattening (via `parselmouth`), RVC v2 conversion, and Whisper `word_end` trimming — delivered in **0 ms** with a 380 ms cadence pause.
+- The spoken body is then synthesized by the active TTS backend (GPT-SoVITS or Piper/Kokoro).
+- Current quality: **0.645** ECAPA-TDNN cosine similarity against the 68-clip verified English dub centroid.
 
 ---
 
 ## 3. How It's Wired Together
 
-### Ports & Services
+### Deployment Flow
 
-| Service | Port | Host |
-|---|---|---|
-| GPT-SoVITS backend | 9880 | `orin-nano` |
-| TTS synthesis (ONNX) | 8880 | `worker-01` (`192.168.1.196`) |
+```
+homelab-iac/
+├── playbooks/
+│   ├── finetune-gpt-sovits.yml    → orin-nano (GPT-SoVITS v2)
+│   └── deploy_raphael_train_z170n.yml → z170n (Piper)
+├── files/
+│   └── run_sage_finetune.py       → copied to orin-nano
+```
 
-### Data Flow
+### Key Ports & Services
 
-1. **Source audio** → UVR-MDX-NET vocal isolation → `/opt/raphael-tts-dataset/isolated/`
-2. **Isolated clips** → `ffmpeg` resample → `train.list` manifest
-3. **Manifest** → GPT-SoVITS 5-step pipeline → custom weights in `/opt/gpt-sovits/custom_weights/`
-4. **Nightly eval** → hits `127.0.0.1:9880` → MFCC scoring → `state.json` / `history.jsonl`
-5. **Ansible** stops services → runs training → restarts services → waits for port 9880
-
-### Key Paths
-
-- **Training scripts**: `/opt/raphael-tts-dataset/train_sage/` (Orin), `/opt/raphael-train/` (z170n)
-- **Weights**: `/opt/gpt-sovits/custom_weights/` with `backup_prev/` for rollback
-- **Eval state**: `/opt/raphael-tts-dataset/nightly_eval/` (`state.json`, `history.jsonl`)
-- **Pretrained models**: `/opt/gpt-sovits/repo/GPT_SoVITS/pretrained_models/`
+- **Port 9880** (`orin-nano`) — GPT-SoVITS inference API; the nightly trainer and the frontend
 
 ---
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:33 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:25 PM EST.*
