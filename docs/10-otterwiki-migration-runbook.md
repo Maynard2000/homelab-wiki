@@ -35,16 +35,16 @@ The `docker-compose.yml` defines a single service called `otterwiki`. It pulls t
 The playbook automates the full lifecycle:
 
 - **Installs** `docker-compose-v2` via apt.
-- **Creates** `/opt/otterwiki` and `/opt/otterwiki/app-data` with owner `maynard` and setgid mode `2775`.
-- **Deploys** the compose file with the exact image, port mapping, volume mount, and environment variables.
+- **Creates** `/opt/otterwiki` and `/opt/otterwiki/app-data` owned by `maynard` with mode `2775`.
+- **Deploys** the `docker-compose.yml` file with the full service definition.
 - **Ensures** the Docker systemd service is enabled and running.
 - **Brings up** the stack with `docker compose up -d --remove-orphans`.
 - **Enforces ownership** recursively on `app-data` after startup.
-- A **handler** (`Recreate OtterWiki container`) fires whenever the compose file changes, running `docker compose up -d --force-recreate`.
+- **Handler**: if the compose file changes, it triggers `--force-recreate` to rebuild the container with the new config.
 
 ### RAG Integration (`sync_rag.py`)
 
-OtterWiki is a source of truth for the homelab's RAG pipeline. The `sync_rag.py` script in `lab-runner` pulls wiki pages via SSH into the container, extracts their text content, redacts secrets, and indexes them into **Qdrant** (the vector database). This means every wiki page is searchable by Raphael's AI tools. The sync runs on every commit and supports incremental updates, including deletion of removed document paths.
+OtterWiki is a source of knowledge for the lab's RAG pipeline. The `sync_rag.py` script in `lab-runner` collects wiki documents by SSH-ing into the wiki host and running a command that returns JSON page paths and text. These documents are tagged with `"source": "otterwiki"` and merged alongside `homelab-iac` and `lab-runner` repo docs. The sync runs on every commit (per commit `aafa184`), and deleted document paths are also sent during incremental syncs (per commit `dfe0085`), keeping the vector store in sync with the wiki's current state.
 
 ---
 
@@ -52,33 +52,40 @@ OtterWiki is a source of truth for the homelab's RAG pipeline. The `sync_rag.py`
 
 ### Data Flow
 
-1. **User or AI writes** a page via the OtterWiki web UI or the `wiki_write` tool.
-2. OtterWiki **auto-commits** the Markdown file to its internal Git repo at `/app-data/repository`.
-3. `sync_rag.py` **SSHes** into `orin-nano`, queries the wiki container for page content, and **redacts** any secrets before indexing.
-4. Chunks are **embedded and stored** in Qdrant on `orin-nano` (port `6333`), making them available for retrieval-augmented generation.
+```
+User / wiki_write tool
+        │
+        ▼
+  OtterWiki (port 8080)
+        │  auto-commits to
+        ▼
+  /opt/otterwiki/app-data/repository  (Git-backed Markdown)
+        │
+        │  SSH + JSON query
+        ▼
+  sync_rag.py (lab-runner)
+        │
+        ▼
+  Qdrant vector store (port 6333 on orin-nano)
+```
 
-### Port Map on `orin-nano`
+### Port and Network Map
 
-| Service | Port |
-|---|---|
-| OtterWiki (host) | 8080 |
-| Qdrant | 6333 |
-| STT Sidecar | 8001 |
-| TTS Sidecar | 8880 |
-| RAG API | 8002 |
+- **8080** on `orin-nano` → container port 80 (OtterWiki web UI and API)
+- Pi-hole DNS resolves `wiki.home` to `orin-nano`'s IP (the `pihole.yml` playbook holds the upstream IP reference)
 
 ### Migration Procedure
 
-If `orin-nano` needs to be replaced, the runbook (`migrate-otterwiki.md`) prescribes four steps:
+If you ever need to move OtterWiki to a new node, the runbook (`migrate-otterwiki.md`) prescribes four steps:
 
-1. **Stop** the container on the source node with `docker-compose down`.
-2. **Rsync** `/opt/otterwiki/app-data/` to the target node using `rsync -aHAX --numeric-ids` to preserve UIDs and permissions.
-3. **Update** the `hosts:` field in `otterwiki.yml` and the upstream IP in `pihole.yml` to point to the new node. Verify with `ansible-playbook --check --diff`.
-4. **Verify** that `http://wiki.home` loads and logins work, then clean up the old host.
+1. **Stop** the container on the source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync data** with `rsync -aHAX --numeric-ids` to preserve UIDs/GIDs
+3. **Update** `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `--check --diff`
+4. **Verify** that `http://wiki.home` loads and logins work, then clean up the old host
 
 ### Systemd and Process Management
 
-OtterWiki itself runs inside Docker, not as a native systemd unit. The Docker daemon (`docker.service`) is the systemd unit that must be enabled. The `unless-stopped` restart policy ensures the container survives reboots. The Ansible playbook explicitly enables and starts `docker.service` before deploying the stack.
+OtterWiki itself runs inside Docker, not as a native systemd unit. The Docker daemon (`docker.service`) is the systemd unit that must be enabled. Docker's `unless-stopped` restart policy handles container lifecycle. The Ansible playbook ensures Docker is started and the compose stack is up on every run.
 
 ---
 
@@ -86,16 +93,15 @@ OtterWiki itself runs inside Docker, not as a native systemd unit. The Docker da
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **RAG** | Retrieval-Augmented Generation | OtterWiki pages are indexed into Qdrant so Raphael can retrieve and cite wiki content when answering questions. |
-| **UID / GID** | User ID / Group ID | The container runs as UID 1000 / GID 1000 (`maynard`) to match host permissions and avoid file-access errors. |
-| **SSH** | Secure Shell | `sync_rag.py` uses SSH to reach into the wiki container and extract page content for indexing. |
-| **DNS** | Domain Name System | `wiki.home` resolves via Pi-hole DNS to `orin-nano`'s IP address. |
-| **IaC** | Infrastructure as Code | The entire OtterWiki deployment is defined in Ansible YAML, making it reproducible and version-controlled. |
-| **STT** | Speech-to-Text | The STT sidecar on `orin-nano` (port 8001) transcribes voice input; wiki content can inform its vocabulary prompt. |
-| **TTS** | Text-to-Speech | The TTS sidecar (port 8880) speaks Raphael's responses; wiki knowledge feeds the AI that generates those responses. |
-| **setgid** | Set Group ID (mode `2775`) | Ensures new files in `app-data` inherit the `maynard` group, preventing permission drift. |
-| **rsync** | Remote Sync | Used during migration to copy wiki data between nodes while preserving ownership and permissions. |
-| **KV-cache** | Key-Value Cache | `sync_rag.py` maintains a hash cache (`HASH_CACHE`) to track which wiki pages have changed, enabling incremental syncs instead of full re-indexing. |
+| **RAG** | Retrieval-Augmented Generation | OtterWiki pages are indexed into Qdrant so the AI assistant can retrieve and cite wiki content when answering questions. |
+| **DNS** | Domain Name System | Pi-hole resolves `wiki.home` to the correct node IP; updating it is part of any migration. |
+| **UID / GID** | User ID / Group ID | The container runs as UID 1000 (`maynard`); `rsync --numeric-ids` preserves these during migration to avoid permission breakage. |
+| **SSH** | Secure Shell | `sync_rag.py` uses SSH to query the wiki host remotely and pull page content as JSON. |
+| **IaC** | Infrastructure as Code | The entire OtterWiki deployment is declarative—defined in `otterwiki.yml` and reproducible on any node. |
+| **setgid** | Set Group ID (mode bit `2xxx`) | The `2775` permission ensures new files in `app-data` inherit the `maynard` group, preventing permission drift. |
+| **API** | Application Programming Interface | OtterWiki exposes a web API that tools like `wiki_write` use to create/edit pages programmatically. |
+| **JSON** | JavaScript Object Notation | The wire format for wiki document data exchanged between the wiki host and `sync_rag.py`. |
+| **TTL** | Time To Live | Relevant in DNS caching—if `wiki.home` resolves to a stale IP after migration, cached TTLs may need to expire. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 03:57 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:47 PM EST.*
