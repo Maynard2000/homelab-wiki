@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 09:01 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 09:04 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -102,7 +102,7 @@
 | Cluster Operations & Monitoring Scripts | [`services/cluster-ops-scripts`](/services/cluster-ops-scripts) | 2026-12-12 08:50 AM EST |
 | Wiki Automation & Curation Tools | [`services/wiki-automation-tools`](/services/wiki-automation-tools) | 2026-12-12 08:53 AM EST |
 | Edge Inference & Vision Tools | [`services/edge-inference-tools`](/services/edge-inference-tools) | 2026-12-12 08:55 AM EST |
-| Edge Inference Deployment Patterns | [`services/edge-inference-deployment`](/services/edge-inference-deployment) | 2026-12-12 05:18 AM EST |
+| Edge Inference Deployment Patterns | [`services/edge-inference-deployment`](/services/edge-inference-deployment) | 2026-12-12 09:04 AM EST |
 | Raphael Mapper Main Orchestrator | [`services/raphael-mapper-main`](/services/raphael-mapper-main) | 2026-12-12 05:21 AM EST |
 | SAGE Fine-Tune Runner | [`services/sage-finetune-runner`](/services/sage-finetune-runner) | 2026-12-12 05:24 AM EST |
 | Pure SAGE Filter | [`services/filter-pure-sage`](/services/filter-pure-sage) | 2026-12-12 05:27 AM EST |
