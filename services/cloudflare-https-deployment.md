@@ -38,7 +38,7 @@ FROM caddy:2-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 ```
 
-This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a temporary DNS TXT record, which Caddy automates via the API. This is the only way to get a wildcard cert on a private network with no public-facing port 80.
+This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a temporary TXT record, which Caddy handles automatically via the API token. This is essential for wildcard certificates because standard HTTP-01 challenges cannot validate `*.domain` patterns.
 
 ### Caddyfile Routing
 
@@ -52,41 +52,40 @@ The Caddyfile defines a single wildcard site block with named matchers for each 
 | Raphael | `raphael.maynard-homelab.dev` | `host.docker.internal:8090` |
 | Wiki | `wiki.maynard-homelab.dev` | `192.168.1.116:8080` |
 
-Each `@matcher` block uses Caddy's named matcher syntax to route by hostname. The `reverse_proxy` directive forwards traffic to the appropriate internal IP and port. Services on the same host as Caddy use `host.docker.internal` to reach the Docker host network.
+Each `@name host` matcher inspects the incoming `Host:` header and routes traffic to the correct backend via `reverse_proxy`. Services on the same host as Caddy use `host.docker.internal` to reach the Docker host network.
 
-### Deployment Flow
+### Data Flow
 
-1. **Play 1** (localhost): Ensures the wildcard DNS A record exists in Cloudflare's zone.
-2. **Play 2** (pihole): Writes the API token to `/opt/infra/.env` (mode `0600`), writes the custom Dockerfile, writes the Caddyfile, then builds and runs the Caddy container.
+1. A client requests `jellyfin.maynard-homelab.dev`
+2. DNS resolves via Pi-hole → wildcard A record → `192.168.1.2`
+3. Caddy receives the request on port 443, matches the `@jellyfin` host rule
+4. Caddy reverse-proxies to `192.168.1.10:8096` (Jellyfin)
+5. TLS is terminated at Caddy using the wildcard certificate
 
-The token is injected into the container as an environment variable and referenced in the Caddyfile via `{env.CLOUDFLARE_API_TOKEN}`.
+### Deployment Mechanics
 
-## Data Flow Summary
+The entire setup is driven by a single Ansible playbook (`deploy-cloudflare-https.yml`) with two plays:
 
-```
-Browser → *.maynard-homelab.dev (resolves to 192.168.1.2)
-        → Caddy on pihole (TLS termination via wildcard cert)
-        → reverse_proxy to internal service IP:port
-```
+- **Play 1** (`hosts: localhost`): Configures the Cloudflare DNS record via API calls
+- **Play 2** (`hosts: pihole`, `become: true`): Writes the `.env` token file, Dockerfile, and Caddyfile to `/opt/infra/caddy/` on the Pi-hole node, then builds and runs the container
 
-No traffic leaves the LAN. The wildcard cert is issued and renewed entirely via DNS-01, requiring no inbound ports from the internet.
+The token is stored at `/opt/infra/.env` with `0600` permissions (owner read/write only) and referenced in the Caddyfile via `{env.CLOUDFLARE_API_TOKEN}`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Full Name | Why It Matters Here |
-|------|-----------|---------------------|
-| **TLS** | Transport Layer Security | Encrypts all traffic between browser and homelab services |
-| **DNS** | Domain Name System | Resolves hostnames to IPs; Cloudflare hosts the zone |
-| **API** | Application Programming Interface | How Ansible talks to Cloudflare to manage DNS records |
-| **CDN** | Content Delivery Network | Cloudflare's proxy layer — disabled here (`proxied: false`) for direct LAN access |
-| **TTL** | Time to Live | DNS cache duration (120s here); controls how fast record changes propagate |
-| **DNS-01** | DNS Challenge (RFC 8555 / ACME) | Proves domain ownership via TXT record — only method for wildcard certs on private networks |
-| **ACME** | Automatic Certificate Management Environment | The protocol Caddy uses to request/renew Let's Encrypt certs |
-| **IaC** | Infrastructure as Code | The entire deployment is declarative Ansible — reproducible, version-controlled |
-| **PUT** | HTTP update method | Used when the DNS record already exists (idempotent update) |
-| **POST** | HTTP create method | Used when the DNS record doesn't exist yet (initial creation) |
-
-**Key concept — Why DNS-01 instead of HTTP-01?** HTTP-01 requires Let's Encrypt to reach your server on port 80 from the public internet. Since all homelab services are LAN-only with no port forwarding, DNS-01 is the only viable challenge type. Caddy automates the full cycle: request, validate, issue, and renew — all through the Cloudflare API without any inbound exposure.
+| TLA / Term | Full Name | Why It Matters Here |
+|-----------|-----------|---------------------|
+| **TLS** | Transport Layer Security | Encrypts traffic between client and Caddy; prevents credential sniffing on the LAN |
+| **DNS** | Domain Name System | Resolves hostnames to IPs; the wildcard record routes all subdomains to Pi-hole |
+| **API** | Application Programming Interface | Cloudflare's REST API is used to create DNS records and manage certificates programmatically |
+| **CDN** | Content Delivery Network | Cloudflare's proxy mode (disabled here) would route traffic through their edge; we use direct connections instead |
+| **TTL** | Time to Live | DNS cache duration (120s here); shorter TTL means faster propagation when IPs change |
+| **TXT** | Text Record (DNS) | Used by DNS-01 challenges to prove domain ownership to the certificate authority |
+| **IaC** | Infrastructure as Code | The entire HTTPS setup is declarative Ansible — reproducible, version-controlled, no manual SSH |
+| **DNS-01** | DNS Challenge (ACME) | Certificate validation method that creates a TXT record; required for wildcard certs since HTTP-01 can't validate `*.` patterns |
+| **ACME** | Automated Certificate Management Environment | The protocol Caddy uses to automatically request and renew certificates from Let's Encrypt |
+| **xcaddy** | Extended Caddy Builder | Tool that compiles Caddy with custom plugins (here, the Cloudflare DNS provider) |
+| **reverse_proxy** | Reverse Proxy Directive | Caddy forwards incoming requests to backend services, handling TLS termination at the edge |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:02 PM EST.*
