@@ -29,29 +29,24 @@ The Nightly TTS Trainer is an autonomous voice-model optimization pipeline runni
 
 ### The Optimizer Script (`autonomous_voice_optimizer.py`)
 
-This is the brain of the operation. It runs a full retrain-evaluate-promote cycle:
+This is the brain of the operation. It performs a full retrain-evaluate-promote cycle:
 
-1. **Data preparation** — Trims and normalizes raw WAV clips using `ffmpeg` (highpass filter at 80 Hz, silence removal, resample to 32 kHz mono PCM). Outputs go to the `wavs/` directory.
-2. **MFCC profiling** — Extracts Mel-frequency cepstral coefficients (20 coefficients, mean + std) from reference clips using `librosa`. These vectors serve as voice-quality fingerprints.
-3. **Model training** — Invokes GPT-SoVITS training (Stage 1 and Stage 2) inside the GPT-SoVITS venv. New weights land in `custom_weights/`.
-4. **Evaluation** — Calls the running GPT-SoVITS inference API at `127.0.0.1:9880` with three benchmark prompts. Generated WAVs are compared against reference MFCC profiles.
-5. **Promotion or rollback** — If quality passes, new weights are promoted. Previous weights are backed up to `backup_prev/`. Results are logged to `state.json` and `history.jsonl`.
+1. **Data preparation** — Trims and normalizes raw WAV clips using `ffmpeg` (highpass filter at 80 Hz, silence removal, resample to 32 kHz mono PCM). Each clip's duration is measured and logged.
+2. **MFCC profiling** — Extracts Mel-frequency cepstral coefficients (20 coefficients) from reference WAVs using `librosa`. These vectors serve as a fingerprint of the target voice quality.
+3. **Model training** — Invokes GPT-SoVITS training stages (S1 and S2) via subprocess calls, producing new checkpoint files.
+4. **Evaluation** — Calls the local GPT-SoVITS inference API at `127.0.0.1:9880` with a set of **benchmark prompts** (hardcoded English sentences). Generated candidate WAVs are compared against reference embeddings using cosine similarity of MFCC profiles.
+5. **Promotion or rollback** — If the new model scores above the quality threshold, weights are promoted to `/opt/gpt-sovits/custom_weights`. The previous weights are backed up to `backup_prev/`. Results are appended to `history.jsonl` and `state.json` is updated.
 
-### Verified Clips
+### The Sudoers Rule
 
-The script maintains a hardcoded set of **verified reference clips** (IDs `0008`, `0009`, `0021`, `0026`, `0038`, `0113`, `0134`, `0161`) with known-good transcriptions. These anchor the evaluation — they represent the "ground truth" voice quality the model must match.
+The optimizer needs to restart the GPT-SoVITS backend service after promoting new weights. Rather than giving the `maynard` user full sudo, a narrowly scoped sudoers file allows passwordless execution of only:
 
-### Benchmark Prompts
-
-Three fixed English-language prompts are synthesized each night to test consistency:
-
-- "Notice, power distribution across all cluster nodes is stable…"
-- "Confirmed, analysis of the storage array is complete…"
-- "Answer, thermal limits on all worker nodes remain well below threshold."
+- `systemctl start/stop/restart gpt-sovits-backend`
+- `systemctl start/stop/restart raphael-tts`
 
 ### The Torch Compatibility Drop-in
 
-The `fix_jetson_units.yml` playbook ensures `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` is set as a systemd environment variable. This tells PyTorch to load checkpoints without requiring the full model architecture to be importable at load time — critical on the Jetson's ARM64 platform where some CUDA ops may differ.
+The `fix_jetson_units.yml` playbook adds a systemd drop-in that sets `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`. This tells PyTorch to load checkpoints without requiring the full model architecture to be importable, which is necessary on the Jetson's ARM-based CUDA stack where some upstream modules may not be available.
 
 ---
 
@@ -61,53 +56,59 @@ The `fix_jetson_units.yml` playbook ensures `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`
 
 Two playbooks manage this service:
 
-- **`nightly-tts-train.yml`** — The primary deployment playbook. It:
-  - Removes the deprecated `nightly_tts_trainer.py`
-  - Copies `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/` (owned by `maynard`, mode `0755`)
-  - Installs the sudoers rule allowing `maynard` to start/stop/restart `gpt-sovits-backend` and `raphael-tts` without a password
-  - Writes the systemd oneshot service unit with full `LD_LIBRARY_PATH` pointing to CUDA 12.6, cuDSS, cuSPARSELt, and NVIDIA ARM64 libs
-  - Enables and starts the `raphael-tts-nightly-train.timer`
+| Playbook | Role |
+|---|---|
+| `nightly-tts-train.yml` | Full install: deploys optimizer script, sudoers rule, systemd service + timer |
+| `fix_jetson_units.yml` | Hotfix: adds torch-compat drop-in, reloads systemd, clears failed state |
 
-- **`fix_jetson_units.yml`** — A remediation playbook that creates the systemd drop-in directory and sets the `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` environment variable, then reloads systemd and clears any failed state.
+The main playbook (`nightly-tts-train.yml`) runs as `maynard` with `become: true`. It:
 
-### Systemd Unit Details
+- Removes the deprecated `nightly_tts_trainer.py` (replaced by the autonomous optimizer)
+- Copies `autonomous_voice_optimizer.py` to the train directory with `0755` permissions
+- Writes the sudoers rule with `visudo` validation
+- Installs the systemd oneshot service unit
+- Enables and starts the daily timer
 
-The service unit is configured as:
+### Systemd Service Configuration
 
-- **Type:** `oneshot` (runs to completion, not a daemon)
+The service unit is a `oneshot` type (runs to completion, not a daemon):
+
 - **User:** `maynard`
-- **WorkingDirectory:** `/opt/raphael-tts-dataset/train_sage`
+- **Working directory:** `/opt/raphael-tts-dataset/train_sage`
+- **LD_LIBRARY_PATH:** Points to CUDA 12.6 libraries on aarch64, NVIDIA cuDSS/cusparselt in the venv, and system NVIDIA drivers
 - **ExecStart:** `/opt/gpt-sovits/venv/bin/python3 -u autonomous_voice_optimizer.py`
-- **After:** `network.target` (ensures network is up before inference API calls)
 
-The timer fires daily at **03:00**, triggering the oneshot service.
+The `-u` flag ensures unbuffered output so logs appear in `journalctl` in real time.
 
 ### Data Flow
 
 ```
-Raw WAVs → ffmpeg trim/resample → wavs/
-                                      ↓
-                              GPT-SoVITS Training (S1 + S2)
-                                      ↓
-                              custom_weights/ (new .ckpt + .pth)
-                                      ↓
-                              Inference API (127.0.0.1:9880)
-                                      ↓
-                              Benchmark WAVs → MFCC comparison
-                                      ↓
-                              Pass → promote weights
-                              Fail → keep previous weights
-                                      ↓
-                              state.json + history.jsonl (logged)
+Raw WAVs (isolated/)
+    │
+    ▼  ffmpeg trim + resample
+Training WAVs (train_sage/wavs/)
+    │
+    ▼  GPT-SoVITS S1 + S2 training
+New weights (custom_weights/)
+    │
+    ▼  Inference via 127.0.0.1:9880
+Candidate WAVs (nightly_eval/)
+    │
+    ▼  MFCC cosine similarity vs. benchmarks
+Promote / Rollback decision
+    │
+    ▼  systemctl restart gpt-sovits-backend
+Production TTS service updated
 ```
 
-### Key Ports and Services
+### Key Ports and Endpoints
 
-- **`127.0.0.1:9880`** — GPT-SoVITS inference API (local only). The optimizer calls this to synthesize benchmark audio during evaluation.
-- **`gpt-sovits-backend`** — The systemd service running the inference server.
-- **`raphael-tts`** — The systemd service serving the production TTS voice.
+- **`127.0.0.1:9880`** — GPT-SoVITS inference API (local only). The optimizer calls this to generate candidate speech samples for quality evaluation.
+- **No external ports** — The training pipeline is entirely local; it does not expose any network services.
 
-Both are restartable by `maynard` via the scoped sudoers rule.
+### Timer Schedule
+
+The `raphael-tts-nightly-train.timer` fires daily at **03:00**. The service runs as a oneshot, so the timer will not re-trigger if a previous run is still active.
 
 ---
 
@@ -115,8 +116,10 @@ Both are restartable by `maynard` via the scoped sudoers rule.
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The core capability — converting text to spoken audio using a cloned voice model |
-| **MFCC** | Mel-frequency Cepstral Coefficients | Audio fingerprint used to compare voice quality
+| **TTS** | Text-to-Speech | The core capability — converting text into spoken audio using a trained voice model |
+| **MFCC** | Mel-frequency Cepstral Coefficients | A compact numerical representation of audio timbre; used to compare voice quality between model generations |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; the Jetson Orin Nano uses CUDA for accelerated model training |
+| **PCM** | Pulse-Code
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:19 PM EST.*
