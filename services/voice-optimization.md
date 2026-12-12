@@ -31,17 +31,16 @@ Pre-recorded audio openers are served from `/static/openers/` with **zero synthe
 - **Voice profile:** `af_aoede`, `speed=0.94`
 - **Output:** 24 kHz mono WAV
 - **Latency:** ~1.7 s synthesis time
-- **Deployment:** Configured via Ansible playbook `deploy-orin-multimodal.yml`, which also verifies voice model presence at runtime (`voice_loaded` health check).
+- **Deployment:** Configured via Ansible playbook `deploy-orin-multimodal.yml`, which also verifies voice model presence on disk (`voice_loaded` health check)
 
 ### Hop 2 — Neural Voice Conversion (`z170n:8890`)
 
 - **Service:** `raphael-rvc.service` (systemd)
 - **Model:** Custom RVC v2 — `great_sage_en.pth` + `great_sage_en.index`
-- **Index config:** `IVF298`, 40 kHz output
-- **Training:** 400 epochs on 68 verified Mallorie Rodak English dub clips
+- **Training:** IVF298 index, 40 kHz, 400 epochs on 68 verified Mallorie Rodak English dub clips
 - **Parameters:** `F0_UP_KEY` (pitch shift, value redacted)
 - **Runtime:** CUDA GPU (`cuda:0`, `is_half=True`, CUDA graph capture disabled)
-- **Co-residency:** Runs alongside `llama-server.service` (`--ctx-size 8192`) on the same GPU at ~10,485 / 11,264 MiB VRAM (~0.4 GiB headroom)
+- **VRAM co-residency:** Shares GPU with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM (~0.4 GiB headroom)
 
 ---
 
@@ -56,25 +55,24 @@ Pre-recorded audio openers are served from `/static/openers/` with **zero synthe
 
 ### Data Flow
 
-1. **Dashboard** requests speech → fetches opener from `/static/openers/` (instant).
-2. **Simultaneously**, the body text (≤260 chars) is POSTed to `orin-nano:8880` for Kokoro synthesis.
-3. The 24 kHz WAV from Kokoro is forwarded to `z170n:8890` for RVC voice conversion.
-4. The converted 40 kHz audio blob is returned to the browser and queued for playback after the opener + 380 ms pause.
+1. Dashboard triggers a speech request → fetches opener from `/static/openers/` (instant).
+2. In parallel, the body text is sent to `orin-nano:8880` for Kokoro-82M prosody synthesis → returns 24 kHz WAV.
+3. The WAV blob is forwarded to `z170n:8890` for RVC v2 voice conversion → returns the final styled audio.
+4. Browser plays opener → 380 ms pause → converted body audio sequentially.
 
-### Deployment & Automation
+### Deployment & Configuration
 
-- **Orin Nano TTS:** Deployed via the Ansible playbook `homelab-iac/playbooks/deploy-orin-multimodal.yml`. The playbook includes a health-check endpoint that returns `{"status": "ok", "voice_loaded": <bool>}` to confirm the Kokoro voice model is present on disk.
-- **RVC on z170n:** Managed as `raphael-rvc.service`. The service shares GPU resources with `llama-server.service`, requiring careful VRAM budgeting. CUDA graph capture is explicitly disabled to avoid conflicts.
-- **RAG sync:** Recent commits (`aafa184`, `dfe0085`) ensure that voice pipeline documentation and OtterWiki content are synced to Qdrant on every commit, keeping the knowledge base current.
+- **Orin Nano TTS:** Deployed via Ansible playbook `homelab-iac/playbooks/deploy-orin-multimodal.yml`. The playbook sets up the Kokoro model, configures `raphael-tts.service`, and includes a health-check endpoint that reports `status: "ok"` and `voice_loaded` (checks model file existence on disk).
+- **RVC v2 on z170n:** Managed as `raphael-rvc.service`. The service runs with half-precision inference (`is_half=True`) and CUDA graph capture disabled to maintain stability while co-resident with the LLM inference server.
+- **RAG sync integration:** Recent commits (`aafa184`, `dfe0085`) added OtterWiki pages to `sync_rag` and Qdrant vector store sync on every commit, ensuring voice pipeline documentation stays current in the knowledge base.
 
 ### VRAM Budget on `z170n`
 
-The GPU on `z170n` runs two services simultaneously:
+The RVC service and `llama-server` share a single GPU. Current allocation:
 
-- `llama-server.service` with `--ctx-size 8192`
-- `raphael-rvc.service` with `is_half=True`
-
-Combined usage sits at approximately **10,485 MiB out of 11,264 MiB** available, leaving roughly **0.4 GiB** of headroom. This tight margin means no additional GPU workloads should be added to this node without first auditing VRAM consumption.
+- `llama-server` (`--ctx-size 8192`): ~10,485 MiB
+- `raphael-rvc`: remainder up to ~11,264 MiB total
+- **Headroom:** ~0.4 GiB — tight but stable with CUDA graphs disabled
 
 ---
 
@@ -82,22 +80,23 @@ Combined usage sits at approximately **10,485 MiB out of 11,264 MiB** available,
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | The core capability — converting text into spoken audio across the pipeline. |
-| **STT** | Speech-to-Text | The inverse operation; referenced in the wiki planner alongside TTS as a paired voice service. |
-| **RVC** | Retrieval-based Voice Conversion | A neural model that transforms one voice's timbre into another while preserving prosody. Used in Hop 2. |
-| **IVF** | Inverted File (index) | The search index structure (`IVF298`) used by RVC to efficiently match and convert voice features. |
-| **WAV** | Waveform Audio File Format | The uncompressed audio container used for intermediate pipeline outputs. |
-| **VRAM** | Video RAM | Memory on the GPU; the tight budget on `z170n` constrains what can co-run. |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both RVC and llama-server rely on it. |
-| **F0** | Fundamental Frequency (pitch) | `F0_UP_KEY` shifts the pitch of the converted voice to match the target. |
-| **MoE** | Mixture of Experts | Not used in this service, but relevant to the broader homelab LLM stack on `z170n`. |
-| **IaC** | Infrastructure as Code | The Ansible playbooks (e.g., `deploy-orin-multimodal.yml`) that provision and configure these services reproducibly. |
-| **RAG** | Retrieval-Augmented Generation | The knowledge-sync mechanism that keeps voice pipeline docs indexed in Qdrant for retrieval. |
-| **AST** | Abstract Syntax Tree | Referenced in the wiki planner's companion service (repo mapper); not directly used in voice synthesis. |
-| **systemd** | System and Service Manager | Linux init system that manages `raphael-tts.service` and `raphael-rvc.service` as persistent units. |
-| **Ansible** | (tool name) | The automation engine that runs YAML playbooks to deploy and health-check services across nodes. |
-| **Qdrant** | (product name) | A vector database that stores embeddings for RAG retrieval; synced on every commit. |
-| **Cadence pause** | — | The
+| **TTS** | Text-to-Speech | Converts written text into spoken audio — the core function of Hop 1 |
+| **STT** | Speech-to-Text | The inverse pipeline (Whisper-based); referenced in wiki planner alongside TTS |
+| **RVC** | Retrieval-based Voice Conversion | Neural model that transforms one voice's timbre into another while preserving prosody |
+| **IVF** | Inverted File (index) | Data structure used by RVC's `.index` file to accelerate voice similarity retrieval during conversion |
+| **WAV** | Waveform Audio File Format | Uncompressed audio container used for intermediate pipeline output |
+| **VRAM** | Video RAM | GPU memory; critically constrained on `z170n` where RVC and LLM share one card |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both RVC and llama-server rely on it |
+| **F0** | Fundamental Frequency (pitch) | `F0_UP_KEY` shifts the pitch of converted audio to match the target voice |
+| **MoE** | Mixture of Experts | Architecture pattern (not used here, but relevant to Kokoro's model family research) |
+| **RAG** | Retrieval-Augmented Generation | Knowledge sync pipeline that indexes wiki docs (including voice pipeline docs) into Qdrant for semantic search |
+| **KV-cache** | Key-Value Cache | GPU memory used by `llama-server` to store attention keys/values; contributes to the ~10 GiB VRAM footprint |
+| **OOM** | Out of Memory | The primary risk on `z170n` — only ~0.4 GiB headroom means any VRAM spike can crash both services |
+| **TTL** | Time to Live | Relevant to cached audio blobs; expired blobs must be re-synthesized |
+| **systemd** | System and Service Manager | Linux init system managing `raphael-tts.service` and `raphael-rvc.service` as persistent daemons |
+| **Ansible** | (tool name) | IaC automation tool; `deploy-orin-multimodal.yml` playbook provisions the Orin Nano TTS stack |
+| **IaC** | Infrastructure as Code | The practice of defining server configs in version-controlled playbooks (Ansible) rather than manual setup |
+| **Qdrant** | (product name) |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:40 AM EST.*
