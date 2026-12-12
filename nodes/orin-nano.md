@@ -42,61 +42,70 @@ Eight services are defined, enabled, and confirmed running with zero drift:
 ### Service Details
 
 - **nfs-server** — Exports NVMe storage over NFS so other nodes can mount Raphael's data directories.
-- **qdrant** — Vector database storing embeddings for RAG retrieval; listens on `:6333`.
-- **raphael-stt** — Speech-to-text sidecar running faster-whisper (`small.en` model, int8 quantization) via a FastAPI/Uvicorn server. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Uses a homelab vocabulary prompt to bias recognition toward technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
-- **raphael-rag** — RAG API server providing retrieval-augmented generation endpoints; queries Qdrant and returns relevant context chunks.
-- **raphael-mapper** — Mapping/graph service for code-aware RAG (Graph-Augmented Code RAG pattern); assists in navigating codebase structure during retrieval.
-- **otterwiki** — Lightweight wiki engine serving documentation at `:8080`; integrated into the `sync_rag` pipeline so wiki content is indexed into Qdrant on every commit.
-- **raphael-router** — Tier-0 fast-triage LLM running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` on port `:8085`. Performs lightweight intent classification to route requests to the appropriate tier (tier-0 fast triage → tier-1 tactician → tier-2 deep strategist).
-- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap delay). Serves synthesized audio at `:8880`.
+- **qdrant** — Vector database storing embeddings for the RAG pipeline. Data lives at `/opt/raphael-rag/qdrant_storage`.
+- **raphael-stt** — Speech-to-text sidecar running `faster-whisper` (model: `small.en`, int8 quantized) via FastAPI/Uvicorn. Accepts audio uploads at `/v1/audio/transcriptions` and returns transcripts. Includes a homelab vocabulary prompt to improve recognition of technical terms.
+- **raphael-rag** — RAG API server at `/opt/raphael-rag`. Queries Qdrant for relevant context and feeds retrieved chunks to downstream LLM tiers.
+- **raphael-mapper** — Graph-augmented code mapper service (port 8003).
+- **otterwiki** — Wiki application for homelab documentation (port 8080).
+- **raphael-router** — Tier-0 fast triage router running `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (detected loaded model on port 8085). Performs lightweight intent classification before dispatching to heavier tiers.
+- **raphael-tts** — Text-to-speech sidecar using Kokoro-82M ONNX model with custom DSP parameters (pitch lift, pre-emphasis, multi-tap delay). Serves synthesized audio at port 8880.
 
 ## Deployment & Wiring
 
-### Ansible Playbook: `migrate-tier0-to-orin-nano.yml`
+### Directory Layout (NVMe)
 
-All services are provisioned via an Ansible playbook targeting `hosts: orin-nano` with `become: true`. Key deployment steps:
+All services are rooted under `/opt` on the 465 GB NVMe drive:
 
-1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
-2. **Directory structure** — Creates `/opt/raphael-multimodal/` (STT, TTS, venv) and `/opt/raphael-rag/` (Qdrant storage, cache) owned by user `maynard`.
-3. **Python venv** — Isolated virtualenv at `/opt/raphael-multimodal/venv` with packages: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master to `/opt/raphael-multimodal/tts/kokoro/`.
-5. **DSP configuration** — Writes `raphael_dsp.json` with mathematically fitted parameters (pitch_lift: 1.08, multi-tap delay gains, stereo width 6.8ms, MSE loss 0.201).
-6. **Service code** — Deploys FastAPI server scripts for STT and TTS, each exposing `/health` and inference endpoints.
+- `/opt/raphael-multimodal/` — STT and TTS sidecars
+  - `stt/server.py` — faster-whisper FastAPI app
+  - `tts/kokoro/` — Kokoro-82M ONNX model, voices bundle, and `raphael_dsp.json`
+  - `venv/` — Isolated Python virtualenv (faster-whisper, kokoro-onnx, FastAPI, uvicorn, onnxruntime, soundfile, numpy)
+- `/opt/raphael-rag/` — RAG stack
+  - `qdrant_storage/` — Qdrant vector data
+  - `cache/` — Embedding and retrieval cache
+
+### Ansible Playbook
+
+The `migrate-tier0-to-orin-nano.yml` playbook deploys the full sensory and RAG stack:
+
+1. **System deps** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory creation** — Creates the `/opt/raphael-multimodal` and `/opt/raphael-rag` trees owned by user `maynard`.
+3. **Python venv** — Creates isolated virtualenv at `/opt/raphael-multimodal/venv`.
+4. **Pip packages** — Installs `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+5. **Model staging** — Copies pre-staged `kokoro-v1.0.onnx` and `voices-v1.0.bin` from ai-master.
+6. **DSP config** — Writes `raphael_dsp.json` with mathematically fitted parameters (pitch_lift: 1.08, pre_emphasis: 0.085, multi-tap delay with gains, stereo width 6.8 ms, MSE loss 0.201).
+7. **STT server** — Deploys `server.py` with homelab vocabulary prompt for Whisper.
 
 ### Data Flow
 
 ```
 Audio Input → raphael-stt (:8001) → Transcript
                                       ↓
-User Query → raphael-router (:8085) → Intent Classification
+                              raphael-router (:8085)
+                              [Qwen2.5-3B triage]
                                       ↓
-           → raphael-rag (:8002) → Qdrant (:6333) → Context Chunks
+                              raphael-rag (:8002)
+                              [queries Qdrant :6333]
                                       ↓
-           → LLM Tier (agx-orin or maynard) → Response
+                              Tier-1/Tier-2 LLM nodes
                                       ↓
-           → raphael-tts (:8880) → Audio Output
+                              raphael-tts (:8880) → Audio Output
 ```
 
-### RAG Sync Pipeline
+### Recent Changes (Git)
 
-Recent commits show active RAG maintenance:
-- `sync_rag` now includes OtterWiki content and syncs to Qdrant on every commit.
-- Deleted document paths are sent during incremental sync to keep the vector store clean.
-- `rag_search` stays inline when verified lessons match, avoiding redundant lookups.
+- **sync_rag enhancements** — OtterWiki now included in `sync_rag`; deleted document paths sent during incremental sync; Qdrant synced on every commit.
+- **Harness refactor** — 4-phase state machine (PLAN→VALIDATE→EXECUTE→UPDATE_STATE) extracted.
+- **Watchdog hardening** — 2-stage stall abort, ticket dedup, max-seq IDs, and secret redaction.
+- **Tool safety** — TOOL SAFETY INVARIANT synced with `harness_policy.MUTATING_TOOLS`.
 
-### Network Topology
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Node | IP | Role in Flow |
-|------|-----|--------------|
-| `orin-nano` | `192.168.1.116` | STT, TTS, RAG, Router, Qdrant |
-| `agx-orin` | (see inventory) | Tier-2 deep LLM (Qwen4-35B) |
-| `maynard-Z170N-Gaming-5` | (see inventory) | Tier-1 fast LLM (qwen2.5-coder-7b) |
-
-The Orin Nano acts as the **ingress/egress point** for voice and retrieval, while heavier LLM inference is offloaded to the AGX Orin (35B MoE model) or the GTX 1080 Ti node depending on task complexity.
-
-### Drift Status
-
-All eight services show **zero drift** — defined state matches detected state perfectly. The `raphael-router` is detected running with `Qwen2.5-3B-Instruct-Q4_K_M.gguf` loaded on `:8085`, confirming the tier-0 fast-triage role is operational despite being listed as "
+| TLA/Term | Full Name | Why It Matters Here |
+|----------|-----------|---------------------|
+| **SoC** | System on Chip | The Orin NX integrates CPU, GPU, and memory controller on one chip — enables compact edge AI |
+| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; the 465 GB NVMe holds all model weights and vector data |
+| **NFS** | Network File System | Allows other homelab nodes to mount orin
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:23 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:09 PM EST.*
