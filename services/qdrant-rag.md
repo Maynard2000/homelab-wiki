@@ -35,32 +35,28 @@ The Raphael RAG stack gives the LLM semantic memory over the homelab. It pairs a
 
 Qdrant runs as a Docker container named `raphael-qdrant` with `--restart unless-stopped`. It stores **384-dimensional vectors** using cosine distance in a collection called `homelab_knowledge`. The container maps host port `6333` to the internal Qdrant API and bind-mounts `/opt/raphael-rag/qdrant_storage` to `/qdrant/storage` inside the container, ensuring vectors survive restarts.
 
-Qdrant is a purpose-built vector similarity engine. Instead of matching keywords, it finds semantically similar text by comparing high-dimensional embeddings—numerical fingerprints of meaning. When Raphael needs to answer "How do I configure the PXE boot server?", Qdrant returns the chunks whose embeddings are closest (by cosine distance) to the query embedding, even if the exact words don't appear.
-
 ### Raphael-RAG FastAPI Sidecar
 
-The sidecar (`server.py`) is a lightweight FastAPI application running on port `8002` inside a dedicated Python virtualenv at `/opt/raphael-rag/venv`. It exposes two primary endpoints:
+The sidecar (`server.py`) is a Python FastAPI application served via Uvicorn on port `8002`. It exposes two main endpoints:
 
-- **`POST /index`** — Accepts a batch of documents (with `source`, `path`, `text` fields), chunks them into overlapping passages, generates embeddings via FastEmbed, and upserts the resulting vectors into Qdrant. Also accepts a `deleted` list to remove stale vectors and a `reset` flag for full rebuilds.
-- **`POST /search`** — Takes a query string, embeds it (with the BGE query prefix `"Represent this sentence for searching relevant passages: "`), queries Qdrant for the top-k most similar chunks, and returns them with source attribution.
+- **`POST /index`** — Accepts a batch of documents (with `source`, `path`, `text` fields), chunks them, generates embeddings via FastEmbed, and upserts vectors into Qdrant. Also accepts a `deleted` list and a `reset` flag for full rebuilds.
+- **`POST /search`** — Accepts a query string, optional filters (`source`, `status`, `project`, `target_hw`), and a `limit`. It embeds the query, performs a cosine-similarity search in Qdrant, and returns the top-k matching chunks.
 
-The embedding model is **`BAAI/bge-small-en-v1.5`**, a 384-dimensional sentence-transformer optimized for retrieval tasks. FastEmbed handles model loading and inference, caching the ONNX weights in `/opt/raphael-rag/cache`.
+The embedding model is **`BAAI/bge-small-en-v1.5`**, a lightweight 384-dimension model cached at `/opt/raphael-rag/cache`. A query prefix (`"Represent this sentence for searching relevant passages: "`) is prepended to search queries for better retrieval accuracy.
 
 ### Sync Client (`sync_rag.py`)
 
-This is the orchestration script that runs on `ai-master`. It:
+This tool runs on `ai-master` and orchestrates the indexing pipeline:
 
 1. **Collects documents** from three sources:
    - `homelab-iac` repo (local `~/homelab-iac`)
    - `lab-runner` repo (local `~/lab-runner`)
-   - **OtterWiki** (remote, via SSH to `WIKI_HOST`, reading `/opt/otterwiki/app-data/repository`)
-2. **Filters** to allowed extensions (`.md`, `.yaml`, `.yml`, `.py`), skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage`.
+   - **OtterWiki** (remote, via SSH to `WIKI_HOST` at `/opt/otterwiki/app-data/repository`)
+2. **Filters** to allowed extensions (`.md`, `.yaml`, `.yml`, `.py`), skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` directories.
 3. **Redacts secrets** via `redact_text()` before indexing.
-4. **Computes SHA-256 hashes** per document and compares against `~/.cache/raphael_rag_hashes.json` to identify only changed/new files.
-5. **Detects deletions** by comparing stale keys (present in previous hash cache but absent from current collection).
-6. **POSTs** the delta (new/changed docs + deleted paths) to `RAG_URL/index` on `agx-orin:8002`.
-
-Recent commits added OtterWiki inclusion (`aafa184`) and deleted-document path forwarding (`dfe0085`), ensuring the index stays in sync with the wiki and removes orphaned vectors.
+4. **Computes SHA-256 hashes** per document and compares against `~/.cache/raphael_rag_hashes.json` to identify only changed files (incremental sync).
+5. **Detects deletions** by comparing current keys against previous hash cache.
+6. **POSTs** the delta (new/changed docs + deleted paths) to `RAG_URL/index`.
 
 ---
 
@@ -68,49 +64,54 @@ Recent commits added OtterWiki inclusion (`aafa184`) and deleted-document path f
 
 ### Deployment via Ansible
 
-The canonical playbook is **`deploy-orin-rag.yml`**, targeting `hosts: agx-orin`. It performs these steps:
+The playbook `deploy-orin-rag.yml` handles full provisioning:
 
-1. Creates directory structure under `/opt/raphael-rag/` (root, `qdrant_storage`, `cache`).
-2. Runs the Qdrant Docker container (`qdrant/qdrant:latest`) with port mapping `6333:6333` and volume mount for persistence.
-3. Creates a Python venv at `/opt/raphael-rag/venv`.
-4. Installs `fastapi`, `uvicorn[standard]`, `qdrant-client`, and `fastembed` into the venv.
-5. Writes `server.py` to `/opt/raphael-rag/server.py`.
+1. Creates directory structure under `/opt/raphael-rag/`
+2. Launches the Qdrant Docker container (idempotent — checks if container exists)
+3. Creates a Python venv at `/opt/raphael-rag/venv`
+4. Installs `fastapi`, `uvicorn[standard]`, `qdrant-client`, and `fastembed`
+5. Writes `server.py` to `/opt/raphael-rag/server.py`
 
-The sidecar is started via Uvicorn (typically as a systemd service or manual launch). The Qdrant container uses Docker's `--restart unless-stopped` policy for resilience.
-
-### Data Flow Diagram
+### Data Flow
 
 ```
 ai-master (sync_rag.py)
-    │
-    ├─ Reads ~/homelab-iac/**/*.md,*.yaml,*.py
-    ├─ Reads ~/lab-runner/**/*.md,*.yaml,*.py
-    ├─ SSH → WIKI_HOST → reads OtterWiki *.md files
-    │
-    ├─ SHA-256 diff against ~/.cache/raphael_rag_hashes.json
-    │
-    └─ POST http://192.168.1.128:8002/index
-            │
-            ▼
-    agx-orin:8002 (Raphael-RAG Sidecar)
-            │
-            ├─ Chunks text (overlapping passages)
-            ├─ Embeds via BAAI/bge-small-en-v1.5 (384-dim)
-            ├─ Upserts vectors → localhost:6333 (Qdrant)
-            │
-            ▼
-    agx-orin:6333 (Qdrant Docker Container)
-            │
-            └─ Persists to /opt/raphael-rag/qdrant_storage
+  │
+  ├─ Reads homelab-iac, lab-runner locally
+  ├─ SSHs to WIKI_HOST for OtterWiki .md files
+  │
+  └─ POST /index ──► agx-orin:8002 (Raphael-RAG sidecar)
+                          │
+                          ├─ Chunks & embeds via FastEmbed (bge-small-en-v1.5)
+                          └─ Upserts vectors ──► localhost:6333 (Qdrant)
 ```
 
-### Search Flow (Inference Time)
+At query time, Raphael's harness calls `rag_search` which hits `POST /search` on the same sidecar, retrieving relevant chunks to ground LLM responses.
 
-When Raphael needs context during a conversation:
+### Key Configuration (from `config.py`)
 
-1. The harness calls `rag_search` with the user's query.
-2. `sync_rag.py` (or the harness directly) POSTs to `http://192.168.1.128:8002/search`.
-3. The sidecar embeds the query with the BGE prefix, queries Qdrant for top
+- `RAG_URL` = `http://192.168.1.128:8002`
+- `ORIN_HOST` = `192.168.1.128`
+- `WIKI_HOST` = `ORIN_NANO_HOST` (`192.168.1.116`)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:51 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|-----------|-----------|---------------------|
+| **RAG** | Retrieval-Augmented Generation | Lets the LLM cite real homelab docs instead of hallucinating |
+| **API** | Application Programming Interface | The HTTP contract between sync client and sidecar |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used to detect file changes for incremental sync |
+| **SSH** | Secure Shell | Protocol used to fetch OtterWiki docs remotely |
+| **IaC** | Infrastructure as Code | The `homelab-iac` repo indexed is itself IaC |
+| **KV** | Key-Value | Hash cache maps file paths (keys) to digests (values) |
+| **TTL** | Time To Live | Docker `--restart unless-stopped` ensures Qdrant stays alive |
+| **NVMe** | Non-Volatile Memory Express | Qdrant storage lives on fast local NVMe for low-latency vector search |
+| **GGUF** | GPT-Generated Unified Format | Not used by RAG directly, but the embedding model is cached alongside GGUF models |
+| **ONNX** | Open Neural Network Exchange | FastEmbed uses ONNX runtime internally for efficient inference |
+| **Cosine Distance** | — | Similarity metric; vectors closer to 0 are more similar |
+| **Ups
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:37 PM EST.*
