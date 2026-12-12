@@ -43,58 +43,68 @@ The entrypoint. Exposes two endpoints:
 
 ### 2. Python Parser (`parsers/py_parser.py`)
 
-Uses Python's stdlib `ast` module to walk every `.py` file in the tarball. Extracts classes, functions, imports, and decorators — producing a compact structural summary without needing a full language server.
+Uses Python's stdlib `ast` module to walk every `.py` file and extract:
+
+- Function and class signatures (names, arguments, decorators)
+- Import statements (what each file depends on)
+- Top-level assignments and constants
+
+This produces a compact structural summary without needing to ship the full source to an LLM.
 
 ### 3. Web Parsers (`parsers/web_parser.py`)
 
-Three sub-parsers for front-end files:
+Three sub-parsers handle front-end files:
 
-- **`parse_html`** — Processes `.html` / `.htm` files
-- **`parse_css`** — Processes `.css` files
-- **`parse_js`** — Processes `.js` files
+- **`parse_html`** — Extracts element IDs, classes, and structural hierarchy from `.html`/`.htm` files.
+- **`parse_css`** — Pulls selector names and property blocks from `.css` files.
+- **`parse_js`** — Identifies function declarations, exports, and key patterns in `.js` files.
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Handles `.json`, `.yml`, and `.yaml` files, extracting key-value configuration structures.
+Handles `.json`, `.yml`, and `.yaml` files, extracting key-value pairs and nested structure into a flat map. This feeds the **Config Key Map** used by the contract report.
 
 ### 5. Contract Builder (`contract.py`)
 
-- **`build_contract_report`** — Cross-references parsed data to produce a contract report (e.g., API route definitions, config key usage).
-- **`render_markdown`** — Converts parsed structures into LLM-ready Markdown.
-- **`render_config_section`** — Appends a dedicated config summary section.
+Three functions tie everything together:
+
+- **`build_contract_report`** — Cross-references parsed data to detect broken imports, missing CSS selectors, orphaned routes, and other contract violations.
+- **`render_markdown`** — Produces LLM-ready Markdown from the parsed structures and contract findings.
+- **`render_config_section`** — Appends a formatted config summary to the Markdown output.
 
 ---
 
-## How It Works Under the Hood
+## How It Is Deployed & Wired Together
 
-### Request Flow
+### Deployment Flow
 
-1. **Tarball Upload** — The caller (Raphael's Scout pipeline) sends a `.tar` archive via `POST /map`.
-2. **SHA-256 Dedup** — The raw bytes are hashed. If the digest exists in the in-memory LRU cache (`OrderedDict`, max 16 entries), the cached result is returned immediately with `cache_hit: true`.
-3. **Tar Extraction** — The archive is opened in-memory (`io.BytesIO`). Files in ignored directories (`.git`, `__pycache__`, `venv`, `node_modules`, etc.) are skipped.
-4. **Extension Filter** — Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are processed.
-5. **Dispatch to Parsers** — Each file is routed to the appropriate parser based on extension. Results accumulate in a `parsed` dict keyed by language type.
-6. **Contract & Markdown** — `build_contract_report()` runs on the parsed data, then Markdown is rendered for LLM consumption.
-7. **Cache & Return** — The full response (SHA, file count, contract, parsed structures, Markdown) is stored in the LRU cache and returned as JSON.
+1. **Ansible playbook** (`deploy_mapper.yml`) SSHes into `orin-nano` (`192.168.1.116`).
+2. Creates `/opt/raphael-mapper`, sets up an isolated Python `venv`, and copies source files.
+3. Installs the `raphael-mapper.service` systemd unit running under the unprivileged `raphael` user.
+4. Enables and starts the service on port `8003`.
 
-### Response Shape
+### Request Lifecycle
 
-```json
-{
-  "sha256": "<hash>",
-  "cache_hit": false,
-  "files_parsed": 42,
-  "contract": { ... },
-  "parsed": { "python": [...], "html": [...], ... },
-  "markdown": "# Repo Map\n..."
-}
+1. A caller (typically the Scout & Surgeon pipeline) sends a `POST /map` with a `.tar.gz` archive of the target repo.
+2. `main.py` computes a **SHA-256** hash of the raw bytes. If the hash matches a cached entry, it returns the cached result immediately (`cache_hit: true`).
+3. On cache miss, the tarball is extracted in memory (`io.BytesIO`), skipping ignored directories (`.git`, `node_modules`, `venv`, etc.) and dot-prefixed paths.
+4. Each file is dispatched to the appropriate parser by extension (`.py`, `.html`, `.css`, `.js`, `.json`, `.yml`, `.yaml`).
+5. The contract builder cross-references all parsed data and generates a violation report.
+6. The response — containing `sha256`, `files_parsed`, `contract`, `parsed`, and `markdown` — is cached in an **LRU cache** (max 16 entries) and returned.
+
+### Data Flow Diagram
+
+```
+Tarball Upload → SHA-256 Dedup → Tar Extract → Parser Dispatch
+    → AST / HTML / CSS / JS / Config Maps
+    → Contract Report (cross-ref violations)
+    → Markdown Render → JSON Response (+ LRU Cache)
 ```
 
-### Deployment & Wiring
+### Key Design Decisions
 
-- **Ansible** (`deploy_mapper.yml`) provisions the `/opt/raphael-mapper` directory, creates the isolated `venv`, installs dependencies, and deploys the systemd unit.
-- **systemd** (`raphael-mapper.service`) runs the FastAPI app via `uvicorn` on port `8003`, bound to the `raphael` user.
-- The service is **stateless by design** — the only state is the in-memory LRU cache, which is ephemeral and resets on restart. No database or persistent storage is required.
+- **Stateless by design**: No database or persistent storage. The in-memory LRU cache (`OrderedDict`, max 16 entries) provides fast repeat lookups but is lost on restart.
+- **Memory-only extraction**: Tarballs are read into `io.BytesIO` — nothing is written to disk, keeping the attack surface minimal.
+- **Token efficiency**: The entire point is to compress a multi-file repo into ~1.5k–3k tokens of structured Markdown that an LLM can reason over, avoiding the cost of reading every file individually.
 
 ---
 
@@ -102,18 +112,16 @@ Handles `.json`, `.yml`, and `.yaml` files, extracting key-value configuration s
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code syntax. `raphael-mapper` parses repos into ASTs so the LLM can reason about code structure without reading every line. |
-| **API** | Application Programming Interface | The HTTP interface (`/health`, `/map`) that other Raphael services call to use the mapper. |
-| **LRU** | Least Recently Used | The cache eviction policy — when the 16-entry cache is full, the oldest unused entry is dropped. Keeps memory bounded. |
-| **LLM** | Large Language Model | The consumer of the mapper's Markdown output. Compact AST maps let the LLM understand a repo within tight token budgets. |
-| **SHA** | Secure Hash Algorithm | SHA-256 is used to fingerprint tarball contents for cache deduplication — identical repos return instantly. |
-| **venv** | Virtual Environment | An isolated Python environment at `/opt/raphael-mapper` preventing dependency conflicts with other services on `orin-nano`. |
+| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code structure. `raphael-mapper` walks ASTs to extract signatures and imports without reading full files. |
+| **API** | Application Programming Interface | The HTTP interface (`/health`, `/map`) that other services call to use the mapper. |
+| **LRU** | Least Recently Used | The cache eviction policy — when the 16-entry cache is full, the oldest unused entry is dropped first. |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used to fingerprint tarball contents for deduplication. Same repo = same hash = instant cache hit. |
+| **JSON** | JavaScript Object Notation | The response format — structured, machine-readable output that both programs and LLMs can consume. |
+| **YAML** | YAML Ain't Markup Language | One of the config file formats parsed by the config parser (`.yml`/`.yaml`). |
+| **LLM** | Large Language Model | The downstream consumer — the Markdown output is formatted specifically for LLM token efficiency. |
+| **venv** | Virtual Environment | Python's isolated package environment. Keeps `raphael-mapper`'s dependencies separate from other services on `orin-nano`. |
 | **IaC** | Infrastructure as Code | The Ansible playbook (`deploy_mapper.yml`) that provisions and configures the service automatically. |
-| **JSON** | JavaScript Object Notation | The structured response format returned by the API. |
-| **YAML** | YAML Ain't Markup Language | Config file format parsed by the config parser; also used in Ansible playbooks and `profile_infra.yaml`. |
-| **stdlib** | Standard Library | Python's built-in `ast` module — no external parsing dependency needed for Python files. |
-| **Tar** | Tape Archive | The input format — repositories are packed into `.tar` archives and uploaded to the mapper. |
-| **HTTP** | HyperText Transfer Protocol | The transport protocol for the FastAPI endpoints. |
+| **TTL** | Time to Live | Not explicitly used here, but relevant to caching concepts. The LRU cache has no TTL — entries persist until evicted by capacity or service restart
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 12:52 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:38 PM EST.*
