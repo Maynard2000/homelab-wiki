@@ -39,51 +39,67 @@ Installs `ffmpeg`, `yt-dlp`, `espeak-ng`, `py3-onnxruntime`, `py3-numpy`, `curl`
 
 ### Ubuntu GPU Piper Server (`deploy_raphael_tts_ubuntu.yml`)
 
-Installs system dependencies via `apt` (`ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`). Creates a Python virtual environment at `/opt/piper/venv` and installs `numpy` and `onnxruntime-gpu`. Downloads the same en_US-amy-medium voice model into `/opt/piper/voices/`. Deploys a **`server.py`** — a `ThreadingHTTPServer` that loads the ONNX model with `CUDAExecutionProvider` (falling back to CPU), converts text to phoneme IDs via `espeak-ng --ipa=3`, runs GPU inference, and returns WAV audio over HTTP.
+Installs system dependencies via `apt` (`ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`). Creates a Python virtual environment at `/opt/piper/venv` and installs `numpy` and `onnxruntime-gpu`. Downloads the same en_US-amy-medium voice model into `/opt/piper/voices/`. Deploys a **`server.py`** HTTP server that:
+
+- Loads the ONNX model with `CUDAExecutionProvider` (GPU) falling back to `CPUExecutionProvider`.
+- Converts text → phoneme IDs via `espeak-ng --ipa=3`.
+- Runs inference through ONNX Runtime and returns audio.
 
 ### GPT-SoVITS Deployment (`deploy-gpt-sovits.yml`)
 
-Targets `orin-nano`. Installs build tools (`git`, `git-lfs`, `cmake`, `build-essential`), audio libraries (`ffmpeg`, `sox`, `libsox-fmt-all`), and CUDA 12.6 libraries (`cuda-libraries-12-6`, `libcudnn9-cuda-12`, `cuda-cupti-12-6`). Clones the GPT-SoVITS repo from `RVC-Boss/GPT-SoVITS` on GitHub, creates a Python venv at `/opt/gpt-sovits/venv`, and installs Jetson-specific wheels from `nicolofranceschi/jetson-wheels` (jp6-cu126 release). Registers a `gpt-sovits-backend.service` systemd unit targeting `multi-user.target`.
+Targets `orin-nano`. Installs build tools (`git`, `git-lfs`, `cmake`, `build-essential`), audio libraries (`ffmpeg`, `sox`, `libsox-fmt-all`), and CUDA 12.6 libraries (`cuda-libraries-12-6`, `libcudnn9-cuda-12`, `cuda-cupti-12-6`). Clones the GPT-SoVITS repo from `RVC-Boss/GPT-SoVITS` and installs Jetson-specific wheels from `nicolofranceschi/jetson-wheels` (jp6-cu126). Sets up a systemd service (`gpt-sovits-backend.service`) listening on port **9880**.
 
 ### GPT-SoVITS Fine-Tuning (`finetune-gpt-sovits.yml`)
 
-Stops `raphael-tts` and `gpt-sovits-backend` to free the Orin Nano's unified memory. Ensures a training directory at `/opt/raphael-tts-dataset/train_sage`, copies `run_sage_finetune.py` from the repo, and runs FP32 fine-tuning (SoVITS + GPT stages) with a 1800-second async timeout. After training, restarts both services and waits for port 9880 to open (120-second timeout).
+Stops inference services (`raphael-tts`, `gpt-sovits-backend`) to free the Orin Nano's unified memory. Copies a fine-tuning pipeline script (`run_sage_finetune.py`) to `/opt/raphael-tts-dataset/train_sage/`. Runs dataset prep and FP32 fine-tuning (SoVITS + GPT) asynchronously (up to 1800s, polling every 15s). Restarts both services with the new weights and waits for port 9880 to open.
 
 ### Nightly Voice Optimizer (`nightly-tts-train.yml`)
 
-Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`. Creates a sudoers drop-in at `/etc/sudoers.d/raphael-tts-train` granting `maynard` passwordless `systemctl start/stop/restart` for `gpt-sovits-backend` and `raphael-tts` only. Installs `raphael-tts-nightly-train.service` (type `oneshot`, user `maynard`) and enables a daily timer at **03:00 AM**.
+Deploys `autonomous_voice_optimizer.py` to `orin-nano`. Configures a **sudoers rule** allowing user `maynard` to start/stop/restart `gpt-sovits-backend` and `raphael-tts` without a password. Installs a **systemd oneshot service** (`raphael-tts-nightly-train.service`) and a **timer** that triggers daily at **03:00 AM**. The optimizer runs autonomously, retraining the voice model overnight.
 
-### GPT-SoVITS Removal (`remove-gpt-sovits.yml`)
+### Removal Playbook (`remove-gpt-sovits.yml`)
 
-A rollback playbook that restores the original Kokoro TTS `server.py` from a `.kokoro.bak` backup, stops and disables `raphael-tts-nightly-train.timer`, `raphael-tts-nightly-train.service`, and `gpt-sovits-backend.service`, and removes `/opt/gpt-sovits` and `/opt/raphael-tts-dataset`.
+A cleanup playbook that stops and disables `gpt-sovits-backend.service`, `raphael-tts-nightly-train.service`, and `raphael-tts-nightly-train.timer`. Removes directories `/opt/gpt-sovits` and `/opt/raphael-tts-dataset`. Restores the original Kokoro TTS `server.py` from a `.kokoro.bak` backup.
 
 ---
 
 ## 4. How It Is Wired Together
 
-### Playbook → Node Mapping
+### Systemd Units on `orin-nano`
 
-| Playbook | Target Host |
-|----------|-------------|
-| `deploy_raphael_tts_alpine.yml` | `worker-01` (via `target_worker` var) |
-| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` (via `target_worker` var) |
-| `deploy-gpt-sovits.yml` | `orin-nano` |
-| `finetune-gpt-sovits.yml` | `orin-nano` |
-| `nightly-tts-train.yml` | `orin-nano` |
-| `remove-gpt-sovits.yml` | `orin-nano` (`192.168.1.116`) |
+| Unit | Type | Purpose |
+|------|------|---------|
+| `raphael-tts` | service | Kokoro-82M inference (port 8880) |
+| `gpt-sovits-backend` | service | GPT-SoVITS inference (port 9880) |
+| `raphael-tts-nightly-train.service` | oneshot | Voice optimizer script |
+| `raphael-tts-nightly-train.timer` | timer | Triggers optimizer at 03:00 daily |
 
 ### Data Flow
 
-1. **Voice model acquisition** — All three nodes pull the en_US-amy-medium `.onnx` + `.onnx.json` from HuggingFace (URLs base64-encoded in playbook vars to prevent clipboard stripping).
-2. **Reference audio** — `extract_ref.sh` on `worker-01` downloads a YouTube clip, extracts a timestamp range, and normalizes it to a 22050 Hz mono WAV for use as a voice cloning reference.
-3. **Inference path** — `raphael_speak.py` (Alpine) and `server.py` (Ubuntu) both use `espeak-ng` for grapheme-to-phoneme conversion, then run ONNX Runtime inference (CPU on Alpine, CUDA on Ubuntu) to produce audio.
-4. **Fine-tuning pipeline** — On `orin-nano`, `finetune-gpt-sovits.yml` stops inference services, runs `run_sage_finetune.py` against isolated clips in `/opt/raphael-tts-dataset/isolated`, then restarts services with updated weights.
-5. **Nightly optimization** — The 03:00 AM timer triggers `autonomous_voice_optimizer.py`, which can autonomously restart services via the scoped sudoers rule to retrain and redeploy.
+1. **Text input** arrives at the TTS HTTP server (Kokoro on 8880 or GPT-SoVITS on 9880).
+2. **Phoneme conversion** uses `espeak-ng` to produce IPA phoneme IDs.
+3. **ONNX Runtime** (GPU-accelerated on Ubuntu/Orin, CPU on Alpine) runs inference.
+4. **Audio output** is returned as WAV.
+5. **Nightly optimizer** retrains GPT-SoVITS weights using verified reference clips, then restarts services.
 
-### Systemd Units on `orin-nano`
+### Key Paths
 
-- `raphael-tts` — Kokoro-82M inference server (port 8880)
-- `gpt-sovits-backend` — GPT-SoVITS inference backend (port 98
+- `/opt/raphael-tts/` — Alpine TTS scripts and models
+- `/opt/piper/` — Ubuntu GPU Piper server and venv
+- `/opt/raphael-multimodal/tts/` — Orin Nano Kokoro server + backup
+- `/opt/gpt-sovits/` — GPT-SoVITS repo and venv
+- `/opt/raphael-tts-dataset/` — Training data and fine-tuning scripts
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:10 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | The core capability — converting written text into spoken audio for voice responses |
+| **ONNX** | Open Neural Network Exchange | An open format for ML models; allows the same voice model to run on CPU (Alpine) and GPU (Ubuntu/Orin) without recompilation |
+| **GPU** | Graphics Processing Unit | Accelerates neural network inference; critical for real-time TTS on `thinkpad-p53` and `orin-nano` |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; version
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 12:58 AM EST.*
