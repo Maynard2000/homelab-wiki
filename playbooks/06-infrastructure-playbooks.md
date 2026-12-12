@@ -24,74 +24,60 @@ The homelab is managed as code through an Ansible-based Infrastructure-as-Code (
 Network-wide DNS filtering. Blocks ads, trackers, and unwanted domains before they reach any device. Runs as `pihole-FTL` (systemd), with a Docker Compose stack at `/opt/infra/docker-compose.yml` for companion containers. IPv4 forwarding is enabled via sysctl (`/etc/sysctl.d/99-tailscale.conf`) to support Tailscale subnet routing.
 
 ### Tailscale Subnet Router
-The playbook `harden-tailscale-router.yml` persists Tailscale subnet routing on the Pi-hole node. It:
-
-- Writes `net.ipv4.ip_forward=1` and `net.ipv6.conf.all.forwarding=1` into `/etc/sysctl.d/99-tailscale.conf` so the kernel forwards packets between the Tailscale mesh and the LAN (`192.168.1.0/24`).
-- Creates a systemd drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` that appends `--advertise-routes` to every `tailscaled` start, ensuring subnet routes survive reboots without manual intervention.
+The playbook `harden-tailscale-router.yml` persists Tailscale subnet routing on the Pi-hole node. It writes a systemd drop-in at `/etc/systemd/system/tailscaled.service.d/advertise-routes.conf` so that every `tailscaled` start re-enforces route advertisement for the LAN subnet `192.168.1.0/24`. It also sets `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding` to `1` via sysctl, ensuring the node can route traffic between the Tailscale mesh and the local network.
 
 ### Alpine Appliance
-A minimal edge node configured by `appliance.yml`. It installs a lean package set (dnsmasq, iptables, openssh, python3, git, sudo) via `apk`, grants passwordless sudo to user `maynard` and the `wheel` group, and enables core OpenRC services (`sshd`, `acpid`, `syslog`). This node acts as a lightweight network utility box—DNS caching, firewall rules, or task runner—without the overhead of a full OS.
+A minimal edge node configured via `appliance.yml`. Installs a curated package set (dnsmasq, iptables, openssh, python3, git, curl, openssl, py3-pip) using `community.general.apk`. Configures passwordless sudo for the `maynard` user and the `wheel` group. Enables and starts essential OpenRC services: `sshd`, `acpid`, and `syslog`.
 
-### z170n — LLM Inference & Piper Voice Training
-The heaviest node. The playbook `deploy_raphael_train_z170n.yml` deploys the **Piper voice training pipeline** on the GTX 1080 Ti:
-
-- **System deps:** ffmpeg, espeak-ng, libsndfile, build-essential, python3-venv.
-- **Python ML stack** (in `/opt/raphael-train/.venv`): numpy, scipy, soundfile, librosa, demucs, speechbrain, faster-whisper, pytorch-lightning, onnxruntime.
-- **Piper repo** cloned from `github.com/rhasspy/piper` into `/opt/raphael-train/piper`, with `piper-train` installed in editable mode and the `monotonic_align` Cython extension compiled.
-- **Base checkpoint:** `en_US-amy-medium` (epoch 1999, step 164000) downloaded from Hugging Face for transfer learning.
-- **Training runner** (`run_training.sh`): a wrapper that pauses `llama-server` during training to free GPU VRAM, then resumes it afterward.
+### z170n — Piper Voice Training Pipeline
+Deployed via `deploy_raphael_train_z170n.yml`. Installs system audio/build dependencies (ffmpeg, espeak-ng, libsndfile, build-essential), clones the Piper repository from GitHub, and creates an isolated Python virtualenv at `/opt/raphael-train/.venv` with the full ML/audio stack (numpy, scipy, librosa, demucs, speechbrain, faster-whisper, pytorch-lightning, onnxruntime). Downloads a base `en_US-amy-medium` checkpoint for transfer learning. A background runner script (`run_training.sh`) pauses `llama-server` during training to free GPU memory, then resumes it afterward.
 
 ### OtterWiki
-A self-hosted wiki running via Docker Compose at `/opt/otterwiki/docker-compose.yml`, with persistent data in `/opt/otterwiki/app-data/`. Recent commits added OtterWiki to `sync_rag` and sync Qdrant on every commit, meaning wiki pages are automatically indexed into the RAG (Retrieval-Augmented Generation) knowledge base.
+A self-hosted wiki running via Docker Compose at `/opt/otterwiki/docker-compose.yml`, with persistent data in `/opt/otterwiki/app-data/`. Recent commits added OtterWiki to `sync_rag` and sync Qdrant on every commit, making wiki content searchable via the RAG pipeline.
 
 ### Cluster Health
-The `cluster-health.yml` playbook runs against **all hosts** and checks uptime, disk usage (`df -h`), and memory usage (`free -h`). It's a lightweight observability baseline—no alerting, just a quick snapshot you can run before or after changes.
+The `cluster-health.yml` playbook runs against all hosts. It checks system uptime, disk usage (`df -h`), and memory usage (`free -h`), displaying results via `debug` output. This provides a quick observability snapshot across the entire fleet.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Ansible Playbook Structure
 
-All playbooks live in `~/homelab-iac/playbooks/` and target hosts via `inventory.ini`. Key playbooks:
+All playbooks live under `~/homelab-iac/playbooks/` and are invoked with:
 
-| Playbook | Target | What It Does |
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini playbooks/<name>.yml
+```
+
+Key playbooks and their targets:
+
+| Playbook | Target Host(s) | What It Does |
 |---|---|---|
-| `otterwiki.yml` | OtterWiki node | Deploys/configures OtterWiki |
-| `pihole.yml` | Pi-hole node | Installs Pi-hole, Docker stack |
-| `appliance.yml` | Appliance | Alpine baseline setup |
-| `deploy_raphael_train_z170n.yml` | z170n | Piper training pipeline |
-| `cluster-health.yml` | All | Uptime/disk/memory check |
-| `harden-tailscale-router.yml` | Pi-hole | Tailscale subnet routing |
+| `pihole.yml` | `pihole` | Installs Pi-hole v6, Docker, companion stack |
+| `appliance.yml` | `appliance` | Configures Alpine edge node packages & services |
+| `harden-tailscale-router.yml` | `pihole` | Persists Tailscale subnet routing & sysctl |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Deploys Piper voice training pipeline |
+| `otterwiki.yml` | OtterWiki node | Deploys OtterWiki via Docker Compose |
+| `cluster-health.yml` | `all` | Uptime, disk, memory health check |
 
-### Data Flow: Wiki → RAG → LLM
+### Data Flow: OtterWiki → RAG
 
-1. **OtterWiki** stores documentation pages in `/opt/otterwiki/app-data/`.
-2. **`sync_rag`** (triggered on every Git commit) indexes wiki content into **Qdrant** (vector database).
-3. **`rag_search`** queries Qdrant inline when verified lessons match, feeding context to the LLM.
-4. Deleted document paths are sent during incremental sync to keep the vector store clean.
+Recent commits (`aafa184`, `dfe0085`) wired OtterWiki into the RAG sync pipeline:
 
-### Migration Workflow (OtterWiki)
+1. **OtterWiki content** is stored in `/opt/otterwiki/app-data/`.
+2. **`sync_rag`** now includes OtterWiki as a source and sends deleted document paths during incremental syncs.
+3. **Qdrant** (vector database) is synced on every commit, keeping embeddings current.
 
-The runbook `migrate-otterwiki.md` documents the full migration path:
+### Migration Runbook
 
-1. Stop container: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
-2. Sync data: `rsync -aHAX --numeric-ids` to target node
-3. Update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
-4. Verify with `--check --diff`, then apply
-5. Confirm `http://wiki.home` loads correctly
+The `migrate-otterwiki.md` runbook documents a four-step process: stop the container, rsync app-data with `--numeric-ids` to preserve UIDs, update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, then verify `http://wiki.home` loads correctly.
 
-### GPU Resource Coordination
+### Recent Hardening & Refactors
 
-The z170n training runner (`run_training.sh`) detects whether `llama-server` is running, pauses it during Piper training to avoid OOM (Out of Memory) on the GTX 1080 Ti's 11 GB VRAM, then restarts it afterward. This is a manual coordination pattern—no systemd dependency between the two services.
-
-### Recent Hardening Changes
-
-Recent commits show active development on the harness and watchdog:
-
-- **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) extracted in the harness for safer automation.
-- **2-stage stall abort** in the watchdog with ticket dedup, max-seq IDs, and secret redaction.
-- **Tool safety invariant** synced with `harness_policy.MUTATING_TOOLS` to prevent unintended mutations.
+- **Watchdog & Tickets** (`dac8ccd`): 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction.
+- **Harness State Machine** (`3b90bcc`): Refactored into a 4-phase state machine: PLAN → VALIDATE → EXECUTE → UPDATE_STATE.
+- **Tool Safety Invariant** (`f29edaa`): Synced `TOOL SAFETY INVARIANT` prompt with `harness_policy.MUTATING_TOOLS`.
 
 ---
 
@@ -99,8 +85,15 @@ Recent commits show active development on the harness and watchdog:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The entire homelab is defined in Ansible YAML + Git—no manual server config |
-| **DNS** | Domain Name System | Pi-hole
+| **IaC** | Infrastructure as Code | The entire homelab is defined in Git-managed Ansible playbooks — no manual server config. |
+| **DNS** | Domain Name System | Pi-hole intercepts DNS queries to block ads/trackers network-wide. |
+| **VPN** | Virtual Private Network | Tailscale creates an encrypted mesh VPN connecting all nodes. |
+| **ML** | Machine Learning | The z170n runs ML training pipelines (Piper voice model). |
+| **LLM** | Large Language Model | `llama-server` runs local LLM inference on the z170n GPU. |
+| **RAG** | Retrieval-Augmented Generation | Wiki and doc content is embedded into Qdrant so the LLM can retrieve context. |
+| **UID** | User Identifier | OtterWiki migration preserves container UIDs via `rsync --numeric-ids`. |
+| **sysctl** | System Control | Kernel parameters (IP forwarding) are persisted via `/etc/sysctl.d/` files. |
+| **FTL** | Fast Telemetry Layer | Pi
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:35 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:25 PM EST.*
