@@ -39,56 +39,60 @@ Installs `ffmpeg`, `yt-dlp`, `espeak-ng`, `py3-onnxruntime`, `py3-numpy`, `curl`
 
 ### Ubuntu GPU Piper Server (`deploy_raphael_tts_ubuntu.yml`)
 
-Installs system dependencies via `apt` (`ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`). Creates a Python virtual environment at `/opt/piper/venv` and installs `numpy` and `onnxruntime-gpu`. Downloads the same en_US-amy-medium voice model into `/opt/piper/voices/`. Deploys a **`server.py`** HTTP server that:
+Installs system dependencies via `apt`, creates a Python virtual environment at `/opt/piper/venv` with `onnxruntime-gpu` and `numpy`, and downloads the same en_US-amy-medium voice model into `/opt/piper/voices/`. Deploys a **`server.py`** HTTP server that:
 
-- Loads the ONNX model with `CUDAExecutionProvider` (GPU) falling back to `CPUExecutionProvider`.
+- Loads the ONNX model with `CUDAExecutionProvider` for GPU-accelerated inference.
 - Converts text → phoneme IDs via `espeak-ng --ipa=3`.
-- Runs inference through ONNX Runtime and returns audio.
+- Runs the ONNX session and streams WAV audio back over HTTP.
+
+This node serves as the primary GPU-backed synthesis endpoint for the homelab.
 
 ### GPT-SoVITS Deployment (`deploy-gpt-sovits.yml`)
 
-Targets `orin-nano`. Installs build tools (`git`, `git-lfs`, `cmake`, `build-essential`), audio libraries (`ffmpeg`, `sox`, `libsox-fmt-all`), and CUDA 12.6 libraries (`cuda-libraries-12-6`, `libcudnn9-cuda-12`, `cuda-cupti-12-6`). Clones the GPT-SoVITS repo from `RVC-Boss/GPT-SoVITS` and installs Jetson-specific wheels from `nicolofranceschi/jetson-wheels` (jp6-cu126). Sets up a systemd service (`gpt-sovits-backend.service`) listening on port **9880**.
+Targets `orin-nano`. Installs heavy build and audio libraries (`cmake`, `build-essential`, `libopenblas-dev`, `ffmpeg`, `sox`, CUDA 12.6 libraries, cuDNN 9). Clones the GPT-SoVITS repository from GitHub, sets up a Python venv at `/opt/gpt-sovits/venv`, and installs Jetson-specific wheels (jp6-cu126) for ARM64 CUDA compatibility. Registers a `gpt-sovits-backend.service` systemd unit.
 
 ### GPT-SoVITS Fine-Tuning (`finetune-gpt-sovits.yml`)
 
-Stops inference services (`raphael-tts`, `gpt-sovits-backend`) to free the Orin Nano's unified memory. Copies a fine-tuning pipeline script (`run_sage_finetune.py`) to `/opt/raphael-tts-dataset/train_sage/`. Runs dataset prep and FP32 fine-tuning (SoVITS + GPT) asynchronously (up to 1800s, polling every 15s). Restarts both services with the new weights and waits for port 9880 to open.
+Stops inference services (`raphael-tts`, `gpt-sovits-backend`) to free the Orin Nano's unified memory. Runs `run_sage_finetune.py` asynchronously (up to 1800s) to perform FP32 fine-tuning of both the SoVITS and GPT components on verified "Great Sage" audio clips. Restarts services with the new weights and waits for port 9880 to confirm the backend is live.
 
 ### Nightly Voice Optimizer (`nightly-tts-train.yml`)
 
-Deploys `autonomous_voice_optimizer.py` to `orin-nano`. Configures a **sudoers rule** allowing user `maynard` to start/stop/restart `gpt-sovits-backend` and `raphael-tts` without a password. Installs a **systemd oneshot service** (`raphael-tts-nightly-train.service`) and a **timer** that triggers daily at **03:00 AM**. The optimizer runs autonomously, retraining the voice model overnight.
+Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`. Configures a systemd oneshot service (`raphael-tts-nightly-train.service`) triggered by a timer at **03:00 AM daily**. Grants `maynard` passwordless `systemctl` control over only the TTS services via a scoped sudoers drop-in at `/etc/sudoers.d/raphael-tts-train`.
 
-### Removal Playbook (`remove-gpt-sovits.yml`)
+### GPT-SoVITS Removal (`remove-gpt-sovits.yml`)
 
-A cleanup playbook that stops and disables `gpt-sovits-backend.service`, `raphael-tts-nightly-train.service`, and `raphael-tts-nightly-train.timer`. Removes directories `/opt/gpt-sovits` and `/opt/raphael-tts-dataset`. Restores the original Kokoro TTS `server.py` from a `.kokoro.bak` backup.
+A cleanup playbook that restores Kokoro TTS from backup (`server.py.kokoro.bak`), stops and disables `gpt-sovits-backend.service`, `raphael-tts-nightly-train.service`, and `raphael-tts-nightly-train.timer`, and removes `/opt/gpt-sovits` and `/opt/raphael-tts-dataset`.
 
 ---
 
 ## 4. How It Is Wired Together
 
-### Systemd Units on `orin-nano`
-
-| Unit | Type | Purpose |
-|------|------|---------|
-| `raphael-tts` | service | Kokoro-82M inference (port 8880) |
-| `gpt-sovits-backend` | service | GPT-SoVITS inference (port 9880) |
-| `raphael-tts-nightly-train.service` | oneshot | Voice optimizer script |
-| `raphael-tts-nightly-train.timer` | timer | Triggers optimizer at 03:00 daily |
-
 ### Data Flow
 
-1. **Text input** arrives at the TTS HTTP server (Kokoro on 8880 or GPT-SoVITS on 9880).
-2. **Phoneme conversion** uses `espeak-ng` to produce IPA phoneme IDs.
-3. **ONNX Runtime** (GPU-accelerated on Ubuntu/Orin, CPU on Alpine) runs inference.
-4. **Audio output** is returned as WAV.
-5. **Nightly optimizer** retrains GPT-SoVITS weights using verified reference clips, then restarts services.
+```
+Text Input → espeak-ng (phoneme IDs) → ONNX Runtime (Piper/Kokoro) → WAV Audio
+                                      → GPT-SoVITS (fine-tuned voice) → WAV Audio
+```
 
-### Key Paths
+### Key Ports on `orin-nano` (`192.168.1.116`)
 
-- `/opt/raphael-tts/` — Alpine TTS scripts and models
-- `/opt/piper/` — Ubuntu GPU Piper server and venv
-- `/opt/raphael-multimodal/tts/` — Orin Nano Kokoro server + backup
-- `/opt/gpt-sovits/` — GPT-SoVITS repo and venv
-- `/opt/raphael-tts-dataset/` — Training data and fine-tuning scripts
+- **8880** — Kokoro-82M ONNX TTS HTTP server
+- **9880** — GPT-SoVITS backend API
+
+### Systemd Units (orin-nano)
+
+- `raphael-tts.service` — Kokoro TTS inference
+- `gpt-sovits-backend.service` — GPT-SoVITS inference
+- `raphael-tts-nightly-train.service` — oneshot nightly optimizer
+- `raphael-tts-nightly-train.timer` — 03:00 daily trigger
+
+### Playbook Execution Order
+
+1. `deploy_raphael_tts_alpine.yml` → worker nodes (lightweight fallback)
+2. `deploy_raphael_tts_ubuntu.yml` → GPU compute node
+3. `deploy-gpt-sovits.yml` → orin-nano (high-fidelity engine)
+4. `finetune-gpt-sovits.yml` → orin-nano (custom voice training)
+5. `nightly-tts-train.yml` → orin-nano (autonomous improvement)
 
 ---
 
@@ -96,10 +100,18 @@ A cleanup playbook that stops and disables `gpt-sovits-backend.service`, `raphae
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | The core capability — converting written text into spoken audio for voice responses |
-| **ONNX** | Open Neural Network Exchange | An open format for ML models; allows the same voice model to run on CPU (Alpine) and GPU (Ubuntu/Orin) without recompilation |
-| **GPU** | Graphics Processing Unit | Accelerates neural network inference; critical for real-time TTS on `thinkpad-p53` and `orin-nano` |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; version
+| TTS | Text-to-Speech | The entire stack's purpose — converting text to spoken audio |
+| ONNX | Open Neural Network Exchange | Portable model format used by Piper and Kokoro for cross-platform inference |
+| GPU | Graphics Processing Unit | Accelerates neural inference; Ubuntu node and Orin both leverage CUDA |
+| CUDA | Compute Unified Device Architecture | NVIDIA's parallel computing platform; required for GPU TTS inference |
+| cuDNN | CUDA Deep Neural Network library | Optimized primitives for deep learning on NVIDIA GPUs |
+| WAV | Waveform Audio File Format | Output audio format produced by all TTS services |
+| FP32 | 32-bit Floating Point | Precision used during fine-tuning; balances quality vs. memory on Orin |
+| IaC | Infrastructure as Code | All deployments are declarative Ansible playbooks, not manual setup |
+| systemd | System and Service Manager | Linux init system managing TTS services and timers |
+| venv | Virtual Environment | Isolated Python environments preventing dependency conflicts |
+| AGX Orin | NVIDIA Jetson AGX Orin | Edge AI computer with unified memory; hosts the highest-fidelity TTS |
+| espeak-ng | Enhanced Speech Synthesis (next-gen) | Phonem
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 12:58 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:48 AM EST.*
