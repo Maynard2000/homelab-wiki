@@ -29,77 +29,78 @@ Deploys three Tier-0 services on **orin-nano**:
 2. **Directory structure** — Creates `/opt/raphael-multimodal/` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag/` (with `qdrant_storage/`, `cache/`).
 3. **Python venv** — Creates an isolated virtualenv at `/opt/raphael-multimodal/venv` and installs `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
 4. **Kokoro model staging** — Copies pre-staged `kokoro-v1.0.onnx` and `voices-v1.0.bin` from ai-master's `/tmp/kokoro-stage/` to orin-nano's Kokoro directory.
-5. **DSP parameters** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch parameters (MSE loss 0.20101).
-6. **STT server** — Writes a FastAPI server script with a homelab vocabulary prompt to bias Whisper transcription toward domain-specific terms.
+5. **DSP parameters** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch settings (MSE loss 0.20101).
+6. **STT server** — Writes a FastAPI server script with a hardcoded homelab vocabulary prompt to bias Whisper transcription toward correct domain terms.
 
 ---
 
 ## 2. Tier-0 Router Deployment (`deploy_tier0_router.yml`)
 
-A two-play playbook that packages and deploys a fast triage LLM:
+This is a **two-play** playbook that moves precompiled ARM64 binaries from agx-orin to orin-nano, then deploys a fast triage LLM:
 
-### Play 1: Package from agx-orin
+### Play 1 — Package from agx-orin
 
-- Archives `/opt/llama.cpp/build/bin` (precompiled ARM64 SM87 binaries) into `/tmp/llama-bin-orin.tar.gz`.
-- Fetches the archive to the Ansible control plane.
+- Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`
+- Fetches the archive to the Ansible control plane (ai-master)
 
-### Play 2: Deploy to orin-nano
+### Play 2 — Deploy on orin-nano
 
-- Unarchives the ARM64 llama-server binaries to `/opt/llama.cpp/build/`.
-- Downloads **Qwen2.5-3B-Instruct Q4_K_M** GGUF model (~2 GB) from Hugging Face to `/opt/models/`.
-- Installs `raphael-router.service` as a systemd unit:
-  - Runs `llama-server` on port **8085** with `--ctx-size 8192 --n-gpu-layers 99` (full GPU offload).
-  - Sets `LD_LIBRARY_PATH` to include CUDA libs.
-  - Auto-restarts on failure with 5-second delay.
-- Enables and starts the service immediately.
+- Creates `/opt/llama.cpp/build` and `/opt/models` directories
+- Unarchives the precompiled ARM64 SM87 llama-server binaries
+- Downloads **Qwen2.5-3B-Instruct Q4_K_M** GGUF model from Hugging Face
+- Installs `raphael-router.service` systemd unit:
+  - Runs `llama-server` on port **8085** with `--ctx-size 8192 --n-gpu-layers 99`
+  - Sets `LD_LIBRARY_PATH` to include CUDA libs
+  - Auto-restarts on failure (5-second delay)
+- Enables and starts the service
 
 ---
 
-## 3. Voice Migration (`migrate-raphael-voice.yml`)
+## 3. Raphael Voice Migration (`migrate-raphael-voice.yml`)
 
-A three-play playbook that exports a fine-tuned TTS voice and deploys it:
+A **three-play** playbook that exports a fine-tuned TTS voice and deploys it across the cluster:
 
-### Play 1: Export on thinkpad-p53
+### Play 1 — Export on thinkpad-p53
 
-- Finds the newest Lightning `.ckpt` checkpoint (excluding the base `amy-medium-base.ckpt`).
-- Exports it to ONNX format via `piper.train.export_onnx` → produces `raphael.onnx`.
-- Copies the matching `config.json` as `raphael.onnx.json`.
-- Fetches both files to ai-master staging at `/tmp/raphael-voice/`.
-- Stops and disables the legacy `raphael-tts` service on thinkpad-p53.
+- Finds the newest Lightning `.ckpt` checkpoint (excluding base model)
+- Exports to ONNX format via `piper.train.export_onnx`
+- Copies `config.json` alongside as `raphael.onnx.json`
+- Fetches both files to ai-master staging at `/tmp/raphael-voice/`
+- Stops and disables legacy `raphael-tts` service on thinkpad-p53
 
-### Play 2: Deploy to agx-orin
+### Play 2 — Deploy to agx-orin
 
-- Copies `raphael.onnx` and `raphael.onnx.json` to `/opt/raphael-multimodal/tts/voices/`.
-- Restarts `raphael-tts` on agx-orin.
-- Polls `http://localhost:8880/health` (up to 5 retries) to confirm the new voice is loaded.
+- Copies `raphael.onnx` and `raphael.onnx.json` to `/opt/raphael-multimodal/tts/voices/`
+- Restarts `raphael-tts` service
+- Verifies health via `http://localhost:8880/health` (retries up to 5 times)
 
-### Play 3: Retire legacy on worker-01
+### Play 3 — Retire legacy on worker-01
 
-- Stops and disables `raphael-tts` on worker-01 (tolerates unreachable hosts).
+- Stops and disables `raphael-tts` on worker-01 (ignores unreachable)
 
 ---
 
 ## 4. OtterWiki Migration (`migrate-otterwiki.md`)
 
-A manual runbook for moving the wiki container:
+A manual runbook (not a fully automated playbook) for moving the OtterWiki container:
 
-1. **Stop** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source node.
-2. **Sync** — `rsync -aHAX --numeric-ids` the `/opt/otterwiki/app-data/` directory to the target, preserving UIDs/GIDs.
-3. **Update IaC** — Edit `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`.
-4. **Verify** — Confirm `http://wiki.home` loads and logins work, then clean up the old host.
+1. **Stop container** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on source
+2. **Sync data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/` to target node, preserving UIDs
+3. **Update IaC** — Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, verify with `--check --diff`
+4. **Verify** — Confirm `http://wiki.home` loads and logins work, then clean up old host
 
 ---
 
 ## Data Flow Summary
 
 ```
-thinkpad-p53 ──(export ONNX)──→ ai-master ──(fetch)──→ agx-orin (TTS)
-agx-orin ──(archive binaries)──→ control plane ──(deploy)──→ orin-nano (router)
+thinkpad-p53 ──(export ONNX)──→ ai-master ──(copy)──→ agx-orin (TTS)
+agx-orin ──(archive binaries)──→ ai-master ──(unarchive)──→ orin-nano (Router)
 ai-master ──(stage Kokoro)──→ orin-nano (TTS + STT + RAG)
-old host ──(rsync)──→ target node (OtterWiki)
+old-host ──(rsync)──→ target-node (OtterWiki)
 ```
 
-All playbooks run as the `maynard` user with `become: true` for privilege escalation. The control plane never holds persistent state — it only stages artifacts in `/tmp/` during transfers.
+All playbooks run as the `maynard` user with `become: true` for privilege escalation. The control plane (ai-master) acts only as a staging relay — it never runs inference or stores persistent state.
 
 ---
 
@@ -107,11 +108,12 @@ All playbooks run as the `maynard` user with `become: true` for privilege escala
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **STT** | Speech-to-Text | Converts voice input to text; powered by faster-whisper on orin-nano |
-| **TTS** | Text-to-Speech | Generates Raphael's voice output; uses Kokoro-82M ONNX model |
-| **RAG** | Retrieval-Augmented Generation | Lets the LLM query a vector DB (Qdrant) for up-to-date context before answering |
-| **ONNX** | Open Neural Network Exchange | Portable model format allowing inference across hardware without retraining |
-| **GGUF** | GPT-Generated Unified Format | Quantized
+| **STT** | Speech-to-Text | Converts voice input to text for Raphael's conversational pipeline |
+| **TTS** | Text-to-Speech | Generates Raphael's voice responses using fine-tuned ONNX models |
+| **RAG** | Retrieval-Augmented Generation | Lets Raphael query Qdrant for relevant context before answering |
+| **IaC** | Infrastructure as Code | All migrations are Ansible playbooks — no manual SSH-and-hope |
+| **GGUF** | GPT-Generated Unified Format | Quantized model format used by llama.cpp for efficient inference |
+| **ONNX** | Open Neural Network Exchange | Portable model format allowing TTS/STT models to run
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:02 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:48 PM EST.*
