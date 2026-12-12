@@ -31,42 +31,46 @@ The suite lives as a directory tree under `~/lab-runner/`:
 Refactored in commit `3b90bcc`, the orchestrator runs every request through four deterministic phases:
 
 1. **PLAN** — Classify the incoming request and select the appropriate tool.
-2. **VALIDATE** — Check arguments, paths, and safety invariants before execution. This phase enforces the **TOOL SAFETY INVARIANT**, which was synced with `harness_policy.MUTATING_TOOLS` in commit `f29edaa`. Any tool classified as mutating must pass explicit safety checks before proceeding.
-3. **EXECUTE** — Run the selected tool's `run(**kwargs)` entry point in a managed thread.
-4. **UPDATE_STATE** — Record results, update internal state, and return the response.
+2. **VALIDATE** — Check arguments, paths, and safety invariants before execution. This phase enforces the **TOOL SAFETY INVARIANT**, which was synced with `harness_policy.MUTATING_TOOLS` in commit `f29edaa` to ensure that any tool flagged as mutating is gated behind explicit confirmation.
+3. **EXECUTE** — Dispatch the selected tool's `run(**kwargs)` in a managed thread.
+4. **UPDATE_STATE** — Record results, update history, and manage token budgets via `history_budget.py`.
 
-This state machine guarantees that no tool executes without passing validation, and that mutating operations are gated by policy.
+This state machine guarantees that no tool executes without passing validation, and that mutating operations are explicitly tracked.
 
 ### `code_audit_indexer.py` — Graph-Augmented RAG Code Audit
 
-This tool audits a source file across cluster nodes. It:
+This tool audits a source file across cluster nodes. It builds a **symbol / import / reference graph** over the surrounding code tree and returns only the ranked snippets and call-sites needed to patch the file. Key design points:
 
-- Builds a **symbol / import / reference graph** over the surrounding source tree.
-- Returns only the **ranked snippets and call-sites** needed to patch the target file.
-- Is **strictly read-only**: only `find`, `grep`, `wc`, `awk`, and `sed` are executed remotely via SSH.
-- Uses `ThreadPoolExecutor` for concurrent node scanning.
-- Reads SSH credentials (`SSH_KEY_PATH`, `SSH_USER`) from `config.py`.
+- **Strictly read-only**: only `find`, `grep`, `wc`, `awk`, and `sed` are executed remotely.
+- Uses `ThreadPoolExecutor` for parallel remote execution across nodes.
+- Imports `SSH_KEY_PATH` and `SSH_USER` from `config.py` for cluster access.
+- Returns structured JSON with ranked snippets rather than raw file dumps, keeping token usage minimal.
 
 ### `_wiki_planner.py` — Wiki Page Planning & IaC Discovery
 
-This internal module handles wiki page generation planning. It:
+This internal module discovers documentation and service subjects for wiki generation:
 
-- Discovers documentation by scanning `IAC_DIR / "docs"` for Markdown files via `rglob("*.md")`.
-- Parses `profile_infra.yaml` to extract node hostnames and metadata, generating safe slug identifiers for each node.
-- Includes runbook subjects (e.g., `runbooks/04-operations-and-roadmap.md`) and service subjects via `_service_subjects()`.
-- References `history_budget.py` and other runner modules for context management.
+- Scans `IAC_DIR / "docs"` for Markdown runbooks (e.g., `runbooks/04-operations-and-roadmap.md`).
+- Reads `profile_infra.yaml` to enumerate cluster nodes and generate per-node wiki subjects.
+- Sanitizes hostnames for safe filenames (alphanumeric + hyphens/underscores only).
+- Includes `_service_subjects()` to auto-discover service-specific documentation.
 
 ### `_wiki_guard.py` — Path & Markdown Linting
 
-Provides centralized path validation, Markdown linting, and error recovery for all wiki-related operations. Acts as a safety layer preventing malformed paths or broken Markdown from propagating.
-
-### `config.py` — Runner Configuration
-
-Stores SSH connection parameters (`SSH_KEY_PATH`, `SSH_USER`) used by all tools that need remote cluster access.
+Provides centralized path validation and Markdown linting with error recovery, ensuring wiki output is well-formed before publication.
 
 ### `history_budget.py` — Token Budget Management
 
-Manages conversation history and token budgets to keep context windows within limits during AI-assisted operations.
+Tracks conversation history length and manages token budgets to prevent context overflow during long sessions.
+
+### Watchdog & Ticket System
+
+Per commit `dac8ccd`, the watchdog and ticket subsystem received hardening:
+
+- **2-stage stall abort**: The watchdog detects hung operations and can abort in two stages (warning then kill).
+- **Ticket dedup**: Prevents duplicate tickets from being filed for the same issue.
+- **Max-seq IDs**: Ticket IDs use a maximum sequence number to avoid collisions.
+- **Secret redaction**: Sensitive data is automatically redacted from ticket content.
 
 ---
 
@@ -74,46 +78,41 @@ Manages conversation history and token budgets to keep context windows within li
 
 ### Deployment Model
 
-The Lab Runner is deployed as a flat Python project at `~/lab-runner/` on the control-plane node. It is **not** a systemd service itself — it is invoked programmatically by the AI harness. Tools are imported as Python modules and called via the orchestrator's dispatch logic.
+The Lab Runner is **not** a systemd service. It runs as a Python process invoked by the AI assistant's harness. The directory `~/lab-runner/` is deployed via the IaC repository and synced to the control-plane node.
 
-### Remote Execution Flow
+### Data Flow
 
 ```
-Raphael (AI) → Orchestrator → Tool.run(**kwargs)
-                                    ↓
-                          SSH to cluster nodes
-                          (via config.py credentials)
-                                    ↓
-                          Read-only commands executed
-                          (find, grep, awk, sed)
-                                    ↓
-                          Results returned & ranked
+User Request
+    → Orchestrator (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
+        → Tool dispatch via create_tool()
+            → Tool.run(**kwargs)
+                → Remote SSH (code_audit_indexer)
+                → Local file I/O (wiki tools)
+                → RAG sync (Qdrant)
 ```
 
 ### RAG Sync Pipeline
 
-Recent commits (`dfe0085`, `aafa184`) show the RAG sync pipeline:
+Per recent commits (`aafa184`, `dfe0085`):
 
-- `sync_rag` now sends **deleted document paths** during incremental syncs, ensuring stale entries are pruned.
-- **OtterWiki** is included in `sync_rag`, and **Qdrant** (vector database) is synced on every commit.
+- `sync_rag` now includes **OtterWiki** content in its indexing scope.
+- Qdrant is synced on every commit to keep the vector store current.
+- Deleted document paths are sent during incremental sync to remove stale vectors.
 - `rag_search` is kept inline when verified lessons match, avoiding redundant lookups.
 
-### Safety & Hardening
+### Configuration
 
-Commit `dac8ccd` introduced several hardening measures:
+- **SSH access**: `config.py` holds `SSH_KEY_PATH` and `SSH_USER` for cluster-wide remote execution.
+- **Inventory**: `inventory.json` provides the machine-readable node list that tools iterate over.
+- **IaC integration**: `_wiki_planner.py` reads `profile_infra.yaml` from the IaC directory to discover nodes and services.
 
-- **2-stage stall abort** in the watchdog — prevents hung operations from blocking the pipeline.
-- **Ticket dedup** — prevents duplicate tickets from being created.
-- **Max-seq IDs** — ensures monotonic ticket identifiers.
-- **Secret redaction** — sensitive data is stripped from logs and outputs.
+### Safety Invariants
 
-### Key Ports & Dependencies
-
-| Component | Role |
-|-----------|------|
-| Qdrant | Vector DB for RAG embeddings |
-| SSH (port 22) | Remote node access |
-| `profile_infra.yaml` | Node inventory source of truth |
+The `TOOL SAFETY INVARIANT` (synced in `f29edaa`) cross-references `harness_policy.MUTATING_TOOLS` to ensure any tool that modifies state is:
+- Explicitly identified as mutating
+- Gated behind the VALIDATE phase
+- Logged in the UPDATE_STATE phase for audit
 
 ---
 
@@ -121,18 +120,19 @@ Commit `dac8ccd` introduced several hardening measures:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **RAG** | Retrieval-Augmented Generation | The Lab Runner syncs documents to Qdrant so Raphael can retrieve relevant context before answering — the core knowledge pipeline. |
-| **SSH** | Secure Shell | All remote tool execution uses SSH to run read-only commands on cluster nodes without installing agents. |
-| **IaC** | Infrastructure as Code | The `_wiki_planner` discovers IaC docs and `profile_infra.yaml` to understand cluster topology programmatically. |
-| **YAML** | YAML Ain't Markup Language | Configuration format for `profile_infra.yaml` — human-readable node definitions parsed by the planner. |
-| **API** | Application Programming Interface | Each tool exposes a standard interface (`TOOL_NAME`, `TOOL_DESC`, `run()`) — a mini-API contract. |
-| **DB** | Database | Qdrant serves as the vector database storing embeddings for RAG retrieval. |
-| **ID** | Identifier | Max-seq IDs ensure tickets have unique, monotonically increasing identifiers. |
-| **KV** | Key-Value | The inventory files (`inventory.json`, `inventory.md`) act as key-value stores mapping hostnames to metadata. |
-| **State Machine** | Finite State Machine | The 4-phase orchestrator (PLAN→VALIDATE→EXECUTE→UPDATE_STATE) is a deterministic state machine preventing unvalidated execution. |
-| **Graph-Augmented RAG** | Symbol/Import/Reference Graph + RAG | `code_audit_indexer` builds a dependency graph over source code, then uses RAG to rank relevant snippets — more precise than plain text search. |
-| **Token Budget** | Context Window Budget | `history_budget.py` manages how much conversation history fits in the AI's context window, preventing overflow. |
-| **Slug** | URL-safe identifier string | `_wiki_planner` generates slugs from hostnames (alphanumeric + hyphens) for safe file paths and references. |
+| **RAG** | Retrieval-Augmented Generation | The Lab Runner syncs wiki/docs into Qdrant so Raphael can retrieve relevant context before answering. |
+| **IaC** | Infrastructure as Code | The `_wiki_planner` reads IaC YAML files to auto-discover nodes and services for documentation. |
+| **SSH** | Secure Shell | Remote execution protocol used by `code_audit_indexer` to run read-only commands across cluster nodes. |
+| **JSON** | JavaScript Object Notation | Machine-readable format for `inventory.json` and tool output. |
+| **YAML** | YAML Ain't Markup Language | Configuration format for `profile_infra.yaml` node definitions. |
+| **I/O** | Input/Output | File and network operations performed by tools. |
+| **API** | Application Programming Interface | The `run(**kwargs)` interface each tool exposes to the orchestrator. |
+| **KV** | Key-Value | The inventory and config files act as key-value stores for cluster metadata. |
+| **TTL** | Time To Live | Relevant to RAG sync — deleted documents must have their vectors removed to avoid stale results. |
+| **State Machine** | — | A computational model where the orchestrator moves through fixed phases (PLAN→VALIDATE→EXECUTE→UPDATE_STATE), ensuring deterministic, auditable tool execution. |
+| **Graph-Augmented RAG** | — | Instead of simple vector similarity, `code_audit_indexer` builds a symbol/import/reference graph to rank code snippets by structural relevance, not just semantic similarity. |
+| **Dedup** | Deduplication | The ticket system prevents duplicate tickets, reducing noise and redundant alerts. |
+| **Secret Redaction** | — | Automatic removal of
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:44 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:37 PM EST.*
