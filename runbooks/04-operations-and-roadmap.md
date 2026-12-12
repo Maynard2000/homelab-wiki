@@ -56,7 +56,7 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 ## Scout & Surgeon AST Code-Editing Pipeline
 
-The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) enables Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
+The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
 
 ### 5-Stage Execution Pipeline
 
@@ -64,48 +64,47 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.
 |---|---|---|
 | 1 — Map | `orin-nano` (`192.168.1.116:8003`) | Packages repo, streams to `POST /map`, returns AST/contract map |
 | 2 — Scout | `z170n` (`192.168.1.103:8080`) | Identifies minimal target files and line ranges |
-| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Generates search/replace hunks with self-heal retry |
-| 4 — Verify | `ai-master` → `orin-nano` | Applies edits in `/tmp`, re-maps, rejects syntax errors |
-| 5 — Approve | `ai-master` (web UI) | Human reviews diff; files only change after approval |
+| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Generates verbatim search/replace hunks |
+| 4 — Verify | `ai-master` → `orin-nano` | Applies edits in `/tmp`, re-checks syntax & contracts |
+| 5 — Approve | `ai-master` (web UI) | Human reviews diff; files updated only on approval |
 
 **Key details:**
 
-- **Stage 1:** `mapper_client.build_repo_tarball()` packages the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `orin-nano`. Returns a compact Markdown AST/Contract map with structured line spans.
-- **Stage 2:** Scout receives the map and user task, identifies minimal slices. `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines to preserve context).
-- **Stage 3:** Surgeon generates verbatim `search`/`replace` hunks. Includes a 1-shot automatic self-heal retry if a search block fails to match on pass 1.
-- **Stage 4:** `verify_and_diff_edits()` copies the repo to `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, re-POSTs to `orin-nano:8003/map`, and rejects patches introducing `PYTHON_SYNTAX_ERROR`. Writes verified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
-- **Stage 5:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons. Live files update only after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
+- **Stage 1:** `mapper_client.build_repo_tarball()` packages the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `orin-nano`.
+- **Stage 2:** Scout returns `{"slices": [{"file": "...", "start_line": 10, "end_line": 45}]}`. Files ≤ 140 lines are returned in full to preserve context.
+- **Stage 3:** Surgeon produces `{"summary": "...", "edits": [...]}` with a 1-shot automatic self-heal retry if a search block fails to match.
+- **Stage 4:** `verify_and_diff_edits()` copies the repo to `/tmp/raphael_surgery_*`, applies whitespace-tolerant span matching, and rejects any patch introducing a `PYTHON_SYNTAX_ERROR`. Verified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+- **Stage 5:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are updated only after explicit approval, followed by automatic `reload_registry()` hot-reloading.
 
 ---
 
 ## Sandbox Deployment Lessons
 
-Key lessons from prototyping on `sandbox-pi` (`192.168.1.99`) and deploying to `appliance-pi` (`192.168.1.167`):
+Key lessons from container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`):
 
-- **ARM64 verification:** Always confirm container images support `linux/arm64` before deploying to `sandbox-pi`.
-- **Alpine Linux specifics:** `appliance-pi` uses `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
-- **SSH inventory:** Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`. Stale `host_vars` files can silently override `hosts.yml`.
-- **Port conflicts:** Port `8080` is reserved on `sandbox-pi` (existing `python3` service). Use `8088` or check `ss -tulpn` first.
-- **Docker module:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER`.
-- **Ticket hygiene:** All resolved tickets must be marked `"closed"` in `tickets.json` to maintain accurate status tracking.
+- **ARM64 images only** — Always verify container images support `linux/arm64` on `sandbox-pi`.
+- **Alpine specifics** — `appliance-pi` uses `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
+- **SSH inventory** — Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`. Stale `host_vars` overrides can silently redirect execution to `ai-master`.
+- **Port `8080` reserved** — An existing `python3` service on `sandbox-pi` occupies port `8080`. Use `8088` or another free port for sandbox staging.
+- **Docker module** — Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must follow `HOST:CONTAINER` format.
+- **Ticket hygiene** — All resolved tickets must be marked `"closed"` in `tickets.json` to maintain accurate status tracking.
 
 ---
 
 ## OtterWiki Migration Runbook
 
-Planned migration steps for the OtterWiki service:
+A step-by-step procedure for migrating OtterWiki between nodes:
 
-1. **Stop Container on Source:** `docker-compose -f /opt/otterwiki/docker-compose.yml down`
-2. **Sync Data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/`
-3. **Update Playbooks:** Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
-4. **Verify & Clean Up:** Confirm `http://wiki.home` loads correctly, then decommission the old host.
+1. **Stop Container on Source** — `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync Data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/`
+3. **Update Playbooks** — Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with `ansible-playbook --check --diff`.
+4. **Verify & Clean Up** — Confirm `http://wiki.home` loads pages and logins correctly, then decommission the old host.
 
 ---
 
 ## Future Roadmap
 
-- **OtterWiki migration** to a dedicated node (runbook above).
-- **Edge/microcontroller repositories** — extending Scout & Surge
+The `future-projects.md` document tracks planned migrations and infrastructure improvements. The OtterWiki migration is the current active item. Future entries will
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:46 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:31 PM EST.*
