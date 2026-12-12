@@ -37,70 +37,59 @@ Raphael Train is a multi-node voice-model fine-tuning pipeline that produces cus
 
 ### Piper Training Pipeline (`z170n`)
 
-Piper is a fast, local TTS engine. The pipeline on `z170n` performs **transfer learning**: it takes a pre-trained `en_US-amy-medium` checkpoint (downloaded from Hugging Face) and fine-tunes it on a custom voice dataset. The Ansible playbook `deploy_raphael_train_z170n.yml` installs system dependencies (`ffmpeg`, `espeak-ng`, `libsndfile1`), clones the Piper repo, builds the `monotonic_align` Cython extension, and sets up a full ML stack in a virtualenv (PyTorch Lightning, librosa, demucs, faster-whisper, speechbrain, onnxruntime).
+The Piper track fine-tunes a neural TTS voice using **transfer learning** from a pre-trained `en_US-amy-medium` checkpoint. The pipeline:
 
-A wrapper script `run_training.sh` is deployed that **pauses `llama-server`** during training to free GPU VRAM, then resumes it afterward—preventing OOM (out-of-memory) crashes on the 11 GB GTX 1080 Ti.
+- **Installs system dependencies** via `apt`: `ffmpeg`, `espeak-ng`, `libsndfile1`, `python3-venv`, `build-essential`, and others needed for audio I/O and native compilation.
+- **Creates a Python virtualenv** at `/opt/raphael-train/.venv/` with the full ML/audio stack: `numpy`, `scipy`, `soundfile`, `librosa`, `demucs`, `speechbrain`, `faster-whisper`, `pytorch-lightning`, and `onnxruntime`.
+- **Installs `piper-train`** in editable mode (`--no-deps`) and compiles the `monotonic_align` Cython extension — a critical C extension that aligns phoneme durations during VITS-based training.
+- **Downloads the base checkpoint** (`amy_medium.ckpt`, epoch 1999, step 164000) from Hugging Face as the starting point for transfer learning.
+- **Deploys a background runner** (`run_training.sh`) that pauses `llama-server` during training to prevent GPU VRAM contention on the shared GTX 1080 Ti.
 
 ### GPT-SoVITS v2 Fine-Tuning (`orin-nano`)
 
-GPT-SoVITS is a higher-fidelity voice cloning model. The `finetune-gpt-sovits.yml` playbook runs a five-stage pipeline via `run_sage_finetune.py`:
+The GPT-SoVITS track produces a custom voice model using the **Great Sage** character dataset — eight verified vocal clips isolated via UVR (Universal Vocal Remover). The pipeline:
 
-1. **Audio preparation** – UVR-isolated vocal stems are high-pass filtered, resampled to 32 kHz mono PCM, and written into a `train.list` manifest.
-2. **Phoneme & BERT feature extraction** – Uses Chinese-RoBERTa and HuBERT pretrained models to extract linguistic features.
-3. **SoVITS (Stage 1) training** – Fine-tunes the VITS-based acoustic model.
-4. **GPT (Stage 2) training** – Fine-tunes the GPT-based prosody/pacing model.
-5. **Weight export** – Final weights land in `/opt/gpt-sovits/custom_weights/`.
-
-The playbook **stops** `raphael-tts` and `gpt-sovits-backend` systemd services before training (freeing the Orin Nano's unified memory), then **restarts** them with the new weights and waits for port `9880` to open.
+- **Stops inference services** (`raphael-tts`, `gpt-sovits-backend`) to free the Orin Nano's unified memory for training — critical because the Jetson shares RAM between CPU and GPU.
+- **Runs `run_sage_finetune.py`**, a five-stage pipeline:
+  1. **Audio preparation**: Each UVR-isolated stem is processed through `ffmpeg` (highpass filter at 80 Hz, resampled to 32 kHz mono PCM) and written to `train_sage/wavs/`.
+  2. **Phoneme & BERT feature extraction**: Uses `chinese-roberta-wwm-ext-large` for BERT features and `chinese-hubert-base` for HuBERT features.
+  3. **SoVITS S2 fine-tuning**: Trains the SoVITS acoustic model (stage 2) in FP32 using pretrained `s2G2333k.pth` and `s2D2333k.pth` weights.
+  4. **GPT stage-1 fine-tuning**: Trains the GPT text-to-phoneme model using `s1bert25hz-5kh-longer` pretrained checkpoint.
+  5. **Weight export**: Copies final weights to `/opt/gpt-sovits/custom_weights/`.
+- **Restarts inference services** and waits for the GPT-SoVITS backend to open on **port 9880** (120-second timeout).
 
 ### Dataset Mining (`orin-nano`)
 
-The `mine-sage-dataset.yml` playbook deploys `mine_and_align_sage.py`, which autonomously mines and aligns "Great Sage" voice clips from source media, producing the UVR-isolated stems in `/opt/raphael-tts-dataset/isolated/` that feed the fine-tuning pipeline.
+The `mine-sage-dataset.yml` playbook deploys and runs `mine_and_align_sage.py`, an autonomous script that mines and strictly aligns Great Sage voice clips from source media, producing the UVR-isolated stems in `/opt/raphael-tts-dataset/isolated/`.
 
 ---
 
 ## 3. How It Is Deployed and Wired Together
 
-### Ansible Playbooks (from `homelab-iac`)
+### Ansible Playbooks
 
 | Playbook | Target | Purpose |
 |---|---|---|
 | `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper pipeline setup |
-| `finetune-gpt-sovits.yml` | `orin-nano` | GPT-SoVITS v2 training run |
+| `finetune-gpt-sovits.yml` | `orin-nano` | GPT-SoVITS v2 training |
 | `mine-sage-dataset.yml` | `orin-nano` | Dataset mining & alignment |
 
 ### Data Flow
 
-1. **Mining** → `mine_and_align_sage.py` produces isolated vocal stems in `/opt/raphael-tts-dataset/isolated/`.
-2. **Preparation** → `run_sage_finetune.py` filters/resamples stems, builds `train.list`, extracts BERT/HuBERT features.
-3. **Training** → SoVITS and GPT stages run sequentially; weights output to `/opt/gpt-sovits/custom_weights/`.
-4. **Serving** → `gpt-sovits-backend` (port `9880`) and `raphael-tts` restart with new weights.
-
-### Key Ports & Services
-
-- **Port 9880** – GPT-SoVITS inference backend on `orin-nano` (waited on after training).
-- **`raphael-tts`** – systemd unit serving TTS inference on `orin-nano`.
-- **`gpt-sovits-backend`** – systemd unit hosting the GPT-SoVITS model server.
-- **`llama-server`** – LLM inference on `z170n`; paused during Piper training to avoid VRAM contention.
+1. **Dataset mining** (`mine-sage-dataset.yml`) runs on `orin-nano`, producing isolated vocal stems in `/opt/raphael-tts-dataset/isolated/`.
+2. **GPT-SoVITS fine-tuning** (`finetune-gpt-sovits.yml`) consumes those stems, runs the 5-stage training pipeline, and outputs weights to `/opt/gpt-sovits/custom_weights/`.
+3. **Inference restart**: After training, `gpt-sovits-backend` and `raphael-tts` systemd units restart with the new weights, serving on port **9880**.
+4. **Piper training** (`deploy_raphael_train_z170n.yml`) runs independently on `z170n`, using a raw dataset zip copied from `ai-master` and the Amy base checkpoint.
 
 ### GPU Memory Coordination
 
-Both nodes share GPU resources between inference and training. The orchestration ensures:
-- On `z170n`: `run_training.sh` stops `llama-server` before Piper training, restarts it after.
-- On `orin-nano`: Ansible stops `raphael-tts` and `gpt-sovits-backend` via `systemd` before fine-tuning, then restarts them.
+- On `z170n`: `run_training.sh` pauses `llama-server` before Piper training begins, then resumes it afterward.
+- On `orin-nano`: The Ansible playbook explicitly stops `raphael-tts` and `gpt-sovits-backend` systemd services before training, then restarts them after — essential because the Jetson Orin Nano uses **unified memory** shared between CPU and GPU.
 
-This prevents OOM kills on memory-constrained devices (11 GB VRAM on `z170n`, unified memory on Orin Nano).
+### Key Ports & Services
 
----
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-|---|---|---|
-| **TTS** | Text-to-Speech | The core capability—converting text to natural voice audio for the Raphael assistant. |
-| **UVR** | Universal Voice Remover | Isolates vocal stems from mixed audio (music + speech) to create clean training data. |
-| **VRAM** | Video RAM | Dedicated GPU memory; limited on both nodes, requiring careful service coordination. |
-| **OOM** | Out of Memory | Crash condition when
+- **Port 9880** on `orin-nano`: GPT-SoVITS backend inference endpoint (waited on after training).
+- **Systemd units**: `raphael-tts`,
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:48 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:38 PM EST.*
