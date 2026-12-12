@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **NVIDIA Jetson AGX Orin Developer Kit** (`agx-orin` at `192.168.1.128`) is a tier-2 edge AI node in the homelab, serving as a deep-strategist and edge-ai-worker. It runs three core services—LLM inference, vector storage, and a RAG pipeline—on ARM64 hardware with CUDA-accelerated GPU inference. The node is fully managed via Ansible playbooks from the control plane and is currently active with zero configuration drift.
+The **NVIDIA Jetson AGX Orin Developer Kit** (`agx-orin` at `192.168.1.128`) is a tier-2 edge AI node in the homelab, serving as the **deep-strategist** and **edge-ai-worker**. It runs three core services—LLM inference, vector storage, and a RAG pipeline—on ARM64 hardware with CUDA-accelerated GPU inference. The node is fully managed via Ansible playbooks from the control plane and is currently active with zero configuration drift.
 
 ---
 
@@ -44,61 +44,58 @@ Three systemd services are defined, enabled, and confirmed running:
 | **qdrant** | 6333 | `qdrant.service` | running |
 | **raphael-rag** | 8002 | `raphael-rag.service` | running |
 
-**What each service does:**
+### What Each Service Does
 
-- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a Mixture-of-Experts architecture quantized to IQ4_XS). The model file is split across two GGUF shards (`00001-of-00002`). Bound to `0.0.0.0:8080` with a 65,536-token context window. The binary lives at `/opt/llama.cpp/build/bin/llama-server` and the model at `/opt/models/UD-IQ4_XS/`.
+- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a Mixture-of-Experts architecture quantized to IQ4_XS). The model is split across two GGUF shards (`00001-of-00002`). It binds to `0.0.0.0:8080` with a context window of **65,536 tokens**, making it the node's deep-reasoning engine for high-context strategic tasks.
 
-- **qdrant** — A vector database that stores embeddings for semantic search. It powers the RAG pipeline by providing fast approximate-nearest-neighbor lookups. Listens on port `6333`.
+- **qdrant** — A vector database that stores and indexes embeddings for semantic search. It listens on port `6333` and serves as the retrieval backbone for the RAG pipeline. Recent commits show Qdrant is synced on every commit via `sync_rag`, ensuring the vector store stays current with the knowledge base.
 
-- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service. It ingests documents, chunks them, generates embeddings, and syncs vectors into Qdrant. Recent commits show it now includes **OtterWiki** in its sync scope and sends deleted document paths during incremental syncs. It also supports inline `rag_search` when verified lessons match. Listens on port `8002`.
+- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service on port `8002`. It orchestrates document ingestion, embedding, and retrieval. Recent work includes incremental sync with deleted document path tracking, OtterWiki integration, and inline `rag_search` when verified lessons match.
+
+### Future Service (Planned)
+
+- **vision-model** — An on-demand vision inference service, not yet deployed. Will activate when the `vision-inference` role is promoted from future to defined.
 
 ---
 
-## Deployment & Configuration
+## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks manage this node:
+The node is configured through two primary playbooks in the `homelab-iac` repository:
 
-1. **`setup-agx-orin.yml`** — Baseline provisioning:
-   - Sets static IP `192.168.1.128/24` via `nmcli` on interface `eno1`
-   - Configures DNS to `192.168.1.2` (Pi-hole) and `1.1.1.1`
-   - Grants passwordless sudo for user `maynard`
-   - Installs build toolchain (`cmake`, `build-essential`, `python3-venv`, `git`, `curl`, `htop`, `tmux`)
-   - Sets CUDA environment variables via `/etc/profile.d/cuda.sh`
-   - Sets Jetson power mode to **MAXN** (mode 0) for maximum performance
-   - Creates a `jetson-clocks.service` oneshot unit to lock CPU/GPU clocks at boot
-   - Ensures Docker is started and enabled
+**`setup-agx-orin.yml`** — Baseline provisioning:
+- Sets static IP `192.168.1.128/24` on `eno1` via `nmcli` (gateway `192.168.1.1`, DNS `192.168.1.2` and `1.1.1.1`)
+- Configures passwordless sudo for user `maynard`
+- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+- Sets CUDA `PATH` and `LD_LIBRARY_PATH` via `/etc/profile.d/cuda.sh`
+- Locks Jetson power mode to **MAXN** (mode 0) via `nvpmodel`
+- Creates `jetson-clocks.service` (oneshot) to lock CPU/GPU clocks at boot
+- Ensures Docker is started and enabled
 
-2. **`tune-agx-architect.yml`** — Role-specific tuning:
-   - Confirms MAXN power mode and locked clocks
-   - Deploys the `llama-server.service` systemd unit configured for the Architect role with the Qwen4-35B model, 65K context, and `0.0.0.0:8080` binding
-
-### Systemd Units
-
-| Unit | Type | Purpose |
-|------|------|---------|
-| `jetson-clocks.service` | oneshot | Locks clocks to max on boot |
-| `llama-server.service` | long-running | LLM inference (CUDA) |
-| `qdrant.service` | long-running | Vector DB |
-| `raphael-rag.service` | long-running | RAG pipeline |
+**`tune-agx-architect.yml`** — Role-specific tuning:
+- Re-applies MAXN power mode and `jetson_clocks`
+- Deploys the `llama-server.service` systemd unit pointing to `/opt/llama.cpp/build/bin/llama-server`
+- Sets model path to `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- Configures bind address `0.0.0.0:8080` with `ctx_size: 65536`
+- Runs as user `maynard`
 
 ### Data Flow
 
 ```
 User Query → raphael-rag (:8002)
-                ├─ rag_search → qdrant (:6333) → relevant chunks
-                └─ context + chunks → llama-server (:8080) → generated answer
+                ├── rag_search → qdrant (:6333) → relevant chunks
+                └── llama-server (:8080) → Qwen4-35B inference
+                         └── response with retrieved context
 ```
 
-The RAG service retrieves relevant document chunks from Qdrant, assembles them with the user's query, and sends the augmented prompt to llama-server for generation. Recent commits added incremental sync with deleted-path tracking and OtterWiki inclusion, ensuring the vector store stays current with the knowledge base.
+The RAG pipeline retrieves relevant document chunks from Qdrant, then feeds them as context to llama-server for grounded generation. Recent commits show the harness uses a **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) for orchestrating these interactions.
 
----
+### Network Topology
 
-## Future Plans
-
-- **vision-inference** — On-demand vision model service (port/unit TBD via inventory variables)
-- **ml-offload** — General ML workload offloading to leverage the Orin GPU
+- **Upstream**: `eno1` at 1000 Mb/s connects to the homelab LAN
+- **DNS**: Primary resolver at `192.168.1.2` (Pi-hole), fallback `1.1.1.1`
+- **Peer nodes**: Communicates with `maynard-Z170N-Gaming-5` (tier-1 fast-tactician) and other registered nodes via the control plane
 
 ---
 
@@ -107,15 +104,12 @@ The RAG service retrieves relevant document chunks from Qdrant, assembles them w
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
 | **LLM** | Large Language Model | The core workload — Qwen4-35B runs on this node for deep reasoning tasks |
-| **RAG** | Retrieval-Augmented Generation | Combines document retrieval with LLM generation; raphael-rag orchestrates this |
-| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by llama.cpp |
-| **MoE** | Mixture of Experts | Qwen4-35B-A3B uses MoE architecture — only a subset of parameters activate per token, enabling large models on constrained hardware |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; enables accelerated inference on the Orin GPU |
-| **NVMe** | Non-Volatile Memory Express | Fast SSD interface; the Fanxiang S501 stores models and vector data |
-| **eMMC** | embedded MultiMediaCard | Onboard flash storage (59.3 GB) for OS and boot |
-| **IaC** | Infrastructure as Code | Ansible playbooks declaratively manage this node's entire configuration |
-| **PXE** | Preboot Execution Environment | Network boot protocol used by other homelab workers (not this node) |
-| **DNS** | Domain Name System | Resolved via Pi-hole at 192.168
+| **RAG** | Retrieval-Augmented Generation | Combines vector search with LLM generation; `raphael-rag` orchestrates this on port 8002 |
+| **GPU** | Graphics Processing Unit | The Orin GPU accelerates CUDA-based inference for llama-server |
+| **CPU** | Central Processing Unit | 12× Cortex-A78AE cores handle orchestration and non-GPU workloads |
+| **NVMe** | Non-Volatile Memory Express | Fast storage (Fanxiang S501, 119.2 GB) for models and vector data |
+| **eMMC** | Embedded MultiMediaCard | Onboard 59.3 GB storage for OS and boot |
+| **MoE** | Mixture of Experts | Qwen4-
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:48 PM EST.*
