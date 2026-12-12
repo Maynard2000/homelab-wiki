@@ -26,12 +26,12 @@ All nodes are `aarch64`. Each has a corresponding hardware inventory file under 
 ### Raspberry Pi 4 Nodes
 
 - **`pihole` (`192.168.1.2`)** — DNS sinkhole / ad-blocker. Runs on a Pi 4 with 4× Cortex-A72 cores, a 29.7 GB mmcblk0 card, and 2 GB zram swap. Gigabit Ethernet via `bcmgenet` on `eth0`.
-- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1800 MHz (currently scaling at 1000 MHz / 56%). Has a small 7.4 GB mmcblk0 card and no active zram. Used for testing playbooks, services, and configurations before promoting them to production nodes.
-- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1500 MHz. Runs a minimal package set managed via `apk` (Alpine's package manager).
+- **`sandbox` (`192.168.1.99`)** — General-purpose experimentation node. Pi 4 Model B Rev 1.5 with 4× Cortex-A72 @ 1800 MHz (currently scaled to 1000 MHz). Uses a small 7.4 GB mmcblk0 card with no active zram. Ethernet on `eth0` at 1000 Mb/s.
+- **`appliance` (`192.168.1.167`)** — Lightweight Alpine Linux appliance. Pi 4 Model B Rev 1.5, 4× Cortex-A72 @ 1500 MHz. Ethernet on `eth0` at 1000 Mb/s. Also has a USB gadget interface (`usb0`) and Wi-Fi (`wlan0`), both currently down.
 
 ### NVIDIA Jetson Node
 
-- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores @ 2201 MHz and an integrated Orin GPU (nvgpu driver, version 540.4.0). This is the most powerful node in the fleet and handles GPU-accelerated workloads.
+- **`agx-orin` (`192.168.1.128`)** — AI/ML inference node. NVIDIA Jetson AGX Orin Developer Kit with 12× Cortex-A78AE cores at 2201 MHz and an integrated Orin GPU (driver `nvgpu`, version 540.4.0). This is the most powerful node in the fleet and handles GPU-accelerated workloads.
 
 ---
 
@@ -41,54 +41,59 @@ Each YAML file under `homelab-iac/hardware/` captures a structured snapshot of t
 
 | Field | Purpose |
 |---|---|
-| `system` | Vendor, board model, BIOS version |
+| `system` | Vendor, board model, BIOS version/date |
 | `cpu_lines` | Architecture, core count, clock speeds |
-| `gpu_lines` | GPU model and driver version |
-| `block_devices` | Storage devices, sizes, type |
-| `nic_lines` | Network interfaces, speed, MAC, driver |
+| `gpu_lines` | GPU model and driver info |
+| `block_devices` | Storage devices, sizes, interfaces |
+| `nic_lines` | Network interfaces, MACs, drivers, speed |
+| `probed_utc` | Timestamp of last auto-probe |
 
-These files are **auto-probed** (not hand-written) and include a `probed_utc` timestamp. They feed into `profile_infra.yaml`, which uses variable interpolation (e.g., `${INVENTORY.pihole.ip}`) to build a unified infrastructure profile consumed by Ansible and the `raphael-web` service on port `8090`.
+These files are consumed by Ansible's dynamic inventory and by the `profile_infra.yaml` registry, which maps each node to its roles, services, and expected state.
 
 ---
 
-## Provisioning: The Appliance Playbook
+## Provisioning Playbooks
 
-The `appliance.yml` playbook is the canonical example of how nodes are provisioned. It targets the `appliance` host with `become: true` (root escalation) and performs:
+### Appliance Playbook (`appliance.yml`)
 
-1. **Package installation** — Uses `community.general.apk` to install baseline packages: `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `openssl`, `python3`, `sudo`, and others.
-2. **Sudoers configuration** — Ensures `/etc/sudoers.d` is included and grants passwordless sudo to user `maynard` and the `wheel` group, validated with `visudo -cf`.
-3. **Service enablement** — Enables and starts `sshd`, `acpid`, and `syslog` via OpenRC (Alpine's init system, not systemd).
+The `appliance` node runs Alpine Linux and is provisioned via a dedicated Ansible playbook. Key tasks:
 
-### Key Details
+- **Package installation** — Uses `community.general.apk` to install baseline packages: `bash`, `curl`, `dnsmasq`, `git`, `iptables`, `openssh`, `openssl`, `python3`, `py3-pip`, `sudo`, and others.
+- **Sudoers configuration** — Ensures `/etc/sudoers.d` is included and grants passwordless sudo to user `maynard` and the `wheel` group.
+- **Service management** — Enables and starts essential OpenRC services: `sshd`, `acpid`, and `syslog`.
 
-- **User:** `maynard` is the operational user on the appliance node.
-- **Init system:** Alpine uses **OpenRC**, not systemd. The playbook uses `ansible.builtin.service` which abstracts the init system.
-- **Network:** `eth0` is the primary interface (1000 Mb/s, `bcmgenet` driver). `usb0` and `wlan0` are present but down.
+The playbook targets `hosts: appliance` with `become: true` (root escalation).
+
+### Profile Infrastructure Registry (`profile_infra.yaml`)
+
+This file acts as the **service-level source of truth** for each node. It defines:
+
+- **Roles** — What the node is responsible for (e.g., `control-plane`, `ansible-orchestrator`).
+- **Services** — Named services with ports, systemd units, and expected state. For example, `ai-master` runs `raphael-web.service` on port `8090` in an `enabled`/`running` state.
+- **Drift detection** — Compares `defined` state against `detected` state to flag configuration drift.
 
 ---
 
 ## How It All Wires Together
 
-1. **Probe scripts** run on each node, collecting hardware specs and writing them to `homelab-iac/hardware/<hostname>.yaml`.
-2. **`profile_infra.yaml`** interpolates these hardware files into a unified infrastructure profile with roles, services, and status.
-3. **Ansible playbooks** (like `appliance.yml`) target hosts by inventory group and apply configuration declaratively.
-4. **`raphael-web`** (port `8090`, systemd unit `raphael-web.service`) runs on the control-plane node and serves the wiki/profile data.
+1. **Hardware probing** — Each node's hardware is auto-probed and written to its YAML file under `homelab-iac/hardware/`.
+2. **Inventory consumption** — Ansible reads these YAML files to build its inventory, knowing each node's IP, capabilities, and role.
+3. **Playbook targeting** — Playbooks target specific hosts (e.g., `hosts: appliance`) and apply configuration via modules like `community.general.apk`, `ansible.builtin.copy`, and `ansible.builtin.service`.
+4. **Profile validation** — `profile_infra.yaml` defines expected services and roles; drift detection compares defined vs. detected state to ensure nodes match their intended configuration.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
+| TLA / Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **NIC** | Network Interface Card | Each node's `nic_lines` capture NIC details (speed, MAC, driver) for inventory. |
-| **YAML** | YAML Ain't Markup Language | The format for all hardware inventory files and Ansible playbooks. |
-| **IaC** | Infrastructure as Code | The entire `homelab-iac` repo—playbooks + inventory YAMLs—is IaC: infrastructure defined in version-controlled code. |
-| **MAC** | Media Access Control | Hardware address of each NIC, captured in inventory for network identification. |
-| **BIOS** | Basic Input/Output System | Firmware interface; `agx-orin` reports BIOS version `36.4.7`. |
-| **NUMA** | Non-Uniform Memory Access | Memory architecture detail in CPU topology; relevant for performance tuning on multi-core nodes. |
-| **SSHD** | Secure Shell Daemon | Remote access service enabled on every node via provisioning playbooks. |
-| **ACPI** | Advanced Configuration and Power Interface | Power management service enabled on Alpine appliance. |
-| **DNS** | Domain Name System | The `pihole` node's core function—DNS sinkhole
+| **NIC** | Network Interface Card | Each node's NIC details (MAC, driver, speed) are captured in hardware YAML files for inventory and troubleshooting. |
+| **YAML** | YAML Ain't Markup Language | Human-readable data format used for all hardware inventory files and Ansible variables. |
+| **ZRAM** | Compressed RAM Block Device | `pihole` uses 2 GB zram swap to extend limited physical RAM—critical for DNS caching workloads. |
+| **BIOS** | Basic Input/Output System | Firmware version tracked in hardware files (e.g., Jetson BIOS `36.4.7`) to ensure compatibility. |
+| **NUMA** | Non-Uniform Memory Access | CPU topology detail; all homelab nodes are single-NUMA, simplifying scheduling. |
+| **MAC** | Media Access Control | Unique hardware address for each NIC, recorded for network inventory and DHCP reservations. |
+| **IaC** | Infrastructure as Code |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:05 PM EST.*
