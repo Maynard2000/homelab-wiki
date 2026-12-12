@@ -24,97 +24,95 @@ The architecture splits into three tiers:
 | **RAG Hub** | `orin-nano` (IP TBD) | Qdrant + `raphael-rag` | Vector search, OtterWiki, NFS |
 | **Control Plane** | `ai-master` (IP TBD) | `raphael-web` | Stateless orchestration, Ansible controller |
 
-> **Note:** Exact IPv4 addresses resolve dynamically from `inventory.json` and `profile_infra.yaml` per design decision `DIR-006`. Live addresses are never hardcoded in documentation.
+> **Note:** IP addresses resolve dynamically from `inventory.json` and `profile_infra.yaml` per design decision `DIR-006`. Live addresses are not hardcoded in documentation.
 
 ---
 
 ## 2. What Each Service Does (Plain English)
 
-### `raphael-web` — Control Plane (Tier-0)
+### Tier-0: Control Plane (`ai-master`)
 
-The brain that never gets its hands dirty. `raphael-web` on `ai-master` handles:
+`raphael-web` is the brain that never touches a GPU. It handles:
 
-- **Stateless orchestration** of Raphael sessions—routing user intent to the right inference tier.
-- **Ansible controller** role, pulling from `~/homelab-iac` to manage fleet configuration.
-- **Tool registry** management, including the 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) extracted in recent refactoring.
-- **Tool safety invariants** synced with `harness_policy.MUTATING_TOOLS` to prevent unauthorized mutations.
+- **Stateless orchestration** — receives user requests, decides which tier should handle them, and routes accordingly.
+- **Ansible controller** — the `~/homelab-iac` repository lives here; all infrastructure-as-code playbooks are executed from this node.
+- **Tool registry** — maintains the catalog of available tools and their safety invariants (recently hardened via `harness_policy.MUTATING_TOOLS` sync).
 
-It holds no model weights, no vector databases—just routing logic and orchestration state.
+### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
-### `llama-server` — Fast Tactician (Tier-1)
+`llama-server` runs bare-metal GPU inference using Qwen GGUF models. This is the workhorse for:
 
-`maynard-Z170N-Gaming-5` runs `llama-server` with Qwen GGUF models for:
+- **Everyday queries** — fast, low-latency responses for routine coding and ops tasks.
+- **Tool loops** — high token-rate generation for multi-step tool invocations where speed matters more than depth.
 
-- **High token-rate inference** for everyday code generation, ops scripting, and quick Q&A.
-- **Tool-loop execution** where Raphael needs rapid back-and-forth with function calls.
-- Bare-metal deployment means no containerization overhead—direct GPU access for lowest latency.
+### Tier-2: Deep Strategist (`agx-orin`)
 
-### Deep Strategist (Tier-2)
+This node handles the heaviest workloads:
 
-`agx-orin` handles the heavy lifting:
+- **High-context deep reasoning** — a 32B-class model for complex planning and multi-file code surgery that requires sustained context windows.
+- **Vision/ML offload** — Qwen2.5-VL-7B handles image understanding (screenshots, diagrams, terminal captures).
+- **Qdrant/RAG mirror** — serves as a secondary vector database mirror for redundancy and load distribution.
 
-- **32B-class reasoning models** for complex planning, multi-file code surgery, and architectural decisions that need deep context windows.
-- **Vision/ML offload** via Qwen2.5-VL-7B for image understanding—screenshots, diagrams, terminal captures.
-- **Qdrant/RAG mirror** providing a secondary vector search endpoint for redundancy and load distribution.
+### Sensory & RAG Hub (`orin-nano`)
 
-### Sensory & RAG Hub
+The sensory gateway of the homelab:
 
-`orin-nano` is the homelab's sensory nervous system:
-
-- **`raphael-router`** — Fast triage routing that classifies incoming requests and dispatches them to the appropriate tier (Tier-1 for quick tasks, Tier-2 for deep reasoning).
-- **STT/TTS** (`raphael-stt` / `raphael-tts`) — Speech-to-text and text-to-speech for voice interactions.
-- **Qdrant + `raphael-rag`** — Primary vector database and RAG (Retrieval-Augmented Generation) pipeline. Recent commits show `sync_rag` now includes OtterWiki and sends deleted document paths during incremental sync.
-- **NFS** — Network File System exports for shared storage access across the fleet.
+- **Fast triage routing** (`raphael-router`) — quickly classifies incoming requests and routes them to the appropriate tier.
+- **STT/TTS** (`raphael-stt` / `raphael-tts`) — speech-to-text and text-to-speech for voice interactions.
+- **Qdrant + `raphael-rag`** — primary vector search engine powering retrieval-augmented generation.
+- **OtterWiki** — recently added to `sync_rag` and synced to Qdrant on every commit (per commit `aafa184`).
 
 ---
 
 ## 3. How It's Deployed & Wired Together
 
-### Deployment Method
+### Infrastructure-as-Code
 
-All infrastructure is managed via **Infrastructure as Code (IaC)** using Ansible playbooks stored in `~/homelab-iac` on `ai-master`. Node addresses and specs resolve dynamically from:
+All nodes are managed via Ansible playbooks in `~/homelab-iac` on `ai-master`. Node addresses and specs resolve dynamically from:
 
-- `inventory.json` — canonical host/IP mapping
-- `profile_infra.yaml` — role assignments and hardware profiles
+- `inventory.json` — live host inventory
+- `profile_infra.yaml` — infrastructure profiles
 
-This follows design decisions `DIR-006` (dynamic address resolution) and `DIR-008` (no hardcoded IPs in docs).
+This follows design decisions `DIR-006` (dynamic resolution) and `DIR-008` (no hardcoded addresses in docs).
 
-### Data Flow Architecture
+### RAG Pipeline & Sync
+
+Recent commits reveal the current RAG data flow:
+
+- **Incremental sync** (`sync_rag`) now sends deleted document paths to keep the vector store clean (commit `dfe0085`).
+- **OtterWiki inclusion** — OtterWiki content is synced into Qdrant on every commit (commit `aafa184`).
+- **Inline search optimization** — `rag_search` stays inline when verified lessons match, avoiding unnecessary round-trips (commit `c3af6f0`).
+
+### Harness State Machine
+
+The inference harness uses a **4-phase state machine** (commit `3b90bcc`):
+
+1. **PLAN** — determine what action to take
+2. **VALIDATE** — check safety invariants against `harness_policy.MUTATING_TOOLS`
+3. **EXECUTE** — run the tool or inference
+4. **UPDATE_STATE** — record results and update context
+
+### Watchdog & Ticketing
+
+Recent hardening (commit `dac8ccd`) added:
+
+- **2-stage stall abort** — prevents hung inference from blocking the pipeline
+- **Ticket dedup** — avoids duplicate issue creation
+- **Max-seq IDs** — deterministic ticket ordering
+- **Secret redaction** — sensitive data stripped from logs and tickets
+
+### Data Flow Summary
 
 ```
-User Request
-    │
-    ▼
-ai-master (raphael-web) ──► orin-nano (raphael-router)
-    │                              │
-    │         ┌────────────────────┤
-    │         ▼                    ▼
-    │   Tier-1 (maynard)    Tier-2 (agx-orin)
-    │   Fast inference      Deep reasoning
-    │         │                    │
-    │         └────────┬───────────┘
-    │                  ▼
-    └────────── orin-nano (Qdrant/RAG)
-                Vector search + context
+User Request → ai-master (raphael-web)
+  → orin-nano (raphael-router triage)
+    → maynard-Z170N-Gaming-5 (fast inference) OR
+    → agx-orin (deep reasoning / vision)
+  → orin-nano (Qdrant RAG lookup)
+  → ai-master (response assembly)
 ```
 
-### Recent Infrastructure Changes
-
-From recent commits:
-
-- **`sync_rag` enhancements:** Now includes OtterWiki in sync and sends deleted document paths during incremental sync—ensuring the vector database stays consistent with the wiki.
-- **Qdrant sync on every commit:** Automated vector index updates triggered by git commits.
-- **4-phase state machine:** The harness was refactored into `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`, making tool execution more predictable and auditable.
-- **Tool safety invariants:** `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS` to prevent accidental destructive operations.
-- **Watchdog hardening:** 2-stage stall abort, ticket dedup, max-seq IDs, and secret redaction for operational reliability.
-
-### Network Topology
-
-All inter-node communication occurs over:
-- **LAN** for local inference traffic (low latency)
-- **Tailscale HTTPS** for remote access (encrypted, zero-trust)
-
-No external API calls are made for inference—everything runs locally.
+All traffic stays on LAN/Tailscale. No external API calls.
 
 ---
 
@@ -122,11 +120,14 @@ No external API calls are made for inference—everything runs locally.
 
 | TLA / Term | Full Name | Why It Matters Here |
 |:---|:---|:---|
-| **RAG** | Retrieval-Augmented Generation | The core pattern where vector search (Qdrant) retrieves relevant context before LLM inference—keeps answers grounded in your actual docs/wiki |
-| **STT** | Speech-to-Text | Converts voice input to text for Raphael processing (`raphael-stt` on `orin-nano`) |
-| **TTS** | Text-to-Speech | Converts Raphael's text responses to audio output (`raphael-tts` on `orin-nano`) |
-| **NFS** | Network File System | Shared storage protocol allowing nodes to access common files across the LAN |
-| **IaC** | Infrastructure as Code | Ansible playbooks in `~/homelab-iac`
+| **RAG** | Retrieval-Augmented Generation | Core pattern: fetch relevant docs from Qdrant before generating, grounding responses in local knowledge |
+| **STT** | Speech-to-Text | `raphael-stt` on `orin-nano` converts voice input to text for processing |
+| **TTS** | Text-to-Speech | `raphael-tts` on `orin-nano` converts responses to audio for voice output |
+| **NFS** | Network File System | `orin-nano` serves shared storage across nodes |
+| **GGUF** | GPT-Generated Unified Format | Quantized model format used by `llama-server` for efficient local inference |
+| **IaC** | Infrastructure as Code | Ansible playbooks in `~/homelab-iac` define all node configuration declaratively |
+| **LAN** | Local Area Network | All inference traffic stays local—no cloud dependency |
+| **ML** | Machine Learning | Vision and reasoning models on `agx-orin` |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:42 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:34 PM EST.*
