@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 02:10 AM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 02:13 AM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -115,4 +115,4 @@
 | Cloudflare HTTPS Deployment | [`services/cloudflare-https-deployment`](/services/cloudflare-https-deployment) | 2026-12-12 01:56 AM EST |
 | Tailscale Router Hardening | [`services/tailscale-router-hardening`](/services/tailscale-router-hardening) | 2026-12-12 01:59 AM EST |
 | Voice Optimization Service | [`services/voice-optimization`](/services/voice-optimization) | 2026-12-12 02:05 AM EST |
-| Voice Optimization Node | [`nodes/voice-optimization-node`](/nodes/voice-optimization-node) | 2026-12-11 10:28 PM EST |
+| Voice Optimization Node | [`nodes/voice-optimization-node`](/nodes/voice-optimization-node) | 2026-12-12 02:13 AM EST |
