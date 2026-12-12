@@ -43,33 +43,28 @@ The `sandbox-immutable.yml` playbook configures the node's root filesystem as a 
 - **Package:** `overlayroot` (installed via apt)
 - **Config:** `/etc/overlayroot.conf` sets `overlayroot="tmpfs:size=1536m"`
 - **Initramfs:** Rebuilt with `update-initramfs -u` so the overlay hook activates at boot
-- **To update base OS:** Run the playbook with `-e overlay_mode=disabled`, reboot, patch, then re-enable
+- **To update base OS:** Run with `-e overlay_mode=disabled`, reboot, patch, then re-enable
 
-**Persisting changes across reboots:** Because the root is wiped, any service that must survive a reboot requires writing into the overlay's persistent layer via `overlayroot-chroot`. The `enable_sandbox_services.yml` playbook demonstrates this pattern:
+**Persisting changes across reboots:** Because the root is ephemeral, any service or config that must survive a reboot needs to be written into the overlay's persistent layer using `overlayroot-chroot`. The `enable_sandbox_services.yml` playbook demonstrates this pattern:
 
 ```
 overlayroot-chroot /bin/bash -c 'systemctl enable docker.service smbd.service'
 ```
 
+This enters the underlying read-only rootfs and enables services there, so they auto-start after each reboot.
+
 ---
 
-## USB SSD & Persistent Storage
+## USB SSD Storage
 
-The node uses a USB-attached SSD for data that must survive reboots. Two playbooks manage this:
+The `setup_sandbox_ssd.yml` playbook provisions an external USB SSD for persistent data that outlives reboots:
 
-### `fix_sandbox_usb_quirk.yml`
+- **Device:** `/dev/sda1` formatted as ext4 with label `ee-ssd`
+- **Mount point:** `/mnt/ssd`
+- **Mount options:** `defaults,noatime,nofail`
+- **Persistence:** The fstab entry is written into the overlay root via `overlayroot-chroot` so it survives reboots
 
-Adds a kernel quirk (`usb-storage.quirks=174c:55aa:u`) to `/boot/firmware/cmdline.txt` so the ASMedia USB bridge is recognized reliably, then reboots.
-
-### `setup_sandbox_ssd.yml`
-
-| Step | Action |
-|------|--------|
-| Format | `/dev/sda1` → ext4, label `ee-ssd`, `nodiscard` |
-| Mount | `/mnt/ssd` with `noatime,nofail` |
-| Persist | fstab entry written via `overlayroot-chroot` |
-
-The SSD at `/mnt/ssd` is the **only** writable persistent location on this node.
+A companion playbook, `fix_sandbox_usb_quirk.yml`, adds a kernel USB quirk (`usb-storage.quirks=174c:55aa:u`) to `/boot/firmware/cmdline.txt` to ensure the ASMedia USB bridge is recognized correctly, then reboots to apply it.
 
 ---
 
@@ -77,21 +72,32 @@ The SSD at `/mnt/ssd` is the **only** writable persistent location on this node.
 
 ### Docker & Samba (`enable_sandbox_services.yml`)
 
-Enables `docker.service` and `smbd.service` inside the persistent overlay layer, then starts them immediately. Docker is used for container experiments; Samba provides file sharing.
+Enables and starts two core services inside the persistent overlay:
+
+- **Docker** (`docker.service`) — container runtime for prototyping workloads
+- **Samba** (`smbd.service`) — file sharing for workspace access
+
+It also starts an `ee-kanban` Docker Compose stack from `/mnt/ssd/ee-kanban`.
+
+### Kanban Web Server & Samba Share (`deploy_ee_kanban_sandbox.yml`)
+
+Deploys an authenticated Samba share and a static web server for the EE Kanban workspace:
+
+- **Samba share:** `[ee-workspace]` at `/srv/ee-workspace`, writable by user `maynard` only
+- **Web server:** systemd unit `ee-kanban-web.service` running `python3 -m http.server` on port **8088**, serving from `/srv/ee-workspace/web`
+- **Handlers:** Restarts `smbd` and reloads/starts `ee-kanban-web` on config changes
 
 ### Nginx Container (`sandbox_nginx.yml`)
 
-Deploys an `nginx:alpine` container mapped to **port 8088** on the host. The playbook:
+Deploys a lightweight Nginx reverse proxy or static server as a Docker container:
 
-1. Ensures Docker is installed and `maynard` is in the `docker` group
-2. Pulls and starts the container with `restart_policy: unless-stopped`
-3. Verifies HTTP 200 on `192.168.1.99:8088` with retries
+- **Image:** `nginx:alpine` (ARM64-compatible)
+- **Container name:** `nginx_sandbox`
+- **Port mapping:** Host `8088` → Container `80`
+- **Restart policy:** `unless-stopped`
+- **Verification:** Playbook polls `http://192.168.1.99:8088` until HTTP 200 is returned (up to 10 retries, 2s delay)
 
-### EE Kanban Web + Samba Share (`deploy_ee_kanban_sandbox.yml`)
-
-Sets up an authenticated Samba share (`[ee-workspace]` at `/srv/ee-workspace`, user `maynard` only) and a **systemd static web service** (`ee-kanban-web.service`) serving Kanban HTML via Python's `http.server` on **port 8088**.
-
-> **Note:** Both Nginx and EE Kanban target port 8088—they cannot run simultaneously.
+> **Note:** Both the Kanban web server and Nginx container target port 8088. Only one can bind that port at a time—choose based on the active experiment.
 
 ---
 
@@ -100,42 +106,36 @@ Sets up an authenticated Samba share (`[ee-workspace]` at `/srv/ee-workspace`, u
 | Playbook | Purpose |
 |----------|---------|
 | `sandbox-immutable.yml` | Configure tmpfs overlayroot |
-| `fix_sandbox_usb_quirk.yml` | Kernel USB quirk for SSD |
-| `setup_sandbox_ssd.yml` | Format, mount, persist SSD |
-| `enable_sandbox_services.yml` | Enable Docker + Samba persistently |
-| `sandbox_nginx.yml` | Deploy Nginx container |
-| `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web |
+| `setup_sandbox_ssd.yml` | Format & mount USB SSD |
+| `fix_sandbox_usb_quirk.yml` | Kernel USB quirk for ASMedia |
+| `enable_sandbox_services.yml` | Enable Docker, Samba, Kanban |
+| `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web server |
+| `sandbox_nginx.yml` | Nginx container deployment |
 
-All playbooks target `hosts: sandbox` with `become: true`. The inventory connection must be SSH (never `local`) per lessons learned.
+All playbooks target `hosts: sandbox` with `become: true` (root privileges).
 
 ---
 
 ## Data Flow Summary
 
-```
-eMMC (read-only base)
-  └─ overlayroot tmpfs (1536 MB, wiped on reboot)
-       └─ /mnt/ssd (USB SSD, ext4, persistent)
-            └─ /mnt/ssd/ee-kanban (docker compose)
-            └─ /srv/ee-workspace (Samba share)
-```
+1. **Boot** → initramfs activates overlayroot; root is a clean tmpfs
+2. **fstab** (persisted via overlayroot-chroot) mounts `/dev/sda1` at `/mnt/ssd`
+3. **systemd** starts Docker and Samba (enabled in persistent layer)
+4. **Docker Compose** brings up Kanban stack from `/mnt/ssd/ee-kanban`
+5. **Port 8088** serves either Kanban HTML or Nginx, depending on active deployment
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **IaC** | Infrastructure as Code | All sandbox configs live in `homelab-iac` repo as Ansible playbooks—no manual changes |
-| **eMMC** | embedded MultiMediaCard | The Pi's onboard 7.4G storage; serves as the read-only base image |
-| **tmpfs** | Temporary File System | RAM-backed filesystem used by overlayroot; fast but volatile |
-| **fstab** | Filesystem Table | `/etc/fstab` tells Linux what to mount at boot; must be persisted via overlayroot-chroot |
-| **SMB** | Server Message Block | Protocol behind Samba file sharing on the sandbox |
-| **SSD** | Solid-State Drive | USB-attached persistent storage at `/mnt/ssd` |
-| **NUMA** | Non-Uniform Memory Access | Listed in CPU topology; not relevant on Pi (single NUMA domain) but good to recognize |
-| **CI/CD** | Continuous Integration / Continuous Deployment | Sandbox acts as a CI validation target before production promotion |
-| **SSH** | Secure Shell | Required connection method for Ansible against sandbox (never `local`) |
-| **HTTP** | HyperText Transfer Protocol | Used for health-check verification of deployed web services |
+| Term | Definition | Why It Matters Here |
+|------|-----------|---------------------|
+| **IaC** | Infrastructure as Code — managing servers through declarative code (Ansible playbooks, YAML) | All sandbox configuration is codified in `homelab-iac` playbooks, making it reproducible and version-controlled |
+| **eMMC** | Embedded MultiMediaCard — soldered flash storage on SBCs like the Pi 4 | The 7.4G eMMC is the boot device; its small size makes the USB SSD essential for persistent data |
+| **tmpfs** | Temporary File System — a filesystem that lives in RAM | The overlayroot uses tmpfs, so all root writes are RAM-backed and lost on reboot |
+| **SMB** | Server Message Block — a network file-sharing protocol | Samba (`smbd`) implements SMB, allowing `maynard` to access workspace files from other machines |
+| **SBC** | Single Board Computer — a complete computer built on a single circuit board (e.g., Raspberry Pi) | The Pi 4's ARM64 architecture requires verifying container image compatibility |
+| **NUMA** | Non-Uniform Memory Access — memory architecture where access time depends on memory location | The Pi 4 reports two NUMA nodes, relevant for performance tuning of memory
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:21 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:11 PM EST.*
