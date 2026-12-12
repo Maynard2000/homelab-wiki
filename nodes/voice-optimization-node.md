@@ -38,11 +38,11 @@ A small but capable neural TTS model. It converts input text into natural-soundi
 
 ### DSP Pipeline
 
-A lightweight digital signal processing stage that normalizes stereo channels and applies a clipping guard. If the peak amplitude exceeds 0.96, the pipeline scales the signal down to prevent distortion in downstream stages.
+A post-processing stage that normalizes stereo channels and applies a clipping guard. If the peak amplitude exceeds 0.96, the signal is scaled down to prevent distortion in downstream stages.
 
 ### Hop 2 — Neural Voice Conversion (Z170)
 
-The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversion) using a custom model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. It operates at 40 kHz with an IVF298 index structure, running on CUDA GPU (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` at approximately 10,485 / 11,264 MiB VRAM usage.
+The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversion) using a custom model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. It uses IVF298 indexing at 40 kHz output and runs on CUDA GPU (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` at ~10,485 / 11,264 MiB VRAM.
 
 ---
 
@@ -50,27 +50,23 @@ The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversio
 
 ### Deployment
 
-The Ansible playbook `deploy-orin-kokoro.yml` handles:
+The Ansible playbook `homelab-iac/playbooks/deploy-orin-kokoro.yml` handles:
 
-- Installing Python dependencies and model weights on the Orin Nano
-- Configuring the FastAPI server with the Kokoro-82M engine
-- Setting up the DSP normalization pipeline
-- Registering `raphael-tts.service` as a systemd unit
+- Installing Python dependencies and model weights
+- Configuring the FastAPI server with the `/v1/audio/speech` endpoint
+- Setting up the systemd unit `raphael-tts.service`
+- Applying DSP normalization logic (peak guard at 0.96 threshold)
 
-### Data Flow
+### Voice Pipeline Data Flow
 
-1. **Upstream request** — The lab-runner agent sends a text payload to `orin-nano:8880/v1/audio/speech`
-2. **Hop 1 synthesis** — Kokoro-82M generates 24 kHz mono WAV (~1.7s latency)
-3. **Forward to Hop 2** — Audio is sent to `z170n:8890` for RVC voice conversion
-4. **Final output** — Timbre-shaped speech is returned to the caller
+1. **Opener playback** — Pre-recorded openers served from `/static/openers/` with Whisper `word_end` trimming, followed by a 380 ms cadence pause.
+2. **Hop 1 — Base Prosody Synthesis** (`orin-nano:8880`) — Kokoro-82M synthesizes the spoken body (capped to first 2 declarative sentences, up to 260 characters) in parallel while the opener plays.
+3. **Hop 2 — Neural Voice Conversion** (`z170n:8890`) — RVC v2 reshapes the timbre to the target voice profile.
 
-### Voice Pipeline Context
+### Ports & Endpoints
 
-The full spoken response pipeline includes:
-
-- **Opener audio** served from `/static/openers/` with 0ms latency, followed by a 380ms cadence pause
-- **Spoken body** capped to the first 2 declarative sentences (up to 260 characters), fetched in parallel while the opener plays
-- **Whisper `word_end` trimming** for precise timing alignment
+- **`orin-nano:8880`** — `raphael-tts.service` (Kokoro-82M TTS)
+- **`z170n:8890`** — `raphael-rvc.service` (RVC v2 voice conversion)
 
 ---
 
@@ -79,19 +75,17 @@ The full spoken response pipeline includes:
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
 | **TTS** | Text-to-Speech | Core function of this node — converts text to audible speech |
-| **STT** | Speech-to-Text | The inverse pipeline; used upstream for voice input recognition |
+| **STT** | Speech-to-Text | The inverse pipeline stage (Whisper) that feeds text into the agent |
 | **DSP** | Digital Signal Processing | The normalization/clipping guard stage ensuring clean audio output |
-| **RVC** | Retrieval-based Voice Conversion | Hop 2 model that reshapes Kokoro's output into the target voice timbre |
+| **RVC** | Retrieval-based Voice Conversion | Hop 2 model that reshapes TTS output into a target voice timbre |
+| **IVF** | Inverted File Index | Indexing structure used by RVC for efficient voice feature retrieval |
 | **WAV** | Waveform Audio File Format | The audio container format produced by Kokoro (24 kHz mono) |
-| **IVF** | Inverted File Index | Index structure used by RVC for efficient voice feature retrieval |
-| **VRAM** | Video Random-Access Memory | GPU memory — RVC and llama-server co-reside within ~10.5 GiB of 11 GiB |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform used for RVC inference |
-| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) exposed by FastAPI |
+| **VRAM** | Video RAM | GPU memory — RVC and llama-server share ~10.5 GiB on the Z170 |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform used for inference acceleration |
 | **IaC** | Infrastructure as Code | The Ansible playbook approach used to deploy and manage this node |
-| **F0** | Fundamental Frequency (pitch) | `F0_UP_KEY` parameter controls pitch shifting in RVC conversion |
+| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) exposed by FastAPI |
 | **MoE** | Mixture of Experts | Not used here, but relevant to the broader lab's LLM architecture |
-
-**Why this matters:** The voice pipeline is a two-hop chain where each hop has distinct hardware constraints. The Orin Nano handles lightweight TTS synthesis efficiently, while the Z170's dedicated GPU handles the heavier voice conversion. Understanding this split helps when troubleshooting latency, VRAM pressure, or audio quality issues.
+| **F0** | Fundamental Frequency (pitch) | The `F0_UP_KEY` parameter controls pitch shifting in RVC |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:34 PM EST.*
