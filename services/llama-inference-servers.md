@@ -42,63 +42,60 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 
 ### Tier-0 — Router (`orin-nano:8085`)
 
-A lightweight 3B-parameter model that acts as a **traffic cop**. The `router_triage.py` script first applies fast heuristic rules (keyword triggers, prompt length, explicit `@tier` mentions). If heuristics are ambiguous, it sends the prompt to the 3B model with a system instruction to classify it as **CHAT**, **CODE**, or **STRATEGY** — returning a single word in ≤6 tokens at temperature 0.0. This keeps routing latency under ~2.5 seconds.
+A lightweight 3B-parameter model that performs **prompt triage**. The `router_triage.py` script first applies fast heuristic rules (keyword triggers, explicit `@mentions`, prompt length ≥ 601 chars). If heuristics are inconclusive, it sends the prompt to the 3B model with a system instruction to classify it as exactly one of:
+
+- **CHAT** — greetings, simple conversational replies, no tools needed.
+- **CODE** — single-file scripts, shell commands, tool lookups, git/file operations.
+- **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis.
+
+The router model runs with `max_tokens: 6` and `temperature: 0.0` for deterministic single-word output.
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
 
-Runs `qwen2.5-coder-7b` on a GTX 1080 Ti (11 GB VRAM). Handles **single-file scripts, shell commands, tool lookups, log compression, and scouting code slices**. The Ansible playbook (`tune-z170n-coder.yml`) configures `llama-server` with:
+A **Qwen2.5-Coder-14B** model served via `llama-server` on a GTX 1080 Ti (11 GB VRAM). This tier handles rapid coding tasks, tool-calling loops, log compression, and scouting code slices. Key configuration from the Ansible playbook (`tune-z170n-coder.yml`):
 
 - `--n-gpu-layers 99` (full GPU offload)
-- `--ctx-size 24576`
-- `--parallel 1`
-- `--jinja` with a custom chat template
+- `--ctx-size 24576` (24K context window)
+- `--parallel 1` (single concurrent request)
 - `--cache-type-k q8_0 --cache-type-v q8_0` (quantized KV-cache to fit VRAM)
 - `-fa on` (Flash Attention enabled)
-- `Restart=always` / `RestartSec=5` for self-healing
+- `--jinja --chat-template-file` (Jinja2 chat template for proper formatting)
+- `--alias qwen2.5-coder-14b`
+
+The systemd unit uses `Restart=always` with `RestartSec=5` for resilience.
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-Runs `Qwen4-35B-A3B-UD-IQ4_XS` on the Jetson AGX Orin's 32 GB unified memory. Tackles **architecture design, multi-file surgery, Ansible playbooks, root-cause diagnosis, and system planning**. Same context size (24,576) and KV-cache quantization as Tier-1, but the larger model provides deeper reasoning.
+A **Qwen4-35B-A3B** (Mixture-of-Experts, 3B active parameters) model running on the Jetson AGX Orin's 32 GB unified memory. This tier handles complex architecture decisions, root-cause diagnostics, and code surgery. Configuration mirrors Tier-1: 24K context, `q8_0` KV-cache, Flash Attention, `--parallel 1`.
 
 ### Supporting Services
 
-- **RAG** (`agx-orin:8002`): Retrieval-augmented generation service that indexes wiki/docs into Qdrant vectors for semantic search.
-- **Qdrant** (`agx-orin:6333`): Vector database storing embeddings for RAG lookups.
-- **Vision** (`agx-orin:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation for image analysis.
-- **STT/TTS** (`orin-nano:8001/8880`): Speech-to-text and text-to-speech endpoints for voice interaction.
-- **Mapper** (`orin-nano:8003`): Infrastructure mapping service for node discovery.
+- **Vision** (`agx-orin:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation — spins up only when image analysis is requested.
+- **STT** (`orin-nano:8001`): Speech-to-text transcription endpoint (`/v1/audio/transcriptions`).
+- **TTS** (`orin-nano:8880`): Text-to-speech synthesis endpoint (`/v1/audio/speech`).
+- **RAG** (`agx-orin:8002`): Retrieval-Augmented Generation service backed by Qdrant.
+- **Qdrant** (`agx-orin:6333`): Vector database for semantic search over wiki/docs.
+- **Mapper** (`orin-nano:8003`): Infrastructure mapping service.
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Deployed & Wired Together
+
+### Deployment via Ansible
+
+Each inference backend is deployed through dedicated Ansible playbooks:
+
+- **`tune-z170n-coder.yml`** — Configures the Tier-1 `llama-server` systemd unit on `maynard-Z170N-Gaming-5`. Manages the unit file, model path, and triggers a `daemon_reload` + restart via handler.
+- **`z170n.yml`** — Broader Z170N provisioning including llama-server port and GPU layer configuration.
+
+The `profile_infra.yaml` tracks **defined vs. detected** state for each node, enabling drift detection. All three inference nodes show `drift: none`, meaning declared intent matches running reality.
 
 ### Request Flow
 
 1. **Client** sends a prompt to the harness.
-2. **`router_triage.py`** applies heuristics → falls back to Tier-0 (3B) classification.
-3. Based on the tier word:
-   - **CHAT** → Tier-0 (`orin-nano:8085`)
-   - **CODE** → Tier-1 (`maynard-Z170N-Gaming-5:8080`)
-   - **STRATEGY** → Tier-2 (`agx-orin:8080`)
-4. If RAG context is needed, the harness queries `agx-orin:8002` which searches Qdrant (`:6333`).
-
-### Deployment
-
-All services are managed via **Ansible playbooks** in `homelab-iac/`:
-
-- `z170n.yml` — deploys Tier-1 `llama-server` systemd unit
-- `tune-z170n-coder.yml` — tunes model parameters and restarts the service
-- `profile_infra.yaml` — declares defined vs. detected state for drift tracking
-
-Each `llama-server` instance runs as a **systemd service** (`llama-server.service`) with `Restart=always`, ensuring automatic recovery. Configuration is templated via Ansible variables (`{{ model_path }}`, `{{ ctx_size }}`, `{{ bind_port }}`).
-
-### Key Configuration (`config.py`)
-
-Environment variables control all endpoints. Defaults point to the three nodes above. The `EXTRA_LLM_NODES` env var allows adding additional inference backends dynamically via JSON.
+2. **`router_triage.py`** classifies the prompt (heuristics first, then 3B model fallback).
+3. Based on the tier word (`CHAT`, `CODE`, `STRATEGY`), the request is routed to the appropriate backend URL:
+   - `CHAT
 
 ---
-
-## Learning Corner: Ac
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:29 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:14 AM EST.*
