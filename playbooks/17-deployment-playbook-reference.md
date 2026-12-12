@@ -40,67 +40,72 @@ All services run as user `maynard`. All playbooks use `become: true` for privile
 
 **What it does:** Compiles `llama.cpp` from source with native CUDA support for the Orin's GPU (compute capability `sm_87`), downloads the Qwen2.5-32B-Instruct Q4_K_M GGUF model (~19.8 GB), and registers a systemd service.
 
-**Under the hood:**
+**Step-by-step:**
 
-- **Swap headroom:** Creates a 16 GB NVMe swapfile at `/swapfile` (mode `0600`), formats it, and adds it to `/etc/fstab`. This prevents OOM kills when the 32B model's KV-cache exceeds physical RAM during long-context inference.
-- **Build deps:** Installs `git`, `cmake`, `build-essential`, `libcurl4-openssl-dev`, `curl` via apt.
-- **Source:** Clones `ggml-org/llama.cpp` (master) into `/opt/llama.cpp`.
-- **CUDA compile:** Runs `cmake` with `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=87` targeting the Orin's Ampere GPU, then builds the `llama-server` binary with `-j $(nproc)`.
-- **Model download:** Fetches `Qwen2.5-32B-Instruct-Q4_K_M.gguf` from HuggingFace into `/opt/models/` (timeout 3600 s).
-- **Systemd unit:** Writes `/etc/systemd/system/llama-server.service` — runs as `maynard`, binds `0.0.0.0:8080`, context size 24576, `-ngl 99` (all layers offloaded to GPU), restarts on failure after 5 s. Depends on `network-online.target` and `jetson-clocks.service`.
+1. **Swap headroom** — Creates a 16 GB NVMe swapfile at `/swapfile` (idempotent: skips if already present), formats it, and adds it to `/etc/fstab`. This prevents OOM kills when the 32B model's KV-cache exceeds physical RAM.
+2. **Build dependencies** — Installs `git`, `cmake`, `build-essential`, `libcurl4-openssl-dev`, `curl` via `apt`.
+3. **Clone & compile** — Clones `llama.cpp` master into `/opt/llama.cpp`, configures with `GGML_CUDA=ON` and `CMAKE_CUDA_ARCHITECTURES=87`, then builds the `llama-server` target using all available vCPUs. Recompilation only triggers when the git repo actually changes.
+4. **Model download** — Fetches the Q4_K_M quantized GGUF from Hugging Face into `/opt/models/` (1-hour timeout).
+5. **Systemd unit** — Writes `/etc/systemd/system/llama-server.service` configured for port `8080`, context size `24576`, user `maynard`, with `Restart=always`.
 
-**Data flow:** Client → `agx-orin:8080` → `llama-server` → GGUF model on NVMe.
+**Data flow:** `llama-server` listens on `0.0.0.0:8080`, exposing an OpenAI-compatible `/v1/chat/completions` endpoint consumed by `raphael-router` on `ai-master`.
 
 ---
 
 ### `deploy-agx-llamacpp-qwen4.yml` — Deploy Qwen4-35B-A3B
 
-**What it does:** Registers a second systemd service for the newer Qwen4-35B-A3B (Mixture-of-Experts) model using a pre-downloaded split GGUF.
+**What it does:** Registers a second systemd service for the Qwen4-35B-A3B Mixture-of-Experts model using a pre-built `llama-server` binary. This is a *configuration-only* playbook (no compilation).
 
-**Under the hood:**
+**Key configuration:**
 
-- **Model path:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (split file, first shard).
-- **Key flags:**
-  - `-ngl 99` — full GPU offload
-  - `-c 32768` — 32K context window
-  - `-ctk q8_0 -ctv q8_0` — quantized KV-cache (saves memory)
-  - `-fa on` — flash attention enabled
-  - `--load-mode mmap --lazy-mode on` — memory-mapped lazy loading
-  - `--spec-type draft-mtp --spec-draft-n-max 2` — speculative decoding with Multi-Token Prediction draft (2 tokens ahead)
-  - `--parallel 1 --slots --metrics` — single-slot with metrics endpoint
-- **Systemd unit:** Same pattern as above — `maynard` user, port `8080`, `Restart=always`.
+- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS` (split GGUF, entry file `00001-of-00002.gguf`)
+- **Port:** `8080` (same port — only one model runs at a time)
+- **Context:** `32768` tokens
+- **GPU offload:** `-ngl 99` (all layers to GPU)
+- **KV-cache quantization:** `-ctk q8_0 -ctv q8_0` (8-bit key/value cache to save memory)
+- **Flash Attention:** `-fa on`
+- **Speculative decoding:** `--spec-type draft-mtp --spec-draft-n-max 2` (multi-token prediction with 2 draft tokens)
+- **Parallel slots:** `--parallel 1 --slots --metrics`
 
-**Note:** This playbook overwrites the same `llama-server.service` unit file. Only one model runs at a time on `agx-orin`.
+**Systemd ordering:** Starts after `network-online.target` and `jetson-clocks.service` (ensures GPU is clocked to max performance).
 
 ---
 
 ### `deploy-orin-rag.yml` — Qdrant + FastEmbed RAG API
 
-**What it does:** Deploys a vector database and semantic search sidecar so Raphael can retrieve relevant documents before answering.
+**What it does:** Deploys a vector-database-backed Retrieval-Augmented Generation sidecar on `agx-orin`'s NVMe storage.
 
-**Under the hood:**
+**Components:**
 
-- **Directories:** Creates `/opt/raphael-rag/`, `qdrant_storage/`, and `cache/` on NVMe.
-- **Qdrant:** Runs `qdrant/qdrant:latest` in Docker (container name `raphael-qdrant`), mapping port `6333` and persisting to `/opt/raphael-rag/qdrant_storage`.
-- **Python venv:** Creates `/opt/raphael-rag/venv` with `fastapi`, `uvicorn`, `qdrant-client`, `fastembed`.
-- **RAG server (`server.py`):**
-  - Embedding model: `BAAI/bge-small-en-v1.5` (384-dim, cosine distance)
-  - Collection: `homelab_knowledge`
-  - Endpoints: `POST /index` (upsert docs + deletions), `POST /search` (semantic query with optional filters by source, status, project, target_hw)
-  - Port: `8002`
-- **Sync integration:** Per recent commits, `sync_rag` now sends deleted document paths for incremental cleanup, and OtterWiki content is synced on every commit.
+- **Qdrant** — Runs as a Docker container (`raphael-qdrant`) on port `6333`, with persistent storage mounted at `/opt/raphael-rag/qdrant_storage`.
+- **RAG API server** — A FastAPI app (`server.py`) on port `8002` using:
+  - **FastEmbed** with `BAAI/bge-small-en-v1.5` (384-dim embeddings)
+  - **Collection:** `homelab_knowledge` with cosine distance
+  - **Endpoints:** `/index` (upsert + delete docs), `/search` (semantic query with filters for source, status, project, target_hw)
 
-**Data flow:** `sync_rag` → `POST /index` → FastEmbed → Qdrant. Query: `raphael-router` → `POST /search` → ranked chunks → LLM prompt.
+**Data flow:** Documents are synced from `ai-master` via `sync_rag` (triggered on every commit). Deleted document paths are sent during incremental sync. The RAG API is queried by `raphael-router` to ground LLM responses in homelab documentation.
 
 ---
 
 ### `deploy-orin-kokoro.yml` — Kokoro-82M TTS Sidecar
 
-**What it does:** Deploys a lightweight text-to-speech engine with custom DSP ("Great Sage Crystalline") for Raphael's voice output.
+**What it does:** Deploys a text-to-speech service using the Kokoro-82M ONNX model with custom DSP ("Great Sage Crystalline") post-processing.
 
-**Under the hood:**
+**Components:**
 
-- **Model:** Downloads `kokoro-v1.0.onnx` (~82M params) and `voices-v1.0.bin` from GitHub releases into `/opt/raphael-multimodal/tts/kokoro/`.
+- **Model files:** `kokoro-v1.0.onnx` + `voices-v1.0.bin` downloaded from GitHub releases into `/opt/raphael-multimodal/tts/kokoro/`
+- **DSP parameters:** `raphael_dsp.json` with pitch lift (1.08), pre-emphasis, 3-tap reverb, stereo widening, and MSE-optimized gains
+- **Server:** FastAPI app on port `8880` that loads the model lazily, synthesizes speech, applies DSP, and returns WAV audio
+- **Dependencies:** `kokoro-onnx`, `soundfile`, `numpy`, `fastapi`, `uvicorn` in a shared multimodal venv at `/opt/raphael-multimodal/venv`
+
+**Data flow:** `raphael-router` sends text → Kokoro TTS returns audio → streamed to client or saved for notification.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 05:08 PM EST.*
+
+## Wiring Summary
+
+```
+ai-master (
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:59 PM EST.*
