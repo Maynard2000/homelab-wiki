@@ -29,50 +29,54 @@ Recent work has focused on **incremental sync** (deleted document paths are now 
 The app exposes three HTTP endpoints:
 
 - **`GET /health`** — Returns status, node name (`orin-nano`), model identifier, and the current point count in Qdrant. Useful for monitoring and uptime checks.
-- **`POST /index`** — Accepts a batch of documents (each with `source`, `path`, `text`), chunks them, embeds each chunk, and upserts into Qdrant. Supports a `reset` flag to wipe and rebuild the entire collection. On non-reset upserts, it first deletes stale points for the same source/path pair via `_delete_doc_points()`.
-- **`POST /search`** — Accepts a query string and a `limit` (default 5). Prepends the BGE query prefix (`"Represent this sentence for searching relevant passages: "`), embeds the query, and performs a nearest-neighbor search in Qdrant. Returns matching chunks with their source metadata.
+- **`POST /index`** — Accepts a batch of documents (each with `source`, `path`, `text`), chunks them, embeds each chunk, and upserts into Qdrant. Supports a `reset` flag to wipe and rebuild the entire collection. On non-reset upserts, it first deletes stale points for the same source/path pair via `_delete_doc_points`.
+- **`POST /search`** — Accepts a query string and a `limit` (default 5), prepends the BGE query prefix (`"Represent this sentence for searching relevant passages: "`), embeds the query, and performs a nearest-neighbor search in Qdrant. Returns matching chunks with source metadata.
 
-### Chunking Strategy (`chunk_markdown`)
+### Chunking Logic (`chunk_markdown`)
 
-Documents are split on double-newlines into blocks. Short blocks (< 90 chars) and headings are merged with the following block to preserve context. Blocks are then packed into ~900-character chunks with a 140-character overlap to avoid losing meaning at boundaries. Oversized blocks are split with the same overlap step.
+Documents are split on double-newlines into blocks. Short blocks (< 90 chars) and headings are merged with the following block to preserve context. Blocks are then packed into ~900-character chunks with a 140-character overlap to avoid losing meaning at boundaries. Oversized blocks are split with the same overlap stride.
 
 ### Embedding Pipeline
 
-Each chunk is prefixed with its `[source/path]` origin tag before embedding. The `BAAI/bge-small-en-v1.5` model (via FastEmbed) produces 384-dimensional vectors. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, ensuring idempotent upserts. A normalized SHA-256 hash of whitespace-collapsed text is stored as a `hash` payload field for change detection.
+Each chunk is prefixed with its `[source/path]` tag before embedding, giving the model provenance context. The `BAAI/bge-small-en-v1.5` model (384 dimensions) runs locally via **FastEmbed** — no external API calls. Point IDs are deterministic MD5 hashes of `source:path:chunk_index`, making upserts idempotent.
 
 ### Qdrant Vector Database
 
-Qdrant runs locally on `orin-nano` at port `6333`. The collection `homelab_knowledge` uses cosine distance over 384-dim vectors. The `ensure_collection()` function auto-creates the collection on startup if it doesn't exist.
+Qdrant runs locally on `orin-nano` at port **6333**. The single collection `homelab_knowledge` uses cosine distance over 384-dimensional vectors. Each point stores the source, path, chunk index, a normalized SHA-256 hash (for dedup detection), and the raw chunk text.
 
-### TTS Adapter (`tts_adapter_server.py`)
+### TTS Adapter Sidecar (`tts_adapter_server.py`)
 
-A companion FastAPI sidecar on `orin-nano` that bridges to a GPT-SoVITS backend (port `9880`). It exposes:
+A companion FastAPI service on `orin-nano` that proxies speech synthesis to a **GPT-SoVITS** backend (port **9880**). It:
 
-- **`GET /health`** — Reports engine status, active voice profile, and loaded weight filenames.
-- **`POST /v1/audio/speech`** — Accepts text, applies cadence normalization (Sage-style punctuation), syncs GPT/SoVITS weights if changed, and streams WAV audio back. Uses a voice profile from `/opt/gpt-sovits/custom_weights/best_voice_profile.json` with a reference audio clip for voice cloning.
+- Loads a voice profile from `/opt/gpt-sovits/custom_weights/best_voice_profile.json`
+- Syncs GPT and SoVITS weights to the backend on weight changes
+- Normalizes "Sage cadence" text (adjusts punctuation for the Great Sage voice persona)
+- Streams WAV audio back via `/v1/audio/speech`
+- Exposes its own `/health` endpoint with engine, voice, and weight status
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment via Ansible
+### Deployment
 
-The playbook `migrate-tier0-to-orin-nano.yml` templates `server.py` onto `orin-nano`, substituting variables like `{{ rag_root }}` and `{{ qdrant_port }}`. The model cache path and Qdrant URL are injected at deploy time.
+The service is provisioned via the Ansible playbook **`migrate-tier0-to-orin-nano.yml`**, which templates `server.py` with the correct `rag_root` and `qdrant_port` variables, writes it to disk, and ensures the FastEmbed cache directory exists at `/opt/raphael-rag/cache`.
 
 ### Data Flow
 
-1. **Sync pipeline** (`sync_rag`) reads markdown files from OtterWiki and other sources, then POSTs them to `/index`.
-2. **Incremental sync** sends deleted document paths so stale vectors are purged.
-3. **RAG search** (`rag_search`) is called inline when verified lessons match, querying `/search` for context.
-4. **Harness state machine** (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) orchestrates tool calls including RAG lookups.
+1. **Sync pipelines** (e.g., `sync_rag`) collect markdown files from OtterWiki and other sources, then POST them to `/index`.
+2. Deleted document paths are now sent during incremental sync so stale vectors are purged.
+3. **Raphael's harness** (4-phase state machine: PLAN → VALIDATE → EXECUTE → UPDATE_STATE) calls `/search` to retrieve relevant context before generating responses.
+4. The **watchdog** system (with 2-stage stall abort and ticket dedup) monitors service health via `/health`.
 
 ### Port Summary
 
 | Service | Port |
 |---------|------|
-| Qdrant | `6333` |
-| TTS Adapter | (FastAPI default) |
-| GPT-SoVITS Backend | `9880` |
+| RAG Server (FastAPI) | 8000 (default) |
+| Qdrant | 6333 |
+| GPT-SoVITS Backend | 9880 |
+| TTS Adapter | 8001 (default) |
 
 ---
 
@@ -80,17 +84,21 @@ The playbook `migrate-tier0-to-orin-nano.yml` templates `server.py` onto `orin-n
 
 | TLA / Term | Meaning | Why It Matters Here |
 |------------|---------|---------------------|
-| **RAG** | Retrieval-Augmented Generation | Core pattern: fetch relevant docs before generating answers |
-| **API** | Application Programming Interface | The HTTP contract other services use to query knowledge |
-| **TTS** | Text-to-Speech | Companion service giving Raphael a voice |
-| **KV-cache** | Key-Value Cache | Not used here, but relevant to LLM inference on Orin Nano |
-| **MD5** | Message Digest 5 | Used for deterministic point IDs (not security) |
-| **SHA** | Secure Hash Algorithm | SHA-256 used for content-change detection |
-| **AST** | Abstract Syntax Tree | Referenced in code-trained embedding contexts |
-| **IaC** | Infrastructure as Code | Ansible playbooks deploy this service declaratively |
-| **Cosine** | Cosine Similarity | Distance metric for comparing embedding vectors |
-| **FastEmbed** | Lightweight embedding library | Runs BGE models without heavy GPU dependencies |
-| **Sidecar** | Companion service pattern | RAG and TTS run alongside the main Raphael agent |
+| **RAG** | Retrieval-Augmented Generation | The core pattern: retrieve relevant docs, then feed them to an LLM for grounded answers |
+| **API** | Application Programming Interface | The HTTP contract other services use to query/index knowledge |
+| **DB** | Database | Qdrant acts as the vector database storing embeddings |
+| **TTS** | Text-to-Speech | The adapter converts Raphael's text responses into spoken audio |
+| **KV-cache** | Key-Value Cache | In LLM inference, caches attention keys/values for faster generation; relevant to the GPT-SoVITS backend's performance |
+| **MD5** | Message Digest 5 | Used for deterministic point IDs (not for security—just uniqueness) |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used for normalized chunk hashing to detect content changes |
+| **IaC** | Infrastructure as Code | The Ansible playbook that deploys this service is part of the homelab's IaC |
+| **AST** | Abstract Syntax Tree | Referenced in code-trained embedding contexts for code-aware RAG |
+| **MoE** | Mixture of Experts | An LLM architecture pattern; not directly used here but relevant to model selection discussions |
+| **OOM** | Out of Memory | A risk when embedding large batches; chunking keeps memory bounded |
+| **TTL** | Time to Live | Not set on Qdrant points here, but relevant for cache invalidation strategies |
+| **Cosine Distance** | Cosine similarity metric | Measures angular difference between vectors; standard for text embeddings |
+| **FastEmbed** | Lightweight embedding library | Runs BGE models locally without heavy dependencies like PyTorch |
+| **GPT-SoVITS** | GPT + SoftVC VITS | A voice cloning/synthesis model used for Raphael's "Great Sage" voice |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:50 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 03:40 AM EST.*
