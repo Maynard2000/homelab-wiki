@@ -37,18 +37,18 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 1. **Select Node** — Pick from the inventory above based on workload requirements.
 2. **Prepare Directory** — Create the service directory on the node (e.g., `/opt/<service>`).
 3. **Deploy Service** — Use Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start Service** — Enable via the appropriate init system (`systemd` on Debian/Ubuntu nodes, `OpenRC` on Alpine-based `appliance-pi`).
-5. **Verify Service** — Check service status and logs (`journalctl -u <service>` or `rc-service <service> status`).
+4. **Start Service** — Enable via the appropriate init system (`systemd` on most nodes, `OpenRC` on `appliance-pi`).
+5. **Verify Service** — Check status and logs to confirm the service is running correctly.
 
 ### Verification & Rollback
 
 - **Health Check:** Run a health check command to verify the service is functioning.
-- **Logs:** Review the service logs for any errors or warnings.
-- **Rollback:** If issues are found, rollback the service deployment and troubleshoot.
+- **Logs:** Review service logs for errors or warnings.
+- **Rollback:** If issues are found, roll back the deployment and troubleshoot.
 
 ### Post-Deployment Hygiene
 
-- **Git Commit:** Commit the changes to the `homelab-iac` repository.
+- **Git Commit:** Commit changes to the `homelab-iac` repository.
 - **Update Wiki:** Link the runbook in `home.md` and update the `services/` section.
 - **Reindex:** Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
 
@@ -56,65 +56,64 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 ## Scout & Surgeon AST Code-Editing Pipeline
 
-The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier homelab cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
+The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
 
 ### 5-Stage Execution Pipeline
 
 | Stage | Node | What Happens |
 |---|---|---|
-| 1 — Map | `orin-nano` (`192.168.1.116:8003`) | Packages repo, streams to `POST /map`, returns AST/Contract map |
-| 2 — Scout | `z170n` (`192.168.1.103:8080`) | Identifies minimal target files and line ranges |
-| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Generates verbatim search/replace hunks |
-| 4 — Verify | `ai-master` → `orin-nano` | Applies edits in `/tmp`, re-maps, rejects syntax errors |
-| 5 — Approve | `ai-master` (web UI) | Human reviews diff; files updated only on approval |
+| **1 — Map** | `orin-nano` (`192.168.1.116:8003`) | Packages repo, streams to `POST /map`, returns AST/Contract map |
+| **2 — Scout** | `z170n` (`192.168.1.103:8080`) | Identifies minimal target files and line ranges |
+| **3 — Surgeon** | `agx-orin` (`192.168.1.128:8080`) | Generates verbatim search/replace hunks |
+| **4 — Verify** | `ai-master` → `orin-nano` | Applies edits in `/tmp`, re-maps, rejects syntax errors |
+| **5 — Approve** | `ai-master` (web UI) | Human reviews diff; files updated only on approval |
 
 **Key details:**
 
-- Stage 1 excludes `.git`, `venv`, `__pycache__`, and `*.log` from the tarball.
-- Stage 2 returns full files when ≤ 140 lines to preserve surrounding block context.
-- Stage 3 includes a 1-shot automatic self-heal retry if a search block fails to match.
-- Stage 4 writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
-- Stage 5 triggers automatic `reload_registry()` hot-reloading after approval.
+- **Stage 1:** `mapper_client.build_repo_tarball()` packages the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `orin-nano`.
+- **Stage 2:** Scout identifies only the minimal slices needed. `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines to preserve context).
+- **Stage 3:** Surgeon generates `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
+- **Stage 4:** `verify_and_diff_edits()` copies the repo to `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, and re-POSTs to `orin-nano:8003/map`. Rejects any patch introducing a `PYTHON_SYNTAX_ERROR`. Writes verified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+- **Stage 5:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are only updated after explicit user approval, followed by automatic `reload_registry()` hot-reloading.
 
 ---
 
 ## Sandbox Deployment Lessons
 
-Key lessons from `LESSONS.md` (maintained by Raphael on `ai-master`):
+Key lessons from container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`):
 
-- **`sandbox-pi` (`192.168.1.99`):** Always verify container images support `linux/arm64`. Avoid port `8080` (already in use). Use `community.docker.docker_container` (not `ansible.builtin.docker_container`).
-- **`appliance-pi` (`192.168.1.167`):** Alpine Linux uses `apk` + OpenRC. Use `community.general.apk` and `ansible.builtin.service`.
-- **Inventory:** Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `.99`. Stale `host_vars` files can silently override `hosts.yml`.
-- **SSH:** Both sandbox and appliance nodes connect over passwordless SSH using `/home/maynard/.ssh/id_ed25519_homelab`.
+- **ARM64 verification:** Always verify container images support `linux/arm64` before deploying to `sandbox-pi`.
+- **Alpine Linux specifics:** `appliance-pi` uses `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
+- **Port `8080` is reserved** on `sandbox-pi` — a `python3` service already listens there. Use `8088` or another free port.
+- **Docker module:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER`.
+- **SSH inventory precedence:** Stale `host_vars` files can override `hosts.yml`. Always verify `ansible_connection` is `SSH` (never `local`) before running playbooks.
+- **Pre-flight ping:** Always run `ansible -i <inventory> <host> -m ping` before executing new staging playbooks.
 
 ---
 
 ## OtterWiki Migration Runbook
 
-1. **Stop Container:** `docker-compose -f /opt/otterwiki/docker-compose.yml down` on the source node.
-2. **Sync Data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
-3. **Update Playbooks:** Change `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `pihole.yml`. Verify with `--check --diff`.
-4. **Verify & Clean Up:** Confirm `http://wiki.home` loads correctly, then decommission the old host.
+### Steps
+
+1. **Stop Container on Source:**
+   ```bash
+   docker-compose -f /opt/otterwiki/docker-compose.yml down
+   ```
+2. **Sync Data with rsync:**
+   ```bash
+   rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/
+   ```
+3. **Update Ansible Playbooks:** Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and the upstream IP in `~/homelab-iac/playbooks/pihole.yml`. Verify with:
+   ```bash
+   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
+   ```
+4. **Verify and Clean Up:** Confirm `http://wiki.home` loads pages and logins correctly, then clean up the old host.
 
 ---
 
-## Future Roadmap
+## RAG-Enhanced Lesson System
 
-- **OtterWiki migration** to a dedicated node (runbook above).
-- **Edge/microcontroller repositories** — Scout & Surgeon pipeline designed to extend beyond `lab-runner` and `homelab-iac`.
-- **Flux-Resilient Hardware Standard** — Never hardcode mutable hardware state (RAM size, GPU model, `/dev/sd*` paths, NIC names) in `profile_infra.yaml`, Ansible playbooks, or systemd units. Keep `profile_infra.yaml` declarative for roles and intended services only.
+R
 
 ---
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Meaning | Why It Matters Here |
-|---|---|---|
-| **AST** | Abstract Syntax Tree | The structured representation of code that `orin-nano` maps to enable safe, surgical edits |
-| **SOP** | Standard Operating Procedure | The documented checklist for safely bringing up new services |
-| **RAG** | Retrieval-Augmented Generation | Lessons and wiki pages are indexed in Qdrant so Raphael can retrieve context during tasks |
-| **IaC** | Infrastructure as Code | All deployments live in `~/homelab-iac` as Ansible playbooks, version-controlled in Git |
-| **
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:25 AM EST.*
