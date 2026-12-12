@@ -46,11 +46,11 @@ Three systemd services are defined, enabled, and confirmed running:
 
 **What each service does:**
 
-- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a 35-billion-parameter Mixture-of-Experts model quantized to IQ4_XS format). Bound to `0.0.0.0:8080` with a 65,536-token context window. This is the node's "brain" — it handles high-context deep reasoning tasks as the tier-2 deep strategist.
+- **llama-server** — Runs the primary LLM inference workload using llama.cpp with CUDA acceleration. Currently serving the **Qwen4-35B-A3B-UD-IQ4_XS** model (a Mixture-of-Experts architecture quantized to IQ4_XS). The model file is a split GGUF at `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`. The server binds to `0.0.0.0:8080` with a 65 536-token context window, making it the homelab's deep-reasoning engine for high-context strategic tasks.
 
-- **qdrant** — A vector database that stores and indexes embeddings for semantic search. Port `6333` exposes its REST API. Qdrant is the storage backbone for the RAG pipeline, holding document embeddings that the RAG service queries at inference time.
+- **qdrant** — A vector database that stores and indexes embeddings for semantic search. It listens on port `6333` and serves as the retrieval backbone for the RAG pipeline. When documents are synced, their embeddings are upserted into Qdrant collections so that similarity queries can find relevant context quickly.
 
-- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service on port `8002`. It retrieves relevant context from Qdrant and feeds it to the LLM, enabling knowledge-grounded responses. Recent commits show it now syncs with OtterWiki and sends deleted document paths during incremental sync, keeping the knowledge base current.
+- **raphael-rag** — The RAG (Retrieval-Augmented Generation) pipeline service on port `8002`. It orchestrates document ingestion, chunking, embedding, and retrieval. Recent commits show it now handles incremental sync (including deleted document paths), includes OtterWiki in its sync scope, and syncs Qdrant on every commit. It also supports inline `rag_search` when verified lessons match, keeping responses grounded.
 
 ---
 
@@ -61,51 +61,57 @@ Three systemd services are defined, enabled, and confirmed running:
 Two key playbooks manage this node:
 
 1. **`setup-agx-orin.yml`** — Baseline provisioning:
-   - Configures static IP `192.168.1.128/24` via `nmcli` on interface `eno1`
-   - Sets DNS to `192.168.1.2` (Pi-hole) and `1.1.1.1`
-   - Configures passwordless sudo for user `maynard`
-   - Installs build tools (`cmake`, `build-essential`, `python3-venv`)
-   - Sets CUDA environment variables via `/etc/profile.d/cuda.sh`
-   - Locks Jetson power mode to MAXN (mode 0) and creates a `jetson-clocks.service` to lock CPU/GPU clocks at boot
-   - Ensures Docker is enabled
+   - Sets static IP `192.168.1.128/24` with gateway `192.168.1.1` and DNS `192.168.1.2 1.1.1.1` via `nmcli` on interface `eno1`.
+   - Configures passwordless sudo for user `maynard`.
+   - Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`.
+   - Sets CUDA environment variables (`PATH`, `LD_LIBRARY_PATH`) via `/etc/profile.d/cuda.sh`.
+   - Locks Jetson power mode to **MAXN** (`nvpmodel -m 0`) and creates a `jetson-clocks.service` oneshot unit to lock CPU/GPU clocks at maximum on every boot.
+   - Ensures Docker is started and enabled.
 
 2. **`tune-agx-architect.yml`** — Role-specific tuning:
-   - Deploys the `llama-server.service` systemd unit pointing to `/opt/llama.cpp/build/bin/llama-server`
-   - Sets model path to `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-   - Configures 65,536 context size, binds to `0.0.0.0:8080`
-   - Re-applies MAXN power mode and `jetson_clocks`
+   - Re-applies MAXN power mode and `jetson_clocks` for maximum inference throughput.
+   - Deploys the `llama-server.service` systemd unit configured for the Architect role: binds `0.0.0.0:8080`, loads the Qwen4-35B-A3B model, sets context size to 65 536 tokens, and runs as user `maynard`.
 
 ### Data Flow
 
 ```
-User Query → raphael-rag (:8002) → qdrant (:6333) [retrieve context]
-                                  → llama-server (:8080) [generate response]
+User Query → raphael-rag (:8002)
+                ├── rag_search → qdrant (:6333) → relevant chunks
+                └── llama-server (:8080) → grounded LLM response
 ```
 
-The RAG service orchestrates retrieval from Qdrant and generation via llama-server, returning grounded answers.
+1. A query arrives at **raphael-rag** on port 8002.
+2. raphael-rag performs a semantic search against **qdrant** (port 6333) to retrieve relevant document chunks.
+3. The retrieved context is injected into the prompt sent to **llama-server** (port 8080).
+4. llama-server generates a grounded response using the Qwen4-35B model with CUDA-accelerated inference.
+
+### Systemd Units Summary
+
+| Unit | Type | Purpose |
+|------|------|---------|
+| `jetson-clocks.service` | oneshot | Lock clocks at boot |
+| `llama-server.service` | simple | LLM inference (Qwen4-35B) |
+| `qdrant.service` | simple | Vector DB |
+| `raphael-rag.service` | simple | RAG pipeline |
+
+---
+
+## Recent Changes (from Git)
+
+- **Harness refactor**: Extracted a 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) for safer tool execution.
+- **Watchdog hardening**: 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction.
+- **RAG improvements**: Incremental sync now sends deleted document paths; OtterWiki included in sync scope; Qdrant synced on every commit.
+- **Tool safety**: `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Meaning | Why It Matters Here |
-|------------|---------|---------------------|
-| **LLM** | Large Language Model | The core workload — Qwen4-35B runs on this node for deep reasoning |
-| **RAG** | Retrieval-Augmented Generation | Combines vector search with LLM generation for grounded answers |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; enables accelerated inference on the Orin GPU |
-| **MoE** | Mixture of Experts | Model architecture (Qwen4-35B-A3B) that activates only a subset of parameters per token, improving efficiency |
-| **IQ4_XS** | Importance-weighted Quantization 4-bit Extra Small | Quantization format that compresses the 35B model to fit in GPU memory while preserving quality |
-| **NVMe** | Non-Volatile Memory Express | High-speed storage protocol; the Fanxiang S501 NVMe drive holds models and data |
-| **eMMC** | Embedded MultiMediaCard | Onboard flash storage (59.3 GB) used for OS boot |
-| **SoC** | System on Chip | The AGX Orin integrates CPU, GPU, and memory controllers on one chip |
-| **IaC** | Infrastructure as Code | Ansible playbooks define node configuration declaratively |
-| **DNS** | Domain Name System | Node uses Pi-hole at `192.168.1.2` for DNS resolution |
-| **PXE** | Preboot Execution Environment | Network boot protocol; relevant to homelab architecture but not active on this node |
-| **KV-cache** | Key-Value Cache | In-memory cache of attention keys/values during LLM inference; the 65K context size requires significant KV-cache memory |
-| **TTL** | Time to Live | Relevant for DNS and cache expiry in the RAG sync pipeline |
-| **systemd** | System and Service Manager | Linux init system managing all three services as units |
-| **nmcli** | Network Manager Command Line Interface | Tool used by Ansible to configure static networking |
-| **MAXN** | Maximum Performance (NVIDIA power mode 0) | Locks all CPU/GPU cores at max frequency for consistent
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **LLM** | Large Language Model | The core workload — agx-orin runs Qwen4-35B for deep reasoning tasks. |
+| **RAG** | Retrieval-Augmented Generation | Combines vector search with LLM generation to ground responses in real documents. |
+| **GGUF** | GPT-Generated Unified Format | The model file format
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:32 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:17 AM EST.*
