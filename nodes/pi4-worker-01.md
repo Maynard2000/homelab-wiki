@@ -43,55 +43,55 @@ No persistent services, containers, or daemons are configured on this node. It i
 
 ### Boot & Provisioning Flow
 
-1. **PXE Boot:** On power-on, the Pi 4's ROM-based PXE bootloader broadcasts a DHCP request on `eth0`. A PXE server on the network responds with a boot image.
-2. **RAM Load:** The Alpine Linux netboot image is downloaded over the network and loaded entirely into RAM. No data is written to local storage.
-3. **OpenRC Init:** Alpine's default init system (OpenRC) starts a minimal environment — networking, SSH, and any on-demand workloads.
-4. **Transient Lifecycle:** When the node's task completes or it is decommissioned, the RAM filesystem is lost. The node returns to a clean state on next boot.
+1. **PXE Boot:** On power-on, the Pi 4's ROM-based PXE bootloader broadcasts a DHCP request on `eth0`. A DHCP server (likely Pi-hole or a dedicated DHCP service in the cluster) assigns IP **192.168.1.196** and points the node to a TFTP/HTTP boot server.
+2. **Netboot Payload:** The Pi 4 downloads a bootable kernel and initramfs over the network. Because the Pi 4 lacks native PXE support in its ROM, a custom bootloader (such as `radxa`-style u-boot or a chainloaded bootloader on SD/EEPROM) initiates the PXE handshake.
+3. **RAM Root:** The initramfs mounts a compressed root filesystem (Alpine Linux aarch64) into a `tmpfs` (RAM disk). No writes go to local storage — the entire OS lives in volatile memory.
+4. **OpenRC Init:** Alpine's default init system, OpenRC, starts essential services (networking, SSH daemon) so the node is reachable for orchestration.
 
 ### Role in the Cluster
 
-`worker-01` is **not registered** in `profile_infra.yaml` as a persistent node with defined roles or services. Unlike `agx-orin` (tier-2-deep-strategist, edge-ai-worker) or `maynard-Z170N-Gaming-5` (tier-1-fast-tactician, bare-metal-inference), `worker-01` has no standing role assignment. It functions as an **ephemeral compute target** — provisioned on demand for burst workloads, CI jobs, or testing, then discarded.
+`worker-01` is **not registered** in `profile_infra.yaml` as a persistent node with defined roles or services. Unlike `agx-orin` (tier-2-deep-strategist, edge-ai-worker) or `maynard-Z170N-Gaming-5` (tier-1-fast-tactician, bare-metal-inference), `worker-01` has no:
 
-### Service Deployment (On-Demand)
+- Defined roles (no `defined`, `detected`, or `future` role assignments)
+- Registered services (no ports, units, or state entries)
+- Drift tracking (no `status` block)
 
-When `worker-01` is needed for a task, services are deployed following the homelab's **Service Bringup SOP**:
+This means `worker-01` is provisioned **on demand** — likely by an orchestration layer or Ansible playbook — and decommissioned when work is complete. Its diskless design makes it ideal for ephemeral, disposable compute tasks where state persistence is unnecessary or undesirable.
 
-1. **Select Node:** The operator designates `worker-01` as the target.
-2. **Prepare Directory:** A service directory is created (e.g., `/opt/<service>`).
-3. **Deploy via Ansible:** Playbooks from `~/homelab-iac/playbooks/` push the service configuration.
-4. **Start & Enable:** The service is started using OpenRC (Alpine's init system, not systemd).
-5. **Verify & Commit:** Health checks confirm operation; changes are committed to the `homelab-iac` repository.
+### Deployment via Ansible
 
-### Network Wiring
+Per the homelab's **Service Bringup SOP** (runbook), any service deployment to a node follows this pattern:
 
-- **IP Address:** `192.168.1.196`
-- **Interface:** `eth0` at 1000 Mb/s (Gigabit Ethernet via `bcmgenet` driver)
-- **DNS/DHCP:** Provided by `pihole-FTL` (port 53) running on the `pihole` node, which also serves as the network's DNS resolver and DHCP server.
-- **SSH:** Standard SSH access for Ansible provisioning and operator interaction.
+1. **Select the node** (e.g., `worker-01`) from the inventory.
+2. **Prepare directory** on the node (e.g., `/opt/<service>`).
+3. **Deploy via Ansible playbook** (e.g., `~/homelab-iac/playbooks/<service>.yml`).
+4. **Start and enable** the service using OpenRC (since this is Alpine, not systemd).
+5. **Verify** via health check and log review.
 
----
+Since `worker-01` has no persistent services, any Ansible playbooks targeting it would be ephemeral — deploying workloads that are torn down after execution.
 
-## Key Differences from Persistent Nodes
+### Network Integration
 
-| Aspect | `worker-01` | Persistent Nodes (e.g., `agx-orin`) |
-|---|---|---|
-| **Storage** | RAM only, no persistence | Persistent OS on disk |
-| **Services** | None standing; on-demand only | Defined services with systemd units |
-| **Profile** | Not in `profile_infra.yaml` | Registered with roles & drift tracking |
-| **Init System** | OpenRC | systemd (on Debian/Ubuntu nodes) |
-| **Lifecycle** | Ephemeral — resets on reboot | Long-running, stateful |
+- **Subnet:** 192.168.1.0/24 (same as all cluster nodes)
+- **DNS:** Resolved via the cluster's Pi-hole instance (port 53, running on the Pi-hole node)
+- **SSH:** Standard SSH access for remote management during active sessions
+- **No inbound service ports:** Since no daemons run persistently, no ports are permanently open
 
 ---
 
-## Recent Cluster Context
+## Data Flow Summary
 
-Recent commits in the homelab repository show active development around the AI/agent harness and RAG pipeline, but none of these changes directly affect `worker-01`:
+```
+Power On → PXE/DHCP → TFTP Boot → RAM Root (Alpine) → OpenRC → SSH Ready
+                                                              ↓
+                                              Ansible Playbook (ephemeral workload)
+                                                              ↓
+                                              Task Complete → Power Off / Reboot
+                                                              ↓
+                                              RAM Wiped → Clean Slate
+```
 
-- **Harness refactoring:** A 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) was extracted, and tool safety invariants were synced with `harness_policy.MUTATING_TOOLS`.
-- **RAG sync improvements:** `sync_rag` now includes OtterWiki and sends deleted document paths during incremental syncs to Qdrant.
-- **Watchdog hardening:** 2-stage stall abort, ticket deduplication, and secret redaction were added.
-
-These changes run on the AI-serving nodes (`agx-orin`, `maynard-Z170N-Gaming-5`), not on `worker-01`.
+Every reboot returns `worker-01` to a pristine state. This makes it a zero-maintenance, zero-drift node by design.
 
 ---
 
@@ -99,16 +99,16 @@ These changes run on the AI-serving nodes (`agx-orin`, `maynard-Z170N-Gaming-5`)
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **PXE** | Preboot Execution Environment | The network boot protocol that allows `worker-01` to load an OS without any local storage. It's how diskless nodes come to life. |
-| **DHCP** | Dynamic Host Configuration Protocol | Assigns IP addresses to nodes on boot. `worker-01` gets `192.168.1.196` via DHCP from `pihole-FTL`. |
-| **RAM** | Random-Access Memory | `worker-01`'s only "storage" — everything runs in volatile memory. Rebooting wipes the node clean. |
-| **OS** | Operating System | The software layer (Alpine Linux) that manages hardware and runs services. |
-| **SSH** | Secure Shell | Encrypted remote access protocol used for Ansible provisioning and operator login. |
-| **IaC** | Infrastructure as Code | The practice of defining infrastructure (nodes, services, configs) in version-controlled files like `profile_infra.yaml`. |
-| **CI** | Continuous Integration | Automated testing/build pipelines. `worker-01` could serve as an ephemeral CI sandbox. |
-| **RAG** | Retrieval-Augmented Generation | An AI pattern where a model retrieves relevant documents before generating answers. Recent commits improved RAG sync to Qdrant. |
-| **DNS** | Domain Name System | Translates hostnames to IP addresses. `pihole-FTL` handles DNS for the network. |
-| **MAC** | Media Access Control | A hardware-unique network address (`dc:a6
+| **PXE** | Preboot Execution Environment | The protocol `worker-01` uses to boot from the network with no local OS. Without PXE, a diskless node cannot start. |
+| **DHCP** | Dynamic Host Configuration Protocol | Assigns the IP address (192.168.1.196) and boot server info during PXE handshake. |
+| **TFTP** | Trivial File Transfer Protocol | Lightweight protocol used to transfer the initial boot files (kernel, initramfs) over the network. |
+| **RAM Disk / tmpfs** | Random-Access Memory File System | The in-memory filesystem that holds the entire OS. Volatile — everything is lost on reboot, ensuring a clean state every boot. |
+| **OpenRC** | Open Run-C Service | Alpine Linux's init system (replaces systemd). Manages service startup on this node. |
+| **IaC** | Infrastructure as Code | The homelab's approach of defining all node configs in `profile_infra.yaml` and deploying via Ansible playbooks. `worker-01`'s absence from persistent IaC definitions is itself a deliberate architectural choice. |
+| **Ansible** | (proper name) | The automation tool used to deploy and configure services across all homelab nodes, including ephemeral targets like `worker-01`. |
+| **SOP** | Standard Operating Procedure | The documented runbook (`service-bringup-sop.md`) that governs how services are deployed, verified, and rolled back across nodes. |
+| **Drift** | Configuration Drift | The difference between defined intent (`profile_infra.yaml`) and detected reality. `worker-01` has no drift tracking because it's intentionally stateless. |
+| **aarch64** | ARM 64-bit Architecture | The CPU instruction set of the Pi 4's Cortex-A
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 11:19 PM EST.*
