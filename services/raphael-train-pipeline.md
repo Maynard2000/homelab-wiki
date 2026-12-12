@@ -31,78 +31,38 @@ The Raphael TTS pipeline trains a custom text-to-speech model to replicate the v
 
 ---
 
-## 2. What Each Service/Component Does
+## 2. What Each Service Does (Plain English)
 
-### GPT-SoVITS v2 (Primary Engine — orin-nano)
-
-GPT-SoVITS is a few-shot voice cloning TTS system. It takes a short reference audio clip and a text prompt, then synthesizes speech matching the reference speaker's timbre and cadence. The pipeline fine-tunes the model on eight verified Great Sage clips (IDs `0008` through `0161`) extracted from anime source material.
-
-### Dataset Miner & Aligner (`mine_and_align_sage.py`)
-
-This script mines raw audio sources, isolates vocal tracks using UVR-MDX-NET (via `demucs`), and performs strict transcript alignment so each clip has a verified text-to-audio pairing. Output lands in `/opt/raphael-tts-dataset/isolated/`.
-
-### Fine-Tune Runner (`run_sage_finetune.py`)
-
-A five-stage pipeline that:
-
-1. **Prepares wavs** — highpass-filters, resamples to 32 kHz mono, writes `train.list`
-2. **Extracts phonemes & BERT features** — uses Chinese-RoBERTa-wwm-ext-large for text encoding and Chinese-HuBERT-base for audio representation
-3. **Trains S1 (text→phoneme)** — BERT-based duration predictor
-4. **Trains S2 (phoneme→mel)** — VITS-based acoustic model with HiFi-GAN vocoder
-5. **Exports weights** — copies final `.pth` checkpoints to `/opt/gpt-sovits/custom_weights/`
-
-### Nightly Trainer (`nightly_tts_trainer.py`)
-
-The autonomous optimizer that runs on a schedule. It:
-
-- Generates candidate speech from **benchmark prompts** via the local GPT-SoVITS API at `127.0.0.1:9880`
-- Extracts **MFCC profiles** (20 coefficients, mean + std) from reference and candidate wavs using `librosa`
-- Compares cosine similarity between reference and candidate embeddings
-- If quality degrades below threshold, triggers retraining on verified clips
-- Logs results to `nightly_eval/history.jsonl` and maintains state in `nightly_eval/state.json`
-
-### Piper Training Pipeline (Secondary — z170n)
-
-An alternative TTS path using the Piper engine on the GTX 1080 Ti. It clones the `rhasspy/piper` repo, installs a full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, demucs, onnxruntime), downloads the `en_US-amy-medium` base checkpoint for transfer learning, and includes a wrapper script (`run_training.sh`) that pauses `llama-server` during training to free VRAM.
+- **GPT-SoVITS v2** — The primary TTS engine. It takes a short reference audio clip of the Great Sage's voice and synthesizes new speech in that voice from arbitrary text. It uses a two-stage architecture: a semantic token model (S1) and a VITS-based acoustic/vocoder model (S2).
+- **Dataset Miner (`mine_and_align_sage.py`)** — Extracts isolated vocal stems from source audio using UVR/MDX-Net separation, then strictly aligns transcripts to clips so only verified, clean utterances enter the training set.
+- **Fine-Tune Runner (`run_sage_finetune.py`)** — Orchestrates the full 5-step GPT-SoVITS fine-tuning pipeline: phoneme/BERT extraction → S2 data prep → S2 model training → S1 model training → weight export to `custom_weights/`.
+- **Nightly Trainer (`nightly_tts_trainer.py`)** — The autonomous quality loop. It synthesizes benchmark prompts, extracts MFCC profiles from both reference and candidate audio, computes cosine similarity, and decides whether to trigger retraining. It maintains `state.json` and `history.jsonl` for tracking.
+- **Piper Pipeline (`z170n`)** — An alternative lightweight TTS path using the Piper engine with transfer learning from the `en_US-amy-medium` base checkpoint. Deployed via Ansible; pauses `llama-server` during training to free VRAM.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
 ### Ansible Playbooks (IaC)
 
-All deployment is declarative via `~/homelab-iac`:
-
 | Playbook | Target | Purpose |
 |----------|--------|---------|
-| `finetune-gpt-sovits.yml` | `orin-nano` | Stops inference services, copies `run_sage_finetune.py`, executes training |
-| `mine-sage-dataset.yml` | `orin-nano` | Deploys and runs `mine_and_align_sage.py` |
-| `fix_jetson_units.yml` | `orin-nano` | Repairs nightly TTS training environment |
-| `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper pipeline setup (deps, venv, checkpoint, runner) |
+| `mine-sage-dataset.yml` | `orin-nano` | Copy & run dataset miner |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stop services, run fine-tune |
+| `fix_jetson_units.yml` | `orin-nano` | Fix nightly training env |
+| `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper pipeline setup |
 
-### Data Flow
+### Data Flow & Ports
 
-```
-Source Audio → mine_and_align_sage.py → /isolated/ (vocal clips)
-                                          ↓
-run_sage_finetune.py → ffmpeg prep → train.list → GPT-SoVITS S1+S2 training
-                                          ↓
-/opt/gpt-sovits/custom_weights/ → raphael-tts service loads weights
-                                          ↓
-nightly_tts_trainer.py → benchmark eval via :9880 → MFCC comparison
-                                          ↓
-If degraded → triggers re-finetune cycle
-```
+1. **Dataset mining** produces isolated vocal WAVs in `/opt/raphael-tts-dataset/isolated/`.
+2. **Fine-tuning** reads those clips, writes training lists, and outputs weights to `/opt/gpt-sovits/custom_weights/`.
+3. **Inference** (`raphael-tts` service on port **9880**) loads the latest weights and serves a TTS API.
+4. **Nightly eval** hits `http://127.0.0.1:9880` with benchmark prompts, compares MFCC vectors (20 coefficients, mean+std = 40-dim), and triggers retraining if quality drops below threshold.
+5. **Weight backup** — previous weights are copied to `backup_prev/` before each new training run, enabling rollback.
 
-### Memory & Service Coordination
+### Memory Management
 
-The Orin Nano uses unified memory (shared between CPU and GPU). The `finetune-gpt-sovits.yml` playbook explicitly **stops** `raphael-tts` and `gpt-sovits-backend` systemd units before training begins, then the training script runs in the foreground. On `z170n`, the `run_training.sh` wrapper detects and pauses `llama-server` to avoid OOM on the 11 GB GTX 1080 Ti.
-
-### Key Ports & Endpoints
-
-- **GPT-SoVITS inference API**: `127.0.0.1:9880` on `orin-nano` (localhost only)
-- **Training uses CUDA device 0** exclusively (`_CUDA_VISIBLE_DEVICES=0`)
-- **No external network calls** — all processing is local-first per homelab privacy policy
+The `finetune-gpt-sovits.yml` playbook explicitly stops `raphael-tts` and `gpt-sovits-backend` before training begins, freeing the Orin Nano's unified memory for the training workload. On `z170n`, the `run_training.sh` wrapper pauses `llama-server` to reclaim discrete VRAM.
 
 ---
 
@@ -110,7 +70,20 @@ The Orin Nano uses unified memory (shared between CPU and GPU). The `finetune-gp
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | The
+| **TTS** | Text-to-Speech | The entire pipeline's goal — synthesizing the Great Sage's voice from text |
+| **MFCC** | Mel-Frequency Cepstral Coefficients | Audio fingerprint used to compare voice quality between reference and generated clips |
+| **VITS** | Variational Inference with Text-to-Speech | The neural architecture underlying GPT-SoVITS's acoustic model (S2 stage) |
+| **BERT** | Bidirectional Encoder Representations from Transformers | Extracts semantic/phoneme features from text before acoustic modeling |
+| **IaC** | Infrastructure as Code | All deployments use Ansible playbooks — no manual SSH configuration |
+| **VRAM** | Video RAM | GPU memory; training must pause inference services to avoid OOM |
+| **OOM** | Out of Memory | The failure mode prevented by stopping services before training |
+| **UVR** | Universal Voice Remover | Tool used to isolate vocals from source audio for clean training data |
+| **DSP** | Digital Signal Processing | The broader category of audio manipulation (highpass filtering, silence removal) |
+| **RAG** | Retrieval-Augmented Generation | The wiki sync pipeline (`sync_rag`) keeps documentation current alongside code commits |
+| **KV-cache** | Key-Value Cache | Inference memory that must be freed during training on resource-constrained nodes |
+| **WAV** | Waveform Audio File Format | The audio container format used throughout the pipeline (32kHz, mono, PCM 16-bit) |
+| **PCM** | Pulse Code Modulation | Raw digital audio encoding; `pcm_s16le` = 16-bit signed little-endian |
+| **S1 / S2** | Stage
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 08:13 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:58 AM EST.*
