@@ -40,76 +40,77 @@ The FastAPI app receives a tarball of a repository via file upload, extracts it,
 **Endpoints:**
 
 - `GET /health` — returns `{"status": "ok"}` for liveness checks.
-- `POST /parse` — accepts a `.tar.gz` upload, extracts it, runs all parsers, builds a contract report, and returns a Markdown summary.
+- `POST /parse` — accepts a `.tar.gz` upload, extracts it, routes each file to the correct parser, runs the contract checker, and returns a Markdown summary.
 
-### `py_parser.py` — Python AST Parser
+### `py_parser.py` — Python Source Parser
 
 Uses Python's stdlib `ast` module to walk each `.py` file and extract:
 
-- **Classes** — name, base classes, line range, and all methods (with argument lists, async flag, return type).
-- **Functions** — name, arguments, async flag, return type, line range.
-- **Routes** — detects FastAPI/Flask-style decorators (`@app.get`, `@router.post`, etc.) and records HTTP method, path, router owner, handler name, and line number.
-- **Syntax errors** — catches `SyntaxError` and reports line/message instead of crashing.
+- **Classes** — name, base classes, line range, and all methods (with argument lists, return annotations, and async flags).
+- **Top-level functions** — name, arguments, return type, async flag, line range.
+- **HTTP routes** — detects decorators like `@app.get("/path")` by inspecting `ast.Call` nodes whose attribute name matches an HTTP method (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`). Records method, path, router owner, handler name, and line number.
+- **Syntax errors** — if `ast.parse()` raises a `SyntaxError`, the file is flagged with the error message and line number rather than crashing the entire parse.
 
-### `web_parser.py` — HTML, CSS, and JavaScript Parser
+### `web_parser.py` — HTML, CSS & JavaScript Parser
 
 Handles front-end files:
 
-- **HTML** — extracts element IDs via BeautifulSoup.
+- **HTML** — extracts element IDs via `beautifulsoup4`.
 - **CSS** — parses stylesheets with `tinycss2`.
-- **JavaScript** — uses `tree-sitter-javascript` to find `document.getElementById` calls, `fetch()` / `EventSource` endpoint URLs, and DOM ID references.
+- **JavaScript** — uses `tree-sitter-javascript` to find `document.getElementById()` / `#id` selector references and `fetch()` / `EventSource` endpoint URLs.
 
-### `config_parser.py` — Config Key Map
+### `config_parser.py` — Config Key Extractor
 
-For `.json` and YAML-like config files, extracts top-level keys and line numbers (capped at 40 keys) to give a quick structural overview without dumping the full file.
+For `.json` and YAML-like config files, extracts top-level keys (capped at 40) and line counts. JSON files are parsed with `json.loads`; other files use a simple line-by-line heuristic looking for `key:` patterns at the start of lines.
 
-### `contract.py` — Web Contract Report Builder
+### `contract.py` — Web Contract Checker & Markdown Renderer
 
-This is the **cross-reference engine**. It takes the parsed output from all parsers and checks for broken contracts:
+This is the glue that cross-references parsed data and produces actionable warnings:
 
-- **MISSING_HTML_ID** — JS queries `#someId` that doesn't exist in any HTML template.
-- **MISSING_API_ROUTE** — JS calls `fetch('/api/thing')` but no matching FastAPI route is defined.
-- **PYTHON_SYNTAX_ERROR** — any `.py` file that failed to parse.
+- **MISSING_HTML_ID** — flags any JS `getElementById` or `#id` selector that references an ID not found in any HTML template.
+- **MISSING_API_ROUTE** — flags any JS `fetch()` or `EventSource` URL that has no matching FastAPI route (with support for parameterized routes like `/items/{item_id}`).
+- **PYTHON_SYNTAX_ERROR** — surfaces any file that failed to parse.
 
-It also renders a full Markdown report (`render_markdown`) with all routes, classes, functions, and warnings — this is the compact output fed back to Raphael's LLM context.
+It also renders the full output as a Markdown document with sections for contract warnings, Python modules (routes, classes, functions), web assets, and config keys.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Deployment Flow (Ansible)
+### Ansible Playbook (`deploy_mapper.yml`)
 
-The `deploy_mapper.yml` playbook automates the full lifecycle:
+The playbook targets `orin-nano` and runs with `become: true` (root privileges):
 
-1. **Creates** the `raphael` system user (nologin, no home).
-2. **Creates** `/opt/raphael-mapper` with `0755` permissions.
-3. **Builds** a Python venv and installs all dependencies via `pip`.
-4. **Copies** application files from `files/raphael-mapper/` into the install directory.
-5. **Writes** the systemd unit file to `/etc/systemd/system/raphael-mapper.service`.
-6. **Enables and starts** the service.
+1. **Creates the `raphael` system user** — unprivileged, no login shell, no home directory.
+2. **Creates `/opt/raphael-mapper`** — owned by `raphael`.
+3. **Creates a Python venv** inside the install directory.
+4. **Installs pip dependencies** into the venv.
+5. **Copies application files** from `files/raphael-mapper/` into the install directory.
+6. **Writes the systemd unit** to `/etc/systemd/system/raphael-mapper.service`.
+7. **Enables and starts** the service.
 
-Handlers reload systemd and restart the service on any file change.
+Handlers reload systemd and restart the service when files change.
 
 ### Systemd Unit
 
-The service runs as:
-
-```
+```ini
+[Service]
+Type=simple
+User=raphael
 ExecStart=/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8003
+Restart=always
+RestartSec=3
 ```
 
-- **Type:** `simple`
-- **Restart policy:** `always` with 3-second delay
-- **User/Group:** `raphael` (unprivileged)
-- **Wanted by:** `multi-user.target` (starts on boot)
+The service binds to all interfaces on port `8003`, runs as the unprivileged `raphael` user, and auto-restarts on failure with a 3-second backoff.
 
 ### Data Flow
 
-1. Raphael's Scout pipeline packages a target repo as a `.tar.gz`.
-2. It `POST`s the tarball to `http://192.168.1.116:8003/parse`.
-3. `main.py` extracts, hashes, checks cache, and dispatches files to parsers.
-4. `contract.py` cross-references JS fetches against Python routes and JS DOM IDs against HTML IDs.
-5. The Markdown report (~1.5k–3k tokens) is returned to Raphael for code-editing decisions.
+1. **Raphael (Scout pipeline)** packages a target repository as a `.tar.gz` and POSTs it to `http://orin-nano:8003/parse`.
+2. `main.py` extracts the tarball, hashes each file's content, and checks the LRU cache.
+3. Uncached files are dispatched to `py_parser`, `web_parser`, or `config_parser` based on extension.
+4. `contract.py` cross-references the parsed results and generates warnings.
+5. The final Markdown summary (~1.5k–3k tokens) is returned to Raphael for consumption.
 
 ---
 
@@ -117,15 +118,14 @@ ExecStart=/opt/raphael-mapper/venv/bin/uvicorn main:app --host 0.0.0.0 --port 80
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code that lets Raphael understand code structure without reading every line. |
+| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code that lets Raphael understand code structure without reading raw text. |
 | **API** | Application Programming Interface | The HTTP interface (`/parse`, `/health`) that other services call to use the mapper. |
-| **LRU** | Least Recently Used | The cache eviction policy — oldest unused repo parse results are dropped first when the 16-entry cache fills. |
-| **ASGI** | Asynchronous Server Gateway Interface | The Python web server spec that `uvicorn` implements, enabling async request handling. |
-| **YAML** | YAML Ain't Markup Language | The format used for Ansible playbooks and config files that the mapper parses. |
-| **DOM** | Document Object Model | The browser's tree of HTML elements — the mapper checks JS DOM queries against actual HTML IDs. |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach — the entire service deployment is declarative and version-controlled. |
-| **venv** | Virtual Environment | An isolated Python environment so the mapper's dependencies don't conflict with system packages. |
-| **tarball** | Tape Archive (`.tar.gz`) | The compressed file format used to ship entire repos to the mapper in a single upload. |
+| **LRU** | Least Recently Used | The cache eviction policy — oldest unused entries are dropped when the 16-entry limit is reached, keeping memory bounded. |
+| **ASGI** | Asynchronous Server Gateway Interface | The Python spec for async web servers; `uvicorn` implements it, allowing FastAPI to handle concurrent requests efficiently. |
+| **YAML** | YAML Ain't Markup Language | The format used for Ansible playbooks and systemd unit files — human-readable config that drives automated deployment. |
+| **venv** | Virtual Environment | An isolated Python environment so `raphael-mapper`'s dependencies don't conflict with other services on `orin-nano`. |
+| **IaC** | Infrastructure as Code | The entire deployment is defined in `deploy_mapper.yml` — no manual SSH setup needed; the homelab is reproducible from Git. |
+| **DOM** | Document Object Model | The tree structure browsers build from HTML; the JS parser looks for DOM queries (`getElementById
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:08 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:54 PM EST.*
