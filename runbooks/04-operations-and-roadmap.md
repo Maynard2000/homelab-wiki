@@ -37,18 +37,18 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 1. **Select Node** — Pick from the inventory above based on workload requirements.
 2. **Prepare Directory** — Create the service directory on the node (e.g., `/opt/<service>`).
 3. **Deploy Service** — Use Ansible playbooks from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start Service** — Enable via the appropriate init system (`systemd` on most nodes, `OpenRC` on `appliance-pi`).
-5. **Verify Service** — Check service status and logs to confirm it is running correctly.
+4. **Start Service** — Enable via the appropriate init system (`systemd` on Debian/Ubuntu nodes, `OpenRC` on Alpine-based `appliance-pi`).
+5. **Verify Service** — Check service status and logs (`journalctl -u <service>` or `rc-service <service> status`).
 
 ### Verification & Rollback
 
 - **Health Check:** Run a health check command to verify the service is functioning.
-- **Logs:** Review service logs for errors or warnings.
-- **Rollback:** If issues arise, roll back the deployment and troubleshoot.
+- **Logs:** Review the service logs for any errors or warnings.
+- **Rollback:** If issues are found, rollback the service deployment and troubleshoot.
 
 ### Post-Deployment Hygiene
 
-- **Git Commit:** Commit changes to the `homelab-iac` repository.
+- **Git Commit:** Commit the changes to the `homelab-iac` repository.
 - **Update Wiki:** Link the runbook in `home.md` and update the `services/` section.
 - **Reindex:** Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
 
@@ -56,37 +56,36 @@ The SOP governs how any new service is introduced to the homelab cluster. It app
 
 ## Scout & Surgeon AST Code-Editing Pipeline
 
-The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
+The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py` + `mapper_client.py`) allows Raphael to safely edit multi-file codebases across the 3-tier homelab cluster with deterministic syntax and cross-file contract verification before any file is modified on disk.
 
 ### 5-Stage Execution Pipeline
 
-| Stage | Node | Function |
+| Stage | Node | What Happens |
 |---|---|---|
-| 1 — Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| 2 — Scout | `z170n` (`192.168.1.103:8080`) | Target file slicing |
-| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
-| 4 — Verify | `ai-master` → `orin-nano` | Syntax & diff check |
-| 5 — Approve | `ai-master` (web UI) | Human approval gate |
+| 1 — Map | `orin-nano` (`192.168.1.116:8003`) | Packages repo, streams to `POST /map`, returns AST/Contract map |
+| 2 — Scout | `z170n` (`192.168.1.103:8080`) | Identifies minimal target files and line ranges |
+| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Generates verbatim search/replace hunks |
+| 4 — Verify | `ai-master` → `orin-nano` | Applies edits in `/tmp`, re-maps, rejects syntax errors |
+| 5 — Approve | `ai-master` (web UI) | Human reviews diff; files updated only on approval |
 
-**Stage details:**
+**Key details:**
 
-- **Map:** `mapper_client.build_repo_tarball()` packages the working directory (excluding `.git`, `venv`, `__pycache__`, `*.log`) and streams it to `POST /map`. Returns a compact Markdown AST/Contract map with structured line spans.
-- **Scout:** Identifies minimal target files and line ranges. `mapper_client.slice_lines()` extracts numbered code slices (full files when ≤ 140 lines).
-- **Surgeon:** Generates verbatim `search`/`replace` hunks with a 1-shot automatic self-heal retry if a search block fails to match.
-- **Verify:** Copies the repo to `/tmp/raphael_surgery_*`, applies edits with whitespace-tolerant span matching, re-POSTs to `orin-nano:8003/map`, and rejects any patch introducing a `PYTHON_SYNTAX_ERROR`. Writes verified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
-- **Approve:** Raphael renders the unified diff in the web UI with **Approve & Apply Patch** and **Discard** buttons (`POST /api/approve-patch`). Live files are only updated after explicit approval, followed by automatic `reload_registry()` hot-reloading.
+- Stage 1 excludes `.git`, `venv`, `__pycache__`, and `*.log` from the tarball.
+- Stage 2 returns full files when ≤ 140 lines to preserve surrounding block context.
+- Stage 3 includes a 1-shot automatic self-heal retry if a search block fails to match.
+- Stage 4 writes verified unified diffs to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`.
+- Stage 5 triggers automatic `reload_registry()` hot-reloading after approval.
 
 ---
 
 ## Sandbox Deployment Lessons
 
-Key lessons from prototyping on `sandbox-pi` (`192.168.1.99`) and deploying to `appliance-pi` (`192.168.1.167`):
+Key lessons from `LESSONS.md` (maintained by Raphael on `ai-master`):
 
-- **ARM64 verification:** Always confirm container images support `linux/arm64` before deploying to `sandbox-pi`.
-- **Alpine Linux quirks:** `appliance-pi` uses `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
-- **Port `8080` is reserved** on `sandbox-pi` — use `8088` or higher for sandbox staging.
-- **SSH inventory precedence:** Stale `host_vars` files can override `hosts.yml`. Always verify `ansible_connection` is SSH (never `local`) before running playbooks.
-- **Docker module:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings must be `HOST:CONTAINER`.
+- **`sandbox-pi` (`192.168.1.99`):** Always verify container images support `linux/arm64`. Avoid port `8080` (already in use). Use `community.docker.docker_container` (not `ansible.builtin.docker_container`).
+- **`appliance-pi` (`192.168.1.167`):** Alpine Linux uses `apk` + OpenRC. Use `community.general.apk` and `ansible.builtin.service`.
+- **Inventory:** Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `.99`. Stale `host_vars` files can silently override `hosts.yml`.
+- **SSH:** Both sandbox and appliance nodes connect over passwordless SSH using `/home/maynard/.ssh/id_ed25519_homelab`.
 
 ---
 
@@ -99,9 +98,11 @@ Key lessons from prototyping on `sandbox-pi` (`192.168.1.99`) and deploying to `
 
 ---
 
-## Flux-Resilient Hardware Standard
+## Future Roadmap
 
-Never hardcode mutable hardware state (RAM size, DIMMs, GPU model, `/dev/sd*`/`/dev/nvme*` paths, or NIC names like `enp9s0`/`eth0`) in `profile_infra.yaml`, Ansible playbooks, or systemd units. Keep `profile_infra.yaml` declarative for roles and intended services only.
+- **OtterWiki migration** to a dedicated node (runbook above).
+- **Edge/microcontroller repositories** — Scout & Surgeon pipeline designed to extend beyond `lab-runner` and `homelab-iac`.
+- **Flux-Resilient Hardware Standard** — Never hardcode mutable hardware state (RAM size, GPU model, `/dev/sd*` paths, NIC names) in `profile_infra.yaml`, Ansible playbooks, or systemd units. Keep `profile_infra.yaml` declarative for roles and intended services only.
 
 ---
 
@@ -109,8 +110,11 @@ Never hardcode mutable hardware state (RAM size, DIMMs, GPU model, `/dev/sd*`/`/
 
 | TLA / Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree | The structured code representation used by `orin-nano` to map and verify edits |
-| **SOP** | Standard Operating Procedure |
+| **AST** | Abstract Syntax Tree | The structured representation of code that `orin-nano` maps to enable safe, surgical edits |
+| **SOP** | Standard Operating Procedure | The documented checklist for safely bringing up new services |
+| **RAG** | Retrieval-Augmented Generation | Lessons and wiki pages are indexed in Qdrant so Raphael can retrieve context during tasks |
+| **IaC** | Infrastructure as Code | All deployments live in `~/homelab-iac` as Ansible playbooks, version-controlled in Git |
+| **
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 06:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:39 PM EST.*
