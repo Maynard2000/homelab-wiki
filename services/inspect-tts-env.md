@@ -32,40 +32,47 @@ A self-contained Python HTTP server providing text-to-speech using the **Piper O
 - Runs inference through **onnxruntime** with `CPUExecutionProvider`.
 - Applies a custom **Raphael DSP** post-processing chain:
   - **+4% pitch lift** for a youthful, crystalline tone.
-  - **11 ms harmonic shimmer** at 18% wet mix (a subtle echo delay mimicking a "Voice of the World" resonance).
+  - **11 ms harmonic shimmer** (18% wet mix) for a subtle "Voice of the World" echo effect.
 - Uses tuned inference scales: `noise_scale=0.25` (deadpan), `length_scale=0.88` (crisp), `noise_w=0.30` (even cadence).
-- Outputs 16-bit PCM WAV with a hand-built RIFF header.
-- Exposes a `/health` endpoint for liveness checks.
+- Outputs 16-bit PCM WAV over HTTP.
 
-### GPT-SoVITS v2 Pipeline (`orin-nano`)
+Deployed via the `deploy_tts.yml` Ansible playbook, which writes the server script directly to `/opt/piper/server.py` and restarts the service.
 
-A heavier, higher-quality voice engine running on the Orin Nano's GPU. The GPT-SoVITS backend listens on **port 9880** and provides:
+### GPT-SoVITS v2 Engine (`orin-nano`)
 
-- **Zero-shot voice cloning** from a reference audio clip (the "Great Sage" reference is `sage_0026_trim.wav`).
-- Configurable generation parameters: `top_k`, `top_p`, `temperature`, and `speed_factor`.
-- Hot-swappable GPT and SoVITS weight files via `set_gpt_weights` / `set_sovits_weights` API endpoints.
+The heavy-weight neural TTS engine running on the Orin Nano's GPU. It listens on **port 9880** and provides:
+
+- Zero-shot voice cloning from a reference audio clip.
+- Configurable generation parameters (`top_k`, `top_p`, `temperature`).
+- Hot-swappable GPT and SoVITS weight files via `/set_gpt_weights` and `/set_sovits_weights` endpoints.
 
 ### TTS Adapter Sidecar (`tts_adapter_server.py` on orin-nano)
 
-A **FastAPI** application acting as a reverse-proxy and normalization layer in front of GPT-SoVITS:
+A **FastAPI** application acting as a smart proxy in front of GPT-SoVITS. It:
 
-- **`POST /v1/audio/speech`** — accepts text, normalizes "Great Sage" cadence (e.g., converting `"Notice."` → `"Notice,"`), syncs backend weights if changed, then streams audio chunks from GPT-SoVITS back to the caller.
-- **`GET /health`** — reports current engine, voice profile, and loaded weight filenames.
-- Loads a persistent voice profile from `/opt/gpt-sovits/custom_weights/best_voice_profile.json`, falling back to hardcoded defaults.
+- Exposes an OpenAI-compatible `/v1/audio/speech` endpoint.
+- Loads a **voice profile** from `/opt/gpt-sovits/custom_weights/best_voice_profile.json` (defaults to reference clip `sage_0026_trim.wav`).
+- **Auto-syncs weights**: before each synthesis, it checks whether the profile's GPT/SoVITS weight paths differ from what's currently loaded and hot-swaps them via the backend API.
+- Normalizes "Great Sage" cadence (e.g., converts `"Notice."` → `"Notice,"` for natural phrasing).
+- Streams audio chunks back to the caller for low-latency playback.
 - References a DSP config at `/opt/raphael-multimodal/tts/kokoro/raphael_dsp.json`.
 
-### Nightly TTS Trainer (`nightly_tts_trainer.py` on orin-nano)
+### Nightly Training Loop (`nightly_tts_trainer.py` on orin-nano)
 
-A Python script that runs a nightly training and evaluation loop:
+A Python script that runs a nightly cycle to improve the Great Sage voice:
 
-- **Data preparation**: trims and normalizes WAV files (highpass at 80 Hz, silence removal, resample to 32 kHz mono PCM) via `ffmpeg`.
-- **MFCC profiling**: extracts 20-dimensional MFCC features (mean + std) using `librosa` for voice similarity scoring.
-- **Model evaluation**: synthesizes benchmark prompts through the GPT-SoVITS API on `127.0.0.1:9880`, compares output MFCC profiles against verified reference clips, and writes results to `nightly_eval/state.json` and `history.jsonl`.
-- **Weight promotion**: backs up previous weights to `backup_prev/` and promotes new best weights when evaluation scores improve.
+1. **Prepares training WAVs** — trims silence, applies highpass filtering at 80 Hz, resamples to 32 kHz mono via `ffmpeg`.
+2. **Extracts MFCC profiles** from verified reference clips using `librosa` for quality comparison.
+3. **Evaluates the current model** against three benchmark prompts, comparing output MFCC similarity to the reference.
+4. **Promotes or rolls back weights** based on evaluation scores, storing state in `nightly_eval/state.json` and history in `nightly_eval/history.jsonl`.
+5. Maintains a **verified clips manifest** (`VERIFIED_CLIPS`) — eight known-good reference utterances used as ground truth.
 
 ### Dataset Curation Scripts (`orin-nano`)
 
-- **`curate_refs.py`** and **`filter_pure_sage.py`** — scripts for filtering and selecting "pure Sage" voice clips from raw recordings. Fetched to the control node via the `inspect-tts-env.yml` playbook for review.
+- **`curate_refs.py`** — selects and prepares reference audio clips for training.
+- **`filter_pure_sage.py`** — filters the dataset to retain only clean Great Sage utterances.
+
+These are fetched to the control node via the `inspect-tts-env.yml` playbook using `ansible.builtin.fetch`.
 
 ---
 
@@ -75,21 +82,26 @@ A Python script that runs a nightly training and evaluation loop:
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy_tts.yml` | `worker-01` | Writes `server.py`, restarts Piper service |
-| `deploy-orin-kokoro.yml` | `orin-nano` | Deploys TTS adapter, restarts `raphael-tts` systemd unit |
-| `inspect-tts-env.yml` | `orin-nano` | Fetches curation scripts for audit |
+| `deploy_tts.yml` | `worker-01` | Writes `server.py`, restarts Piper |
+| `deploy-orin-kokoro.yml` | `orin-nano` | Deploys Kokoro-based TTS, restarts `raphael-tts` systemd unit |
+| `inspect-tts-env.yml` | `orin-nano` | Fetches curation scripts for review |
 
 ### Data Flow
 
-1. **Text input** arrives at the TTS adapter (`orin-nano`, FastAPI) or directly at the Piper server (`worker-01`).
-2. The adapter normalizes cadence, syncs weights if needed, and forwards to GPT-SoVITS on **localhost:9880**.
-3. GPT-SoVITS generates audio; the adapter streams WAV chunks back.
-4. On `worker-01`, Piper handles inference locally with ONNX — no network dependency on the Orin Nano.
-5. The nightly trainer evaluates model quality, compares MFCC vectors, and promotes improved weights automatically.
+1. **Text input** arrives at either the Piper server (worker-01) or the TTS adapter (orin-nano).
+2. On **orin-nano**, the adapter normalizes text, syncs weights if needed, then forwards the request to GPT-SoVITS on `127.0.0.1:9880`.
+3. Audio is streamed back through the adapter to the caller.
+4. **Nightly**, the trainer evaluates model quality and promotes improved weights to `/opt/gpt-sovits/custom_weights/`.
 
-### Infrastructure Drift Detection
+### Key Ports
 
-The `_infra_sync.py` tool probes open ports on each node, detects running services and loaded models, and compares them against defined roles in the infra YAML. Any mismatch is flagged as **drift: present**, ensuring the live environment matches the declared configuration.
+- **Piper (worker-01)**: HTTP server (default Python `ThreadingHTTPServer` port).
+- **GPT-SoVITS (orin-nano)**: `9880` (internal, localhost only).
+- **TTS Adapter (orin-nano)**: FastAPI port (exposed externally).
+
+### Systemd Units
+
+- **`raphael-tts`** on orin-nano — managed by `deploy-orin-kokoro.yml`, restarted after deployment.
 
 ---
 
@@ -97,12 +109,12 @@ The `_infra_sync.py` tool probes open ports on each node, detects running servic
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech | The core capability — converting written text into spoken audio in the "Great Sage" voice. |
-| **ONNX** | Open Neural Network Exchange | An open format for ML models; Piper uses ONNX for fast CPU inference on the Pi 4. |
-| **DSP** | Digital Signal Processing | Post-processing (pitch shift, echo/shimmer) applied to raw TTS output to shape the character's unique sound. |
-| **IPA** | International Phonetic Alphabet | espeak-ng outputs IPA phonemes, which the Piper model consumes as input tokens. |
-| **PCM** | Pulse-Code Modulation | Raw digital audio format; all WAV output is 16-bit PCM. |
-| **WAV** | Waveform Audio File Format | Container format for audio output, with a RIFF header wrapping PCM data. |
+| **TTS** | Text-to-Speech | The core capability — converting text to spoken audio |
+| **ONNX** | Open Neural Network Exchange | Portable model format used by Piper for CPU inference |
+| **DSP** | Digital Signal Processing | The custom post-processing (pitch, shimmer) that gives Great Sage its character |
+| **IPA** | International Phonetic Alphabet | Intermediate representation for phoneme mapping in Piper |
+| **MFCC** | Mel-Frequency Cepstral Coefficients | Audio feature vectors used to compare voice quality objectively |
+| **PCM** | Pulse-Code Modulation
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:15 AM EST.*
