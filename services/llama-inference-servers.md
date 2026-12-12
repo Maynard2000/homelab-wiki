@@ -42,60 +42,58 @@ All tiers expose an **OpenAI-compatible `/v1/chat/completions` API**, making the
 
 ### Tier-0 — Router (`orin-nano:8085`)
 
-A lightweight 3B-parameter model that performs **prompt triage**. The `router_triage.py` script first applies fast heuristic rules (keyword triggers, explicit `@mentions`, prompt length ≥ 601 chars). If heuristics are inconclusive, it sends the prompt to the 3B model with a system instruction to classify it as exactly one of:
+A lightweight 3B-parameter model that acts as a **traffic cop**. The `router_triage.py` script first applies fast heuristic rules (keyword triggers, prompt length, `@mention` tags like `@router`, `@14b`, `@32b`). If heuristics are inconclusive, it sends the prompt to the 3B model with a system prompt asking it to classify the request as **CHAT**, **CODE**, or **STRATEGY** — returning a single word in ≤6 tokens at temperature 0.0.
 
-- **CHAT** — greetings, simple conversational replies, no tools needed.
-- **CODE** — single-file scripts, shell commands, tool lookups, git/file operations.
-- **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis.
-
-The router model runs with `max_tokens: 6` and `temperature: 0.0` for deterministic single-word output.
+- **CHAT** → greetings, simple conversational replies
+- **CODE** → single-file scripts, tool lookups, git/file ops, status checks
+- **STRATEGY** → architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5:8080`)
 
-A **Qwen2.5-Coder-14B** model served via `llama-server` on a GTX 1080 Ti (11 GB VRAM). This tier handles rapid coding tasks, tool-calling loops, log compression, and scouting code slices. Key configuration from the Ansible playbook (`tune-z170n-coder.yml`):
+Runs `Qwen2.5-Coder-14B-Instruct` on a GTX 1080 Ti (11 GB VRAM). The Ansible playbook `tune-z170n-coder.yml` configures it with:
 
 - `--n-gpu-layers 99` (full GPU offload)
 - `--ctx-size 24576` (24K context window)
-- `--parallel 1` (single concurrent request)
 - `--cache-type-k q8_0 --cache-type-v q8_0` (quantized KV-cache to fit VRAM)
 - `-fa on` (Flash Attention enabled)
-- `--jinja --chat-template-file` (Jinja2 chat template for proper formatting)
-- `--alias qwen2.5-coder-14b`
+- `--parallel 1` (single concurrent request)
+- `--jinja` with a custom chat template file
 
-The systemd unit uses `Restart=always` with `RestartSec=5` for resilience.
+This tier handles rapid coding tasks, tool-calling loops, log compression, and scouting code slices.
 
 ### Tier-2 — Deep Strategist (`agx-orin:8080`)
 
-A **Qwen4-35B-A3B** (Mixture-of-Experts, 3B active parameters) model running on the Jetson AGX Orin's 32 GB unified memory. This tier handles complex architecture decisions, root-cause diagnostics, and code surgery. Configuration mirrors Tier-1: 24K context, `q8_0` KV-cache, Flash Attention, `--parallel 1`.
+Runs `Qwen4-35B-A3B` (a Mixture-of-Experts model with 3B active parameters) on the Jetson AGX Orin's 32 GB unified memory. Configured with 24K context, `q8_0` KV-cache, Flash Attention, and `--parallel 1`. This tier handles complex architecture decisions, root-cause diagnostics, and multi-file code surgery.
 
 ### Supporting Services
 
-- **Vision** (`agx-orin:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation — spins up only when image analysis is requested.
+- **Vision** (`agx-orin:8082`): On-demand `Qwen2.5-VL-7B` via systemd socket activation — spins up only when an image analysis request arrives.
 - **STT** (`orin-nano:8001`): Speech-to-text transcription endpoint (`/v1/audio/transcriptions`).
 - **TTS** (`orin-nano:8880`): Text-to-speech synthesis endpoint (`/v1/audio/speech`).
-- **RAG** (`agx-orin:8002`): Retrieval-Augmented Generation service backed by Qdrant.
-- **Qdrant** (`agx-orin:6333`): Vector database for semantic search over wiki/docs.
-- **Mapper** (`orin-nano:8003`): Infrastructure mapping service.
+- **RAG** (`agx-orin:8002`): Retrieval-Augmented Generation service (`raphael-rag.service`) that queries documents and feeds context to the LLM.
+- **Qdrant** (`agx-orin:6333`): Vector database storing document embeddings for RAG retrieval.
+- **Mapper** (`orin-nano:8003`): Infrastructure mapping service for node discovery and topology.
 
 ---
 
-## 3. How It Is Deployed & Wired Together
+## 3. How It's Deployed & Wired Together
 
 ### Deployment via Ansible
 
-Each inference backend is deployed through dedicated Ansible playbooks:
+Each inference node is provisioned through dedicated playbooks in `homelab-iac/`:
 
-- **`tune-z170n-coder.yml`** — Configures the Tier-1 `llama-server` systemd unit on `maynard-Z170N-Gaming-5`. Manages the unit file, model path, and triggers a `daemon_reload` + restart via handler.
-- **`z170n.yml`** — Broader Z170N provisioning including llama-server port and GPU layer configuration.
+- **`z170n.yml`** — deploys the Tier-1 `llama-server` systemd unit on `maynard-Z170N-Gaming-5`
+- **`tune-z170n-coder.yml`** — tunes the 1080 Ti coder server with optimized flags
 
-The `profile_infra.yaml` tracks **defined vs. detected** state for each node, enabling drift detection. All three inference nodes show `drift: none`, meaning declared intent matches running reality.
+The systemd unit template uses Jinja2 variables (`{{ model_path }}`, `{{ ctx_size }}`, `{{ bind_port }}`) and includes `Restart=always` with `RestartSec=5` for resilience. A handler triggers `daemon_reload` and service restart on config changes.
 
 ### Request Flow
 
-1. **Client** sends a prompt to the harness.
-2. **`router_triage.py`** classifies the prompt (heuristics first, then 3B model fallback).
-3. Based on the tier word (`CHAT`, `CODE`, `STRATEGY`), the request is routed to the appropriate backend URL:
-   - `CHAT
+1. **Client** sends a prompt to the harness
+2. **`router_triage.py`** classifies the prompt (heuristics first, then 3B model fallback)
+3. Based on the tier word, the request is routed to the appropriate backend URL:
+   - `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
+   - `ORIN
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:14 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:00 PM EST.*
