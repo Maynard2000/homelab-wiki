@@ -39,44 +39,41 @@ Both defined and detected roles match, confirming **zero drift** — the node is
 
 ## Services & Ports
 
-### llama-server (port 8080)
+### llama-server (Primary Service)
 
-The sole active service on this node is `llama-server`, managed as a **systemd** unit. It exposes an OpenAI-compatible API on port **8080** and currently has the **qwen2.5-coder-7b** model loaded.
+- **Port:** 8080
+- **Model:** qwen2.5-coder-7b
+- **State:** Running (detected) / Enabled (defined)
+- **Unit:** Managed via systemd (referenced as `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`)
 
-- **Defined state:** `enabled` (starts on boot)
-- **Detected state:** `running`
-- **Loaded model:** `qwen2.5-coder-7b` on `:8080`
+`llama-server` is the HTTP inference endpoint built on the llama.cpp framework. It loads the qwen2.5-coder-7b GGUF model into the GTX 1080 Ti's VRAM and exposes an OpenAI-compatible API on port 8080. This is the node's sole service — no containers, no additional daemons.
 
-This is a **bare-metal** deployment — no Docker, no containers. The `llama-server` binary runs directly on the host, giving it full access to the GTX 1080 Ti's CUDA drivers and VRAM without the overhead of GPU passthrough or containerization layers.
+**What it does in plain English:** When the homelab's orchestration layer needs a fast code-generation or code-analysis response, it routes the request to this node. The 7B-parameter model is small enough to fit entirely in the 1080 Ti's 11 GB VRAM, enabling full GPU offload and low-latency token generation.
 
 ---
 
-## How It's Wired Together
+## How It's Deployed & Wired Together
 
-### Infrastructure-as-Code Registration
+### Infrastructure as Code (IaC) Registration
 
-The node is declared in `profile_infra.yaml` within the `homelab-iac` repository. Its hardware profile lives in `hardware/maynard-z170n-gaming-5.yaml`, which captures the full probed state (PCI devices, block devices, NIC lines, memory slots, CPU topology). This hardware YAML is machine-generated from live probes (last probed: **2026-12-08T00:36:27Z**) and serves as the ground truth for drift detection.
-
-### Drift Detection
-
-The homelab's state semantics define three layers:
-
-- **Defined** — operator-authored intent (what *should* be running)
-- **Detected** — machine-observed reality (what *is* running)
-- **Future** — planned work (excluded from drift calculations)
-
-For maynard-Z170N-Gaming-5, `defined` and `detected` both show `active` status with `llama-server` on port 8080. The drift field reads `none`.
-
-### Network Identity
-
-- **Primary interface:** `enp9s0` (Qualcomm Atheros Killer E2400) at 1000 Mb/s, MAC `1c:1b:0d:06:62:2b`
-- **Fallback/wifi:** `wlp10s0` (Intel Wireless 8260), MAC `44:85:00:b0:4d:de`
-- **IP:** `192.168.1.103`
-- **SSH:** managed via inventory variables (`${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`)
+The node is declared in `profile_infra.yaml` within the `homelab-iac` repository. Its hardware profile lives in `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. Together these files form the **single source of truth** — the operator defines what should exist, and a discovery process confirms what actually exists.
 
 ### Data Flow
 
-When other nodes (like `agx-orin`) need fast code-focused inference, they can route requests to `192.168.1.103:8080`. The `qwen2.5-coder-7b` model is optimized for code generation and analysis tasks, making this node the go-to for quick coding queries where the larger models on `agx-orin` (Qwen4-35B) would be overkill or slower to respond.
+1. **Model storage** — The qwen2.5-coder-7b GGUF file resides on the Samsung 970 EVO Plus NVMe drive for fast sequential reads during model load.
+2. **Inference serving** — `llama-server` loads the model into GPU VRAM at startup and listens on `0.0.0.0:8080` (or the node's LAN IP).
+3. **Network path** — Requests arrive via the Qualcomm Atheros Killer E2400 GbE NIC (`enp9s0`) at 1000 Mb/s. The Intel Wireless 8260 (`wlp10s0`) is up as a fallback path.
+4. **Orchestration** — The homelab's harness (4-phase state machine: PLAN → VALIDATE → EXECUTE → UPDATE_STATE) dispatches inference requests to this node based on its `tier-1-fast-tactician` role assignment.
+
+### Drift Detection
+
+The `profile_infra.yaml` tracks three states per node:
+
+- **Defined** — Operator-authored intent (authoritative)
+- **Detected** — Machine-observed reality (read-only, refreshed by discovery)
+- **Future** — Planned work (excluded from drift calculations)
+
+For maynard-Z170N-Gaming-5, `drift: none` — defined and detected states are in perfect alignment.
 
 ---
 
@@ -90,15 +87,15 @@ When other nodes (like `agx-orin`) need fast code-focused inference, they can ro
 | `sdc` | Hitachi HUA723020ALA641 | 1.8 TB | SATA HDD |
 | `sdd` | OCZ-Vector180 | 111.8 GB | SATA SSD |
 
-The NVMe drive is the primary boot and model storage device. The three 1.8 TB HDDs provide bulk storage capacity, while the OCZ SSD likely serves as a secondary boot or cache device.
+The NVMe drive is the performance-critical device — it holds the OS and model files. The three 1.8 TB HDDs provide bulk rotational storage. The OCZ SSD likely serves as a boot or cache device.
 
 ---
 
 ## Upgrade Path
 
-- **RAM:** 2 of 4 DIMM slots are free. Installing two additional 8 GB DDR4-2133 modules would bring total memory to 32 GB. The board supports up to 64 GB.
-- **GPU:** The GTX 1080 Ti (Pascal architecture, 11 GB VRAM) is aging but still capable for 7B models. A newer GPU with more VRAM would enable larger model inference.
-- **BIOS:** Version F5 from 2016 is quite old; a BIOS update may improve hardware compatibility and security.
+- **RAM:** Two empty DIMM slots (ChannelA-DIMM1, ChannelB-DIMM1). Max capacity is 64 GB. Adding matched DDR4-2133 modules would bring the node to 32–64 GB, useful if larger models are loaded with partial CPU offload.
+- **GPU:** The GTX 1080 Ti (Pascal architecture, driver 580.196.07) is limited to 11 GB VRAM. A GPU swap would be the primary lever for running larger models, though power and physical constraints of the mini-ITX form factor apply.
+- **Role expansion:** The `code-scout` future role suggests plans to dedicate this node more specifically to code analysis tasks, leveraging the qwen2.5-coder model's strengths.
 
 ---
 
@@ -106,7 +103,7 @@ The NVMe drive is the primary boot and model storage device. The three 1.8 TB HD
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **VRAM** | Video Random-Access Memory | The 11 GB on the GTX 1080 Ti determines which model sizes can be loaded entirely on-GPU. 7B models fit comfortably; larger ones would require offloading to system RAM (
+| **IaC** | Infrastructure as Code | The node's entire configuration is declared in YAML files (`profile_infra.yaml`, hardware YAML) rather than manually configured — enabling reproducibility and drift
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:51 PM EST.*
