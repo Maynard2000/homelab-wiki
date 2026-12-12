@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 02:12 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 02:14 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -30,7 +30,7 @@
 | Node Deep-Dive: maynard-Z170N-Gaming-5 | [`nodes/maynard-z170n-gaming-5`](/nodes/maynard-z170n-gaming-5) | 2026-12-12 02:06 PM EST |
 | Node Deep-Dive: orin-nano | [`nodes/orin-nano`](/nodes/orin-nano) | 2026-12-12 02:09 PM EST |
 | Node Deep-Dive: ai-master | [`nodes/ai-master`](/nodes/ai-master) | 2026-12-12 02:12 PM EST |
-| Node Deep-Dive: pihole | [`nodes/pihole`](/nodes/pihole) | 2026-12-12 10:28 AM EST |
+| Node Deep-Dive: pihole | [`nodes/pihole`](/nodes/pihole) | 2026-12-12 02:14 PM EST |
 | Node Deep-Dive: sandbox | [`nodes/sandbox`](/nodes/sandbox) | 2026-12-12 10:31 AM EST |
 | Node Deep-Dive: appliance | [`nodes/appliance`](/nodes/appliance) | 2026-12-12 10:34 AM EST |
 | Node Deep-Dive: worker-01 | [`nodes/worker-01`](/nodes/worker-01) | 2026-12-12 10:37 AM EST |
