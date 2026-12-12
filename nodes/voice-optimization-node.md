@@ -42,28 +42,35 @@ A lightweight digital signal processing stage that normalizes stereo channels an
 
 ### Hop 2 — Neural Voice Conversion (Z170)
 
-The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversion) using a custom model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. It operates at 40 kHz with IVF298 indexing, running on CUDA GPU alongside `llama-server.service` at approximately 10,485 MiB of the 11,264 MiB VRAM budget.
+The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversion) using a custom model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. It operates at 40 kHz with an IVF298 index structure, running on CUDA GPU (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` at approximately 10,485 / 11,264 MiB VRAM usage.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
-### Deployment Flow
+### Deployment
 
-1. **Ansible playbook** (`deploy-orin-kokoro.yml`) provisions the Orin Nano: installs Python dependencies, downloads Kokoro-82M model weights, and configures the FastAPI server.
-2. **systemd** manages the process lifecycle via `raphael-tts.service`, ensuring the server starts on boot and restarts on failure.
-3. The Z170 node's `raphael-rvc.service` is provisioned separately and listens on port `8890`.
+The Ansible playbook `deploy-orin-kokoro.yml` handles:
 
-### Data Flow (Voice Pipeline)
+- Installing Python dependencies and model weights on the Orin Nano
+- Configuring the FastAPI server with the Kokoro-82M engine
+- Setting up the DSP normalization pipeline
+- Registering `raphael-tts.service` as a systemd unit
 
-1. **Opener stage** — Pre-recorded audio clips served from `/static/openers/` play instantly (0 ms latency) followed by a 380 ms cadence pause.
-2. **Hop 1 (Orin)** — The spoken body text (capped to the first 2 declarative sentences, up to 260 characters) is sent to `orin-nano:8880`. Kokoro-82M synthesizes 24 kHz mono WAV audio (~1.7 s latency).
-3. **Hop 2 (Z170)** — The raw TTS audio is forwarded to `z170n:8890` where RVC v2 applies voice conversion to shape the final timbre. The output runs at 40 kHz with CUDA acceleration (`cuda:0`, `is_half=True`).
+### Data Flow
 
-### Ports & Endpoints
+1. **Upstream request** — The lab-runner agent sends a text payload to `orin-nano:8880/v1/audio/speech`
+2. **Hop 1 synthesis** — Kokoro-82M generates 24 kHz mono WAV (~1.7s latency)
+3. **Forward to Hop 2** — Audio is sent to `z170n:8890` for RVC voice conversion
+4. **Final output** — Timbre-shaped speech is returned to the caller
 
-- **`orin-nano:8880`** — `/v1/audio/speech` (POST, OpenAI-compatible), `/health` (GET)
-- **`z170n:8890`** — RVC conversion endpoint
+### Voice Pipeline Context
+
+The full spoken response pipeline includes:
+
+- **Opener audio** served from `/static/openers/` with 0ms latency, followed by a 380ms cadence pause
+- **Spoken body** capped to the first 2 declarative sentences (up to 260 characters), fetched in parallel while the opener plays
+- **Whisper `word_end` trimming** for precise timing alignment
 
 ---
 
@@ -71,18 +78,20 @@ The downstream stage on `z170n` runs **RVC v2** (Retrieval-based Voice Conversio
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | Core function of this node — converts written text into audible speech |
-| **STT** | Speech-to-Text | The inverse pipeline stage; captures voice input and transcribes it |
-| **DSP** | Digital Signal Processing | The normalization/clipping guard that cleans audio before forwarding |
-| **RVC** | Retrieval-based Voice Conversion | Hop 2 model that reshapes TTS output into a target voice timbre |
-| **IVF** | Inverted File (indexing) | The `IVF298` index structure used by RVC for efficient feature retrieval |
-| **WAV** | Waveform Audio File Format | The raw, uncompressed audio container used between pipeline stages |
-| **VRAM** | Video RAM | GPU memory budget shared between RVC and llama-server on Z170 |
-| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform enabling accelerated inference |
-| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) that clients call |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach — declarative, version-controlled provisioning |
+| **TTS** | Text-to-Speech | Core function of this node — converts text to audible speech |
+| **STT** | Speech-to-Text | The inverse pipeline; used upstream for voice input recognition |
+| **DSP** | Digital Signal Processing | The normalization/clipping guard stage ensuring clean audio output |
+| **RVC** | Retrieval-based Voice Conversion | Hop 2 model that reshapes Kokoro's output into the target voice timbre |
+| **WAV** | Waveform Audio File Format | The audio container format produced by Kokoro (24 kHz mono) |
+| **IVF** | Inverted File Index | Index structure used by RVC for efficient voice feature retrieval |
+| **VRAM** | Video Random-Access Memory | GPU memory — RVC and llama-server co-reside within ~10.5 GiB of 11 GiB |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform used for RVC inference |
+| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) exposed by FastAPI |
+| **IaC** | Infrastructure as Code | The Ansible playbook approach used to deploy and manage this node |
+| **F0** | Fundamental Frequency (pitch) | `F0_UP_KEY` parameter controls pitch shifting in RVC conversion |
 | **MoE** | Mixture of Experts | Not used here, but relevant to the broader lab's LLM architecture |
-| **F0** | Fundamental Frequency (pitch) | The `F0_UP_KEY` parameter controls pitch shifting in RVC conversion |
+
+**Why this matters:** The voice pipeline is a two-hop chain where each hop has distinct hardware constraints. The Orin Nano handles lightweight TTS synthesis efficiently, while the Z170's dedicated GPU handles the heavier voice conversion. Understanding this split helps when troubleshooting latency, VRAM pressure, or audio quality issues.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:48 AM EST.*
