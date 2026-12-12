@@ -21,15 +21,15 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 | Tier | Trigger Examples | Backend Model |
 |------|-----------------|---------------|
 | CHAT | Greetings, short replies | `qwen2.5-3b-instruct` |
-| CODE | Status checks, git ops, single-file scripts | 14B (z170n) |
-| STRATEGY | Architecture, Ansible, multi-file surgery | 32B (agx-orin) |
+| CODE | Status checks, git ops, single-file scripts | 14B (`z170n`) |
+| STRATEGY | Architecture, Ansible, multi-file surgery | 32B (`agx-orin`) |
 
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force their respective tiers.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the router endpoint with a 2.5-second timeout. The model returns exactly one word: CHAT, CODE, or STRATEGY.
-4. **Default** — Falls back to STRATEGY if strategy triggers are found, otherwise CODE.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the tier.
+3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with a 2.5-second timeout. The model returns exactly one word: CHAT, CODE, or STRATEGY.
+4. **Default** — Falls back to STRATEGY if strategy keywords are found; otherwise defaults to CODE.
 
 ---
 
@@ -37,64 +37,73 @@ Routing logic follows a strict cascade:
 
 ### Infrastructure & Cluster Monitoring
 
+These tools are read-only and safe to invoke at any tier.
+
 | Tool | Purpose |
 |------|---------|
-| `audit_node` | Read-only baseline/disk audit on a target node |
-| `check_docker` | Docker service status + running containers on all nodes |
-| `cluster_health` | Role-aware health check across all nodes |
-| `cluster_temps` | CPU/GPU temperatures across cluster |
-| `cluster_uptime` | Uptime and 1-min load average across nodes |
-| `read_inventory` | List all cluster machines, IPs, OS, hardware from `inventory.json` |
+| `audit_node` | OS/package/service baseline + disk audit on a target node |
+| `check_docker` | Docker service status and running containers across all nodes |
+| `cluster_health` | Fast, role-aware health check across all cluster nodes |
+| `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
+| `cluster_uptime` | Uptime and 1-minute load average across all nodes |
+| `read_inventory` | List all known cluster machines, IPs, OS, hardware, RAM, GPUs |
+| `hardware_inventory` | Hardware spec discovery |
 | `discover_nodes` | Discover new nodes on the network |
-| `hardware_inventory` | Hardware specs for cluster nodes |
-| `inspect_docker` | Read-only Docker inspection over SSH on a target node |
+| `inspect_docker` | Read-only Docker inspection over SSH on a specific node |
 | `du_disk_usage` | Disk usage analysis |
 
 ### Code & Repository Operations
 
+These tools enable Raphael to read, search, and surgically modify code.
+
 | Tool | Purpose |
 |------|---------|
-| `code_audit_indexer` | Graph-augmented RAG audit of source files with symbol/import/reference indexing |
+| `read_file` | Read a local text/Markdown/YAML/Python file |
+| `read_output` | Read a line range from a spooled command log in `/tmp/raphael_out/` |
 | `grep_repo` | Regex search across `~/homelab-iac` or `~/lab-runner` |
-| `read_file` | Read local text/Markdown/YAML/Python files |
-| `repo_map` | Full file list, AST functions/routes, web contracts, config keys |
-| `git_sync` | Non-destructive stage, commit, tag, and push (refuses file deletions) |
-| `scout_and_surgery` | Multi-file code surgery operations |
+| `repo_map` | Inspect file list, Python AST functions/routes, web contracts, config keys |
+| `code_audit_indexer` | Graph-augmented RAG: index a source file with symbol/import/reference graph |
+| `git_sync` | Non-destructively stage, commit, tag, and push changes |
+| `scout_and_surgery` | Multi-file code surgery workflow |
 | `scan_source_directories` | Scan source directories for analysis |
 
 ### Knowledge & Memory
 
+Tools for persistent knowledge management and retrieval.
+
 | Tool | Purpose |
 |------|---------|
-| `rag_search` | Retrieval-augmented search across indexed knowledge |
-| `remember_fact` | Persist facts to long-term memory |
-| `search_history` | Search conversation/command history |
-| `save_skill` | Append validated runbooks to `SKILLS.md` |
-| `wiki_read` | List or read Markdown pages in `wiki.home` |
-| `wiki_write` | Create/update Markdown pages and commit to Git |
+| `rag_search` | Search the RAG (Retrieval-Augmented Generation) vector store |
+| `sync_rag` | Sync documents to Qdrant vector DB (includes OtterWiki, handles deleted paths) |
+| `wiki_read` | List or read Markdown pages on `wiki.home` |
+| `wiki_write` | Create or update a Markdown page and commit to Git |
 | `wiki_search` | Search wiki pages |
 | `wiki_manage` | Move/rename/delete wiki pages or trigger Qdrant re-index |
+| `remember_fact` | Persist a fact for future recall |
+| `search_history` | Search conversation/tool history |
+| `save_skill` | Append a validated runbook to `SKILLS.md` |
 | `curate_wiki` | Curate and organize wiki content |
 
 ### Web & External
 
 | Tool | Purpose |
 |------|---------|
-| `fetch_url` | Fetch and extract readable text from an HTTP/HTTPS URL |
-| `web_search` | Search the public web for documentation and troubleshooting |
+| `web_search` | Search the public web for documentation, releases, troubleshooting |
+| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
+| `vision_analyze` | Analyze images/screenshots using Qwen2.5-VL-7B on `agx-orin` |
 
-### Operations & Safety
+### Mutation & Deployment
+
+These tools change system state and require explicit confirmation.
 
 | Tool | Purpose |
 |------|---------|
-| `restart_service` | Restart allowlisted service (`raphael-web`) with confirmation gate |
-| `reset_sandbox` | Reset sandbox environment |
-| `stage_netboot` | Stage network boot configurations |
-| `sync_rag` | Sync documents to RAG index (includes OtterWiki, sends deleted paths) |
-| `update_topology_cfg` | Track node services, mounts, alert thresholds on topology |
-| `vision_analyze` | Analyze images via Qwen2.5-VL-7B on agx-orin |
-| `create_tool` | Scaffold new tools |
-| `find_tool` | Locate tools in the registry |
+| `restart_service` | Restart an allowlisted service (e.g., `raphael-web`) after patches |
+| `reset_sandbox` | Reset the sandbox environment |
+| `stage_netboot` | Stage a network boot configuration |
+| `update_topology_cfg` | Track/add/remove node services, mounts, alert thresholds |
+| `create_tool` | Scaffold a new tool module |
+| `find_tool` | Locate an existing tool by name or capability |
 
 ---
 
@@ -102,33 +111,28 @@ Routing logic follows a strict cascade:
 
 ### Control Plane (`ai-master`)
 
-The FastAPI app (`web.py`) is deployed via `deploy_ai_master.yml`. It binds to `127.0.0.1` on `raphael_port` — accessible only locally, never exposed to the network. The 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) governs tool execution, with a 2-stage stall abort and ticket deduplication for safety.
+The FastAPI app (`web.py`) is deployed via the `deploy_ai_master.yml` Ansible playbook. It binds to `127.0.0.1` on `raphael_port` (localhost only — external access is proxied). The systemd unit ensures the service restarts on failure with a 3-second delay.
 
 ### TTS Pipeline (`thinkpad-p53`)
 
-Deployed via `deploy_raphael_tts_ubuntu.yml` to `thinkpad-p53`. Installs Piper TTS with the `en_US-amy-medium` voice model, plus `ffmpeg`, `yt-dlp`, and `espeak-ng` for audio processing. Runs from `/opt/raphael-tts` under user `maynard`.
+The `deploy_raphael_tts_ubuntu.yml` playbook deploys a Piper-based text-to-speech server on `thinkpad-p53`. It installs `ffmpeg`, `yt-dlp`, `espeak-ng`, and downloads the `en_US-amy-medium` ONNX voice model from HuggingFace into `/opt/piper`. The service runs under `/opt/raphael-tts`.
 
 ### AST Repo Mapper (`orin-nano`)
 
-Deployed via `deploy_mapper.yml` to `orin-nano` on port `8003`. Runs as a system service (`raphael-mapper`) under a dedicated `raphael` system user (nologin shell). Installed at `/opt/raphael-mapper` with its own Python venv. Provides AST-level code analysis and web contract mapping.
+The `deploy_mapper.yml` playbook deploys the Raphael AST Repo & Web Contract Mapper on `orin-nano` at port `8003`. It creates a dedicated `raphael` system user, sets up a Python venv in `/opt/raphael-mapper`, and runs as a systemd service (`raphael-mapper`).
 
 ### Data Flow
 
-1. User prompt arrives at `web.py` on `ai-master`
-2. `router_triage.py` classifies tier → selects backend model
-3. Model generates tool calls → harness validates against safety policy (`MUTATING_TOOLS` list)
-4. Tool executes via `run()` → results spooled to `/tmp/raphael_out/`
-5. `read_output` / `search_output` retrieve results for the model
-6. `sync_rag` keeps Qdrant vector DB current on every commit (including OtterWiki and deleted document paths)
+1. User prompt arrives at the FastAPI control plane on `ai-master`.
+2. `router_triage.py` classifies the tier (CHAT/CODE/STRATEGY).
+3. The appropriate LLM backend processes the prompt and may invoke tools.
+4. Tool modules execute via `run()`, returning structured results.
+5. Results flow back through the control plane to the user.
+6. `sync_rag` keeps the Qdrant vector store current on every commit, including OtterWiki content and deleted document paths.
 
 ---
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **AST** | Abstract Syntax Tree | `repo_map` and `code_audit_indexer` parse Python ASTs to understand code structure without executing it |
-| **RAG** | Retrieval-Augmented Generation | `rag_search` and `sync_rag` let
+##
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:12 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:57 AM EST.*
