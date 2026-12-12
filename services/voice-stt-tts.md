@@ -32,7 +32,7 @@ The homelab runs a **multi-hop voice pipeline** that converts spoken input to te
 - **Custom DSP layer:** A `raphael_dsp.json` applies mathematically fitted post-processing:
   - Pitch lift: 1.08
   - Pre-emphasis: 0.085
-  - Three-tap comb filter at 8.0 / 15.5 / 24.0 ms with gains 0.315 / 0.2163 / 0.1275
+  - 3-tap comb filter (8.0 / 15.5 / 24.0 ms, gains 0.315 / 0.2163 / 0.1275)
   - Stereo widening: 6.8 ms
   - Fitted MSE loss: 0.20101
 
@@ -44,59 +44,61 @@ The homelab runs a **multi-hop voice pipeline** that converts spoken input to te
 
 ### Nightly Voice Optimizer — `raphael-tts-nightly-train` on `orin-nano`
 
-- **Systemd unit:** `raphael-tts-nightly-train.service` (Type=oneshot), triggered daily at 03:00 via `raphael-tts-nightly-train.timer`.
-- **Script:** `autonomous_voice_optimizer.py` at `/opt/raphael-tts-dataset/train_sage/`.
-- **GPT-SoVITS backend:** Managed via `gpt-sovits-backend.service` with passwordless sudo scoped to only TTS-related systemctl commands.
+- **Systemd unit:** `raphael-tts-nightly-train.service` (Type=oneshot), triggered daily at **03:00** via `raphael-tts-nightly-train.timer`.
+- **Script:** `autonomous_voice_optimizer.py` in `/opt/raphael-tts-dataset/train_sage/`.
+- **GPT-SoVITS backend:** Managed via `gpt-sovits-backend.service`; the optimizer has passwordless sudo to start/stop/restart both `gpt-sovits-backend` and `raphael-tts`.
+- **CUDA libs:** `LD_LIBRARY_PATH` includes cuDSS, cuSPARSELt, CUDA 12.6, and CUPTI paths for aarch64.
 
 ---
 
 ## 3. How It Is Deployed & Wired Together
 
-### Deployment Playbooks
+### Ansible Playbooks
 
 | Playbook | Target | Purpose |
 |---|---|---|
-| `deploy-orin-multimodal.yml` | `agx-orin` | Original STT + TTS + vision sidecars |
+| `deploy-orin-multimodal.yml` | `agx-orin` | STT + TTS + vision sidecars |
 | `deploy-orin-kokoro.yml` | `agx-orin` | Kokoro-82M TTS with DSP |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Tier-0 migration (STT, TTS, RAG) |
+| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Full Tier-0 stack |
+| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS nightly timer |
 | `migrate-raphael-voice.yml` | `thinkpad-p53` → `agx-orin` | Export fine-tuned ONNX, retire legacy |
-| `nightly-tts-train.yml` | `orin-nano` | Nightly GPT-SoVITS training loop |
 
-### Multi-Hop Voice Pipeline Data Flow
+### Data Flow (Voice Pipeline)
 
-1. **Hop 0 — Opener playback:** Pre-recorded openers served from `/static/openers/` at 0 ms, followed by a 380 ms cadence pause. The spoken body is capped to the first 2 declarative sentences (≤260 chars) and fetched in parallel while the opener plays.
-2. **Hop 1 — Base prosody synthesis** (`orin-nano:8880`): Kokoro-82M generates 24 kHz mono WAV.
-3. **Hop 2 — Neural voice conversion** (`z170n:8890`): RVC v2 transforms the base voice into the Great Sage persona.
+1. **Input:** Audio captured → sent to `orin-nano:8001` (`STT_URL` in `config.py`).
+2. **Hop 0 — Opener playback:** Pre-recorded openers served from `/static/openers/` at 0 ms, followed by a 380 ms cadence pause. Spoken body capped to first 2 declarative sentences (≤260 chars), fetched in parallel.
+3. **Hop 1 — Base prosody:** Text → Kokoro-82M on `orin-nano:8880` (`TTS_URL` in `config.py`) → 24 kHz WAV.
+4. **Hop 2 — Voice conversion:** WAV → RVC on `z170n:8890` → final Great Sage persona voice.
 
-### Configuration Wiring (`config.py`)
+### Key Ports
 
-- `STT_URL` → `http://192.168.1.116:8001/v1/audio/transcriptions`
-- `TTS_URL` → `http://192.168.1.116:8880/v1/audio/speech`
-- Both resolve via `ORIN_NANO_HOST` env var (default `192.168.1.116`).
+- **8001** — STT (faster-whisper)
+- **8880** — TTS (Kokoro-82M + DSP)
+- **8890** — RVC voice conversion
+- **6333** — Qdrant (co-located on `orin-nano` for RAG)
 
 ### Systemd Units
 
-- `raphael-stt.service` — FastAPI/Uvicorn on port 8001
-- `raphael-tts.service` — Kokoro TTS on port 8880
-- `raphael-rvc.service` — RVC voice conversion on port 8890
-- `raphael-tts-nightly-train.service` — oneshot training job
-- `raphael-tts-nightly-train.timer` — 03:00 daily trigger
+- `raphael-stt.service` — FastAPI/Uvicorn STT server
+- `raphael-tts.service` — Kokoro TTS server
+- `raphael-rvc.service` — RVC conversion on `z170n`
+- `raphael-tts-nightly-train.service` + `.timer` — 03:00 daily voice optimizer
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
+| TLA / Term | Meaning | Why It Matters Here |
 |---|---|---|
-| **STT** | Speech-to-Text | Converts spoken commands into text for the LLM pipeline |
+| **STT** | Speech-to-Text | Converts voice input to text for LLM processing |
 | **TTS** | Text-to-Speech | Synthesises spoken responses from LLM output |
-| **RVC** | Retrieval-based Voice Conversion | Transforms base TTS voice into the Great Sage persona |
-| **ONNX** | Open Neural Network Exchange | Portable model format enabling CPU/GPU inference without framework dependencies |
-| **DSP** | Digital Signal Processing | Post-processing (pitch, comb filters) that shapes the voice character |
-| **MSE** | Mean Squared Error | Loss metric used to fit DSP parameters to the target voice |
-| **VRAM** | Video RAM | GPU memory; RVC + llama-server nearly saturate z170n's 11 GB |
-| **IVF** | Inverted File Index | RVC index structure (IVF298) for efficient voice similarity search |
-| **WAV** | Waveform Audio File | Output format for TTS
+| **RVC** | Retrieval-based Voice Conversion | Applies persona voice transfer post-synthesis |
+| **ONNX** | Open Neural Network Exchange | Portable model format for CPU/GPU inference |
+| **DSP** | Digital Signal Processing | Post-processing (pitch, reverb) to shape voice character |
+| **MSE** | Mean Squared Error | Loss metric used to fit DSP parameters |
+| **VRAM** | Video RAM | GPU memory; RVC + llama-server nearly saturate z170n |
+| **WAV** | Waveform Audio File | Output container format (24 kHz mono) |
+| **KV-cache** | Key-Value Cache | GPU memory used by llama
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:24 AM EST.*
