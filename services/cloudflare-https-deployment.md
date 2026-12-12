@@ -38,7 +38,7 @@ FROM caddy:2-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 ```
 
-This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a temporary DNS TXT record, which Caddy automates via the API. This is the only way to obtain a wildcard certificate on a private network where HTTP-01 challenges would fail.
+This plugin enables **DNS-01 challenges** — Cloudflare proves domain ownership by creating a temporary TXT record, which Caddy handles automatically via the API token. This is essential for wildcard certificates because HTTP-01 challenges cannot validate `*` domains.
 
 ### Caddyfile Routing
 
@@ -52,40 +52,41 @@ The Caddyfile defines a single wildcard site block with named matchers for each 
 | Raphael | `raphael.maynard-homelab.dev` | `host.docker.internal:8090` |
 | Wiki | `wiki.maynard-homelab.dev` | `192.168.1.116:8080` |
 
-Each `@matcher` block uses Caddy's `handle` directive to route traffic by hostname. The `tls` block references `{env.CLOUDFLARE_API_TOKEN}` from the `.env` file written at deploy time.
+Each `@matcher` block uses Caddy's named matcher syntax to route by hostname. The `reverse_proxy` directive forwards traffic to the appropriate backend. Services on the same host as Caddy use `host.docker.internal` to reach the Docker host network.
 
 ### Data Flow
 
-1. A client resolves `jellyfin.maynard-homelab.dev` → Cloudflare DNS returns `192.168.1.2`
-2. Traffic hits Caddy on `pihole` (port 443)
-3. Caddy matches the `@jellyfin` host matcher
-4. Caddy reverse-proxies to `192.168.1.10:8096`
-5. TLS is terminated at Caddy using the wildcard cert
+1. A client requests `jellyfin.maynard-homelab.dev`
+2. DNS resolves via Pi-hole → wildcard A record → `192.168.1.2`
+3. Caddy on `pihole` receives the TLS handshake, presents the wildcard cert
+4. Caddy matches the hostname to the `@jellyfin` block
+5. Traffic is reverse-proxied to `192.168.1.10:8096`
 
 ### Deployment Mechanics
 
-The playbook `deploy-cloudflare-https.yml` has two plays:
+The entire setup is driven by a single Ansible playbook (`deploy-cloudflare-https.yml`) with two plays:
 
-- **Play 1** (`hosts: localhost`): Configures the Cloudflare DNS record via API calls (zone lookup → record check → create/update)
-- **Play 2** (`hosts: pihole`, `become: true`): Writes the `.env` token file, Dockerfile, and Caddyfile to `/opt/infra/caddy/`, then builds and runs the container
+1. **Play 1** (`hosts: localhost`) — Configures the Cloudflare DNS record via API calls
+2. **Play 2** (`hosts: pihole`) — Writes the `.env` token file, Dockerfile, and Caddyfile to `/opt/infra/caddy/`, then builds and runs the container
 
-The token file is written with mode `0600` (owner-read-only) to protect the API credential. The Dockerfile uses a multi-stage build to keep the final image small — only the compiled binary is copied into the runtime Alpine image.
+The token is stored at `/opt/infra/.env` with `0600` permissions (owner read/write only) and referenced in the Caddyfile via `{env.CLOUDFLARE_API_TOKEN}`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Meaning | Why It Matters Here |
-|------|---------|---------------------|
-| **TLS** | Transport Layer Security | Encrypts all traffic between client and Caddy; the wildcard cert covers every subdomain with one certificate |
-| **DNS** | Domain Name System | Resolves `*.maynard-homelab.dev` to `192.168.1.2` so all services share one entry point |
-| **API** | Application Programming Interface | Cloudflare's REST API is used to create DNS records and manage certificates programmatically |
-| **CDN** | Content Delivery Network | Cloudflare's proxy/CDN is intentionally disabled (`proxied: false`) to keep traffic local |
-| **TTL** | Time to Live | Set to 120 seconds so DNS changes propagate quickly if the IP ever changes |
-| **DNS-01** | DNS Challenge (ACME) | Proves domain ownership via a TXT record — the only method that works for wildcard certs on private networks |
-| **ACME** | Automated Certificate Management Environment | The protocol Caddy uses to request/renew certificates from Let's Encrypt via Cloudflare |
-| **IaC** | Infrastructure as Code | The entire deployment is an Ansible playbook — reproducible, version-controlled, no manual steps |
-| **TLS termination** | SSL offloading at the proxy | Caddy handles encryption/decryption so backend services only need plain HTTP |
-| **Reverse proxy** | Forwarding server | Caddy receives HTTPS requests and forwards them to the correct internal service by hostname |
-| **Idempotent** | Safe to re-run | Running the playbook multiple times won't create duplicate records or break state |
+| TLA / Term | Full Name | Why It Matters Here |
+|-----------|-----------|---------------------|
+| **DNS** | Domain Name System | Resolves hostnames to IPs; Pi-hole serves as the local DNS resolver |
+| **TLS** | Transport Layer Security | Encrypts traffic between client and server; the wildcard cert enables HTTPS everywhere |
+| **API** | Application Programming Interface | Cloudflare's REST API is used to manage DNS records and issue certificates programmatically |
+| **CDN** | Content Delivery Network | Cloudflare's proxy mode (disabled here with `proxied: false`) routes traffic through their edge; we bypass it for direct LAN access |
+| **TTL** | Time to Live | How long DNS records are cached (120s here for fast updates) |
+| **DNS-01** | DNS Challenge (ACME) | Certificate validation method that creates a TXT record; required for wildcard certs since HTTP-01 can't validate `*` |
+| **ACME** | Automatic Certificate Management Environment | The protocol Caddy uses to automatically obtain and renew certificates from Let's Encrypt |
+| **IaC** | Infrastructure as Code | The entire deployment is declarative Ansible — reproducible, version-controlled, no manual SSH |
+| **TLS** (cert) | — | The wildcard cert covers all subdomains under one certificate, simplifying management |
+| **A record** | Address Record | Maps a domain name to an IPv4 address in DNS |
+| **TXT record** | Text Record | Used by DNS-01 challenges to prove domain ownership during cert issuance |
+| **Idempotent** | — | Running the playbook multiple times produces the same result without duplicates — critical for reliable automation |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:31 AM EST.*
