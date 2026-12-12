@@ -22,81 +22,70 @@ The mapper ships three parser modules, each targeting a different file family:
 
 - **`parsers/py_parser.py`** — Uses Python's stdlib `ast` module to extract classes, functions, imports, and decorators from `.py` files. Produces structured per-file AST metadata.
 - **`parsers/web_parser.py`** — Handles `.html`, `.css`, and `.js` files. Extracts HTML IDs, defined API routes, CSS selectors, and contract warnings from web assets.
-- **`parsers/config_parser.py`** — Parses configuration files (YAML, JSON, `.env`, INI) to produce a **Config Key Map**: a flat inventory of every key, its file path, and its value type. This lets Raphael answer "where is this setting defined?" without scanning the entire repo.
+- **`parsers/config_parser.py`** — Parses configuration files (YAML, JSON, `.env`) to produce a **Config Key Map**, giving Raphael visibility into settings, feature flags, and environment variables across a project.
 
-### Contract Checks
+### Role in the Scout & Surgeon Pipeline
 
-Beyond raw parsing, the mapper performs **contract validation**—cross-referencing what the web layer expects (e.g., an API route called in JavaScript) against what the backend actually exposes. Mismatches surface as **contract warnings** in the response, giving Raphael's Surgeon phase early visibility into broken integrations before any code edit is attempted.
+When Raphael needs to understand or edit code across multiple files, it does not read every file verbatim (which would blow the context window). Instead, it uploads the repo tarball to `raphael-mapper`, which returns a compact structural summary. The **Scout** phase uses this summary to identify which files and symbols are relevant. The **Surgeon** phase then reads only the targeted files for precise edits. This two-phase approach keeps token usage in the ~1.5k–3k range even for large codebases.
 
 ## How It Is Deployed & Wired Together
 
-### Deployment Pipeline
+### Deployment via Ansible
 
-The service is deployed via the Ansible playbook `~/homelab-iac/deploy_mapper.yml`. The playbook follows the homelab's standard bringup SOP:
+The service is deployed using the Ansible playbook `~/homelab-iac/deploy_mapper.yml`. Following the standard **Service Bringup SOP**, the playbook:
 
-1. **Prepare directory** — Creates `/opt/raphael-mapper` on `orin-nano`.
-2. **Provision venv** — Sets up an isolated Python virtual environment to avoid dependency conflicts with other services on the node.
-3. **Copy source** — Syncs the application code and parser modules into the install directory.
-4. **Enable systemd unit** — Registers and enables `raphael-mapper.service` so it starts on boot and restarts on failure.
+1. Creates the `/opt/raphael-mapper` directory on `orin-nano`.
+2. Sets up an isolated Python `venv` and installs dependencies.
+3. Configures the `raphael` system user (unprivileged, `nologin`).
+4. Installs and enables `raphael-mapper.service` via systemd.
 
-### Service Configuration
+### Systemd Unit
 
-The port and unit name are declared in `profile_infra.yaml`, which acts as the homelab's service inventory:
+The unit `raphael-mapper.service` is **enabled** (starts on boot) and **running**. It manages the FastAPI process on port `8003`.
 
-```yaml
-- name: raphael-mapper
-  port: '8003'
-  unit: raphael-mapper.service
-  state: enabled
-```
+### Network & Data Flow
 
-The profile also tracks **detected** runtime state, confirming the service is actively running on port `8003`.
+- **Inbound:** HTTP requests on port `8003` (tarball uploads, health checks).
+- **Outbound:** None required at runtime—the mapper is fully stateless and self-contained.
+- **Upstream callers:** Raphael's orchestration layer (via `raphael-router` on port `8085`) dispatches code-inspection tasks to the mapper.
+- **Downstream consumers:** The Scout & Surgeon pipeline receives structured AST/contract data and feeds it into the LLM context.
 
-### Data Flow in the Pipeline
+### Service Inventory on `orin-nano`
 
-Here is how `raphael-mapper` fits into the broader Raphael architecture:
+The mapper runs alongside several other services on the same node:
 
-- **Scout phase** packages a repo tarball and POSTs it to `orin-nano:8003`.
-- The mapper parses, caches, and returns a compact JSON summary (AST + web contracts + config keys).
-- **Surgeon phase** consumes this summary to plan targeted, multi-file edits without loading full source files into the LLM context window.
-- The mapper is **stateless by design**—each request is self-contained. The in-process cache is a performance optimization, not a persistence layer.
-
-### Neighboring Services on `orin-nano`
-
-| Service | Port | Unit |
+| Service | Port | State |
 |---|---|---|
-| `raphael-mapper` | `8003` | `raphael-mapper.service` |
-| `raphael-router` | `8085` | `raphael-router.service` |
-| `otterwiki` | `8080` | `otterwiki.service` |
-| `raphael-tts` | `8880` | `raphael-tts.service` |
-
-The mapper communicates directly with the Scout/Surgeon pipeline rather than through the router, since it is an internal tool invoked programmatically during code-editing sessions.
+| `raphael-stt` | `8001` | running |
+| `raphael-rag` | `8002` | running |
+| `raphael-mapper` | `8003` | running |
+| `otterwiki` | `8080` | running |
+| `raphael-router` | `8085` | running |
+| `raphael-tts` | `8880` | running |
 
 ### Recent Development Activity
 
 Recent commits show active hardening and integration work:
 
-- **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) was extracted into the harness, improving reliability of automated code edits that consume mapper output.
-- **RAG sync** now includes OtterWiki and sends deleted document paths during incremental sync, keeping the knowledge base current.
-- **Watchdog hardening** added 2-stage stall abort and ticket deduplication, ensuring the mapper's parent pipeline doesn't hang on malformed repos.
+- **Harness refactor:** Extracted a 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) for safer tool execution.
+- **Watchdog & tickets:** 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction.
+- **RAG sync:** `sync_rag` now includes OtterWiki and sends deleted document paths during incremental syncs to Qdrant.
+- **Tool safety:** `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree | The core data structure the mapper produces—a tree representation of source code that lets Raphael understand code structure without reading every line. |
-| **API** | Application Programming Interface | The web contract layer checks that frontend API calls match backend routes; mismatches are flagged as contract warnings. |
-| **YAML** | YAML Ain't Markup Language | Human-readable config format used in `profile_infra.yaml` and many parsed config files. |
-| **JSON** | JavaScript Object Notation | The mapper's response format; also a parsed config file type. |
-| **INI** | Initialization file format | A legacy config format the config parser supports alongside YAML and JSON. |
-| **venv** | Virtual Environment | Python's built-in isolation mechanism; keeps `raphael-mapper`'s dependencies separate from other services on `orin-nano`. |
-| **LLM** | Large Language Model | The AI model in the Scout/Surgeon pipeline that benefits from the mapper's token-efficient summaries. |
-| **RAG** | Retrieval-Augmented Generation | The mapper's output feeds into RAG pipelines; recent commits sync mapper-related docs into Qdrant for retrieval. |
-| **SOP** | Standard Operating Procedure | The homelab's documented bringup process that `deploy_mapper.yml` follows. |
-| **FastAPI** | — | The Python web framework used to build the mapper's HTTP interface; chosen for async support and automatic docs. |
-| **systemd** | — | Linux's init system; manages `raphael-mapper.service` lifecycle (start, restart, enable on boot). |
-| **Ansible** | — | The IaC tool that automates deployment of the mapper via `deploy_mapper.yml`. |
-| **IaC** | Infrastructure as Code | The practice of declaring infrastructure in version-controlled files (like `profile_infra.yaml`) rather than manual setup. |
+| **AST** | Abstract Syntax Tree | The core output of `raphael-mapper`—a structured tree representation of source code that lets Raphael understand code structure without reading raw text. |
+| **API** | Application Programming Interface | The HTTP interface `raphael-mapper` exposes for receiving tarballs and returning parsed results. |
+| **venv** | Virtual Environment | Python's isolated package environment; keeps `raphael-mapper` dependencies separate from system Python. |
+| **SOP** | Standard Operating Procedure | The documented bringup process (`service-bringup-sop.md`) that governs how new services like the mapper are deployed. |
+| **YAML** | YAML Ain't Markup Language | Config format used in `profile_infra.yaml` to declare service ports, units, and states. |
+| **RAG** | Retrieval-Augmented Generation | The pattern where the mapper's output feeds into Raphael's knowledge retrieval pipeline for code-aware responses. |
+| **KV** | Key-Value | The content-hash-keyed cache inside the mapper that avoids redundant parsing. |
+| **TTS** | Text-to-Speech | A sibling service (`raphael-tts`, port `8880`) on the same node—context for understanding the full service mesh. |
+| **STT** | Speech-to-Text | A sibling service (`raphael-stt`, port `8001`) on the same node. |
+| **IaC** | Infrastructure as Code | The `homelab-iac` repo and Ansible playbooks that define and deploy the mapper declaratively. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 09:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:46 AM EST.*
