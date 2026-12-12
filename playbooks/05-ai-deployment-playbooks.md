@@ -25,67 +25,73 @@ The central web interface and AI gateway. A FastAPI app served by uvicorn on `12
 
 ### llama-server on `z170n` (GTX 1080 Ti)
 
-An OpenAI-compatible inference server built from the llama.cpp repository. It serves the Qwen2.5-Coder-14B model on discrete VRAM, providing fast, high-token-rate responses for everyday code generation, ops tasks, and tool-loop calls. This is the **Tier-1 Fast Tactician**—the go-to model for routine work.
+An OpenAI-compatible inference server built from the llama.cpp repository. It serves the Qwen2.5-Coder-14B model on discrete GPU VRAM, acting as the **Tier-1 Fast Tactician** for everyday code generation, ops tasks, and tool-loop calls. Configured via `z170n.yml` with `become: true` for system-level GPU driver access.
 
 ### llama-server on `agx-orin` (Qwen4-35B-A3B)
 
-Deployed via `deploy-agx-llamacpp-qwen4.yml`, this is the **Tier-2 Deep Strategist**. Key configuration details from the playbook:
+The **Tier-2 Deep Strategist**. Deployed via `deploy-agx-llamacpp-qwen4.yml`, this service runs the Qwen4-35B-A3B model (UD-IQ4_XS quantization) with a 32,768-token context window. Key flags:
 
-- **Model:** `Qwen4-35B-A3B-UD-IQ4_XS` (GGUF quantized, split across 2 shards)
-- **Port:** `8080` bound to `0.0.0.0`
-- **Context:** 32,768 tokens
-- **GPU offload:** `-ngl 99` (all layers to GPU)
-- **KV-cache quantization:** `-ctk q8_0 -ctv q8_0` (8-bit key/value cache to save VRAM)
-- **Flash attention:** `-fa on`
-- **Speculative decoding:** `--spec-type draft-mtp --spec-draft-n-max 2` (multi-token prediction with 2 draft tokens)
-- **Lazy loading:** `--lazy-mode on` with `--load-mode mmap` for memory-mapped model loading
-- **Systemd unit:** `/etc/systemd/system/llama-server.service`, runs as `maynard`, restarts on failure after 5 seconds
+- `-ngl 99` — offload all layers to GPU
+- `-ctk q8_0 -ctv q8_0` — quantized key/value cache tensors
+- `-fa on` — flash attention enabled
+- `--spec-type draft-mtp --spec-draft-n-max 2` — speculative decoding with multi-token prediction drafts
+- `--load-mode mmap --lazy-mode on` — memory-mapped lazy loading for large model files
+
+Listens on `0.0.0.0:8080`. Runs as user `maynard` under a system-level systemd unit (`llama-server.service`) with `Restart=always` and a 5-second restart delay.
 
 ### Kokoro TTS on `agx-orin`
 
-Deployed via `deploy-orin-kokoro.yml`, this is a lightweight 82M-parameter text-to-speech sidecar using ONNX runtime. It runs a FastAPI server on port `8880` with the **Great Sage DSP** post-processing pipeline—mathematically fitted parameters for pitch lift (1.08×), pre-emphasis, multi-tap reverb, and stereo widening. Model files (`kokoro-v1.0.onnx`, `voices-v1.0.bin`) are downloaded from GitHub releases and stored in `/opt/raphael-multimodal/tts/kokoro/`.
+A lightweight 82M-parameter ONNX text-to-speech sidecar deployed via `deploy-orin-kokoro.yml`. Served by a FastAPI app on port `8880` from `/opt/raphael-multimodal/tts/server.py`. It applies a **mathematically fitted Great Sage DSP** profile (`raphael_dsp.json`) with pitch lift, pre-emphasis, multi-tap reverb, and stereo widening—tuned to minimize MSE loss (0.201) for a crystalline voice character. Model and voice files are downloaded from the `kokoro-onnx` GitHub releases.
 
 ### GPT-SoVITS on `orin-nano`
 
-Deployed via `deploy-gpt-sovits.yml`, this is a higher-fidelity TTS engine cloned from the RVC-Boss repository. It runs in a dedicated Python venv at `/opt/gpt-sovits/venv` with JetPack 6 CUDA 12.6 PyTorch wheels (torch 2.8.0, torchaudio 2.8.0) specifically built for aarch64. The playbook installs system audio libraries (ffmpeg, sox, libsox), CUDA/cuDNN runtime packages, and force-locks specific NVIDIA library versions (cuDSS, cuSPARSELt) to prevent dependency drift.
+A v2/v3 voice-cloning TTS engine deployed via `deploy-gpt-sovits.yml`. The playbook installs system audio libraries (ffmpeg, sox), clones the GPT-SoVITS repo, creates a Python venv, and installs JetPack 6 CUDA 12.6 PyTorch/Torchaudio wheels from a prebuilt `jp6-cu126` release. It force-locks cuDSS and cuSPARSELt runtime libraries to ensure CUDA availability on the ARM64 Jetson platform. Adapter models live at `/opt/raphael-multimodal/tts`.
 
 ---
 
-## 3. How It's Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Deployment Flow
 
-All services are provisioned declaratively via Ansible playbooks in `~/homelab-iac`. The controller (`ai-master`) pushes configurations to target nodes using inventory variables resolved from `inventory.json` and `profile_infra.yaml`. Each playbook is idempotent—safe to re-run—and uses systemd handlers to restart services only when configuration files change.
+All services are provisioned declaratively via **Ansible playbooks** in `~/homelab-iac`. The workflow:
 
-### Data Flow & Routing
+1. **Inspect & commit** — playbook changes are reviewed and committed to Git before execution.
+2. **Run playbook** — `ansible-playbook playbooks/<node>.yml` targets the node by hostname from `inventory.json`.
+3. **Systemd units** — each service gets a `.service` file written by the playbook, then `daemon_reload`, `enabled: true`, and `state: started`.
+4. **Handlers** — config changes trigger a `Restart` handler to apply updates without manual intervention.
 
-- **Raphael Runner** (`ai-master:8090`) receives user requests and routes them to the appropriate inference backend based on task complexity.
-- **Tier-1 queries** (fast code, ops) → `z170n` llama-server (Qwen2.5-Coder-14B)
-- **Tier-2 queries** (deep reasoning, multi-file surgery) → `agx-orin` llama-server (Qwen4-35B-A3B, port 8080)
-- **TTS requests** → `agx-orin` Kokoro (port 8880) or `orin-nano` GPT-SoVITS depending on fidelity requirements
-- **RAG search** → Qdrant vector database on `orin-nano` (Sensory & RAG Hub), synced via `sync_rag` on every commit
+### Port & Service Map
 
-### Recent Infrastructure Changes
+| Service | Port | Host |
+|---|---|---|
+| Raphael Runner | `8090` | `ai-master` |
+| llama-server (Qwen4) | `8080` | `agx-orin` |
+| Kokoro TTS | `8880` | `agx-orin` |
+| llama-server (Qwen2.5) | varies | `z170n` |
 
-From recent commits:
-- **Harness state machine:** Refactored to a 4-phase model (PLAN → VALIDATE → EXECUTE → UPDATE_STATE) for safer tool execution
-- **RAG sync:** Now includes OtterWiki and sends deleted document paths during incremental sync
-- **Watchdog hardening:** 2-stage stall abort, ticket deduplication, max-sequence IDs, and secret redaction added
-- **Tool safety:** `TOOL SAFETY INVARIANT` synced with `harness_policy.MUTATING_TOOLS`
+### Data Flow & RAG Sync
+
+The `orin-nano` node serves as the **Sensory & RAG Hub**, running Qdrant (vector database), `raphael-rag` for semantic search, and OtterWiki. Recent commits show:
+
+- `sync_rag` now includes OtterWiki and syncs Qdrant on every commit
+- Deleted document paths are sent during incremental sync to keep the vector store clean
+- `rag_search` stays inline when verified lessons match, avoiding unnecessary round-trips
+
+### Harness & Safety
+
+The Raphael control plane uses a **4-phase state machine** (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`) extracted in a recent refactor. A watchdog with 2-stage stall abort and ticket deduplication prevents runaway loops. Secret redaction is enforced in logs, and the `TOOL SAFETY INVARIANT` is synced with `harness_policy.MUTATING_TOOLS` to ensure destructive operations are gated.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA | Full Name | Why It Matters Here |
+| TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | All services are defined in Ansible playbooks, not manually configured—enables reproducibility and version control |
-| **LLM** | Large Language Model | The core AI capability; multiple models serve different speed/depth tradeoffs |
-| **TTS** | Text-to-Speech | Two engines (Kokoro, GPT-SoVITS) provide voice output at different quality tiers |
-| **STT** | Speech-to-Text | Runs on `orin-nano` as part of the Sensory Hub for voice input |
-| **RAG** | Retrieval-Augmented Generation | Semantic search over documentation; Qdrant vector DB on `orin-nano` keeps context fresh |
-| **VRAM** | Video RAM | Dedicated GPU memory; `z170n`'s GTX 1080 Ti provides fast inference without shared memory contention |
-| **KV-cache** | Key-Value Cache | Stores attention keys/values during inference; quantized
+| **IaC** | Infrastructure as Code | All AI services are defined in Ansible playbooks—reproducible, version-controlled, no snowflake servers. |
+| **TTS** | Text-to-Speech | Two engines (Kokoro, GPT-SoVITS) give Raphael voice output; Kokoro is fast/lightweight, GPT-SoVITS supports voice cloning. |
+| **STT** | Speech-to-Text | Runs on `orin-nano` as part of the sensory hub, converting voice input to text for Raphael. |
+| **RAG** | Retrieval-Augmented Generation | Semantic search over OtterWiki and lessons via Qdrant; keeps answers grounded in homelab knowledge. |
+| **VRAM** | Video Random-Access Memory | Dedicated GPU memory; `z170n`'s GTX 1080 Ti provides discrete VRAM for fast inference. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:42 AM EST.*
