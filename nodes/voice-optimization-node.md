@@ -38,65 +38,55 @@ A small but capable neural TTS model. It converts input text into natural-soundi
 
 ### DSP Pipeline
 
-A lightweight digital signal processing stage that performs stereo normalization and a clipping guard. If the peak amplitude across left or right channels exceeds 0.96, the pipeline applies attenuation to prevent audio distortion. This ensures clean signal handoff to the downstream voice conversion stage.
+A post-processing stage that normalizes stereo channels and applies a clipping guard. If the peak amplitude exceeds 0.96, the signal is scaled down to prevent distortion. This ensures clean audio handoff to the downstream voice conversion stage.
 
-### Hop 2 — Neural Voice Conversion (Z170)
+### FastAPI Server
 
-The Z170 node runs `raphael-rvc.service` on port `8890`, which applies a custom RVC v2 model (`great_sage_en.pth` + `great_sage_en.index`) trained for 400 epochs on 68 verified English dub clips. The model uses IVF298 indexing at 40 kHz output. It runs on CUDA GPU (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` (`--ctx-size 8192`) at approximately 10,485 / 11,264 MiB VRAM usage.
+A lightweight HTTP wrapper that exposes:
+- **`/v1/audio/speech`** — the main synthesis endpoint (OpenAI-compatible interface)
+- **`/health`** — liveness probe for monitoring
 
 ---
 
-## How It Is Deployed & Wired Together
+## How It Is Wired Together (Voice Pipeline)
 
-### Deployment Flow
+The full voice pipeline is a two-hop chain:
 
-1. **Ansible playbook** (`deploy-orin-kokoro.yml`) provisions the Orin Nano: installs Python dependencies, downloads Kokoro-82M model weights, and configures the FastAPI server.
-2. **Systemd unit** (`raphael-tts.service`) manages the process lifecycle — start on boot, restart on failure.
-3. The Z170 node's `raphael-rvc.service` is provisioned separately and listens on port `8890`.
+1. **Hop 0 — Pre-processing (lab-runner):** The agent prepares spoken content. Openers are served from `/static/openers/` with a `380ms` cadence pause. The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays.
 
-### Data Flow (Voice Pipeline)
+2. **Hop 1 — Base Prosody Synthesis (`orin-nano:8880`):** The lab-runner sends text to the Kokoro-82M engine via `raphael-tts.service`. The engine returns 24 kHz mono WAV audio (~1.7s latency).
 
-1. **Opener stage**: Pre-recorded audio clips served from `/static/openers/` play instantly (0 ms latency), followed by a 380 ms cadence pause. The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays.
-2. **Hop 1 — Base Prosody Synthesis** (`orin-nano:8880`): The lab-runner sends text to the Kokoro-82M endpoint. The model synthesizes 24 kHz mono WAV audio (~1.7 s latency).
-3. **Hop 2 — Neural Voice Conversion** (`z170n:8890`): The WAV audio is forwarded to the RVC service, which reshapes the timbre to match the target voice profile using the custom-trained model on GPU.
+3. **Hop 2 — Neural Voice Conversion (`z170n:8890`):** The raw TTS audio is forwarded to the Z170 node running `raphael-rvc.service`. This uses a custom RVC v2 model (`great_sage_en.pth` + `great_sage_en.index`, IVF298, 40 kHz, trained for 400 epochs on 68 verified clips). It runs on CUDA GPU (`cuda:0`, `is_half=True`) co-resident with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM.
 
-### Ports & Endpoints
+---
 
-- **`orin-nano:8880`** — `raphael-tts.service`
-  - `POST /v1/audio/speech` — OpenAI-compatible TTS endpoint
-  - `GET /health` — liveness probe
-- **`z170n:8890`** — `raphael-rvc.service`
-  - Neural voice conversion endpoint (RVC v2)
+## Deployment & Automation
 
-### Key Configuration Details
-
-- **Voice**: `af_aoede`
-- **Speed**: `0.94`
-- **Output format**: 24 kHz mono WAV
-- **Clipping threshold**: 0.96 peak amplitude
-- **RVC model**: `great_sage_en.pth` + `great_sage_en.index` (IVF298, 40 kHz, 400 epochs)
-- **GPU co-residency**: RVC shares GPU with `llama-server.service` at ~10,485 MiB / 11,264 MiB VRAM
+- **Provisioning:** The Ansible playbook `homelab-iac/playbooks/deploy-orin-kokoro.yml` handles full setup — dependencies, model weights, Python server, and systemd unit installation.
+- **Systemd:** The service runs as `raphael-tts.service` on the Orin Nano, ensuring it starts on boot and restarts on failure.
+- **RAG Sync:** Recent commits show the voice pipeline documentation is included in `sync_rag` and Qdrant synchronization on every commit, keeping the knowledge base current.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Full Name | Why It Matters Here |
-|------------|-----------|---------------------|
-| **TTS** | Text-to-Speech | Core function of this node — converts written text into spoken audio |
-| **DSP** | Digital Signal Processing | The normalization/clipping guard ensures clean audio before downstream processing |
-| **RVC** | Retrieval-based Voice Conversion | Hop 2 model that reshapes TTS output to match a target voice timbre |
-| **WAV** | Waveform Audio File Format | The audio container format used between pipeline stages |
-| **IVF** | Inverted File Index | Indexing structure used by the RVC model for efficient audio feature retrieval |
-| **VRAM** | Video Random-Access Memory | GPU memory — critical constraint since RVC and llama-server share the same GPU |
+| TLA / Term | Meaning | Why It Matters Here |
+|------------|---------|---------------------|
+| **TTS** | Text-to-Speech | The core function of this node — converting written text into spoken audio |
+| **RVC** | Retrieval-based Voice Conversion | The downstream model that reshapes Kokoro's output into a custom voice timbre |
+| **DSP** | Digital Signal Processing | The normalization/clipping guard that cleans audio before handoff |
+| **WAV** | Waveform Audio File Format | The output audio format (24 kHz mono) produced by Kokoro |
+| **IVF** | Inverted File (index structure) | The indexing method used in the RVC model for efficient voice matching |
+| **VRAM** | Video RAM | GPU memory; the RVC service uses ~10.5 GiB of 11.2 GiB available |
 | **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform used for neural inference |
-| **API** | Application Programming Interface | The HTTP interface through which services communicate |
-| **IaC** | Infrastructure as Code | The Ansible playbook approach ensures reproducible, version-controlled deployments |
-| **F0** | Fundamental Frequency (pitch) | `F0_UP_KEY` parameter in RVC controls pitch shifting during voice conversion |
-| **MoE** | Mixture of Experts | Not used here, but relevant to the broader homelab's LLM architecture |
-| **STT** | Speech-to-Text | The inverse operation — used elsewhere in the homelab for voice input processing |
+| **API** | Application Programming Interface | The HTTP interface (`/v1/audio/speech`) other services call to request synthesis |
+| **IaC** | Infrastructure as Code | The Ansible playbook approach — infrastructure defined in version-controlled YAML |
+| **RAG** | Retrieval-Augmented Generation | The knowledge sync system that keeps documentation searchable for the agent |
+| **STT** | Speech-to-Text | The inverse operation (used elsewhere in the pipeline for input processing) |
+| **MoE** | Mixture of Experts | Not used here, but a related architecture concept for scaling neural models |
+| **F0** | Fundamental Frequency (pitch) | The `F0_UP_KEY` parameter controls pitch shifting in the RVC stage |
 
-**Key Concept — Multi-Hop Voice Pipeline**: Rather than using a single monolithic model, the homelab splits voice generation into two stages. Hop 1 (Kokoro-82M on Orin Nano) handles prosody and natural speech rhythm efficiently on edge hardware. Hop 2 (RVC on Z170) applies heavy GPU-based voice cloning for final quality. This separation allows each stage to run on hardware best suited to its computational profile.
+**Key Concept — Multi-Hop Pipeline:** Rather than one monolithic model, the voice pipeline splits work across specialized nodes. Kokoro handles prosody and clarity (Hop 1), while RVC handles voice identity (Hop 2). This separation allows independent scaling and model swaps without disrupting the other stage.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 10:28 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:13 AM EST.*
