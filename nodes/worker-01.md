@@ -40,55 +40,64 @@ This node is intentionally stateless. The overlayroot mechanism mounts the root 
 
 ## Services
 
-Currently, **no services are defined or detected** on `worker-01`. The node's service lists in both `profile_infra.yaml` and `worker-01.yaml` show empty arrays for `defined`, `detected`, and `future`. The node is in a clean, idle state with no running daemons.
-
-## Telemetry & Discovery
-
-The node is registered in the homelab inventory and is probed by the telemetry pipeline (`lab-runner/telemetry_payload.py`). The telemetry system:
-
-- Reads `inventory.json` to enumerate all registered nodes
-- Merges metadata from `profile_infra.yaml` (role badges, expected services)
-- Collects live telemetry or falls back to cached snapshots
-- Builds a topology JSON for dashboard and triage consumption
-
-For `worker-01`, the telemetry entry defaults to a `WORKER` role badge with an empty `expected_services` list, which matches the empty service arrays in the node YAML.
+Currently, **no services are defined or detected** on `worker-01`. The node's service lists in both `profile_infra.yaml` and `worker-01.yaml` show empty arrays for `defined`, `detected`, and `future`. The node is registered and active in inventory but operates as a bare worker node without persistent service daemons.
 
 ## Deployment & Wiring
 
-`worker-01` is managed through the `homelab-iac` Ansible repository. Per the **Service Bringup SOP** (`service-bringup-sop.md`), deploying a service to this node would follow these steps:
+### How It Fits in the IaC Pipeline
 
-1. **Select node** — `worker-01` is listed as a valid target alongside `orin` and `appliance`.
-2. **Prepare directory** — Create the service directory on the node (e.g., `/opt/<service>`).
-3. **Deploy via Ansible** — Use playbooks from `~/homelab-iac/playbooks/<service>.yml`.
-4. **Start service** — Enable and start using OpenRC (Alpine's init system, not systemd).
-5. **Verify** — Health check, log review, and rollback if needed.
+`worker-01` is registered in `~/homelab-iac/inventory.json` and referenced via variable interpolation (`${INVENTORY.worker-01.*}`) in `profile_infra.yaml`. This means:
 
-Because the node uses OpenRC rather than systemd, service units are OpenRC init scripts rather than `.service` unit files. Any future service deployment must account for this difference.
+- **No hardcoded values** — all endpoints, ports, and specs resolve through inventory variables.
+- **Drift detection** — the `status.drift` field is `none`, meaning defined intent matches detected reality.
+- **Telemetry** — the `lab-runner/telemetry_payload.py` script reads inventory JSON, merges node metadata, and collects telemetry. For `worker-01`, the default metadata applies: `role_badge: "WORKER"`, `purpose: "Cluster node."`, and `expected_services: []`.
 
-## Drift Status
+### Service Bringup (When Needed)
 
-Per `profile_infra.yaml`, the node's drift status is **none** — defined, detected, and future states are all aligned. The node is healthy and matches its declared intent.
+Per the Service Bringup SOP (`homelab-iac/docs/runbooks/service-bringup-sop.md`), deploying a service to `worker-01` would follow these steps:
 
-## Summary
+1. **Select node** — `worker-01` is already in the inventory.
+2. **Prepare directory** — create `/opt/<service>` on the node.
+3. **Deploy via Ansible** — use playbooks from `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start service** — enable via OpenRC (Alpine's init system, not systemd).
+5. **Verify** — health check, review logs, rollback if needed.
+6. **Post-deployment** — commit to `homelab-iac`, update wiki.
 
-`worker-01` is a minimal, stateless Raspberry Pi 4 node. It runs no services today but is fully registered in inventory, reachable at `192.168.1.196`, and ready to accept workloads via Ansible. Its diskless overlayroot design guarantees a clean slate on every reboot, making it a reliable sandbox or ephemeral compute target.
+### Init System Note
+
+Unlike most homelab nodes running systemd, `worker-01` uses **OpenRC** (Alpine Linux's default init system). Any future service units must use OpenRC `.conf` init scripts or OpenRC-compatible service definitions rather than systemd `.service` units.
+
+### Planned Future: SeaweedFS Volume
+
+The `future` role `seaweedfs-volume` indicates a planned deployment of SeaweedFS (a distributed object store) on this node. This would give the homelab a lightweight, S3-compatible storage backend. Currently, no services, ports, or units are defined for this role.
+
+## Current State Summary
+
+| Aspect | Status |
+|---|---|
+| Registered | ✅ Yes |
+| Active | ✅ Yes |
+| Drift | None |
+| Services | None defined/detected |
+| Loaded Models | None |
+| Future Plans | `seaweedfs-volume` |
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Meaning | Why It Matters Here |
+| TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **IaC** | Infrastructure as Code | The entire homelab, including `worker-01`, is declared in `homelab-iac` using YAML and Ansible. |
-| **SOP** | Standard Operating Procedure | The Service Bringup SOP defines the exact steps to deploy anything to `worker-01`. |
-| **NIC** | Network Interface Card | `worker-01`'s NIC (bcmgenet driver) provides its 1 Gb/s eth0 connection. |
-| **RAM** | Random-Access Memory | The overlayroot filesystem lives entirely in RAM, making writes ephemeral. |
-| **YAML** | YAML Ain't Markup Language | Node configs (`worker-01.yaml`, `profile_infra.yaml`) use YAML format. |
-| **JSON** | JavaScript Object Notation | Telemetry topology and inventory snapshots use JSON. |
-| **MAC** | Media Access Control | The MAC address `dc:a6:32:4e:56:be` uniquely identifies `worker-01` on the network. |
-| **SSH** | Secure Shell | Remote access to `worker-01` uses SSH, with the port resolved via inventory variables. |
-| **FQDN** | Fully Qualified Domain Name | Each node's FQDN resolves through inventory variables for consistent addressing. |
-| **Drift** | Configuration Drift | Drift = mismatch between declared intent (`defined`) and observed reality (`detected`). `worker-01` has zero drift. |
-| **OpenRC** | Open Run Control | Alpine Linux's init system; manages services via init scripts instead of systemd units. |
-| **Overlayroot** | RAM-based root overlay | Mounts a writable RAM layer over a read-only base, ensuring all writes vanish on reboot. |
+| **IaC** | Infrastructure as Code | The entire homelab (including `worker-01`) is managed declaratively via YAML inventories and Ansible playbooks in `homelab-iac`. No manual node configuration. |
+| **SOP** | Standard Operating Procedure | The documented runbook for bringing up services on any node, including `worker-01`. |
+| **NIC** | Network Interface Card | `worker-01`'s eth0 with the `bcmgenet` driver provides its 1 Gb/s network connectivity. |
+| **RAM** | Random Access Memory | Central to the diskless design — the overlayroot filesystem runs entirely in RAM, making all writes ephemeral. |
+| **S3** | Simple Storage Service (AWS API) | SeaweedFS (the planned future role) provides an S3-compatible object store, enabling standard tooling to interact with homelab storage. |
+| **YAML** | YAML Ain't Markup Language | The format used for all inventory files (`worker-01.yaml`, `profile_infra.yaml`) and Ansible configurations. |
+| **Drift** | Configuration Drift | The difference between *defined* intent (what should be) and *detected* reality (what is). `worker-01` shows `drift: none` — perfect alignment. |
+| **OpenRC** | Open Run Command | Alpine Linux's init system, replacing systemd. Service management uses `rc-service` and `rc-update` instead of `systemctl`. |
+| **MAC** | Media Access Control | The hardware address `dc:a6:32:4e:56:be` uniquely identifies `worker-01` on the local network, used for DHCP reservations and inventory tracking. |
+| **Ansible** | (proper name) | The automation engine used to deploy and configure services across all homelab nodes via playbooks. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:37 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:23 PM EST.*
