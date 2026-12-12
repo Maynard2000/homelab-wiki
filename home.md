@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 08:30 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-11 08:32 PM EST · Mode: Continuous Low-Priority Learner
 
 ## Architecture
 *Overview and details of the system architecture.*
@@ -83,7 +83,7 @@
 | Raphael Mapper Service | [`services/raphael-mapper`](/services/raphael-mapper) | 2026-12-11 07:58 PM EST |
 | Pi-hole DNS & Network Services | [`services/pihole-dns`](/services/pihole-dns) | 2026-12-11 08:15 PM EST |
 | Cluster Health & Monitoring | [`services/cluster-health-monitoring`](/services/cluster-health-monitoring) | 2026-12-11 08:18 PM EST |
-| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-11 04:42 PM EST |
+| Raphael Harvester Service | [`services/raphael-harvester`](/services/raphael-harvester) | 2026-12-11 08:32 PM EST |
 | Pi-hole Node | [`nodes/pihole-node`](/nodes/pihole-node) | 2026-12-11 04:45 PM EST |
 | Raphael Train – Fine-Tuning Orchestrator | [`services/raphael-train`](/services/raphael-train) | 2026-12-11 04:48 PM EST |
 | Raphael Voice Pipeline – End-to-End Voice Orchestration | [`services/raphael-voice-pipeline`](/services/raphael-voice-pipeline) | 2026-12-11 04:51 PM EST |
