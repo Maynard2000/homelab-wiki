@@ -27,48 +27,48 @@ The homelab maintains a custom text-to-speech voice — the **"Great Sage"** —
 
 ## 2. What Each Service Does (Plain English)
 
-### GPT-SoVITS v2 (orin-nano, port 9880)
+### GPT-SoVITS v2 Engine (orin-nano, port 9880)
 
-The primary speech engine. It takes text, a reference audio clip of the "Great Sage" voice, and generates new speech that sounds like that voice. It uses a two-stage architecture: a GPT model predicts phoneme tokens, then a SoVITS (So-VITS) model converts those tokens into a waveform. The engine listens on **port 9880** and exposes endpoints like `/tts` and `/set_gpt_weights` for hot-swapping model checkpoints.
+The core synthesis engine. It takes text, a reference audio clip (the "Great Sage" voice), and generation parameters, then produces a WAV that sounds like the target voice. It exposes a local HTTP API on port **9880** with endpoints for synthesis and weight hot-swapping (`set_gpt_weights`, `set_sovits_weights`).
 
 ### TTS Adapter Sidecar (orin-nano, FastAPI)
 
-A FastAPI application (`tts_adapter_server.py`) that sits in front of the raw GPT-SoVITS engine. It provides:
+A FastAPI proxy at `/opt/raphael-multimodal/tts` that sits in front of the GPT-SoVITS engine. It:
 
-- **OpenAI-compatible endpoint** at `/v1/audio/speech` so any OpenAI client can call it.
-- **Cadence normalization** — rewrites "Notice." → "Notice," to match the Great Sage's speaking style.
-- **Weight hot-swap** — reads `/opt/gpt-sovits/custom_weights/best_voice_profile.json` and calls the backend's `/set_gpt_weights` and `/set_sovits_weights` endpoints when new checkpoints are promoted.
-- **DSP post-processing** — applies pitch and harmonic shimmer via `raphael_dsp.json`.
-- **Streaming** — chunks audio back to the caller in 4 KB pieces for low-latency playback.
+- **Normalizes cadence** — rewrites "Notice." → "Notice," to enforce the Great Sage's comma-pause speech pattern.
+- **Hot-swaps weights** — reads `best_voice_profile.json` and calls the backend's weight endpoints when a new checkpoint is promoted.
+- **Applies DSP** — loads `raphael_dsp.json` for pitch/speed post-processing.
+- **Streams audio** — chunks 4096-byte responses for low-latency playback.
+- **Exposes `/health`** — reports active weights, voice profile, and engine status.
+
+### Piper TTS Fallback (worker-01)
+
+A lightweight ONNX-based server using the `en_US-amy-medium` model. It runs on CPU only and applies custom "Raphael DSP":
+
+- **+4% pitch lift** for a youthful/crystalline tone.
+- **11 ms harmonic shimmer** (18% wet mix) for a subtle "Voice of the World" effect.
+- **Deadpan tuning** — `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`.
+
+This serves as the fallback when orin-nano is unavailable.
 
 ### Autonomous Voice Optimizer (orin-nano)
 
-A Python script (`autonomous_voice_optimizer.py`) that runs nightly. It:
+The nightly training loop (`autonomous_voice_optimizer.py`) that:
 
-1. Invokes `run_sage_finetune.py` to fine-tune the model on the 8 verified clips.
-2. Synthesizes 3 benchmark prompts and compares the output against a reference clip using **MFCC** (Mel-Frequency Cepstral Coefficients) similarity.
-3. If the candidate scores higher than the current best, it promotes the new weights and updates `best_voice_profile.json`.
-4. Logs results to `history.jsonl` and maintains state in `state.json`.
+1. Runs the 5-step fine-tune pipeline via `run_sage_finetune.py`.
+2. Synthesizes benchmark prompts using the new checkpoint.
+3. Evaluates output quality via MFCC (Mel-frequency cepstral coefficients) profile comparison against reference clips.
+4. Promotes the best checkpoint to `best_voice_profile.json` or rolls back.
 
-### Fine-Tune Runner — `run_sage_finetune.py` (orin-nano)
+### Fine-Tune Runner (`run_sage_finetune.py`)
 
 A 5-step pipeline that orchestrates GPT-SoVITS training:
 
-1. **Extract phonemes & BERT features** — uses Chinese-RoBERTa and HuBERT pretrained models.
-2. **Pre-train S2 GPT** — fine-tunes the GPT token predictor.
-3. **Pre-train S2 D** — fine-tunes the discriminator.
-4. **Train S2 G** — trains the main GPT model.
-5. **Train S2D** — trains the SoVITS decoder.
-
-Each step runs via `subprocess` inside the GPT-SoVITS virtualenv with `CUDA_VISIBLE_DEVICES=0`.
-
-### Piper TTS Server (worker-01)
-
-A lightweight fallback using **Piper** (ONNX-based neural TTS). It runs `server.py` with `onnxruntime` on CPU, using the `en_US-amy-medium` model. It applies custom DSP:
-
-- **+4% pitch lift** for a youthful, crystalline tone.
-- **11 ms harmonic shimmer** (18% wet mix) for the "Voice of the World" effect.
-- Tuned synthesis scales: `noise_scale=0.25`, `length_scale=0.88`, `noise_w=0.30`.
+1. **Extract phonemes & BERT features** — processes 8 verified clips through Chinese-RoBERTa and HuBERT.
+2. **Prepare training list** — generates `train.list` with clip paths, speaker name, language, and transcript text.
+3. **Fine-tune S1 (text→semantic)** — trains the BERT-based text encoder.
+4. **Fine-tune S2 (semantic→mel)** — trains the VITS-based acoustic model.
+5. **Export weights** — copies final `.pth`/`.ckpt` to `custom_weights/`.
 
 ---
 
@@ -78,33 +78,30 @@ A lightweight fallback using **Piper** (ONNX-based neural TTS). It runs `server.
 
 | Playbook | Target | Action |
 |---|---|---|
-| `nightly-tts-train.yml` | `orin-nano` | Removes deprecated trainer, deploys optimizer, sets sudoers |
-| `deploy_tts.yml` | `worker-01` | Writes Piper `server.py`, restarts service |
+| `deploy_tts.yml` | `worker-01` | Writes `server.py`, restarts Piper |
+| `nightly-tts-train.yml` | `orin-nano` | Deploys optimizer, removes deprecated trainer, sets sudoers |
 
-The `nightly-tts-train.yml` playbook also configures a sudoers drop-in (`/etc/sudoers.d/raphael-tts-train`) allowing the `maynard` user passwordless `systemctl` control for TTS services only.
+The `nightly-tts-train.yml` playbook also configures passwordless `systemctl` for the `maynard` user scoped to TTS services only (via `/etc/sudoers.d/raphael-tts-train`).
 
 ### Data Flow
 
 ```
-[8 UVR vocal stems] → ffmpeg trim/highpass → train_sage/wavs/
-        ↓
-run_sage_finetune.py (5-step GPT-SoVITS fine-tune)
-        ↓
-custom_weights/*.pth → nightly eval (MFCC comparison)
-        ↓
-best_voice_profile.json → TTS adapter hot-swaps weights
-        ↓
-/v1/audio/speech → streaming WAV to caller
+Training clips (isolated/) → ffmpeg trim → train_sage/wavs/
+    → run_sage_finetune.py → custom_weights/*.pth
+    → nightly eval → state.json / history.jsonl
+    → best_voice_profile.json (promoted)
+    → TTS adapter reads profile → hot-swaps GPT-SoVITS backend
 ```
 
 ### Key Ports
 
-- **9880** — GPT-SoVITS engine (orin-nano, localhost only)
-- **FastAPI sidecar** — exposed to the homelab network for OpenAI-compatible TTS requests
+- **9880** — GPT-SoVITS v2 engine (orin-nano, localhost only)
+- **TTS adapter** — FastAPI sidecar (port configured via systemd, proxies to 9880)
+- **Piper** — worker-01 fallback (HTTP server, port set in `server.py`)
 
 ### Training Dataset
 
-The 8 verified clips (IDs 0008, 0009, 0021, 0026, 0038, 0113, 0134, 0161) are Great Sage voice lines extracted from source anime audio, isolated via **UVR-MDX-NET-Inst_HQ_3** (a vocal separator model), then trimmed with ffmpeg (80 Hz highpass, silence removal, 32 kHz mono PCM).
+Eight verified clips from the anime source material, isolated via UVR-MDX-NET (vocal separation), trimmed with ffmpeg (highpass 80 Hz, silence removal), resampled to 32 kHz mono PCM. Each clip has a verified transcript used as the prompt text during inference.
 
 ---
 
@@ -112,7 +109,12 @@ The 8 verified clips (IDs 0008, 0009, 0021, 0026, 0038, 0113, 0134, 0161) are Gr
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **TTS** | Text-to-Speech
+| **TTS** | Text-to-Speech | The core capability — converting text to the Great Sage's voice |
+| **STT** | Speech-to-Text | The inverse pipeline (faster-whisper) that feeds the voice assistant |
+| **DSP** | Digital Signal Processing | Pitch shifting, shimmer effects, and cadence normalization applied post-synthesis |
+| **ONNX** | Open Neural Network Exchange | Portable model format used by Piper for CPU inference on worker-01 |
+| **MFCC** | Mel-frequency Cepstral Coefficients | Audio feature vectors used to evaluate voice similarity between candidate and reference clips |
+| **BERT**
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:59 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:45 PM EST.*
