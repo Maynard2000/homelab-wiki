@@ -26,44 +26,45 @@ The Raphael TTS pipeline trains a custom text-to-speech model to replicate the v
 | Piper training pipeline | `z170n` | `/opt/raphael-train` |
 | Piper venv | `z170n` | `/opt/raphael-train/.venv` |
 | Piper base checkpoint | `z170n` | `/opt/raphael-train/base_ckpt/amy_medium.ckpt` |
-| systemd: `raphael-tts` | `orin-nano` | inference service (stopped during training) |
-| systemd: `gpt-sovits-backend` | `orin-nano` | backend API (stopped during training) |
+| systemd: `raphael-tts` | `orin-nano` | Inference service (stopped during training) |
+| systemd: `gpt-sovits-backend` | `orin-nano` | Backend API (stopped during training) |
 
 ---
 
-## 2. What Each Service & Component Does
+## 2. What Each Service/Component Does
 
 ### GPT-SoVITS v2 (Primary Engine — orin-nano)
 
-GPT-SoVITS is a few-shot voice cloning TTS system. It takes a short reference audio clip and a text prompt, then synthesizes speech matching the reference speaker's timbre and cadence. The pipeline fine-tunes the model on eight verified Great Sage vocal clips (IDs `0008` through `0161`) extracted from anime source material.
+GPT-SoVITS is a few-shot voice cloning TTS system. It takes a short reference audio clip and a text prompt, then synthesizes speech matching the reference speaker's timbre and prosody. The pipeline fine-tunes the model on eight verified Great Sage vocal clips so that inference produces a consistent, character-accurate voice.
 
 ### Dataset Miner & Aligner (`mine_and_align_sage.py`)
 
-This script mines raw audio sources, runs **UVR-MDX-NET-Inst_HQ_3** vocal separation to isolate clean speech, and performs strict transcript alignment so each clip is paired with its exact text. Output lands in `/opt/raphael-tts-dataset/isolated/`.
-
-### Fine-Tune Runner (`run_sage_finetune.py`)
-
-A five-stage pipeline that:
-
-1. **Prepares wavs** — highpass filter at 80 Hz, resample to 32 kHz mono PCM S16LE via `ffmpeg`
-2. **Extracts phonemes & BERT features** — uses `chinese-roberta-wwm-ext-large` for text encoding and `chinese-hubert-base` for audio features
-3. **Trains S2 (acoustic model)** — GPT-style decoder predicting mel spectrograms
-4. **Trains S1 (duration/length predictor)** — BERT-based model mapping text to phoneme durations
-5. **Exports weights** — copies final `.pth` checkpoints to `/opt/gpt-sovits/custom_weights/`
+This script mines raw audio sources, isolates vocals using UVR-MDX-NET, and performs strict transcript alignment to produce clean training pairs. It is deployed and executed via the `mine-sage-dataset.yml` Ansible playbook.
 
 ### Nightly Trainer (`nightly_tts_trainer.py`)
 
-The autonomous improvement loop:
+The nightly trainer is the autonomous quality loop. It:
 
-- **Evaluates** current model output against three benchmark prompts via the local GPT-SoVITS inference API at `127.0.0.1:9880`
-- **Compares MFCC profiles** — extracts 20-coefficient MFCC mean+std vectors from reference and candidate wavs using `librosa`, computes cosine similarity
-- **Decides** whether quality has degraded or improved relative to `state.json` history
-- **Retrains** on verified clips if improvement is warranted, backing up previous weights to `backup_prev/`
-- **Logs** results to `history.jsonl` for trend tracking
+1. **Synthesizes** candidate audio from three benchmark prompts via the local GPT-SoVITS inference API (`127.0.0.1:9880`).
+2. **Evaluates** each candidate by extracting a 40-dimensional MFCC profile (20 coefficients × mean + std) and computing cosine similarity against a reference clip.
+3. **Decides** whether to retrain based on quality thresholds stored in `state.json`.
+4. **Triggers** `run_sage_finetune.py` when improvement is warranted, then backs up previous weights to `backup_prev/`.
 
-### Piper Pipeline (Secondary — z170n)
+### Fine-Tune Runner (`run_sage_finetune.py`)
 
-An alternative TTS path using the **Piper** engine (rhasspy/piper). It clones the repo, installs a full ML stack (PyTorch Lightning, speechbrain, faster-whisper, demucs), downloads the `en_US-amy-medium` base checkpoint for transfer learning, and runs training with a wrapper script that pauses `llama-server` to free GPU VRAM during the training window.
+Executes the five-stage GPT-SoVITS v2 fine-tuning pipeline:
+
+- **Stage 1:** Extract phonemes & BERT features from prepared wavs
+- **Stage 2:** Train the semantic (s2) model using pretrained `s2G2333k.pth` / `s2D2333k.pth`
+- **Stage 3:** Train the acoustic (s1) model from `s1bert25hz` checkpoint
+- **Stage 4:** G2PW (grapheme-to-phoneme) alignment
+- **Stage 5:** Export final weights to `/opt/gpt-sovits/custom_weights`
+
+Audio preprocessing uses `ffmpeg` with an 80 Hz highpass filter, resampling to 32 kHz mono PCM s16le.
+
+### Piper Training Pipeline (Secondary — z170n)
+
+An alternative TTS path using the Piper engine on the GTX 1080 Ti. Deployed via `deploy_raphael_train_z170n.yml`, it clones the Piper repo, installs a full ML/audio stack (PyTorch Lightning, SpeechBrain, faster-whisper, demucs, librosa), downloads the `en_US-amy-medium` base checkpoint for transfer learning, and builds the `monotonic_align` Cython extension. A wrapper script (`run_training.sh`) pauses `llama-server` during training to free VRAM.
 
 ---
 
@@ -71,41 +72,42 @@ An alternative TTS path using the **Piper** engine (rhasspy/piper). It clones th
 
 ### Ansible Playbooks (IaC)
 
-All deployment is declarative via `~/homelab-iac`:
-
 | Playbook | Target | Purpose |
 |----------|--------|---------|
-| `mine-sage-dataset.yml` | `orin-nano` | Copy & run dataset miner |
-| `finetune-gpt-sovits.yml` | `orin-nano` | Stop services, copy runner, execute fine-tune |
-| `fix_jetson_units.yml` | `orin-nano` | Repair nightly training env/systemd units |
+| `mine-sage-dataset.yml` | `orin-nano` | Deploy & run dataset miner |
+| `finetune-gpt-sovits.yml` | `orin-nano` | Stop services, copy finetune script, run training |
+| `fix_jetson_units.yml` | `orin-nano` | Fix nightly TTS training environment |
 | `deploy_raphael_train_z170n.yml` | `z170n` | Full Piper pipeline setup |
 
 ### Data Flow
 
 ```
-Raw anime audio
-  → mine_and_align_sage.py (UVR separation + alignment)
-    → /opt/raphael-tts-dataset/isolated/*.wav
-      → run_sage_finetune.py (ffmpeg prep → BERT/HuBERT features → S2 → S1 → export)
-        → /opt/gpt-sovits/custom_weights/*.pth
-          → raphael-tts systemd service (inference on :9880)
+Raw Audio Sources
+  → mine_and_align_sage.py (UVR vocal isolation + alignment)
+    → /opt/raphael-tts-dataset/isolated/ (clean vocal clips)
+      → run_sage_finetune.py (ffmpeg prep → 5-stage GPT-SoVITS training)
+        → /opt/gpt-sovits/custom_weights/ (deployed weights)
+          → raphael-tts inference service (port 9880)
             → nightly_tts_trainer.py (eval loop → retrain if needed)
 ```
 
-### Service Coordination
+### Memory & Service Coordination
 
-The `finetune-gpt-sovits.yml` playbook explicitly **stops** `raphael-tts` and `gpt-sovits-backend` before training begins, freeing the Orin Nano's unified memory (shared between CPU and GPU). After training completes, weights are swapped and services restart. On `z170n`, the `run_training.sh` wrapper detects whether `llama-server` is running, pauses it during training, and resumes afterward.
+The `finetune-gpt-sovits.yml` playbook explicitly stops `raphael-tts` and `gpt-sovits-backend` systemd units before training begins. This is critical because the Orin Nano uses unified memory — inference and training cannot coexist without risking OOM. On z170n, the `run_training.sh` wrapper similarly pauses `llama-server` to free discrete VRAM.
 
-### Key Ports & Endpoints
+### Nightly Eval State
 
-- **GPT-SoVITS inference API**: `127.0.0.1:9880` on `orin-nano` — the nightly trainer POSTs synthesis requests here with `text`, `ref_audio_path`, `top_k`, `top_p`, and `temperature` parameters
-- **Training uses CUDA device 0** exclusively (`_CUDA_VISIBLE_DEVICES=0`)
-
-### State & History
-
-- `nightly_eval/state.json` — current best metrics snapshot
-- `nightly_eval/history.jsonl` — append-only log of every nightly evaluation run
-- `train_sage/logs/raphael_sage/` —
+- **`state.json`** — Tracks current quality score and last training timestamp
+- **`history.jsonl`** — Append-only log of all evaluation runs (score, timestamp, decision)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:59 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | The entire pipeline's goal — synthesizing Great Sage's voice from text |
+| **MFCC** | Mel-Frequency Cepstral Coefficients | Feature representation used to compare candidate audio
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 08:50 PM EST.*
