@@ -27,69 +27,81 @@ Deploys three Tier-0 services on **orin-nano**:
 
 1. **System dependencies** — Installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
 2. **Directory structure** — Creates `/opt/raphael-multimodal/` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag/` (with `qdrant_storage/`, `cache/`).
-3. **Python venv** — Creates an isolated virtualenv at `/opt/raphael-multimodal/venv` and installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`, `soundfile`, and `numpy`.
-4. **Model staging** — Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master staging (`/tmp/kokoro-stage/`).
-5. **DSP parameters** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch-lift values (MSE loss 0.20101).
-6. **STT server** — Writes a FastAPI server script with the homelab vocabulary prompt baked in for domain-specific transcription accuracy.
+3. **Python venv** — Creates an isolated virtualenv at `/opt/raphael-multimodal/venv` and installs `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, and `numpy`.
+4. **Kokoro model staging** — Copies pre-staged `kokoro-v1.0.onnx` and `voices-v1.0.bin` from ai-master's `/tmp/kokoro-stage/` to orin-nano's `/opt/raphael-multimodal/tts/kokoro/`.
+5. **DSP parameters** — Writes `raphael_dsp.json` with mathematically fitted reverb and pitch settings (MSE loss 0.20101).
+6. **STT server** — Writes a FastAPI server script with a homelab vocabulary prompt to bias Whisper transcription toward domain-specific terms.
 
 ---
 
 ## 2. Tier-0 Router Deployment (`deploy_tier0_router.yml`)
 
-This is a two-play playbook that cross-copies compiled binaries and deploys a fast triage LLM:
+This is a **two-play** playbook that packages precompiled ARM64 binaries from agx-orin and deploys them to orin-nano.
 
-**Play 1 — Package from agx-orin:**
-- Archives `/opt/llama.cpp/build/bin` (precompiled ARM64 SM87 binaries) into `/tmp/llama-bin-orin.tar.gz`
-- Fetches the archive to the Ansible control plane
+### Play 1: Package from agx-orin
 
-**Play 2 — Deploy on orin-nano:**
-- Creates `/opt/llama.cpp/build` and `/opt/models` directories
-- Unarchives the ARM64 binaries onto orin-nano
-- Downloads `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face (300s timeout)
-- Installs `raphael-router.service` as a systemd unit running `llama-server` on port `8085` with `--ctx-size 8192 --n-gpu-layers 99` (full GPU offload)
-- Enables and starts the service with `Restart=always` / `RestartSec=5`
+- Archives `/opt/llama.cpp/build/bin` into `/tmp/llama-bin-orin.tar.gz`
+- Fetches the archive to the Ansible control plane (ai-master)
+
+### Play 2: Deploy to orin-nano
+
+- Unarchives the ARM64 SM87-optimized llama-server binaries to `/opt/llama.cpp/build/`
+- Downloads **Qwen2.5-3B-Instruct Q4_K_M** GGUF model from Hugging Face to `/opt/models/`
+- Installs `raphael-router.service` systemd unit:
+  - **Port**: `8085`
+  - **Context size**: 8192 tokens
+  - **GPU layers**: 99 (full offload)
+  - **User**: `maynard`
+  - **Restart policy**: always, 5-second delay
+- Enables and starts the service immediately
 
 ---
 
-## 3. Raphael Voice Migration (`migrate-raphael-voice.yml`)
+## 3. Voice Migration (`migrate-raphael-voice.yml`)
 
-A three-play playbook that exports a fine-tuned TTS voice and deploys it across the cluster:
+A **three-play** playbook that exports a fine-tuned TTS voice and deploys it across the cluster.
 
-**Play 1 — Export on thinkpad-p53:**
+### Play 1: Export on thinkpad-p53
+
 - Finds the newest Lightning `.ckpt` checkpoint (excluding the base `amy-medium-base.ckpt`)
 - Exports it to ONNX format via `piper.train.export_onnx`
-- Copies `config.json` alongside as `raphael.onnx.json`
-- Fetches both artifacts to ai-master staging (`/tmp/raphael-voice/`)
+- Copies the companion `config.json` as `raphael.onnx.json`
+- Fetches both files to ai-master's `/tmp/raphael-voice/` staging area
 - Stops and disables the legacy `raphael-tts` service on thinkpad-p53
 
-**Play 2 — Deploy on agx-orin:**
-- Copies `raphael.onnx` and `raphael.onnx.json` to `/opt/raphael-multimodal/tts/voices/`
-- Restarts `raphael-tts` and verifies health at `http://localhost:8880/health` (5 retries, 1s delay)
+### Play 2: Deploy to agx-orin
 
-**Play 3 — Retire on worker-01:**
-- Stops and disables legacy `raphael-tts` on worker-01 (with `ignore_unreachable: true` for graceful handling)
+- Copies `raphael.onnx` and `raphael.onnx.json` to `/opt/raphael-multimodal/tts/voices/`
+- Restarts `raphael-tts` service
+- Verifies health via `http://localhost:8880/health` (retries 5×, 1s delay)
+
+### Play 3: Retire legacy on worker-01
+
+- Stops and disables `raphael-tts` on worker-01 (ignores unreachable nodes)
 
 ---
 
 ## 4. OtterWiki Migration (`migrate-otterwiki.md`)
 
-A manual runbook (not a fully automated playbook) for moving the OtterWiki container:
+A manual runbook for moving the OtterWiki container between hosts:
 
-1. **Stop container** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on source
-2. **Sync data** — `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/` to target node, preserving UIDs/GIDs
-3. **Update IaC** — Edit `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`; verify with `ansible-playbook --check --diff`
+1. **Stop** — `docker-compose -f /opt/otterwiki/docker-compose.yml down` on source
+2. **Sync** — `rsync -aHAX --numeric-ids` the `/opt/otterwiki/app-data/` directory to target, preserving UIDs/GIDs
+3. **Update IaC** — Edit `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, then verify with `ansible-playbook --check --diff`
 4. **Verify** — Confirm `http://wiki.home` loads and logins work, then clean up old host
 
 ---
 
-## How It All Wires Together
+## Data Flow Summary
 
-All playbooks follow a consistent pattern:
+```
+thinkpad-p53 ──(export ONNX)──→ ai-master ──(fetch)──→ agx-orin
+agx-orin ──(archive binaries)──→ ai-master ──(fetch)──→ orin-nano
+ai-master ──(stage Kokoro)──→ orin-nano
+old host ──(rsync)──→ target node (OtterWiki)
+```
 
-- **Staging through ai-master** — Models and artifacts are staged in `/tmp/` on ai-master, then fetched/copied to targets. This keeps ai-master as the build/staging hub without running production services.
-- **Systemd for persistence** — Every deployed service gets a systemd unit with `Restart=always`, ensuring crash recovery without manual intervention.
-- **Idempotent verification** — Playbooks use `--check --diff` dry runs, health-check endpoints with retries, and `creates:` guards to avoid redundant work.
-- **Cluster drift detection** — The lab-runner tools compare defined vs. detected roles/services per node, flagging `DRIFT` when reality diverges from IaC state.
+All Ansible playbooks use `become: true` for privilege escalation, target specific hosts by inventory name, and follow the pattern: **stage on control plane → fetch → deploy to edge node**.
 
 ---
 
@@ -97,11 +109,13 @@ All playbooks follow a consistent pattern:
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **STT** | Speech-to-Text | Converts voice input to text; raphael-stt on orin-nano handles all transcription |
-| **TTS** | Text-to-Speech | Generates voice output; Kokoro-82M ONNX model with custom DSP gives Raphael its voice |
-| **RAG** | Retrieval-Augmented Generation | Lets the LLM query a vector DB (Qdrant) for grounded, up-to-date knowledge |
-| **DSP** | Digital Signal Processing | Pitch lift, reverb taps, and pre-emphasis shape the TTS output quality |
-| **ONNX** | Open Neural Network Exchange | Portable model format allowing inference across
+| **STT** | Speech-to-Text | Converts voice input to text for Raphael's conversational pipeline |
+| **TTS** | Text-to-Speech | Generates Raphael's voice output from text responses |
+| **RAG** | Retrieval-Augmented Generation | Gives LLMs access to private knowledge (wiki, docs) via vector search |
+| **DSP** | Digital Signal Processing | Post-processing (pitch, reverb) to shape TTS voice character |
+| **GGUF** | GPT-Generated Unified Format | Quantized model format for llama.cpp inference |
+| **ONNX** | Open Neural Network Exchange | Portable model format enabling CPU/GPU inference across hardware |
+| **IaC** |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 04:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-11 07:53 PM EST.*
