@@ -36,59 +36,40 @@ A compact neural TTS model (82 million parameters) that converts text input into
 A Retrieval-based Voice Conversion model that transforms Kokoro's generic output into a specific target voice. The model was trained on 68 verified Mallorie Rodak English dub clips over 400 epochs.
 
 - **Model files:** `great_sage_en.pth` + `great_sage_en.index`
-- **Index type:** `IVF298` (inverted file index for retrieval-based pitch/timbre matching)
+- **Index type:** `IVF298` (inverted file index for retrieval-based pitch matching)
 - **Output sample rate:** 40 kHz
 - **Runtime:** CUDA GPU (`cuda:0`, `is_half=True`, CUDA graph capture disabled)
-- **VRAM co-residency:** Shares GPU with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM (~0.4 GiB headroom)
+- **Co-residency:** Shares the Z170N GPU with `llama-server.service` (`--ctx-size 8192`) at ~10,485 / 11,264 MiB VRAM (~0.4 GB headroom)
 - **Port:** `8890`
 - **Systemd unit:** `raphael-rvc.service`
 
-### FastAPI Service Layer (`deploy-orin-multimodal.yml`)
+### FastAPI Orchestration Layer (`deploy-orin-multimodal.yml`)
 
-An Ansible playbook that deploys a FastAPI application on the Orin Nano. The service exposes health and synthesis endpoints:
-
-- `GET /health` — returns `{"status": "ok", "voice_loaded": <bool>}`
-- `POST /v1/...` — synthesis endpoint (voice path checked at startup)
-
-The playbook ensures the voice model file exists on disk before the service starts, preventing cold-start failures.
+An Ansible playbook that deploys a FastAPI application on the Orin Nano. The app exposes health-check and synthesis endpoints (e.g., `/v1/...`) and verifies voice model availability at startup via `os.path.exists(VOICE_PATH)`.
 
 ---
 
 ## How It Is Deployed & Wired Together
 
+### Deployment Flow
+
+1. **Ansible playbook** (`deploy-orin-multimodal.yml`) pushes the FastAPI app and systemd unit files to `orin-nano`.
+2. **`raphael-tts.service`** starts Kokoro-82M on port `8880`.
+3. **`raphael-rvc.service`** starts RVC v2 on `z170n` port `8890`.
+4. The FastAPI layer on the Orin calls Kokoro first, then forwards the WAV to RVC for voice conversion.
+
 ### Data Flow (Two-Hop Pipeline)
 
-1. **Opener playback** — Pre-recorded audio clips served from `/static/openers/` with `0 ms` latency, followed by a `380 ms` cadence pause. Whisper `word_end` trimming aligns timing.
-2. **Hop 1 — Base synthesis** — Text is sent to `orin-nano:8880`. Kokoro-82M generates a 24 kHz mono WAV. The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays.
-3. **Hop 2 — Voice conversion** — The WAV is forwarded to `z170n:8890`. RVC v2 applies the custom voice model, outputting 40 kHz audio in the target voice.
+1. **Opener playback** — Pre-recorded audio clips are served from `/static/openers/` at `0 ms` latency, followed by a `380 ms` cadence pause. Whisper `word_end` trimming ensures natural timing.
+2. **Hop 1 — Base synthesis** — Text is sent to `orin-nano:8880` (Kokoro-82M). The spoken body is capped to the first 2 declarative sentences (up to 260 characters) and fetched in parallel while the opener plays.
+3. **Hop 2 — Voice conversion** — The 24 kHz WAV from Hop 1 is sent to `z170n:8890` (RVC v2), which applies the `great_sage_en` model to produce the final 40 kHz output in the target voice.
 
-### Ports & Services
+### Recent Changes (from Git)
 
-| Service | Port | Host |
-|---|---|---|
-| Kokoro TTS | `8880` | `orin-nano` |
-| RVC v2 | `8890` | `z170n` |
-
-### Systemd Units
-
-- `raphael-tts.service` — manages the Kokoro process on `orin-nano`
-- `raphael-rvc.service` — manages the RVC process on `z170n`
-- `llama-server.service` — co-resident on `z170n` GPU (shares VRAM budget)
-
-### Ansible Playbook
-
-`deploy-orin-multimodal.yml` handles:
-- Installing dependencies on the Orin Nano
-- Deploying the FastAPI health/synthesis app
-- Verifying voice model file presence at deploy time
-- Configuring the systemd unit for automatic restart
-
-### VRAM Co-Residency Constraint
-
-On `z170n`, the RVC model and `llama-server` share a single GPU. With `--ctx-size 8192`, total VRAM usage sits at ~10,485 MiB out of 11,264 MiB available (~0.4 GiB headroom). This tight budget means:
-- CUDA graph capture is disabled for RVC to save memory
-- Half-precision (`is_half=True`) is required
-- Any additional model loading risks an OOM (out-of-memory) crash
+- **Harness refactor:** The automation harness was refactored into a 4-phase state machine (`PLAN → VALIDATE → EXECUTE → UPDATE_STATE`), improving reliability of playbook execution.
+- **Tool safety invariant:** A safety check now syncs with `harness_policy.MUTATING_TOOLS` to prevent unintended side effects during voice pipeline operations.
+- **Watchdog hardening:** 2-stage stall abort logic and ticket deduplication ensure the pipeline doesn't hang indefinitely.
+- **RAG sync:** `sync_rag` now includes OtterWiki and sends deleted document paths during incremental sync, keeping voice-related documentation current in the knowledge base.
 
 ---
 
@@ -96,21 +77,21 @@ On `z170n`, the RVC model and `llama-server` share a single GPU. With `--ctx-siz
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| TTS | Text-to-Speech | Core capability — converts text into spoken audio locally |
-| STT | Speech-to-Text | Complementary pipeline (Whisper) for voice input |
-| RVC | Retrieval-based Voice Conversion | Transforms generic TTS output into a specific target voice |
-| IVF | Inverted File (index) | Data structure used by RVC to efficiently match pitch/timbre |
-| GPU | Graphics Processing Unit | Hardware accelerator running both TTS and RVC models |
-| VRAM | Video RAM | Memory on the GPU — tightly budgeted on `z170n` |
-| OOM | Out of Memory | Crash condition when VRAM is exhausted |
-| WAV | Waveform Audio File Format | Output format for synthesized speech (24 kHz / 40 kHz) |
-| API | Application Programming Interface | The FastAPI layer exposing synthesis endpoints |
-| IaC | Infrastructure as Code | Ansible playbooks that declaratively deploy the pipeline |
-| CUDA | Compute Unified Device Architecture | NVIDIA's GPU computing platform used by RVC |
-| MiB | Mebibyte | VRAM measurement unit (1 MiB = 1,048,576 bytes) |
-| Hz / kHz | Hertz / Kilohertz | Audio sample rate — higher = better fidelity, more bandwidth |
-| F0 | Fundamental Frequency | Pitch parameter adjusted during voice conversion |
-| systemd | System and Service Manager | Linux service supervisor ensuring processes stay running |
+| **TTS** | Text-to-Speech | The core capability: converting written text into spoken audio locally, no cloud needed. |
+| **STT** | Speech-to-Text | The inverse pipeline (Whisper-based); referenced in the broader voice subsystem. |
+| **RVC** | Retrieval-based Voice Conversion | The model that transforms generic TTS output into a specific target voice using a retrieval index. |
+| **IVF** | Inverted File (index) | The `IVF298` index type used by RVC to efficiently find matching audio features during conversion. |
+| **WAV** | Waveform Audio File Format | The uncompressed audio format used between pipeline hops (24 kHz and 40 kHz). |
+| **VRAM** | Video Random-Access Memory | GPU memory; RVC and llama-server share ~10.5 GB of 11 GB VRAM on the Z170N. |
+| **CUDA** | Compute Unified Device Architecture | NVIDIA's GPU computing platform; both TTS and RVC run on CUDA-accelerated GPUs. |
+| **API** | Application Programming Interface | The FastAPI layer exposes HTTP endpoints for the pipeline. |
+| **IaC** | Infrastructure as Code | Ansible playbooks define the entire voice stack declaratively. |
+| **RAG** | Retrieval-Augmented Generation | The knowledge system that indexes voice pipeline docs for AI-assisted troubleshooting. |
+| **AST** | Abstract Syntax Tree | Used by the repo mapper tool to understand code structure across the homelab. |
+| **MoE** | Mixture of Experts | A model architecture concept; relevant to understanding why compact models like Kokoro-82M punch above their weight. |
+| **OOM** | Out of Memory | A critical risk on the Z170N where RVC and llama-server compete for VRAM with only ~0.4 GB headroom. |
+| **TTL** | Time to Live | Relevant for caching and session management in the FastAPI orchestration layer. |
+| **F0** | Fundamental Frequency (pitch) | The `F0_UP_KEY` parameter shifts pitch during voice conversion. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:08 PM EST.*
