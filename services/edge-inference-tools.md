@@ -30,24 +30,33 @@ The architecture splits into three tiers:
 
 ## 2. What Each Service Does (Plain English)
 
-### Tier-0 — Control Plane (`ai-master`)
+### `raphael-web` — Control Plane (ai-master)
 
-`raphael-web` is the stateless brain. It receives user requests, decides which tier should handle them, and orchestrates tool calls. It runs Ansible playbooks from `~/homelab-iac` to manage the rest of the fleet. It never stores model weights or vector data itself—keeping it lightweight and fast to reboot.
+The brain that never gets its hands dirty. `raphael-web` receives user requests, decides which tier should handle them, and orchestrates tool calls. It runs the Ansible controller (`~/homelab-iac`) for infrastructure management. It holds **no model weights and no vector databases**—pure orchestration logic.
 
-### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
+### `llama-server` — Fast Tactician (maynard-Z170N-Gaming-5)
 
-`llama-server` serves quantized Qwen GGUF models at high token throughput. This is the workhorse for everyday code generation, ops scripting, and tool-loop interactions where latency matters more than depth. Bare-metal deployment means no container overhead—direct GPU access.
+A bare-metal GPU inference server running quantized Qwen GGUF models. This is the workhorse for everyday queries, code generation, and tool-use loops. It prioritizes **token throughput** over context depth—ideal for rapid back-and-forth interactions.
 
-### Tier-2 — Deep Strategist (`agx-orin`)
+### `llama-server` — Deep Strategist (agx-orin)
 
-Runs a 32B-class reasoning model for complex, multi-step planning tasks. Also hosts **Qwen2.5-VL-7B** for vision analysis (screenshots, diagrams, terminal captures). Doubles as a Qdrant/RAG mirror for redundancy.
+A second inference instance tuned for **high-context, deep reasoning** tasks. Runs 32B-class models for complex planning, multi-file code surgery, and vision/ML offload. Also mirrors Qdrant for RAG redundancy.
 
-### Sensory & RAG Hub (`orin-nano`)
+### `raphael-router` — Triage Router (orin-nano)
 
-- **`raphael-router`** — Fast triage: classifies incoming requests and routes them to the appropriate tier.
-- **`raphael-stt` / `raphael-tts`** — Speech-to-text and text-to-speech for voice interactions.
-- **Qdrant + `raphael-rag`** — Primary vector database and retrieval-augmented generation pipeline. Serves OtterWiki content and syncs on every commit.
-- **NFS** — Network file sharing for shared datasets.
+A lightweight fast-triage service that classifies incoming requests and routes them to the appropriate tier. Also hosts **STT** (Speech-to-Text) and **TTS** (Text-to-Speech) pipelines for voice interactions.
+
+### Qdrant + `raphael-rag` — RAG Hub (orin-nano)
+
+The vector search backbone. Qdrant stores embeddings for Retrieval-Augmented Generation. `raphael-rag` handles document ingestion, incremental sync, and search. Recent commits show:
+
+- **Incremental sync** now sends deleted document paths (`dfe0085`)
+- **OtterWiki** is included in `sync_rag` and Qdrant syncs on every commit (`aafa184`)
+- **Inline `rag_search`** is kept when verified lessons match (`c3af6f0`)
+
+### Vision Analysis (agx-orin)
+
+Qwen2.5-VL-7B provides image understanding for screenshots, diagrams, and terminal captures. This runs on the Deep Strategist tier, leveraging its GPU capacity for multimodal workloads.
 
 ---
 
@@ -55,41 +64,32 @@ Runs a 32B-class reasoning model for complex, multi-step planning tasks. Also ho
 
 ### Deployment Method
 
-All infrastructure is managed via **Ansible playbooks** in `~/homelab-iac` on `ai-master`. Node addresses and specs resolve dynamically from:
+All services are managed via **Ansible playbooks** from `ai-master`'s `~/homelab-iac` repository. Node addresses and specs resolve dynamically from:
 
-- `inventory.json` — live host/IP mapping
-- `profile_infra.yaml` — role assignments and hardware profiles
+- `inventory.json` — live host inventory
+- `profile_infra.yaml` — infrastructure profile definitions
 
-### RAG Sync Pipeline
+### Data Flow Architecture
 
-Recent commits show the RAG pipeline is actively maintained:
+1. **User request** → `raphael-web` (ai-master)
+2. **Triage** → `raphael-router` (orin-nano) classifies request type
+3. **Routing decision:**
+   - Fast/simple → `llama-server` on maynard (Tier-1)
+   - Deep/complex → `llama-server` on agx-orin (Tier-2)
+   - Vision/image → agx-orin vision model
+   - Voice → STT/TTS on orin-nano
+4. **RAG enrichment** → `raphael-rag` queries Qdrant on orin-nano for relevant context
+5. **Response** flows back through the control plane
 
-- **Incremental sync** (`sync_rag`) now sends deleted document paths to keep the vector store clean.
-- **OtterWiki** is included in `sync_rag` and triggers a Qdrant sync on every commit.
-- **Inline `rag_search`** is kept when verified lessons match, avoiding redundant lookups.
+### Recent Hardening & Refactors
 
-### Harness State Machine
+- **4-phase state machine** extracted in the harness (`3b90bcc`): PLAN → VALIDATE → EXECUTE → UPDATE_STATE
+- **2-stage stall abort** with ticket dedup and secret redaction (`dac8ccd`)
+- **Tool safety invariant** synced with `harness_policy.MUTATING_TOOLS` (`f29edaa`)
 
-The inference harness follows a **4-phase state machine**:
+### Network Topology
 
-1. **PLAN** — Determine what action to take
-2. **VALIDATE** — Check safety invariants (tool safety synced with `harness_policy.MUTATING_TOOLS`)
-3. **EXECUTE** — Run the tool or inference
-4. **UPDATE_STATE** — Record results and advance
-
-### Data Flow Summary
-
-```
-User Request → ai-master (raphael-web)
-  → orin-nano (raphael-router triage)
-    → maynard-Z170N-Gaming-5 (fast inference) OR agx-orin (deep reasoning/vision)
-  → orin-nano (Qdrant RAG lookup if needed)
-  → Response back through control plane
-```
-
-### Watchdog & Safety
-
-Recent hardening added a **2-stage stall abort** mechanism and ticket deduplication with max-seq IDs and secret redaction—ensuring long-running inference tasks don't hang indefinitely.
+All inter-node communication stays on the LAN or Tailscale mesh VPN. No inference traffic leaves the homelab. NFS on orin-nano provides shared storage for model artifacts and RAG documents.
 
 ---
 
@@ -97,22 +97,19 @@ Recent hardening added a **2-stage stall abort** mechanism and ticket deduplicat
 
 | TLA / Term | Full Name | Why It Matters Here |
 |:---|:---|:---|
-| **RAG** | Retrieval-Augmented Generation | Core pipeline—vector search augments LLM responses with relevant context from OtterWiki and docs |
-| **STT** | Speech-to-Text | Voice input processing on `orin-nano` |
-| **TTS** | Text-to-Speech | Voice output generation on `orin-nano` |
-| **NFS** | Network File System | Shared file access between nodes for datasets |
-| **GGUF** | GPT-Generated Unified Format | Quantized model format used by `llama-server` on Tier-1 |
-| **VL** | Vision-Language | Multimodal model capability (Qwen2.5-VL-7B) for image understanding |
-| **NLP** | Natural Language Processing | Umbrella term for the inference tasks handled across tiers |
-| **GPU** | Graphics Processing Unit | Hardware accelerator enabling fast inference on Tier-1 and Tier-2 |
-| **IaC** | Infrastructure as Code | Ansible playbooks in `~/homelab-iac` manage all node configuration |
-| **LAN** | Local Area Network | All inference stays on-prem—no cloud APIs |
-| **KV-cache** | Key-Value Cache | GPU memory used to store attention keys/values during inference; drives context length limits |
-| **MoE** | Mixture of Experts | Architecture pattern where only a subset of model parameters activate per token, enabling larger models at lower compute cost |
-| **OOM** | Out of Memory | Critical failure mode when model weights + KV-cache exceed GPU VRAM |
-| **TTL** | Time to Live | Expiry duration for cached entries; relevant for RAG cache invalidation |
-| **PXE** | Preboot Execution Environment | Network boot protocol; relevant for provisioning new edge nodes |
-| **AST** | Abstract Syntax Tree | Structural representation of code; used in code analysis tool loops |
+| **RAG** | Retrieval-Augmented Generation | Enhances LLM responses with relevant documents from Qdrant vector store—keeps answers grounded in your actual infrastructure docs |
+| **STT** | Speech-to-Text | Converts voice input to text for processing; hosted on orin-nano |
+| **TTS** | Text-to-Speech | Generates voice responses; paired with STT for full voice interaction |
+| **GGUF** | GPT-Generated Unified Format | Quantized model format used by `llama-server` for efficient local inference |
+| **NFS** | Network File System | Shared storage protocol; orin-nano serves model artifacts and RAG docs across nodes |
+| **VPN** | Virtual Private Network | Tailscale provides secure mesh networking between all nodes |
+| **IaC** | Infrastructure as Code | Ansible playbooks in `~/homelab-iac` define all service deployments reproducibly |
+| **LLM** | Large Language Model | The core AI models (Qwen variants) powering inference across tiers |
+| **ML** | Machine Learning | Broader category covering vision models and inference workloads |
+| **GPU** | Graphics Processing Unit | Hardware acceleration for model inference on maynard and agx-orin |
+| **LAN** | Local Area Network | Private network where all inference traffic stays—no cloud dependency |
+| **API** | Application Programming Interface | How services communicate with each other programmatically |
+| **DIR-006** | Design Intent Record 006 | Decision that addresses resolve dynamically from inventory files, not hardcoded
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 12:41 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 04:27 PM EST.*
