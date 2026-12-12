@@ -33,68 +33,73 @@ The architecture promotes five core principles:
 
 ### Tier-0 — Sensory & Memory (`orin-nano`)
 
-The Orin Nano handles all **non-LLM I/O**: speech-to-text (STT), text-to-speech (TTS), semantic search routing, and wiki/mapper services. It runs a lightweight 3B model for quick classification tasks.
+The Orin Nano handles all **non-LLM I/O**: speech-to-text (STT), text-to-speech (TTS), the wiki mapper, and the router triage endpoint. It runs a lightweight 3B model for quick classification tasks.
 
 - **STT** — `http://192.168.1.116:8001/v1/audio/transcriptions`
 - **TTS** — `http://192.168.1.116:8880/v1/audio/speech`
-- **Router** — `http://192.168.1.116:8085/v1` (capability gate / triage)
-- **Mapper** — `http://192.168.1.116:8003`
+- **Router/Triage** — `http://192.168.1.116:8085/v1`
+- **Wiki Mapper** — `http://192.168.1.116:8003`
 - **Model** — `Qwen2.5-3B-Instruct-Q4_K_M.gguf`
 
 ### Tier-1 — Fast Tactician (`maynard-Z170N-Gaming-5`)
 
-The GTX 1080 Ti node runs a **7B coding model** for everyday code generation, file edits, and tactical queries. It serves as the default LLM for most interactive work.
+The GTX 1080 Ti runs a fast coding model for everyday queries, code generation, and tactical execution. This is the workhorse for high-frequency, low-latency tasks.
 
 - **LLM** — `http://192.168.1.103:8080/v1`
 - **Model** — `qwen2.5-coder-7b`
-- **Systemd unit** — `llama-server.service`
+- **Service** — `llama-server` (systemd unit, port 8080)
 
 ### Tier-2 — Deep Strategist (`agx-orin`)
 
-The AGX Orin's 30 GB unified memory hosts the **35B Mixture-of-Experts reasoning model** for complex planning, architectural decisions, and multi-step problem solving. It also runs the vector database and RAG pipeline.
+The AGX Orin's 30 GB unified memory hosts the large 35B Mixture-of-Experts reasoning model for complex planning, architecture decisions, and multi-step problem solving. It also runs the vector database and RAG pipeline.
 
 - **LLM** — `http://192.168.1.128:8080/v1`
 - **Model** — `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-- **Qdrant** — `http://192.168.1.128:6333` (vector store)
-- **RAG API** — `http://192.168.1.128:8002`
-- **Systemd units** — `llama-server.service`, `qdrant.service`, `raphael-rag.service`
+- **Qdrant** — `http://192.168.1.128:6333` (vector DB)
+- **RAG Service** — `http://192.168.1.128:8002`
+- **Vision** — `http://192.168.1.128:8082/v1/chat/completions` (future)
 
 ---
 
 ## Control Plane (`ai-master`)
 
-The `ai-master` node runs **no model weights**. It hosts:
+The `ai-master` node runs **no GPU-heavy workloads**. It hosts:
 
-- **Raphael runner** — Python/FastAPI orchestrator with a 4-phase state machine (PLAN → VALIDATE → EXECUTE → UPDATE_STATE)
-- **Tool registry** — declarative tool definitions with safety invariants
-- **Wiki planner** — automated documentation generation via `_wiki_planner.py`
-- **RAG sync** — incremental `sync_rag` pushes document paths to Qdrant on every commit
-- **Watchdog** — 2-stage stall abort with ticket dedup and secret redaction
+- The **Raphael runner** — a Python/FastAPI application that orchestrates tool calls, manages conversation state, and routes requests to the appropriate inference tier.
+- The **4-phase state machine** — every interaction flows through `PLAN → VALIDATE → EXECUTE → UPDATE_STATE`, ensuring tool safety and deterministic execution.
+- The **harness policy** — enforces a tool safety invariant synced with `harness_policy.MUTATING_TOOLS`, preventing unauthorized mutations.
+- The **watchdog & ticket system** — 2-stage stall abort, ticket deduplication, max-seq IDs, and secret redaction for reliable automation.
 
 ---
 
-## How It's Wired Together
+## Data Flow & Wiring
 
-1. **User request** hits the control plane on `ai-master`.
-2. **Router triage** (`orin-nano:8085`) classifies the request and selects the appropriate tier.
-3. **Tier-1** handles fast queries; **Tier-2** escalates for deep reasoning.
-4. **RAG search** (`agx-orin:8002`) provides semantic context from Qdrant embeddings.
-5. **Ansible playbooks** in `~/homelab-iac` provision all services declaratively; `profile_infra.yaml` tracks defined vs. detected state with drift detection.
-6. **Tailscale** provides secure remote access without exposing ports to the internet.
+```
+User Voice/Text
+       │
+       ▼
+  ai-master (Control Plane)
+       │
+       ├─► orin-nano:8001 (STT)
+       ├─► orin-nano:8085 (Router/Triage)
+       │         │
+       │         ├─► maynard:8080 (Tier-1 fast)
+       │         └─► agx-orin:8080 (Tier-2 deep)
+       │
+       ├─► agx-orin:8002 (RAG search)
+       ├─► agx-orin:6333 (Qdrant vectors)
+       └─► orin-nano:8880 (TTS output)
+```
+
+All services are managed via **systemd units** on their respective nodes. Infrastructure state is declared in `profile_infra.yaml` and reconciled against `inventory.json` by Ansible playbooks in `~/homelab-iac`. The `sync_rag` pipeline (triggered on every commit) keeps Qdrant embeddings current by syncing OtterWiki and sending deleted document paths for incremental updates.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA / Term | Meaning | Why It Matters Here |
+| TLA / Term | Full Name | Why It Matters Here |
 |:---|:---|:---|
-| **IaC** | Infrastructure as Code | All services are declared in Ansible YAML, not manually configured |
-| **RAG** | Retrieval-Augmented Generation | Raphael searches Qdrant for relevant docs before answering |
-| **STT** | Speech-to-Text | Voice input is transcribed locally on `orin-nano` |
-| **TTS** | Text-to-Speech | Responses are spoken aloud via local synthesis |
-| **LLM** | Large Language Model | The core AI models powering reasoning and code generation |
-| **VRAM** | Video RAM | Dedicated GPU memory; isolation prevents contention between tiers |
-| **MoE** | Mixture of Experts
+| IaC | Infrastructure as
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:37 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:22 PM EST.*
