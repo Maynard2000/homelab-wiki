@@ -27,83 +27,81 @@ Before any tool fires, `router_triage.py` classifies the user prompt into one of
 Routing logic follows a strict cascade:
 
 1. **Explicit overrides** — `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
-2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) force the tier.
-3. **LLM fallback** — If no keyword matches, the prompt is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with a 2.5-second timeout. The model returns exactly one word: CHAT, CODE, or STRATEGY.
-4. **Default** — Falls back to STRATEGY if strategy keywords are found; otherwise defaults to CODE.
+2. **Keyword triggers** — Strategy keywords (`architect`, `refactor`, `ansible`, `systemd`, etc.) and tool keywords (`health`, `deploy`, `git`, `gpu`, etc.) short-circuit the LLM call.
+3. **LLM fallback** — Short prompts with no keyword match are sent to `qwen2.5-3b-instruct` at `ROUTER_URL` with a 2.5-second timeout and `max_tokens: 6`. The model replies with exactly one tier word.
+4. **Default** — If the LLM call fails or returns nothing useful, the prompt falls back to CODE (or STRATEGY if strategy keywords are present).
 
 ---
 
-## Tool Categories
+## Tool Catalogue by Domain
 
-### Infrastructure & Cluster Monitoring
+### Cluster Monitoring & Health
 
-These tools are read-only and safe to invoke at any tier.
+| Tool | What It Does |
+|------|-------------|
+| `cluster_health.py` | Role-aware health check across all nodes in `inventory.json` |
+| `cluster_temps.py` | CPU/GPU temperatures (°C) across all discovered nodes |
+| `cluster_uptime.py` | Uptime and 1-minute load average across all nodes |
+| `check_docker.py` | Docker service status and running containers on all nodes |
+| `inspect_docker.py` | Read-only Docker inspection on a specific node via SSH |
+| `audit_node.py` | Safe read-only baseline and disk audit on a target node |
+| `hardware_inventory.py` | Hardware specs from inventory data |
+| `read_inventory.py` | List all cluster machines, IPs, OS, RAM, GPUs |
+| `discover_nodes.py` | Discover and enumerate cluster nodes |
 
-| Tool | Purpose |
-|------|---------|
-| `audit_node` | OS/package/service baseline + disk audit on a target node |
-| `check_docker` | Docker service status and running containers across all nodes |
-| `cluster_health` | Fast, role-aware health check across all cluster nodes |
-| `cluster_temps` | CPU and GPU temperatures (°C) across all nodes |
-| `cluster_uptime` | Uptime and 1-minute load average across all nodes |
-| `read_inventory` | List all known cluster machines, IPs, OS, hardware, RAM, GPUs |
-| `hardware_inventory` | Hardware spec discovery |
-| `discover_nodes` | Discover new nodes on the network |
-| `inspect_docker` | Read-only Docker inspection over SSH on a specific node |
-| `du_disk_usage` | Disk usage analysis |
+### Code & Repository Intelligence
 
-### Code & Repository Operations
-
-These tools enable Raphael to read, search, and surgically modify code.
-
-| Tool | Purpose |
-|------|---------|
-| `read_file` | Read a local text/Markdown/YAML/Python file |
-| `read_output` | Read a line range from a spooled command log in `/tmp/raphael_out/` |
-| `grep_repo` | Regex search across `~/homelab-iac` or `~/lab-runner` |
-| `repo_map` | Inspect file list, Python AST functions/routes, web contracts, config keys |
-| `code_audit_indexer` | Graph-augmented RAG: index a source file with symbol/import/reference graph |
-| `git_sync` | Non-destructively stage, commit, tag, and push changes |
-| `scout_and_surgery` | Multi-file code surgery workflow |
-| `scan_source_directories` | Scan source directories for analysis |
+| Tool | What It Does |
+|------|-------------|
+| `code_audit_indexer.py` | Graph-augmented RAG: indexes symbol/import/reference graphs, returns ranked snippets and call-sites for patching |
+| `grep_repo.py` | Regex search across `~/homelab-iac` or `~/lab-runner` with context lines |
+| `repo_map.py` | Full file list, Python AST functions/routes, web contracts, YAML/JSON config keys |
+| `read_file.py` | Read a local text/Markdown/YAML/Python file |
+| `scout_and_surgery.py` | Multi-file code surgery workflow |
+| `scan_source_directories.py` | Scan source directories for analysis |
+| `git_sync.py` | Non-destructive stage, commit, tag, and push (refuses file deletions) |
 
 ### Knowledge & Memory
 
-Tools for persistent knowledge management and retrieval.
+| Tool | What It Does |
+|------|-------------|
+| `rag_search.py` | Retrieve-augmented search against the vector store |
+| `sync_rag.py` | Sync documents (including OtterWiki) and Qdrant on every commit |
+| `remember_fact.py` | Persist a fact to long-term memory |
+| `search_history.py` | Search conversation/tool history |
+| `save_skill.py` | Append a validated multi-step runbook to `SKILLS.md` |
 
-| Tool | Purpose |
-|------|---------|
-| `rag_search` | Search the RAG (Retrieval-Augmented Generation) vector store |
-| `sync_rag` | Sync documents to Qdrant vector DB (includes OtterWiki, handles deleted paths) |
-| `wiki_read` | List or read Markdown pages on `wiki.home` |
-| `wiki_write` | Create or update a Markdown page and commit to Git |
-| `wiki_search` | Search wiki pages |
-| `wiki_manage` | Move/rename/delete wiki pages or trigger Qdrant re-index |
-| `remember_fact` | Persist a fact for future recall |
-| `search_history` | Search conversation/tool history |
-| `save_skill` | Append a validated runbook to `SKILLS.md` |
-| `curate_wiki` | Curate and organize wiki content |
+### Wiki Management (`wiki.home`)
+
+| Tool | What It Does |
+|------|-------------|
+| `wiki_read.py` | List or read Markdown pages on `wiki.home` |
+| `wiki_write.py` | Create/update a page and commit to Git |
+| `wiki_manage.py` | Move, rename, delete pages, or trigger Qdrant re-index |
+| `wiki_search.py` | Search wiki content |
+| `curate_wiki.py` | Curate and organize wiki content |
 
 ### Web & External
 
-| Tool | Purpose |
-|------|---------|
-| `web_search` | Search the public web for documentation, releases, troubleshooting |
-| `fetch_url` | Fetch and extract readable plain text from an HTTP/HTTPS URL |
-| `vision_analyze` | Analyze images/screenshots using Qwen2.5-VL-7B on `agx-orin` |
+| Tool | What It Does |
+|------|-------------|
+| `web_search.py` | Public web search for docs, releases, troubleshooting |
+| `fetch_url.py` | Fetch and extract readable text from an HTTP/HTTPS URL |
+| `vision_analyze.py` | Analyze images via Qwen2.5-VL-7B on `agx-orin` |
 
-### Mutation & Deployment
+### Operations & Deployment
 
-These tools change system state and require explicit confirmation.
-
-| Tool | Purpose |
-|------|---------|
-| `restart_service` | Restart an allowlisted service (e.g., `raphael-web`) after patches |
-| `reset_sandbox` | Reset the sandbox environment |
-| `stage_netboot` | Stage a network boot configuration |
-| `update_topology_cfg` | Track/add/remove node services, mounts, alert thresholds |
-| `create_tool` | Scaffold a new tool module |
-| `find_tool` | Locate an existing tool by name or capability |
+| Tool | What It Does |
+|------|-------------|
+| `restart_service.py` | Restart allowlisted service (`raphael-web`) after patches |
+| `reset_sandbox.py` | Reset the sandbox environment |
+| `stage_netboot.py` | Stage netboot/PXE artifacts |
+| `update_topology_cfg.py` | Track node services, mounts, alert thresholds on topology |
+| `du_disk_usage.py` | Disk usage analysis |
+| `read_output.py` | Read spooled command logs from `/tmp/raphael_out/` |
+| `search_output.py` | Search spooled output logs |
+| `create_tool.py` | Scaffold a new tool module |
+| `find_tool.py` | Look up tools by name or capability |
 
 ---
 
@@ -111,28 +109,22 @@ These tools change system state and require explicit confirmation.
 
 ### Control Plane (`ai-master`)
 
-The FastAPI app (`web.py`) is deployed via the `deploy_ai_master.yml` Ansible playbook. It binds to `127.0.0.1` on `raphael_port` (localhost only — external access is proxied). The systemd unit ensures the service restarts on failure with a 3-second delay.
-
-### TTS Pipeline (`thinkpad-p53`)
-
-The `deploy_raphael_tts_ubuntu.yml` playbook deploys a Piper-based text-to-speech server on `thinkpad-p53`. It installs `ffmpeg`, `yt-dlp`, `espeak-ng`, and downloads the `en_US-amy-medium` ONNX voice model from HuggingFace into `/opt/piper`. The service runs under `/opt/raphael-tts`.
+The FastAPI app (`web.py`) is deployed by `deploy_ai_master.yml`. It binds to `127.0.0.1` on `raphael_port` (localhost only — external access goes through a reverse proxy). The systemd unit ensures the service restarts on failure with a 3-second backoff.
 
 ### AST Repo Mapper (`orin-nano`)
 
-The `deploy_mapper.yml` playbook deploys the Raphael AST Repo & Web Contract Mapper on `orin-nano` at port `8003`. It creates a dedicated `raphael` system user, sets up a Python venv in `/opt/raphael-mapper`, and runs as a systemd service (`raphael-mapper`).
+Deployed by `deploy_mapper.yml` to `orin-nano` on port `8003` as a system service (`raphael-mapper`). It runs under a dedicated `raphael` system user with a Python venv at `/opt/raphael-mapper/venv`. This service provides the AST analysis and web contract mapping that `repo_map.py` and `code_audit_indexer.py` consume.
+
+### TTS Pipeline (`thinkpad-p53`)
+
+Deployed by `deploy_raphael_tts_ubuntu.yml` to `thinkpad-p53`. It installs Piper TTS with the `en_US-amy-medium` voice model, plus `ffmpeg`, `yt-dlp`, and `espeak-ng` for audio processing. The service lives at `/opt/raphael-tts` with Piper at `/opt/piper`.
 
 ### Data Flow
 
-1. User prompt arrives at the FastAPI control plane on `ai-master`.
+1. User message arrives at the FastAPI control plane on `ai-master`.
 2. `router_triage.py` classifies the tier (CHAT/CODE/STRATEGY).
 3. The appropriate LLM backend processes the prompt and may invoke tools.
-4. Tool modules execute via `run()`, returning structured results.
-5. Results flow back through the control plane to the user.
-6. `sync_rag` keeps the Qdrant vector store current on every commit, including OtterWiki content and deleted document paths.
+4. Tools execute
 
 ---
-
-##
-
----
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 01:43 PM EST.*
