@@ -43,33 +43,35 @@ The entrypoint. Exposes two endpoints:
 
 ### 2. Python Parser (`parsers/py_parser.py`)
 
-Uses Python's stdlib `ast` module to walk every `.py` file in the tarball. Extracts:
+Uses Python's stdlib `ast` module to extract:
 
-- Function and class signatures (names, arguments, decorators)
+- Function and class definitions with signatures
 - Import statements
-- Top-level assignments
+- Decorators and docstrings
 
-This produces a compact structural summary without needing to send full source code to an LLM.
+This produces a compact structural summary of every `.py` file without needing a full language server.
 
 ### 3. Web Parsers (`parsers/web_parser.py`)
 
 Three sub-parsers handle front-end files:
 
-- **`parse_html`** — Extracts element IDs, classes, and structural hierarchy from `.html`/`.htm` files.
-- **`parse_css`** — Pulls selector definitions and property blocks from `.css` files.
-- **`parse_js`** — Identifies function declarations, exports, and key patterns from `.js` files.
+- **`parse_html`** — Extracts element IDs, classes, and structural hierarchy from `.html`/`.htm` files
+- **`parse_css`** — Pulls selectors, properties, and media queries from `.css` files
+- **`parse_js`** — Identifies function declarations, exports, and event bindings in `.js` files
 
 ### 4. Config Parser (`parsers/config_parser.py`)
 
-Handles `.json`, `.yml`, and `.yaml` files. Extracts key-value pairs and nested structure, producing a **Config Key Map** that tells the AI pipeline what configuration knobs exist in a project.
+Handles `.json`, `.yml`, and `.yaml` files to build a **Config Key Map** — a flat listing of all configuration keys and their nesting paths. This lets the AI pipeline understand project configuration without reading full config files.
 
 ### 5. Contract Builder (`contract.py`)
 
-Three functions tie everything together:
+Assembles the **Web Contract Map** by cross-referencing parsed HTML, CSS, and JS. It identifies:
 
-- **`build_contract_report`** — Cross-references parsed data to detect mismatches (e.g., a CSS selector referencing a non-existent HTML ID, or a JS function calling an undefined Python endpoint).
-- **`render_markdown`** — Converts the full parsed structure into LLM-ready Markdown for token-efficient prompting.
-- **`render_config_section`** — Appends a dedicated config summary section.
+- API endpoints referenced in front-end code
+- CSS class usage vs. definition
+- Potential broken references between layers
+
+It also renders the final **LLM-ready Markdown** via `render_markdown()` and `render_config_section()`.
 
 ---
 
@@ -77,49 +79,47 @@ Three functions tie everything together:
 
 ### Deployment Flow
 
-1. **Ansible** runs `deploy_mapper.yml` from `~/homelab-iac/`, which:
-   - Creates `/opt/raphael-mapper` on `orin-nano`
-   - Sets up an isolated Python `venv`
-   - Copies source files and installs dependencies
-   - Creates the `raphael` system user (unprivileged, `nologin`)
-   - Installs and enables `raphael-mapper.service` via systemd
+1. **Ansible playbook** (`deploy_mapper.yml`) provisions the service on `orin-nano`
+2. Creates the `raphael` system user (nologin, unprivileged)
+3. Sets up `/opt/raphael-mapper` with an isolated Python `venv`
+4. Installs FastAPI and dependencies
+5. Registers and enables `raphael-mapper.service` via systemd
 
-2. **Systemd** manages the process lifecycle — auto-start on boot, restart on failure.
-
-### Request Flow
+### Request Lifecycle
 
 ```
-Client (tarball) → POST /map → FastAPI
-  → SHA-256 digest check (LRU cache, max 16 entries)
-  → Cache hit? Return cached response
-  → Cache miss? Extract tar → route files by extension
-    → .py  → py_parser (AST)
-    → .html/.htm → parse_html
-    → .css → parse_css
-    → .js  → parse_js
-    → .json/.yml/.yaml → parse_config
-  → build_contract_report (cross-reference)
-  → render_markdown + render_config_section
-  → Return JSON response
+Tarball Upload → SHA-256 Hash → Cache Check
+                                    ↓ (miss)
+                            Tar Extraction
+                                    ↓
+                        File Extension Routing
+                         ↓         ↓         ↓
+                    .py files  .html/.css/.js  .json/.yml
+                         ↓         ↓         ↓
+                    py_parser  web_parser  config_parser
+                         ↓         ↓         ↓
+                    Contract Builder → Markdown Renderer
+                                    ↓
+                            JSON Response
 ```
 
-### Key Design Decisions
+### Internal Caching
 
-- **Stateless with LRU cache**: The service holds no persistent state. An in-memory `OrderedDict` caches up to 16 recent results keyed by SHA-256 digest of the uploaded tarball. Repeated submissions of the same repo return instantly.
-- **Directory filtering**: `.git`, `__pycache__`, `venv`, `node_modules`, and dotfiles are automatically skipped via `IGNORE_DIRS` and `_should_skip()`.
-- **Extension whitelist**: Only `.py`, `.html`, `.htm`, `.css`, `.js`, `.json`, `.yml`, `.yaml` files are parsed — everything else is ignored.
-- **Token efficiency**: The Markdown output is designed to be fed directly into an LLM prompt, replacing thousands of lines of source code with ~1.5k–3k tokens of structured summaries.
+The service maintains an **LRU cache** (OrderedDict, max 16 entries) keyed by SHA-256 of the uploaded tarball. On cache hit, it returns the stored response immediately with `"cache_hit": true` — avoiding re-parsing identical repositories.
 
-### Integration with Scout & Surgeon
+### Directory Filtering
 
-The mapper is the **Scout** phase's primary tool. When Raphael needs to edit code in a repository:
+The mapper skips common noise directories:
 
-1. The orchestrator tars the target repo and POSTs it to `/map`
-2. The mapper returns a compact structural view
-3. The LLM reasons over this map to plan edits
-4. The **Surgeon** phase applies targeted changes using the map as context
+- `.git`, `__pycache__`, `venv`, `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`
+- Any path component starting with `.`
 
-This avoids the cost and context-window limitations of sending entire files to the model.
+### Data Flow in the Broader Pipeline
+
+1. **Scout phase**: Raphael's orchestrator packages a repo as a tarball
+2. **Mapper call**: Tarball is POSTed to `orin-nano:8003/map`
+3. **Response**: Structured JSON + Markdown returned to the orchestrator
+4. **Surgeon phase**: The AI uses the compact map to plan and execute targeted code edits
 
 ---
 
@@ -127,16 +127,20 @@ This avoids the cost and context-window limitations of sending entire files to t
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of source code structure. The mapper builds ASTs to summarize code without sending full files to the LLM. |
-| **API** | Application Programming Interface | The service exposes HTTP endpoints (`/health`, `/map`) that other Raphael components call programmatically. |
-| **LRU** | Least Recently Used | The cache eviction policy — when the 16-entry cache is full, the oldest-accessed entry is dropped to make room. |
-| **LLM** | Large Language Model | The AI model that consumes the mapper's Markdown output to understand codebases before making edits. |
-| **SHA-256** | Secure Hash Algorithm 256-bit | Used to fingerprint tarball contents for cache lookups — identical repos produce identical digests. |
-| **JSON** | JavaScript Object Notation | The response format — structured key-value data that both machines and humans can read. |
-| **YAML** | YAML Ain't Markup Language | A config file format the mapper parses alongside JSON to build the Config Key Map. |
-| **CSS** | Cascading Style Sheets | Front-end styling files parsed to extract selectors and properties for the Web Contract Map. |
-| **JS** | JavaScript | Client-side scripting files parsed for function declarations and exports. |
-| **HTTP** | HyperText Transfer Protocol | The communication protocol — the mapper is an
+| **AST** | Abstract Syntax Tree | The core data structure — a tree representation of code structure that lets the AI understand code without reading every line |
+| **API** | Application Programming Interface | The `/map` and `/health` endpoints that expose mapper functionality |
+| **LRU** | Least Recently Used | The cache eviction strategy — oldest unused entries are dropped when the 16-entry limit is hit |
+| **SHA-256** | Secure Hash Algorithm 256-bit | Used to fingerprint tarballs for cache deduplication |
+| **JSON** | JavaScript Object Notation | The structured response format returned to the AI pipeline |
+| **YAML** | YAML Ain't Markup Language | Config file format parsed by the config parser |
+| **venv** | Virtual Environment | Isolated Python environment preventing dependency conflicts with other services |
+| **IaC** | Infrastructure as Code | The Ansible playbook approach — mapper deployment is declarative and reproducible |
+| **LRU Cache** | Least Recently Used Cache | In-memory store that avoids re-parsing identical repos, saving compute on resource-constrained hardware |
+| **Tarball** | Tape Archive | The compressed repository format uploaded to the mapper for parsing |
+| **Systemd** | System Daemon | The init system managing `raphael-mapper.service` lifecycle (start, restart, enable) |
+| **FastAPI** | FastAPI Web Framework | Modern Python web framework providing async request handling and automatic docs |
+| **LLM** | Large Language Model | The downstream consumer of mapper output — receives compact Markdown instead of raw source files |
+| **Token** | LLM Token | Unit of text the AI processes; mapper reduces token usage from ~50k+ (full repo) to ~1.5k–3k |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 05:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:07 AM EST.*
