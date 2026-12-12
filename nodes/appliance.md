@@ -56,17 +56,20 @@ Three baseline services are enabled and started by the playbook:
 | `acpid` | ACPI event daemon (power-button handling) |
 | `syslog` | System logging (Alpine's built-in syslogd) |
 
-No application-level services are currently defined or detected. The `services.defined` and `services.detected` arrays in the node YAML are both empty.
+No application-level services are defined or detected. The `services.defined` and `services.detected` arrays in the node YAML are both empty.
 
 ---
 
-## What Each Component Does (Plain English)
+## Role & Future Plans
 
-- **`dnsmasq`** — A lightweight DNS forwarder and DHCP server. Installed but not yet enabled as a service; likely staged for future network utility work.
-- **`iptables`** — Packet-filter firewall rules. Provides network-level access control; installed as a security baseline.
-- **`dosfstools` / `e2fsprogs`** — Utilities for creating and checking FAT32 and ext filesystems. Useful for SD-card or USB maintenance on the Pi.
-- **`python3` + `py3-pip` + `py3-virtualenv`** — Python runtime and package tooling, required for Ansible module execution on the target node.
-- **`openssl`** — TLS/crypto library and CLI for certificate operations.
+| Field | Value |
+|---|---|
+| **Defined role** | `diskless-alpine-node` |
+| **Detected role** | `diskless-alpine-node` |
+| **Future role** | `seaweedfs-volume` |
+| **Drift** | None |
+
+The node is currently aligned with its defined role. The future role `seaweedfs-volume` indicates a planned expansion where this Pi will host a **SeaweedFS** volume server — a distributed, S3-compatible object store. This would require adding a block device (currently none are detected) and deploying a SeaweedFS volume service unit.
 
 ---
 
@@ -74,39 +77,28 @@ No application-level services are currently defined or detected. The `services.d
 
 ### Ansible Playbook
 
-The node is provisioned by `appliance.yml` in the `homelab-iac` repository:
+The node is provisioned via the playbook `appliance.yml` in the `homelab-iac` repository. Key details:
 
-```yaml
-- name: Configure lightweight Alpine appliance node
-  hosts: appliance
-  become: true
-```
-
-The playbook uses `community.general.apk` (Alpine's package manager) to install packages, then configures sudo and enables OpenRC services. It targets the `appliance` host group defined in `inventory.json`.
+- **Target host:** `appliance` (resolved from `inventory.json`)
+- **Privilege escalation:** `become: true` (runs as root)
+- **Package manager:** `community.general.apk` (Alpine's `apk` module)
+- **Idempotency:** All tasks use `state: present` / `state: started` with validation (`visudo -cf %s`) to ensure safe re-runs
 
 ### Deployment Flow
 
-1. **Node Selection** — `appliance` is listed in the homelab inventory alongside `pihole`, `ai-master`, `agx-orin`, `worker-01`, and others.
-2. **Directory Prep** — Create `/opt/<service>` if deploying future workloads.
-3. **Deploy** — Run `ansible-playbook appliance.yml` from the control node.
-4. **Verify** — Check `rc-service sshd status` and review logs.
+1. **Node selection** — `appliance` is listed in the homelab inventory alongside other nodes (`pihole`, `ai-master`, `agx-orin`, `worker-01`, etc.).
+2. **Directory prep** — For future services, a directory under `/opt/<service>` would be created per the Service Bringup SOP.
+3. **Playbook run** — `ansible-playbook appliance.yml` installs packages, configures sudo, and enables OpenRC services.
+4. **Verification** — Post-deploy, SSH connectivity and service status are confirmed.
+5. **Git commit** — Any playbook or inventory changes are committed to `homelab-iac`.
 
-### Role & Future Plans
+### Network Wiring
 
-Per the node YAML in `profile_infra.yaml`:
-
-| Field | Value |
-|---|---|
-| Role (defined) | `diskless-alpine-node` |
-| Role (future) | `seaweedfs-volume` |
-| Drift | `none` |
-| Status | `active` |
-
-The node is currently **drift-free** — its defined state matches detected reality. When promoted to a SeaweedFS volume node, it will need a new playbook task to install the SeaweedFS volume server binary, open the appropriate port, and register an OpenRC service unit.
+The node is reachable at `192.168.1.167` on the local LAN via `eth0`. SSH is the primary access method. No application ports are open since no services are running. The `dnsmasq` and `iptables` packages are installed but not configured as active services — they are available for future network utility roles.
 
 ### Data Flow
 
-Currently, `appliance` has **no inbound or outbound service traffic** beyond SSH management. It does not run any listeners on application ports. Once SeaweedFS is deployed, it will expose a volume server port (typically `8080`) for chunk storage and replication with other SeaweedFS nodes in the cluster.
+Currently, `appliance` has **no inbound or outbound data flows** to other homelab services. It is an isolated utility node. When the future `seaweedfs-volume` role is activated, it will participate in distributed storage traffic with other cluster nodes.
 
 ---
 
@@ -114,19 +106,17 @@ Currently, `appliance` has **no inbound or outbound service traffic** beyond SSH
 
 | TLA / Term | Full Name | Why It Matters Here |
 |---|---|---|
-| **ACPI** | Advanced Configuration and Power Interface | The `acpid` daemon handles power events (e.g., shutdown button) on the Pi. |
-| **DHCP** | Dynamic Host Configuration Protocol | `dnsmasq` can provide DHCP; relevant if `appliance` takes on network utility roles. |
-| **DNS** | Domain Name System | `dnsmasq` also forwards DNS queries; a lightweight resolver for the lab. |
-| **IaC** | Infrastructure as Code | The entire node is provisioned declaratively via Ansible playbooks in `homelab-iac`. |
-| **NIC** | Network Interface Card | The Pi's `eth0` port is its primary network path at 1 Gb/s. |
-| **OpenRC** | Open Run-C init system | Alpine's service manager (lighter than systemd); manages `sshd`, `acpid`, `syslog`. |
-| **PCI** | Peripheral Component Interconnect | No PCI devices detected — confirms the diskless, minimal-hardware nature of this node. |
-| **SOP** | Standard Operating Procedure | The service bringup SOP governs how new services are deployed to `appliance`. |
-| **SSH** | Secure Shell | The primary remote-access and Ansible transport mechanism. |
-| **TLS** | Transport Layer Security | `openssl` provides the crypto primitives for encrypted communications. |
-| **USB** | Universal Serial Bus | `usb0` is a USB gadget interface (unused), showing the Pi can act as a USB device. |
-| **VLAN** | Virtual Local Area Network | Not currently configured, but `iptables` and `dnsmasq` are staged for network segmentation work. |
-| **YAML** | Yet Another Markup Language | The configuration format for Ansible playbooks and node profiles. |
+| **SOP** | Standard Operating Procedure | The homelab follows a documented SOP for bringing up new services on any node, including `appliance`. |
+| **ACPI** | Advanced Configuration and Power Interface | `acpid` handles power events (e.g., shutdown button) on the Pi. |
+| **NIC** | Network Interface Card | The Pi has three NICs (eth0, usb0, wlan0); only eth0 is active. |
+| **S3** | Simple Storage Service (AWS) | SeaweedFS provides an S3-compatible API; the future role would expose object storage. |
+| **SSH** | Secure Shell | The primary remote-access protocol; `sshd` is the only enabled network service. |
+| **IaC** | Infrastructure as Code | The entire node config lives in `appliance.yml` — no manual setup. |
+| **Drift** | Configuration Drift | The node YAML tracks whether defined intent matches detected reality; `appliance` has zero drift. |
+| **OpenRC** | Open Run Command | Alpine's init system (lighter than systemd); manages service startup/shutdown. |
+| **APK** | Alpine Package Keeper | Alpine's package manager, analogous to `apt` or `dnf`. |
+| **MAC** | Media Access Control | Unique hardware address for each network interface. |
+| **Gb/s** | Gigabits per second | eth0 operates at 1 Gb/s link speed. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:49 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:34 AM EST.*
