@@ -32,79 +32,77 @@ This page documents the automated pipeline for building and maintaining the **Ra
 
 ---
 
-## 2. What Each Script & Service Does
+## 2. What Each Script Does (Plain English)
 
 ### `curate_refs.py` — General Curation Pipeline
 
-This is the main curation script. It processes raw `.wav` files through a quality-gated pipeline:
+1. **Pre-screening:** Scans all `.wav` files in `raw/`, computes duration, RMS energy, and SNR (signal-to-noise ratio) using frame-level analysis. Clips must be 4–11 seconds with a score that penalizes deviation from the ideal ~6.5s target.
+2. **Shortlisting:** Top 25 clips by score advance to the next stage.
+3. **Vocal stem isolation:** Runs **UVR-MDX-NET-Inst_HQ_3** (a high-quality music source separation model) via `audio-separator` to split vocals from background music/noise.
+4. **Transcription:** Sends each isolated vocal stem to the local STT service at `127.0.0.1:8001` (OpenAI-compatible `/v1/audio/transcriptions` endpoint) to get a text transcript.
+5. **Output:** Cleaned, denoised clips land in `curated/` ready for training.
 
-1. **Pre-screening** — Every raw WAV is analyzed for duration (must be 4–11 s) and signal-to-noise ratio (SNR). A composite score (`snr_db − duration_penalty`) ranks clips; only the **top 25** advance.
-2. **Vocal stem isolation** — The shortlisted clips are fed through **UVR-MDX-NET-Inst_HQ_3** (via `audio-separator`) to strip instrumental/background audio and extract clean vocal stems.
-3. **Denoising & normalization** — Each isolated vocal stem is processed with `ffmpeg`: highpass filter at 85 Hz, FFT denoise (`afftdn`), loudness normalization to −16 LUFS, resampled to **32 kHz mono PCM S16LE**.
-4. **Transcription** — Cleaned clips are sent to the local **STT service** at `127.0.0.1:8001` via a multipart HTTP POST to `/v1/audio/transcriptions`. The returned text is stored alongside the clip.
-5. **Output** — Final clips land in `/opt/raphael-tts-dataset/curated/` with a JSON manifest.
+### `filter_pure_sage.py` — Character-Specific Mining
 
-### `filter_pure_sage.py` — Character-Specific Clip Miner
-
-This script targets clips where the speaker delivers lines in the **Great Sage** persona (formal, robotic speech patterns). It uses two regex filters:
-
-- **`SAGE_START_RE`** — Matches lines beginning with Great Sage signature phrases ("Notice", "Answer", "Confirmed", "Analysis", etc.).
-- **`RIMURU_NOISE_RE`** — Rejects clips containing casual/modern slang ("gonna", "dude", "awesome", etc.) that would contaminate the character dataset.
-
-It transcribes each raw clip using **faster-whisper** (`small.en` model, CPU int8) with word-level timestamps and VAD filtering, then applies both regex filters. Matching clips undergo the same MDX isolation + ffmpeg cleanup as `curate_refs.py` and are saved to `/opt/raphael-tts-dataset/pure_sage/` with a `pure_sage_manifest.json`.
+1. **Transcription with word timestamps:** Uses `faster-whisper` (small.en model, int8 quantized, CPU) with VAD filtering to get word-level timing.
+2. **Regex matching:** Filters clips that start with Great Sage–style phrases (e.g., "Notice", "Answer", "Confirmed", "Analysis complete") while excluding casual/Rimuru-noise words ("gonna", "dude", "slime").
+3. **Stem isolation + cleanup:** Same MDX separation, then `ffmpeg` applies highpass at 85 Hz, FFT denoise, loudness normalization (−16 LUFS), resamples to 32 kHz mono PCM.
+4. **Output:** Writes `pure_sage_manifest.json` with transcripts and file paths.
 
 ### `run_sage_finetune.py` — GPT-SoVITS Fine-Tuning
 
-This script assembles the final training set and runs the full GPT-SoVITS v2 fine-tuning pipeline in **5 stages**:
-
-1. **Clip preparation** — Copies 8 specific isolated vocal stems into `train_sage/wavs/`, applies highpass at 80 Hz, resamples to 32 kHz mono, and writes a `train.list` file mapping each clip to its transcript.
-2. **Phoneme & BERT feature extraction** — Runs GPT-SoVITS's data preparation using Chinese-RoBERTa and Chinese-HuBERT pretrained models.
-3. **S1 (text-to-semantic) training** — Fine-tunes the BERT-based text encoder.
-4. **S2 (semantic-to-mel) training** — Fine-tunes the VITS-based acoustic model.
-5. **Weight export** — Copies final checkpoints to `/opt/gpt-sovits/custom_weights/`.
-
-### STT Service (`127.0.0.1:8001`)
-
-A local speech-to-text API running on orin-nano. It exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint. Both `curate_refs.py` and the curation pipeline use it to generate ground-truth transcripts for each audio clip.
+1. **Training list assembly:** Takes 8 hand-picked clips from `isolated/`, normalizes them (highpass 80 Hz, 32 kHz mono), and writes a `train.list` file mapping audio paths to transcripts.
+2. **5-stage pipeline:** Extracts phonemes & BERT features → prepares HuBERT features → trains S2G (semantic-to-mel) → trains S2D (duration predictor) → trains S1 (text-to-semantic).
+3. **Pretrained models:** Uses GPT-SoVITS v2 pretrained checkpoints (`s2G2333k.pth`, `s2D2333k.pth`, `s1bert25hz`), Chinese RoBERTa for BERT features, and Chinese HuBERT for audio features.
+4. **Output:** Fine-tuned weights saved to `/opt/gpt-sovits/custom_weights/`.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It's Wired Together
 
-### Deployment Flow
-
-All playbooks target **orin-nano** via Ansible over SSH:
-
-- **`curate-raphael-refs.yml`** creates the venv at `/opt/raphael-tts-dataset/venv/`, installs `numpy<2`, `onnxruntime`, and `audio-separator[cpu]`, copies `curate_refs.py` from the repo's `files/` directory, and executes it.
-- **`mine-sage-dataset.yml`** copies `mine_and_align_sage.py` from `playbooks/scripts/` to the dataset root and runs it with the dataset venv's Python.
-- **`inspect-tts-env.yml`** uses `ansible.builtin.fetch` to pull `curate_refs.py` and `filter_pure_sage.py` from orin-nano to `/tmp/orin-tts-inspect/` on the control node for offline review.
-
-### Data Flow Diagram
+### Data Flow
 
 ```
 raw/*.wav
   │
-  ├─► curate_refs.py ──► pre-screen (SNR + duration)
-  │                         │
-  │                    top 25 clips
-  │                         │
-  │                    MDX vocal isolation ──► isolated/*(Vocals)*.wav
-  │                         │
-  │                    ffmpeg denoise + 32kHz norm
-  │                         │
-  │                    STT @ 127.0.0.1:8001 ──► transcript
-  │                         │
-  │                    curated/ + manifest.json
+  ├─► curate_refs.py ──► isolated/ ──► curated/
+  │         │
+  │         └─► STT API (127.0.0.1:8001)
   │
-  ├─► filter_pure_sage.py ──► faster-whisper transcription
-  │                         │
-  │                    regex filter (SAGE vs RIMURU)
-  │                         │
-  │                    MDX isolation + ffmpeg cleanup
-  │                         │
-  │                    pure_sage/ + pure_sage_manifest.json
+  ├─► filter_pure_sage.py ──► pure_sage/ + manifest.json
+  │         │
+  │         └─► faster-whisper (local, CPU)
   │
-  └─► run_sage_finetune.py ──► assemble train_sage/
+  └─► run_sage_finetune.py ──► train_sage/ ──► custom_weights/
+            │
+            └─► GPT-SoVITS v2 (GPU, orin-nano)
+```
+
+### Deployment Details
+
+- **Ansible** copies Python scripts to `orin-nano` and executes them via the dedicated venv.
+- **Dependencies** installed by `curate-raphael-refs.yml`: `numpy<2`, `onnxruntime`, `audio-separator[cpu]`.
+- **`inspect-tts-env.yml`** uses `ansible.builtin.fetch` to pull `curate_refs.py` and `filter_pure_sage.py` back to the control node for review — a read-only inspection workflow.
+- **`mine-sage-dataset.yml`** deploys `mine_and_align_sage.py` and runs it, capturing stdout for a mining summary.
+- **No systemd units** — these are on-demand playbooks, not daemons. The STT service at port 8001 is the only persistent service dependency.
+- **GPU usage:** `run_sage_finetune.py` sets `_CUDA_VISIBLE_DEVICES=0` and `is_half=False` (full precision) for training on orin-nano's GPU.
+
+### Key Ports & Endpoints
+
+- **STT API:** `127.0.0.1:8001` — OpenAI-compatible transcription endpoint (multipart form-data upload, returns JSON with `text` field).
+- **No external network calls** — all processing is local to orin-nano.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:54 AM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **TTS** | Text-to-Speech | The end goal — training a voice model that speaks like Raphael |
+| **STT** | Speech-to-Text | Used to transcribe audio clips for alignment and filtering |
+| **SNR** | Signal-to-Noise Ratio | Quality metric; higher SNR = cleaner audio for training |
+| **RMS** | Root Mean Square | Measures audio energy/loudness per frame |
+| **MDX** | Music Demixing (UVR-MDX-NET)
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:39 AM EST.*
