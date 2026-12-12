@@ -41,8 +41,8 @@ The Tier-0 layer is the fast-triage and edge-compute stratum of the homelab. It 
 |---------|------|----------|
 | `raphael-stt` | `8001` | Speech-to-text (faster-whisper `small.en`, int8) |
 | `raphael-tts` | `8880` | Text-to-speech (Kokoro-82M ONNX) |
-| `qdrant` | `6333` | Vector database for RAG retrieval |
-| `raphael-rag` | `8002` | RAG API server (FastAPI) |
+| Qdrant | `6333` | Vector database for RAG retrieval |
+| `raphael-rag` | `8002` | RAG API server (retrieval-augmented generation) |
 
 ---
 
@@ -50,72 +50,73 @@ The Tier-0 layer is the fast-triage and edge-compute stratum of the homelab. It 
 
 ### Appliance Node
 
-The Raspberry Pi 4 acts as a **network utility box**. It runs `dnsmasq` for lightweight DNS/DHCP, `iptables` for firewall rules, and standard system services. It is the homelab's "always-on" low-power node for edge tasks like wake-on-LAN, DNS caching, or packet filtering. The `maynard` user has full passwordless sudo for automated Ansible management.
+The Raspberry Pi 4 acts as a **network utility box**. It runs `dnsmasq` for lightweight DNS/DHCP, `iptables` for firewall rules, and standard system services (`sshd` for remote access, `acpid` for power-button events, `syslog` for logging). It is intentionally minimal—no GPU, no LLM—just reliable edge networking.
 
-### Raphael Router (`raphael-router`)
+### Tier-0 Router (`raphael-router`)
 
-The router is a **fast intent classifier**. It receives every incoming user request, classifies its complexity and domain, then decides whether to handle it locally or escalate to Tier-1 (Z170N) or Tier-2 (AGX Orin). Running Qwen2.5-3B quantized to 4-bit, it achieves sub-second inference on the Orin Nano's GPU. The 8192-token context window is sufficient for routing prompts without bloating KV-cache memory.
+This is the **front-door classifier** for the entire homelab AI stack. When a user or automation sends a request, the router LLM (Qwen2.5-3B) inspects the prompt in under a second and decides which Tier-1 or Tier-2 model should handle it. It uses a 3B-parameter quantized model with full GPU offload to keep latency low. The `llama-server` binary exposes an OpenAI-compatible API on port `8085`.
 
 ### STT Sidecar (`raphael-stt`)
 
-Converts spoken audio into text using **faster-whisper** with the `small.en` model at int8 precision. It includes a homelab vocabulary prompt so that proper nouns like "SeaweedFS," "Proxmox," and "Tailscale" are transcribed correctly rather than phonetically mangled. Exposes an OpenAI-compatible `/v1/audio/transcriptions` endpoint.
+Converts spoken audio into text using **faster-whisper** (a CTranslate2-optimized Whisper implementation). The `small.en` model runs at int8 quantization for speed. A custom homelab vocabulary prompt ensures technical terms like "SeaweedFS," "Proxmox," and "Tailscale" are transcribed correctly rather than phonetically mangled.
 
 ### TTS Sidecar (`raphael-tts`)
 
-Generates speech from text using **Kokoro-82M** (ONNX format). A custom DSP profile (`raphael_dsp.json`) applies pitch lift, pre-emphasis, and multi-tap reverb to give Raphael's voice a distinct character. Runs via FastAPI/Uvicorn on port 8880.
+Generates speech from text using **Kokoro-82M**, a compact ONNX-based TTS model. A custom DSP parameter file (`raphael_dsp.json`) applies pitch lifting, pre-emphasis, and multi-tap reverb to give Raphael's voice a distinctive character.
 
-### Qdrant + Raphael RAG API
+### Qdrant + RAG API (`raphael-rag`)
 
-**Qdrant** is the vector database storing embeddings of all homelab documentation, code, and lessons. The **RAG API** (port 8002) provides retrieval-augmented generation endpoints—embedding queries, searching Qdrant, and returning relevant context chunks for downstream LLM consumption.
+Qdrant is the **vector database** that stores document embeddings for retrieval-augmented generation. The RAG API on port `8002` handles embedding queries, searching Qdrant for relevant chunks, and assembling context for the LLM. This is the knowledge backbone that lets Raphael answer questions about your infrastructure.
 
 ---
 
-## 3. How It's Deployed & Wired Together
+## 3. How It Is Deployed & Wired Together
 
 ### Playbook Architecture
+
+Three Ansible playbooks manage Tier-0:
 
 | Playbook | Target | Purpose |
 |----------|--------|---------|
 | `appliance.yml` | `appliance` | Baseline Alpine config |
 | `deploy_tier0_router.yml` | `agx-orin` → `orin-nano` | Router LLM deployment |
-| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Sidecar consolidation |
+| `migrate-tier0-to-orin-nano.yml` | `orin-nano` | Sidecar migration |
 
 ### Router Deployment Flow
 
-1. **Binary transfer:** `deploy_tier0_router.yml` first archives precompiled ARM64 SM87 `llama-server` binaries from `agx-orin` (`/opt/llama.cpp/build/bin`), fetches them to the control plane (`ai-master`), then pushes to `orin-nano`.
-2. **Model download:** The playbook pulls `Qwen2.5-3B-Instruct-Q4_K_M.gguf` from Hugging Face directly onto the Orin Nano's NVMe (`/opt/models/`).
-3. **Systemd unit:** A `raphael-router.service` unit is written to `/etc/systemd/system/`, configured with `Restart=always`, `RestartSec=5`, and full GPU offload. It binds `0.0.0.0:8085`.
-4. **Environment:** `LD_LIBRARY_PATH` includes both the llama build directory and `/usr/local/cuda/lib64` for CUDA runtime access.
+1. **Package binaries** from `agx-orin`: The playbook archives `/opt/llama.cpp/build/bin` (precompiled ARM64 SM87 binaries) and fetches them to the control plane.
+2. **Deploy to Orin Nano**: Unarchives binaries to `/opt/llama.cpp/build/`, downloads the Qwen2.5-3B GGUF model from Hugging Face to `/opt/models/`.
+3. **Systemd unit**: Creates `raphael-router.service` with `LD_LIBRARY_PATH` pointing to the build directory and CUDA libraries. The service runs as `maynard`, restarts on failure with a 5-second delay.
 
 ### Sidecar Migration Flow
 
-The `migrate-tier0-to-orin-nano.yml` playbook:
+1. **System dependencies**: Installs `ffmpeg`, `libsndfile1`, Python venv tooling via `apt`.
+2. **Directory structure**: Creates `/opt/raphael-multimodal/` (STT/TTS) and `/opt/raphael-rag/` (Qdrant storage + cache) on NVMe.
+3. **Python environment**: Creates an isolated venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, `uvicorn`.
+4. **Model staging**: Copies Kokoro-82M ONNX model and voice bundle from `ai-master` (`/tmp/kokoro-stage/`).
+5. **Server scripts**: Writes FastAPI server code with health endpoints and transcription/synthesis routes.
 
-1. Installs system audio dependencies (`ffmpeg`, `libsndfile1`) and Python tooling.
-2. Creates the directory tree under `/opt/raphael-multimodal/` (STT, TTS, Kokoro) and `/opt/raphael-rag/` (Qdrant storage, cache).
-3. Builds an isolated Python venv at `/opt/raphael-multimodal/venv` with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, and `uvicorn`.
-4. Copies the Kokoro-82M ONNX model and voice bundle from `ai-master` staging.
-5. Writes the STT server script with homelab vocabulary biasing and the TTS DSP configuration.
-
-### Data Flow Summary
+### Data Flow
 
 ```
-User Audio → STT (8001) → Text → Router (8085) → Intent Classification
-                                                      ↓
-                                          Tier-1 (Z170N) or Tier-2 (AGX)
-                                                      ↓
-                                          Response → TTS (8880) → Audio Out
+User Request → raphael-router (:8085) → Intent Classification
+                                          ↓
+                    ┌─────────────────────┼─────────────────────┐
+                    ↓                     ↓                     ↓
+              Tier-1 (z170n)      Tier-2 (agx-orin)    raphael-rag (:8002)
+              Fast code/ops       Deep reasoning        + Qdrant (:6333)
 ```
 
-RAG retrieval (Qdrant `6333` + API `8002`) feeds context to any tier that needs documentation-grounded answers.
+Voice input flows: `raphael-stt` (:8001) → text → router → response → `raphael-tts` (:8880) → audio output.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| TLA | Full Name | Why It Matters Here |
-|-----|-----------|---------------------|
-| **GGUF** | GPT-Generated Unified Format
+| TLA / Term | Full Name | Why It Matters Here |
+|------------|-----------|---------------------|
+| **GGUF** | GPT-Generated Unified Format | The quantized model file format used by `llama-server`; enables efficient CPU/GPU inference of Qwen2.5-3B |
+| **STT** | Speech-to-Text | Converts
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:33 AM EST.*
