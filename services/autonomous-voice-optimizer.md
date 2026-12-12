@@ -28,29 +28,35 @@ The Autonomous Voice Optimizer is a self-tuning pipeline that continuously impro
 
 ### 1. Dataset Mining (`mine_and_align_sage.py`)
 
-Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`). This produces the raw material the TTS model trains on.
+Runs in its own virtualenv and extracts clean speech segments from source audio, aligning them into WAV files and a training list (`sage_train.list`). This produces the raw material the TTS model trains on — paired audio/text segments that teach the model how Raphael should sound.
 
-### 2. Nightly Evaluation Cycle
+### 2. Benchmark Prompts & Evaluation
 
-The optimizer synthesizes three benchmark prompts through the live TTS backend at `127.0.0.1:9880`, then scores each output on two axes:
+The optimizer uses a fixed set of **benchmark prompts** — three technical sentences that stress-test pronunciation of numbers, technical jargon, and cadence. Each nightly cycle synthesizes these prompts, then scores the output on two axes:
 
-- **Word Accuracy** — A dynamic-programming edit-distance metric comparing the STT transcription of the generated audio against the expected text.
-- **Audio Fingerprint** — A 48-dimensional spectral embedding (24 log-mel band means + 24 std-devs, L2-normalized) computed via FFT over 25 ms frames with a 10 ms hop. This fingerprint is compared across runs to detect drift or regression.
-
-Results are appended to `history.jsonl` for longitudinal tracking.
+- **Word Accuracy** — A dynamic-programming edit-distance metric (Levenshtein-style) comparing the expected text against what a STT pass transcribes back from the synthesized audio. This catches mispronunciations and dropped words.
+- **Audio Fingerprinting** — A spectral fingerprint (24-band log-mel-style vector from 25 ms frames with 10 ms hop) is computed for each generated WAV. This lets the optimizer detect drift between runs and compare candidate models against the current best.
 
 ### 3. Hyperparameter Grid Sweep
 
-The script uses `itertools` to iterate over combinations of GPT-SoVITS training hyperparameters (learning rate, batch size, epochs, etc.). For each combination it:
+The script uses `itertools` to iterate over combinations of TTS hyperparameters (e.g., speed, temperature, top-k/top-p sampling settings). For each combination it:
 
-1. Restarts the training service via `systemctl` (`svc_ctl` helper).
-2. Runs the GPT-SoVITS training pipeline with `PYTHONPATH` pointed at the repo and `GPT_SoVITS` package.
-3. Synthesizes the benchmark prompts with the new checkpoint.
-4. Scores them and records results.
+1. Restarts the GPT-SoVITS backend (`svc_ctl("restart", …)`) with the new config.
+2. Synthesizes the benchmark prompts via the backend API at `127.0.0.1:9880`.
+3. Scores each result (word accuracy + fingerprint similarity).
+4. Logs everything to `history.jsonl`.
 
-### 4. Best-Config Promotion
+### 4. Model Promotion
 
-When a new configuration scores higher than the current best (tracked in `best_voice_profile.json`), the optimizer copies the winning model weights into `/opt/gpt-sovits/custom_weights/` and updates the profile JSON. This makes the improvement live for downstream consumers — specifically the voice pipeline's Hop 2 neural voice conversion stage.
+When a candidate configuration scores better than the current best (tracked in `best_voice_profile.json`), the optimizer:
+
+- Copies the winning model weights into `/opt/gpt-sovits/custom_weights`.
+- Writes the new `best_voice_profile.json` snapshot.
+- Restarts the TTS service so the promoted weights go live immediately.
+
+### 5. Retraining Loop
+
+If mining produces new or updated audio, the optimizer triggers a GPT-SoVITS training run using the experiment name `raphael_sage`. Checkpoints land in `…/logs/raphael_sage/`. The optimizer then evaluates the new checkpoint against the existing best before deciding whether to promote.
 
 ---
 
@@ -58,42 +64,38 @@ When a new configuration scores higher than the current best (tracked in `best_v
 
 ### Service Control
 
-The optimizer manages systemd units directly via `sudo systemctl` calls (restart, stop, start). It does not run as a standalone systemd service itself — it is invoked manually or by a cron/scheduled job for nightly runs.
+The optimizer manages the TTS backend via `systemctl`:
+
+```python
+def svc_ctl(action: str, unit: str) ->
+    subprocess.run(["sudo", "/bin/systemctl", action, unit], check=True)
+```
+
+This means the GPT-SoVITS inference server runs as a **systemd unit** and the optimizer has passwordless sudo for restart/stop/start actions on that unit.
 
 ### Data Flow
 
-```
-Source Audio
-  → mine_and_align_sage.py (dataset venv)
-    → train_sage/wavs/ + sage_train.list
-      → GPT-SoVITS training (gpt-sovits venv, repo on PYTHONPATH)
-        → logs/raphael_sage/ checkpoints
-          → nightly eval synthesis via 127.0.0.1:9880
-            → history.jsonl + best_voice_profile.json
-              → custom_weights/ (promoted)
-```
+1. **Mining** → produces WAVs + `sage_train.list` in `/opt/raphael-tts-dataset/train_sage/`.
+2. **Training** → GPT-SoVITS consumes the training list, outputs checkpoints to `logs/raphael_sage/`.
+3. **Evaluation** → Optimizer hits `127.0.0.1:9880` (the running TTS API), synthesizes benchmark prompts, scores them.
+4. **Promotion** → Best weights copied to `custom_weights/`, profile JSON updated, service restarted.
+5. **History** → Every run appends a JSON line to `nightly_eval/history.jsonl` for longitudinal tracking.
 
-### Ports and Endpoints
+### Environment & Dependencies
 
-- **`127.0.0.1:9880`** — The GPT-SoVITS inference API. The optimizer hits this endpoint to synthesize benchmark audio during evaluation. This is the same backend that serves the voice pipeline's final output stage.
+- The optimizer sets `PYTHONPATH` to include both the repo root and the `GPT_SoVITS` subdirectory so imports resolve correctly.
+- It uses `numpy` for audio fingerprinting and spectral analysis.
+- It uses `yaml` for config parsing and `urllib` for HTTP calls to the TTS backend — no heavy frameworks needed.
+- Two separate virtualenvs are used: one for GPT-SoVITS inference/training, one for dataset mining. This isolates dependency conflicts.
 
-### Environment Isolation
+### Voice Pipeline Context
 
-Two separate Python virtualenvs prevent dependency conflicts:
+The optimizer tunes the **Hop 2** voice in the homelab's two-hop TTS pipeline:
 
-- `/opt/gpt-sovits/venv/` — GPT-SoVITS inference and training dependencies (PyTorch, CUDA libs, etc.)
-- `/opt/raphael-tts-dataset/venv/` — Dataset mining tools (audio processing, alignment libraries)
+- **Hop 1** (`orin-nano:8880`, `raphael-tts.service`): Kokoro-82M base prosody synthesis at 24 kHz.
+- **Hop 2** (`z170n:8890`, `raphael-rvc.service`): RVC v2 neural voice conversion using `great_sage_en.pth` + `great_sage_en.index` (IVF298, 40 kHz, 400 epochs on 68 verified clips).
 
-The optimizer script itself runs under the system Python (`#!/usr/bin/env python3`) and shells out to each venv's interpreter via `subprocess.run`.
-
-### Integration with the Voice Pipeline
-
-The promoted weights in `custom_weights/` feed into the broader Raphael voice pipeline:
-
-1. **Hop 1** (`orin-nano:8880`, `raphael-tts.service`): Kokoro-82M base prosody synthesis at 24 kHz.
-2. **Hop 2** (`z170n:8890`, `raphael-rvc.service`): RVC v2 neural voice conversion using `great_sage_en.pth` + `great_sage_en.index` (IVF298, 40 kHz, 400 epochs on 68 verified clips).
-
-The optimizer's nightly cycle ensures these downstream models stay tuned as new training data is mined or hyperparameters are re-evaluated.
+The GPT-SoVITS backend at port `9880` is the component this optimizer directly manages and tunes.
 
 ---
 
@@ -101,22 +103,15 @@ The optimizer's nightly cycle ensures these downstream models stay tuned as new 
 
 | TLA / Term | Full Name | Why It Matters Here |
 |------------|-----------|---------------------|
-| TTS | Text-to-Speech | The core capability being optimized — converting text into Raphael's voice |
-| STT | Speech-to-Text | Used in evaluation to transcribe generated audio back to text for word-accuracy scoring |
-| RVC | Retrieval-based Voice Conversion | Hop 2's neural conversion model that transforms base prosody into Raphael's target voice |
-| FFT | Fast Fourier Transform | The mathematical operation behind the audio fingerprint — converts time-domain audio into frequency bands for comparison |
-| JSONL | JSON Lines | The format of `history.jsonl` — one JSON object per line, ideal for append-only logs |
-| JSON | JavaScript Object Notation | Format of `best_voice_profile.json` — human-readable config snapshot |
-| API | Application Programming Interface | The HTTP interface at `:9880` that the optimizer calls to synthesize test audio |
-| venv | Virtual Environment | Python's built-in isolation mechanism — keeps conflicting dependencies separate |
-| L2 | L2 Norm (Euclidean) | Normalization applied to the audio fingerprint so comparisons are scale-invariant |
-| RMS | Root Mean Square | Used to identify active (non-silent) frames in the fingerprint calculation |
-| CUDA | Compute Unified Device Architecture | NVIDIA's GPU computing platform — required for model training and inference |
-| IVF | Inverted File Index | The index structure used by the RVC model for efficient audio retrieval during conversion |
-| DP | Dynamic Programming | The algorithm behind word-accuracy scoring (Levenshtein/edit-distance matrix) |
-| cron | Cron scheduler | Likely the trigger mechanism for nightly runs (time-based job scheduling) |
-| systemd | System and Service Manager | Linux init system — the optimizer controls training/inference units via `systemctl` |
-| PYTHONPATH | Python Path | Environment variable telling Python where to find modules — set
+| **TTS** | Text-to-Speech | The core capability being optimized — converting text into Raphael's voice |
+| **STT** | Speech-to-Text | Used in evaluation to transcribe synthesized audio back to text for word-accuracy scoring |
+| **RVC** | Retrieval-based Voice Conversion | The neural voice conversion model (Hop 2) that gives Raphael his distinctive timbre |
+| **IVF** | Inverted File Index | The index structure used by the RVC model (`IVF298`) for efficient voice similarity retrieval |
+| **WAV** | Waveform Audio File | The audio container format used throughout training and evaluation |
+| **JSONL** | JSON Lines | Append-only log format for `history.jsonl` — one JSON object per line, ideal for streaming/append workloads |
+| **API** | Application Programming Interface | The HTTP endpoint at `127.0.0.1:9880` the optimizer calls to synthesize audio |
+| **GPU** | Graphics Processing Unit | Required for RVC inference and GPT-SoVITS training (CUDA-accelerated) |
+| **VRAM** | Video RAM | GPU memory — the RVC service co-resides with llama-server at ~10.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 02:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 06:45 PM EST.*
