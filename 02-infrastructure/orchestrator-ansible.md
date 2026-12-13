@@ -28,70 +28,37 @@ The `inventory.json` file dynamically maps hostnames to IP addresses and connect
 
 ### Playbooks & Roles
 
-Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router node.
-
-### Example Playbook
-
-Here is an example of a simple Ansible playbook that sets up a basic web server:
-
-```yaml
----
-- name: Set up a basic web server
-  hosts: webservers
-  become: yes
-  tasks:
-    - name: Install Apache
-      apt:
-        name: apache2
-        state: present
-
-    - name: Ensure Apache is running
-      service:
-        name: apache2
-        state: started
-        enabled: yes
-```
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router for the Sensory & RAG Hub.
 
 ## Deployment & Wiring
 
 ### Ports
 
-The following ports are used in the homelab:
-
-- **80**: HTTP traffic
-- **443**: HTTPS traffic
-- **22**: SSH access
+- **22** — SSH for remote access.
+- **80** — HTTP for web services.
+- **443** — HTTPS for secure web services.
 
 ### Systemd Services
 
-The following systemd services are used to manage the homelab's infrastructure:
-
-- **raphael-web**: The control plane web interface
-- **ansible-controller**: The Ansible controller service
+- **`ansible.service`** — Manages the Ansible controller service.
+- **`raphael-web.service`** — Manages the Raphael control plane service.
 
 ### Playbooks
 
-Ansible playbooks are used to deploy and manage the homelab's infrastructure. Playbooks are written in YAML and are organized into roles. Each role is responsible for a specific aspect of the infrastructure.
-
-### Example Playbook Deployment
-
-To deploy the `llama-server` role, you would run the following command:
-
-```bash
-ansible-playbook -i inventory.json roles/llama-server/main.yml
-```
+The `homelab-iac` repository contains a series of Ansible playbooks that are used to provision and manage the homelab's infrastructure. These playbooks are executed on the control plane node `ai-master` and are designed to be idempotent, meaning they can be run multiple times without causing any harm.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool used to configure and manage infrastructure.
-- **Cluster 3-State Model**: A model that evaluates nodes for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
-- **Inventory File**: A file that maps hostnames to IP addresses and connection details.
-- **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role**: A self-contained set of tasks and variables that can be reused in multiple playbooks.
-- **Playbook**: A script written in YAML that defines a series of tasks to be executed on one or more hosts.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Port**: A communication endpoint on a network device.
-- **SSH**: A network protocol that provides secure remote login and other network services over an insecure network.
+- **Ansible** — An open-source automation tool used for configuration management, application deployment, and task automation.
+- **Cluster 3-State Model** — A model that evaluates nodes for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Inventory File** — A file that maps hostnames to IP addresses and connection details.
+- **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
+- **Role** — A self-contained set of tasks and variables that can be reused in Ansible playbooks.
+- **Playbook** — A script written in YAML that defines a series of tasks to be executed by Ansible.
+- **Systemd** — A system and service manager for Linux operating systems.
+- **SSH** — A network protocol that provides secure encrypted communication between two networked computers.
+- **HTTP** — A protocol for transferring data over the World Wide Web.
+- **HTTPS** — A protocol for transferring data over the World Wide Web with security features.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:15 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:56 PM EST.*
