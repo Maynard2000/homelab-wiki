@@ -29,98 +29,130 @@ This design ensures that simple queries are handled efficiently while complex ta
 
 | Setting | Value |
 |---------|-------|
-| LLM_HOST | `127.0.0.1` |
-| LLM_PORT | `8080` |
-| MODEL | `qwen2.5-coder-14b` |
-| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| ORIN_HOST | `192.168.1.128` |
-| ORIN_NANO_HOST | `192.168.1.116` |
-| ROUTER_URL | `http://192.168.1.116:8085/v1` |
-| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
-| VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
-| SSH_USER | `ubuntu` |
-| SSH_KEY_PATH | `<redacted>` |
-| PXE_HOST | `127.0.0.1` |
-| PXE_HTTP_PORT | `8081` |
-| MAPPER_URL | `http://192.168.1.116:8003` |
-| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
+| Hostname | `orin-nano` |
+| IP | `192.168.1.116` |
+| Model | Qwen2.5-3B-Instruct |
+| Port | `8085` |
+| Environment Variables | `LLM_HOST=127.0.0.1`, `LLM_PORT=8080`, `API_URL=http://127.0.0.1:8080/v1`, `MODEL=qwen2.5-coder-14b`, `ORIN_NANO_MODEL=/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| LLM_HOST | `127.0.0.1` |
-| LLM_PORT | `8080` |
-| MODEL | `qwen2.5-coder-7b` |
-| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| ORIN_HOST | `192.168.1.128` |
-| ORIN_NANO_HOST | `192.168.1.116` |
-| ROUTER_URL | `http://192.168.1.116:8085/v1` |
-| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
-| VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
-| SSH_USER | `ubuntu` |
-| SSH_KEY_PATH | `<redacted>` |
-| PXE_HOST | `127.0.0.1` |
-| PXE_HTTP_PORT | `8081` |
-| MAPPER_URL | `http://192.168.1.116:8003` |
-| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
+| Hostname | `maynard-Z170N-Gaming-5` |
+| IP | `192.168.1.103` |
+| Model | Qwen2.5-Coder-7B |
+| Port | `8080` |
+| Environment Variables | `LLM_HOST=127.0.0.1`, `LLM_PORT=8080`, `API_URL=http://127.0.0.1:8080/v1`, `MODEL=qwen2.5-coder-7B`, `Z170N_MODEL=qwen2.5-coder-7b` |
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| LLM_HOST | `127.0.0.1` |
-| LLM_PORT | `8080` |
-| MODEL | `qwen4-35b-a3b-ud-iq4_xs` |
-| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| ORIN_HOST | `192.168.1.128` |
-| ORIN_NANO_HOST | `192.168.1.116` |
-| ROUTER_URL | `http://192.168.1.116:8085/v1` |
-| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
-| VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
-| SSH_USER | `ubuntu` |
-| SSH_KEY_PATH | `<redacted>` |
-| PXE_HOST | `127.0.0.1` |
-| PXE_HTTP_PORT | `8081` |
-| MAPPER_URL | `http://192.168.1.116:8003` |
-| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
+| Hostname | `agx-orin` |
+| IP | `192.168.1.128` |
+| Model | Qwen4-35B-A3B-UD-IQ4_XS |
+| Port | `8080` |
+| Environment Variables | `LLM_HOST=127.0.0.1`, `LLM_PORT=8080`, `API_URL=http://127.0.0.1:8080/v1`, `MODEL=qwen4-35b-a3b-ud-iq4_xs`, `ORIN_MODEL=/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
 
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **orin-nano (Tier-0)**: 8085 (Router), 8080 (llama-server)
-- **maynard-Z170N-Gaming-5 (Tier-1)**: 8080 (llama-server)
-- **agx-orin (Tier-2)**: 8080 (llama-server)
+- **Tier-0 (`orin-nano`)**: Port `8085` for triage router.
+- **Tier-1 (`maynard-Z170N-Gaming-5`)**: Port `8080` for llama-server.
+- **Tier-2 (`agx-orin`)**: Port `8080` for llama-server.
 
-### systemd Services
+### Systemd Services
 
-#### orin-nano (Tier-0)
+- **Tier-0 (`orin-nano`)**:
+  ```ini
+  [Unit]
+  Description=Triage Router
+  After=network.target
 
-```ini
-[Unit]
-Description=llama-server for Tier-0
-After=network.target
+  [Service]
+  User=ubuntu
+  ExecStart=/usr/bin/python3 /path/to/router_triage.py
+  Restart=always
 
-[Service]
-User=ubuntu
-ExecStart=/usr/local/bin/llama-server --model /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf --port 8080
-Restart=always
+  [Install]
+  WantedBy=multi-user.target
+  ```
 
-[Install]
-WantedBy=multi-user.target
-```
+- **Tier-1 (`maynard-Z170N-Gaming-5`)**:
+  ```ini
+  [Unit]
+  Description=llama-server
+  After=network.target
 
-#### maynard-Z170N-Gaming-5 (Tier-1)
+  [Service]
+  User=ubuntu
+  ExecStart=/usr/bin/llama-server --model /opt/models/Qwen2.5-Coder-7B.gguf --port 8080
+  Restart=always
 
-```ini
-[Unit]
-Description=llama-server for Tier-1
-After=network.target
+  [Install]
+  WantedBy=multi-user.target
+  ```
 
-[Service]
-User=ubuntu
-ExecStart
+- **Tier-2 (`agx-orin`)**:
+  ```ini
+  [Unit]
+  Description=llama-server
+  After=network.target
+
+  [Service]
+  User=ubuntu
+  ExecStart=/usr/bin/llama-server --model /opt/models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --port 8080
+  Restart=always
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+
+### Playbooks
+
+- **Deploy Playbook (`deploy.yml`)**:
+  ```yaml
+  ---
+  - name: Deploy llama-server inference backends
+    hosts: all
+    become: yes
+    tasks:
+      - name: Install dependencies
+        apt:
+          name:
+            - python3
+            - python3-pip
+            - llama-server
+          state: present
+
+      - name: Copy configuration files
+        copy:
+          src: /path/to/config.py
+          dest: /etc/llama-server/config.py
+          owner: ubuntu
+          group: ubuntu
+          mode: '0644'
+
+      - name: Start and enable llama-server service
+        systemd:
+          name: llama-server
+          enabled: yes
+          state: started
+  ```
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+- **llama-server**: An OpenAI-compatible HTTP server for running language models.
+- **Qwen**: A family of language models developed by Alibaba Cloud.
+- **AGX Orin**: A high-performance AI development platform by NVIDIA.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access.
+- **PXE**: Preboot Execution Environment, a network boot protocol.
+- **RAG**: Retrieval-Augmented Generation, a technique for improving language models by incorporating external knowledge.
+
+This setup ensures that the homelab can efficiently handle a wide range of inference tasks with the appropriate hardware and software resources.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:46 AM EST.*
