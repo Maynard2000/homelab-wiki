@@ -35,27 +35,26 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Inventory Setup
 
-All deployment targets are defined in an Ansible inventory file. Copy the provided example and fill in your host details:
+All deployment targets are defined in an Ansible inventory file. Copy the provided example and configure:
+
+| Key | Purpose |
+|-----|---------|
+| `ansible_host` | Target hostname or IP |
+| `ansible_user` | SSH user for deployment |
+| `kanban_port` | HTTP port for the Kanban UI |
+| workspace paths | Filesystem locations for repos |
 
 ```bash
 cp inventory.example.yml inventory.yml
+# Edit inventory.yml with your values
 ```
-
-Key inventory variables:
-
-| Variable | Purpose |
-|---|---|
-| `ansible_host` | Target hostname or IP |
-| `ansible_user` | SSH user for deployment |
-| `kanban_port` | Port for the Kanban UI (default `8088`) |
-| workspace paths | Filesystem locations for project repos |
 
 ### API Endpoints
 
 The server exposes three core REST endpoints:
 
 | Endpoint | Function |
-|---|---|
+|----------|----------|
 | `/api/lint` | Server-side HTML/JS linting |
 | `/api/git/init` | Initialize per-project Git repos |
 | `/api/project/archive` | Archive completed projects |
@@ -64,21 +63,21 @@ The server exposes three core REST endpoints:
 
 The runner is **LLM-agnostic**. On first launch, navigate to `http://<ansible_host>:8088` and enter your OpenAI-compatible LLM endpoint URL(s) in the top bar. This means you can point it at:
 
-- Cloud providers (OpenAI, Azure OpenAI, etc.)
-- Local inference servers (Ollama, vLLM, llama.cpp servers)
-- Any endpoint that implements the OpenAI chat completions API
+- Cloud providers (OpenAI, Anthropic via proxy, etc.)
+- Local inference servers (Ollama, vLLM, llama.cpp)
+- Any endpoint implementing the OpenAI chat completions API
 
 No code changes are needed to swap backends — just update the URL in the UI.
 
-### Task Decomposition Pipeline
+### Hardware Telemetry Integration
 
-Every work item flows through three enforced stages:
+For homelab deployments on edge hardware (e.g., NVIDIA AGX Orin), the platform can consume metrics from local sensors. The `metrics_ring.py` collector reads:
 
-1. **Architect** produces a high-level design document
-2. **Gate** validates the design before any code is written
-3. **Atomic Dev Decomposition** splits the design into isolated, individually testable units
+- **GPU load** via `/sys/devices/gpu.0/load` or DRM frequency scaling
+- **Power draw** via INA3221 I2C sensors (`/sys/bus/i2c/drivers/ina3221/`)
+- **Thermal zones** via `/sys/class/thermal/thermal_zone*/temp`
 
-Each atomic unit must pass **per-function unit tests** and a **behavioral sandbox QA** check rendered in an `<iframe>` before it can be promoted. This ensures hardware-adjacent code (test harnesses, measurement scripts, firmware stubs) is verified in isolation.
+This enables resource-aware task scheduling on constrained hardware.
 
 ---
 
@@ -92,50 +91,60 @@ Deployment is a single command:
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-This playbook handles all server provisioning, file placement, and service startup on the target host. No manual steps are required beyond setting up the inventory file.
+This playbook:
+1. SSHes into the target host using configured credentials
+2. Provisions the application directory and workspace paths
+3. Starts the Kanban server on the configured port (default `8088`)
+4. Initializes the Git-backed state store
 
-### Port & Access
+### Port & Network
 
-| Item | Detail |
-|---|---|
-| Default port | `8088` (configurable via `kanban_port`) |
-| Access URL | `http://<ansible_host>:8088` |
-| Protocol | HTTP / REST |
+| Service | Port | Protocol |
+|---------|------|----------|
+| Kanban UI + API | `8088` (default) | HTTP |
 
-### State Management
+The port is configurable via `kanban_port` in the inventory. Ensure the port is reachable from your browser — no reverse proxy is required for homelab use, but you can place one in front for TLS termination.
 
-State is stored entirely in **per-project Git repositories** on the host filesystem. This means:
+### Per-Project Git Repos
 
-- No external database to maintain or back up separately
-- Full version history for every project and task
-- Git-native rollback and audit trails
-- Projects can be archived via `/api/project/archive` without losing history
+Each Kanban project gets its own Git repository initialized via `/api/git/init`. This provides:
 
-### Hardware Telemetry Integration
+- **Version history** for all task decompositions and code artifacts
+- **Branching** for experimental work within a project
+- **Archival** via `/api/project/archive` when a project completes an EVT/DVT/PVT cycle
 
-The homelab's metrics collection (`metrics_ring.py`) can feed GPU load, power draw (via INA3221 sensors), and thermal zone data into dashboards alongside the Kanban board. This is useful for tracking compute utilization during AI-assisted development sprints, especially on edge devices like the AGX Orin where power and thermal headroom matter.
+State is entirely filesystem-based — no PostgreSQL, Redis, or external store needed.
+
+### Quickstart Summary
+
+| Step | Action |
+|------|--------|
+| 1 | Copy `inventory.example.yml` → `inventory.yml` |
+| 2 | Set `ansible_host`, `ansible_user`, `kanban_port`, paths |
+| 3 | Run `ansible-playbook -i inventory.yml deploy.yml` |
+| 4 | Open `http://<host>:8088`, enter LLM endpoint URL |
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
-|---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design functionality |
-| **DVT** | Design Validation Test — mid-phase confirming the design meets spec under real conditions |
-| **PVT** | Production Validation Test — final phase validating the design at production scale |
-| **Kanban** | Visual workflow management method using boards and cards to track task state |
-| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation code |
-| **LLM** | Large Language Model — AI model capable of generating and reasoning about code/text |
-| **REST** | Representational State Transfer — API style using standard HTTP methods |
-| **Ansible** | Automation tool for provisioning and configuring servers via YAML playbooks |
-| **QA** | Quality Assurance — systematic testing to verify correctness before release |
-| **Sandbox** | Isolated environment where code runs safely without affecting production systems |
+|------|------------|
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design intent |
+| **DVT** | Design Validation Test — mid-phase confirming the design meets specs |
+| **PVT** | Production Validation Test — final phase validating manufacturing readiness |
+| **Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) |
+| **TDD** | Test-Driven Development — writing tests before implementation code |
+| **LLM** | Large Language Model — AI model capable of text generation and reasoning |
+| **REST** | Representational State Transfer — API style using HTTP verbs (GET, POST, etc.) |
+| **Ansible** | Agentless automation tool that deploys software over SSH using YAML playbooks |
 | **Git** | Distributed version control system for tracking code and file changes |
-| **INA3221** | Texas Instruments power monitor IC used for measuring voltage/current on boards |
-| **AGX Orin** | NVIDIA embedded edge-AI computer module used in the homelab |
-| **Ollama** | Local LLM inference server that exposes an OpenAI-compatible API |
-| **vLLM** | High-throughput LLM inference engine, also OpenAI-compatible |
+| **I2C** | Inter-Integrated Circuit — low-speed serial bus used for sensor communication |
+| **INA3221** | Texas Instruments power monitor IC that measures voltage/current over I2C |
+| **DRM** | Direct Rendering Manager — Linux kernel subsystem for GPU/display control |
+| **AGX Orin** | NVIDIA Jetson AGX Orin — embedded ARM SoC for edge AI computing |
+| **Sandbox QA** | Isolated execution environment (rendered in `<iframe>`) to test code safely |
+| **OpenAI-compatible** | Any API endpoint implementing the OpenAI chat completions request/response format |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:43 PM EST.*
