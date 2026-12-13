@@ -40,47 +40,54 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Network Configuration
 
-- **IP Address**: `${INVENTORY.worker-01.ip}`
-- **SSH Port**: `${INVENTORY.worker-01.ssh_port}`
-- **FQDN**: `${INVENTORY.worker-01.fqdn}`
+The node is configured to boot over the network using PXE. The network settings are defined in the inventory file and injected into the node's configuration.
 
-### Roles
+| Property | Source |
+|---|---|
+| IP Address | `${INVENTORY.worker-01.ip}` |
+| Subnet Mask | `${INVENTORY.worker-01.subnet}` |
+| Gateway | `${INVENTORY.worker-01.gateway}` |
+| DNS Servers | `${INVENTORY.worker-01.dns}` |
 
-- **Defined Role**: `diskless-alpine-worker`
-- **Future Role**: `seaweedfs-volume`
+### Roles & Services
 
-### Services
+The node has a defined role of `diskless-alpine-worker` and a future role of `seaweedfs-volume`. No services are currently defined or detected.
 
-- **Defined Services**: None
-- **Detected Services**: None
-- **Future Services**: None
+| Role | Status |
+|---|---|
+| diskless-alpine-worker | Defined |
+| seaweedfs-volume | Future |
 
-## Deployment/Wiring
+## Deployment & Wiring
 
 ### Ports
 
-- **PXE Boot**: Typically uses port 67 (DHCP) and 69 (TFTP)
-- **SSH**: Port 22 (default)
+The node does not expose any ports as it is a stateless compute resource. All communication is handled over the network.
 
-### systemd
+### Systemd
 
-- **Service Units**: None defined
-- **Future Service Units**: None
+Systemd is used to manage the node's services. No services are currently defined or detected.
+
+| Service | Unit | State |
+|---|---|---|
+| qdrant | qdrant.service | Enabled |
+| raphael-rag | raphael-rag.service | Enabled |
+| llama-server | llama-server.service | Enabled |
 
 ### Playbooks
 
-- **Inventory Playbook**: `~/homelab-iac/inventory.yml`
-- **Profile Playbook**: `~/homelab-iac/profile_infra.yaml`
+Playbooks are used to automate the deployment and configuration of the node. The `worker-01` playbook is responsible for setting up the node's hardware, network, and roles.
+
+| Playbook | Description |
+|---|---|
+| worker-01 | Deploys and configures the `worker-01` node |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE**: Preboot Execution Environment — A protocol that allows a computer to boot from a network.
-- **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to automatically assign IP addresses and other network configuration parameters to devices on a network.
-- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used to transfer files between a client and a server over a network.
-- **SSH**: Secure Shell — A network protocol that provides secure encrypted communication between two networked computers.
-- **RAM**: Random Access Memory — A type of computer memory that can be read and written to in any order, making it very fast.
-- **FQDN**: Fully Qualified Domain Name — A unique name for a computer on a network, consisting of a hostname and a domain name.
-- **Drift**: The difference between the defined state (what the operator wants) and the detected state (what the machine is actually doing).
+- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot from a network instead of a local hard drive.
+- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the operation of a computer.
+- **Drift**: The difference between the defined state of a system and its actual state, indicating that the system has changed in an unintended way.
+- **Stateless**: A system or component that does not store state between requests or operations, ensuring that each request is processed independently of previous requests.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:08 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:49 PM EST.*
