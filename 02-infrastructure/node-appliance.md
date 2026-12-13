@@ -34,21 +34,20 @@ The `appliance.yml` Ansible playbook installs the following baseline packages vi
 |---|---|
 | Shell & tools | `bash`, `curl`, `git`, `sudo` |
 | Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
-| Disk & FS | `dosfstools`, `e2fsprogs` |
-| Security | `openssl` |
+| Disk & FS | `dosfstools`, `e2fsprogs`, `openssl` |
 | Python | `python3`, `py3-pip`, `py3-virtualenv` |
 
-### Sudoers Configuration
+### User & Privileges
 
-The playbook configures passwordless sudo for the `maynard` user and the `wheel` group:
+The playbook configures the `maynard` user with passwordless sudo access. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory and writes a dedicated file at `/etc/sudoers.d/wheel` granting:
 
-- Ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive.
-- Drops a file at `/etc/sudoers.d/wheel` granting `NOPASSWD: ALL` to both `maynard` and `%wheel`.
-- Validates the sudoers file with `visudo -cf` before applying.
+- `maynard` — full NOPASSWD sudo
+- `%wheel` group — full NOPASSWD sudo
+- `!requiretty` — allows sudo without a TTY (useful for scripted/remote operations)
 
 ### OpenRC Services
 
-The following services are enabled and started via OpenRC (not systemd):
+Three essential OpenRC services are enabled and started by the playbook:
 
 | Service | Purpose |
 |---|---|
@@ -62,27 +61,23 @@ The following services are enabled and started via OpenRC (not systemd):
 
 ### Ansible Playbook
 
-The node is provisioned via the `appliance.yml` playbook targeting `hosts: appliance` with `become: true`. The playbook performs three tasks:
+The node is configured via `appliance.yml`, an Ansible playbook targeting `hosts: appliance` with `become: true` (root escalation). The playbook performs three categories of tasks:
 
-1. **Package installation** — uses `community.general.apk` to install all baseline packages with cache update.
-2. **Sudoers hardening** — ensures the include directory exists and writes the wheel sudoers drop-in.
-3. **Service enablement** — loops over `sshd`, `acpid`, `syslog` and enables/starts each via `ansible.builtin.service`.
+1. **Package installation** — uses `community.general.apk` module with `update_cache: true` to ensure the Alpine package index is fresh before installing.
+2. **Sudoers configuration** — uses `lineinfile` and `copy` modules with `visudo -cf` validation to safely modify sudo rules.
+3. **Service enablement** — uses `ansible.builtin.service` module in a loop to enable and start `sshd`, `acpid`, and `syslog`.
 
-### Inventory & Endpoint
+### Init System Note
 
-The node's endpoint details (IP, SSH port, FQDN) are resolved from `inventory.json` via variable interpolation (`${INVENTORY.appliance.*}`). The node is registered and reachable over SSH.
+Because `appliance` runs Alpine Linux with OpenRC, service management differs from systemd-based nodes. Use `rc-service <name> start/stop` and `rc-update add <name> default` instead of `systemctl`. The Ansible `service` module abstracts this difference, but manual intervention requires OpenRC commands.
 
 ### Service Bringup
 
-Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new services. When deploying a service here, note that **OpenRC** is used instead of systemd — service units must be written as OpenRC init scripts (placed in `/etc/init.d/` and enabled via `rc-update add`), not as `.service` unit files.
+Per the Service Bringup SOP, `appliance` is a valid node selection for lightweight services. When deploying a new service here, follow the standard procedure: select the node, prepare a directory (e.g., `/opt/<service>`), and deploy. Note that any systemd unit files from other playbooks (e.g., `deploy_mapper.yml`) will **not** apply to this node — OpenRC init scripts or runit services are required instead.
 
-### Ports
+### Current State
 
-No ports are currently registered or detected on this node. Any future service deployment should verify port availability per the SOP pre-flight checklist.
-
-### Drift Status
-
-The node reports **no drift** — defined, detected, and future states are all aligned. No loaded models are present.
+The node reports **no drift** between defined and detected state. No services are currently registered in `profile_infra.yaml`, making it a clean slate for future workloads.
 
 ---
 
@@ -90,23 +85,23 @@ The node reports **no drift** — defined, detected, and future states are all a
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` is the daemon that listens for ACPI events (e.g., power button presses). |
-| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Common in containers and minimal deployments. |
-| **Ansible** | An open-source automation tool that provisions and manages nodes via YAML playbooks over SSH. |
-| **apk** | Alpine Package Keeper — the package manager for Alpine Linux (analogous to `apt` or `dnf`). |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System — translates domain names (e.g., `example.com`) to IP addresses. |
-| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server commonly used on small networks. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host (e.g., `appliance.homelab.local`). |
-| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
-| **iptables** | A user-space utility for configuring Linux kernel firewall rules (packet filtering, NAT). |
-| **NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and other Gentoo-derived distros. An alternative to systemd. |
-| **SeaweedFS** | An open-source distributed storage system designed for large amounts of small files, often used as a fast object store. |
-| **SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. |
-| **sudoers** | The configuration file(s) that control which users can run which commands as superuser. |
-| **TLP** | *(Not applicable here — listed for completeness in cluster docs.)* |
-| **wheel** | A traditional Unix group name for administrative users; membership typically grants root-level access. |
+| **ACPI** | Advanced Configuration and Power Interface — standard for power management and hardware event reporting |
+| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and busybox |
+| **Ansible** | An automation tool that uses YAML playbooks to configure and manage systems over SSH |
+| **apk** | Alpine Package Keeper — the package manager for Alpine Linux |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to network devices |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **Drift** | The difference between defined (intended) state and detected (actual) state on a node |
+| **GPU** | Graphics Processing Unit — specialized processor for parallel computation and graphics |
+| **Init system** | The first process started at boot that manages other services (e.g., systemd, OpenRC) |
+| **NOPASSWD** | A sudoers directive allowing a user to run commands as root without a password |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distros |
+| **SeaweedFS** | A distributed file system designed for storing large amounts of small files |
+| **SOP** | Standard Operating Procedure — a documented step-by-step process for routine operations |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine |
+| **sudo** | Superuser Do — allows permitted users to execute commands with elevated privileges |
+| **TTY** | Teletypewriter — a text-based terminal interface; `!requiretty` disables the TTY requirement for sudo |
+| **VRAM** | Video RAM — memory dedicated to a GPU's graphics/compute workloads |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:18 AM EST.*
