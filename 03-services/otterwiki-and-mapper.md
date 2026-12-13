@@ -23,24 +23,21 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Tool:** `curate_wiki` discovers new subjects, synthesizes content, and publishes pages
-- **Write Tool:** `wiki_write` commits changes to the Git repository
+- **Curate Wiki Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
 ### Raphael Mapper Components
 
-- **FastAPI Service:** Listens on port `8003` and provides API endpoints for parsing source repositories
-- **AST Parser:** Uses Python's `ast` module to parse source code into structured representations
-- **Web Contract Maps:** Generates maps of web contracts from source code
-- **Config Key Maps:** Generates maps of configuration keys from source code
+- **FastAPI Microservice:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
+- **Code-Editing Pipeline:** Enables efficient code analysis by reducing context-window consumption
 
-## Deployment/Wiring
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
 - **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for API endpoints
+- **Raphael Mapper:** Port `8003` for API access
 
-### Systemd Units
+### systemd Units
 
 #### OtterWiki
 
@@ -52,7 +49,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/otterwiki serve --port 8080 --repo /path/to/WIKI_REPO
+ExecStart=/usr/bin/otterwiki --port 8080 --git-repo /path/to/WIKI_REPO
 Restart=always
 
 [Install]
@@ -86,9 +83,10 @@ WantedBy=multi-user.target
   hosts: orin-nano
   become: yes
   tasks:
-    - name: Install OtterWiki
+    - name: Install dependencies
       apt:
-        name: otterwiki
+        name:
+          - python3-otterwiki
         state: present
 
     - name: Configure OtterWiki
@@ -111,28 +109,17 @@ WantedBy=multi-user.target
   hosts: orin-nano
   become: yes
   tasks:
-    - name: Install Python dependencies
-      pip:
+    - name: Install dependencies
+      apt:
         name:
-          - fastapi
-          - uvicorn
-          - astor
+          - python3-uvicorn
+          - python3-fastapi
         state: present
 
-    - name: Copy Raphael Mapper code
-      copy:
-        src: raphael_mapper/
-        dest: /opt/raphael-mapper
-
-    - name: Create virtual environment
-      virtualenv:
-        path: /opt/raphael-mapper/venv
-        python: /usr/bin/python3
-
-    - name: Activate virtual environment and install dependencies
-      command: |
-        source /opt/raphael-mapper/venv/bin/activate
-        pip install -r requirements.txt
+    - name: Configure Raphael Mapper
+      template:
+        src: raphael_mapper.conf.j2
+        dest: /etc/raphael-mapper/raphael_mapper.conf
 
     - name: Start and enable Raphael Mapper service
       systemd:
@@ -143,15 +130,17 @@ WantedBy=multi-user.target
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A web-based Markdown editor and version control system for collaborative documentation.
+- **OtterWiki:** A human-readable documentation hub for Markdown pages.
 - **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **LLM:** Large Language Model, a type of deep learning model designed to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
-- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **UVicorn:** An ASGI server implementation for Python, used to serve FastAPI applications.
-- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two computers.
+- **Web Contract Maps:** Descriptions of web APIs and their contracts.
+- **Config Key Maps:** Maps of configuration keys and their values.
+- **Scout & Surgeon:** A code-editing pipeline designed for efficient code analysis.
+- **LLM:** Large Language Model, a type of artificial intelligence model designed to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve the quality of generated text.
+- **SSH:** Secure Shell, a network protocol that provides secure communication between two computers.
 - **Git:** A distributed version control system for tracking changes in source code during software development.
-- **Systemd:** A system and service manager for Linux operating systems, used to manage services and processes.
+- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **Uvicorn:** An ASGI server implementation for Python, used to run FastAPI applications.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:50 PM EST.*
