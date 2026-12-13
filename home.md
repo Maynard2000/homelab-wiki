@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 07:33 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-12 07:35 PM EST · Mode: Continuous Low-Priority Learner
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -21,7 +21,7 @@
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-12 07:29 PM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-12 07:31 PM EST |
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-12 07:33 PM EST |
-| Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | Queued |
+| Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-12 07:35 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | Queued |
 | Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | Queued |
 | Orchestrator Ansible & Provisioning Roles | [`02-infrastructure/orchestrator-ansible`](/02-infrastructure/orchestrator-ansible) | Queued |
