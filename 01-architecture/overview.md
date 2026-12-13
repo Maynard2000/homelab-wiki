@@ -17,71 +17,149 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 - **Capability gating** (`capability_gate.py`): determines whether a request needs escalation beyond Tier-0.
 - **Router triage** (`router_triage.py`): classifies incoming prompts and dispatches to the correct inference backend.
 - **History budget** (`history_budget.py`): manages context window allocation across tiers.
-- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant vector store (port 6333, also on `agx-orin`).
+- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant database.
 
 ## Configuration & Components
 
-### Inference Backends
+### Inventory Management
 
-Each tier runs a specialized inference backend tailored to its hardware capabilities:
+The inventory is managed using a JSON file (`inventory.json`) that details each node's specifications and status. This file is used by the infrastructure as code (IaC) repository to provision and manage nodes.
 
-- **Tier-0 (`orin-nano`)**: Runs Qwen2.5-3B-Instruct, a smaller model suitable for lightweight tasks.
-- **Tier-1 (`maynard-Z170N-Gaming-5`)**: Runs Qwen2.5-Coder-7B, a mid-sized model for coding tasks.
-- **Tier-2 (`agx-orin`)**: Runs Qwen4-35B-A3B, a large model for complex tasks.
+```json
+{
+  "updated_utc": "2026-12-11T03:03:04Z",
+  "nodes": [
+    {
+      "hostname": "orin-nano",
+      "ip": "192.168.1.116",
+      "os": "Ubuntu 22.04.5 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "Jetson Orin NX Developer Kit",
+      "ram_gb": 8.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-11T03:03:04Z"
+    },
+    {
+      "hostname": "maynard-Z170N-Gaming-5",
+      "ip": "192.168.1.103",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+      "ram_gb": 15.1,
+      "gpu": "NVIDIA GeForce GTX 1080 Ti",
+      "docker": false,
+      "status": "online",
+      "last_seen_utc": "2026-12-11T03:03:04Z"
+    },
+    {
+      "hostname": "ai-master",
+      "ip": "192.168.1.102",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
+      "ram_gb": 15.0,
+      "gpu": "none",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-11T03:03:04Z"
+    }
+  ]
+}
+```
 
-### Control Plane Components
+### Infrastructure as Code (IaC)
 
-The control plane consists of several components that manage and route requests:
+The IaC repository (`homelab-iac`) uses a YAML file (`profile_infra.yaml`) to define and manage the infrastructure. This file includes details about each node's hardware, roles, and services.
 
-- **`lab-runner`**: Orchestrates the entire system, including capability gating, router triage, history budget management, and the RAG pipeline.
-- **`capability_gate.py`**: Determines if a request requires escalation to a higher-tier model.
-- **`router_triage.py`**: Classifies incoming prompts and dispatches them to the appropriate inference backend.
-- **`history_budget.py`**: Manages the context window allocation across tiers to ensure efficient resource usage.
-- **`raphael-rag`**: A pipeline that retrieves relevant context from a Qdrant vector store, enhancing the model's performance by providing contextual information.
+```yaml
+schema_version: '1.0'
+inventory_source: ~/homelab-iac/inventory.json
+iac_repo: ~/homelab-iac
+inventory_snapshot: '2026-12-03T13:50:21Z'
+state_semantics:
+  defined: Operator-authored intent; authoritative.
+  detected: Machine-observed reality; read-only, refreshed by discovery.
+  future: Planned work; excluded from drift calculations.
+nodes:
+  agx-orin:
+    registered: true
+    endpoint:
+      address: ${INVENTORY.agx-orin.ip}
+      ssh_port: ${INVENTORY.agx-orin.ssh_port}
+      fqdn: ${INVENTORY.agx-orin.fqdn}
+    hardware_specs:
+      model: NVIDIA Jetson AGX Orin Developer Kit
+      arch: aarch64
+      soc: NVIDIA Jetson AGX Orin
+      memory_gb: ${INVENTORY.agx-orin.ram_gb}
+      accelerator: Orin (nvgpu)
+      os: ${INVENTORY.agx-orin.os}
+      init: ${INVENTORY.agx-orin.init}
+      docker: ${INVENTORY.agx-orin.docker}
+    roles:
+      defined:
+      - tier-2-deep-strategist
+      - edge-ai-worker
+      detected:
+      - tier-2-deep-strategist
+      - edge-ai-worker
+      future:
+      - vision-inference
+      - ml-offload
+    services:
+      defined:
+      - name: qdrant
+        port: '6333'
+        unit: qdrant.service
+        state: enabled
+      - name: raphael-rag
+        port: '8002'
+        unit: raphael-rag.service
+        state: enabled
+      - name: llama-server
+        port: '8080'
+        unit: llama-server.service
+        state: enabled
+      detected:
+      - name: qdrant
+        port: '6333'
+        state: running
+      - name: raphael-rag
+        port: '8002'
+        state: running
+      - name: llama-server
+        port: '8080'
+        state: running
+```
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+### Configuration Files
 
-### Ports
+The configuration files (`config.py`) define environment variables and settings for the AI inference system. These files are used by the inference servers and the control plane to communicate with each other.
 
-- **Tier-0 (`orin-nano`)**: Exposes port 8080 for the inference backend.
-- **Tier-1 (`maynard-Z170N-Gaming-5`)**: Exposes port 8080 for the inference backend.
-- **Tier-2 (`agx-orin`)**: Exposes ports 6333 and 8002. Port 6333 is for the Qdrant vector store, and port 8002 is for the RAG pipeline.
-- **`ai-master`**: Exposes ports 8085 for router triage and 8003 for the mapper.
+```python
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 
-### systemd Services
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
-Each node runs several systemd services to manage its components:
+LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
+LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
+API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
+MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
 
-- **Tier-0 (`orin-nano`)**:
-  - `llama-server.service`: Manages the Qwen2.5-3B-Instruct model.
-- **Tier-1 (`maynard-Z170N-Gaming-5`)**:
-  - `llama-server.service`: Manages the Qwen2.5-Coder-7B model.
-- **Tier-2 (`agx-orin`)**:
-  - `qdrant.service`: Manages the Qdrant vector store.
-  - `raphael-rag.service`: Manages the RAG pipeline.
-  - `llama-server.service`: Manages the Qwen4-35B-A3B model.
-- **`ai-master`**:
-  - `router-triage.service`: Manages the router triage component.
-  - `history-budget.service`: Manages the history budget component.
-  - `mapper.service`: Manages the mapper component.
-
-### Playbooks
-
-Playbooks are used to automate the deployment and configuration of the homelab:
-
-- **`deploy.yml`**: Deploys the entire homelab, including all nodes and their respective services.
-- **`configure.yml`**: Configures each node with its specific hardware and software settings.
-- **`update.yml`**: Updates the homelab to the latest versions of software and models.
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-- **VRAM**: Video RAM, a type of memory used by graphics processing units (GPUs) to store data.
-- **Qwen**: A family of AI models developed by Alibaba Cloud.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based models to improve performance.
-- **Qdrant**: A vector database that stores and retrieves vectors efficiently, often used in applications requiring similarity search.
-- **systemd**: A system and service manager for Linux operating systems, used to manage the startup and running of services.
-
-This architecture and configuration ensure that the homelab can efficiently handle a wide range of AI inference tasks across different hardware resources, providing optimal performance and resource utilization.
+# Actual model identifiers reported by each inference server.
+ORIN_NANO_MODEL = os.getenv(
+    "ORIN_NANO_MODEL",
+    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+)
+Z170N_MODEL
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:54 AM EST.*
