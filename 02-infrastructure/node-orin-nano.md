@@ -51,9 +51,7 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Key Software Stack
-
-The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward project-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.). The TTS sidecar uses **Kokoro-82M** in ONNX format with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+The router runs Qwen2.5-3B for fast tier-0 triage. STT uses `faster-whisper` with the `small.en` model at `int8` precision. TTS uses `kokoro-onnx` with the Kokoro-82M ONNX model and a custom DSP profile (`raphael_dsp.json`) tuned for the Great Sage voice character.
 
 ---
 
@@ -61,36 +59,43 @@ The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` prec
 
 ### Directory Layout
 
-All Tier-0 services are rooted under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+All Tier-0 sidecars are deployed under `/opt/raphael-multimodal` on NVMe storage:
 
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/stt` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro` | Kokoro TTS + ONNX model |
-| `/opt/raphael-multimodal/venv` | Isolated Python venv |
-| `/opt/raphael-rag` | RAG API + cache |
-| `/opt/raphael-rag/qdrant_storage` | Vector DB persistence |
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices + DSP
+├── venv/         # Isolated Python virtualenv
+```
+
+RAG data lives at `/opt/raphael-rag/` with subdirectories `qdrant_storage/` and `cache/`.
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1, python3-venv), creates the directory structure, builds the Python venv, installs `faster-whisper`, `kokoro-onnx`, and `onnxruntime`, copies the Kokoro model bundle, and writes the DSP config and STT server code.
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano (service on port 8003).
+- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, builds the Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and `FastAPI`/`Uvicorn`, copies the Kokoro model bundle from `ai-master`, and writes the STT and TTS server scripts.
+
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper (`raphael-mapper.service` on port 8003).
 
 Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
+
+### Systemd Units
+
+Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-tts.service`, `raphael-rag.service`, `raphael-mapper.service`, `raphael-router.service`, `qdrant.service`, `otterwiki.service`, `nfs-kernel-server.service`). All are set to `enabled` state, ensuring they start on boot.
 
 ### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
-| 6333 | Qdrant HTTP API | TCP |
+| 6333 | Qdrant | HTTP |
 | 8001 | Raphael STT | HTTP |
-| 8002 | Raphael RAG API | HTTP |
+| 8002 | Raphael RAG | HTTP |
 | 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router (LLM) | HTTP |
+| 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
 ---
@@ -100,17 +105,17 @@ Both playbooks target `hosts: orin-nano` with `become: true` for root privileges
 | Term | Definition |
 |---|---|
 | **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis). |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
-| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
-| **NFS** | Network File System — a protocol for sharing directories over the network (port 2049). |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis) to shape output voice characteristics. |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `orin-nano.local`). |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient CPU/GPU inference of LLMs. |
+| **NFS** | Network File System — a protocol allowing remote machines to mount and access files over the network (port 2049). |
 | **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector DB before generating a response. |
-| **SSH** | Secure Shell — encrypted remote terminal access protocol. |
-| **STT** | Speech-to-Text — converting audio input into written text (Whisper model). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output (Kokoro model). |
-| **Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system-wide conflicts. |
-| **Zero drift** | State where defined (intent) and detected (reality) configurations match perfectly. |
+| **RAG** | Retrieval-Augmented Generation — a technique that augments LLM responses by fetching relevant context from a vector database before generation. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (here, via faster-whisper). |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from written text (here, via Kokoro-82M). |
+| **Uvicorn** | A lightweight ASGI (Async Server Gateway Interface) web server for Python, commonly paired with FastAPI. |
+| **Venv** | Python virtual environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts. |
+| **Vector DB** | A database optimized for storing and querying high-dimensional embedding vectors, enabling semantic similarity search (here, Qdrant). |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:10 AM EST.*
