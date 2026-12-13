@@ -24,76 +24,42 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles.
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. These files ensure that all nodes are correctly configured and provisioned based on their roles.
 
 ### Playbooks & Roles
 
-Playbooks are organized into roles, each responsible for a specific component or service. Key roles include:
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role manages the bare-metal GPU inference service, while the `raphael-router` role configures the router. Playbooks are executed on the control plane node `ai-master` and apply changes to the target nodes.
 
-- **`role/raphael-web`** — Manages the Raphael control plane web interface.
-- **`role/raphael-router`** — Configures the router for network services.
-- **`role/llama-server`** — Manages GPU inference services.
-- **`role/qdrant`** — Deploys and manages the Qdrant vector database.
+### Systemd & Automation
 
-### Example Playbook
-
-```yaml
----
-- name: Provision homelab nodes
-  hosts: all
-  become: yes
-  roles:
-    - role/raphael-web
-    - role/raphael-router
-    - role/llama-server
-    - role/qdrant
-```
+Systemd services are used to manage the lifecycle of Ansible and other critical components. For example, the `ansible-playbook` service is responsible for executing playbooks, while the `inventory-sync` service ensures that the inventory file is up-to-date.
 
 ## Deployment & Wiring
 
 ### Ports
 
-- **`ai-master`** (`192.168.1.100`):
-  - **22** — SSH
-  - **80** — HTTP
-  - **443** — HTTPS
-
-- **`orin-nano`** (`192.168.1.101`):
-  - **22** — SSH
-  - **5000** — STT/TTS
-  - **6333** — Qdrant
-  - **2049** — NFS
-
-- **`maynard-Z170N-Gaming-5`** (`192.168.1.102`):
-  - **22** — SSH
-  - **8080** — GPU inference
-
-- **`agx-orin`** (`192.168.1.103`):
-  - **22** — SSH
-  - **8081** — Deep reasoning
-  - **8082** — Vision/ML offload
+- **22** — SSH for remote access.
+- **80** — HTTP for web access.
+- **443** — HTTPS for secure web access.
 
 ### Systemd Services
 
-- **`ansible.service`** — Manages the Ansible controller service.
-- **`raphael-web.service`** — Manages the Raphael control plane web service.
+- **ansible-playbook** — Executes Ansible playbooks.
+- **inventory-sync** — Synchronizes the inventory file.
 
 ### Playbooks
 
-- **`playbooks/provision.yml`** — Main playbook to provision all nodes.
-- **`playbooks/update.yml`** — Playbook to update all nodes.
+Playbooks are written in YAML and are located in the `~/homelab-iac/playbooks` directory. Each playbook is associated with a specific role and is executed on the control plane node `ai-master`. Playbooks are executed using the `ansible-playbook` command.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
-- **Cluster 3-State Model** — A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Ansible** — An open-source automation tool used to configure and manage infrastructure.
+- **Cluster 3-State Model** — A model that evaluates nodes for defined, detected, and future roles.
 - **Inventory File** — A file that maps hostnames to IP addresses and connection details.
 - **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role** — A self-contained set of tasks and handlers that can be reused across multiple playbooks.
-- **Playbook** — A YAML file that defines a series of tasks to be executed on one or more hosts.
+- **Role** — A self-contained set of tasks and variables that can be reused across multiple playbooks.
 - **Systemd** — A system and service manager for Linux operating systems.
-- **NFS** — Network File System, a distributed file system protocol.
-- **Qdrant** — A vector database that allows efficient similarity search and clustering of high-dimensional vectors.
+- **Playbook** — A set of instructions written in YAML that are executed by Ansible to configure and manage infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:27 AM EST.*
