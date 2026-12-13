@@ -29,117 +29,90 @@ This design ensures that simple queries are handled efficiently while complex ta
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson Orin Nano |
-| Model | Qwen2.5-3B-Instruct |
+| LLM_HOST | `127.0.0.1` |
+| LLM_PORT | `8080` |
+| MODEL | `qwen2.5-coder-14b` |
+| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| ORIN_HOST | `192.168.1.128` |
+| ORIN_NANO_HOST | `192.168.1.116` |
+| ROUTER_URL | `http://192.168.1.116:8085/v1` |
+| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
+| SSH_USER | `ubuntu` |
+| SSH_KEY_PATH | `<redacted>` |
+| PXE_HOST | `127.0.0.1` |
+| PXE_HTTP_PORT | `8081` |
+| MAPPER_URL | `http://192.168.1.116:8003` |
+| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | Intel Z170N Gaming-5 |
-| Model | Qwen2.5-Coder-7B |
+| LLM_HOST | `127.0.0.1` |
+| LLM_PORT | `8080` |
+| MODEL | `qwen2.5-coder-7b` |
+| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| ORIN_HOST | `192.168.1.128` |
+| ORIN_NANO_HOST | `192.168.1.116` |
+| ROUTER_URL | `http://192.168.1.116:8085/v1` |
+| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
+| SSH_USER | `ubuntu` |
+| SSH_KEY_PATH | `<redacted>` |
+| PXE_HOST | `127.0.0.1` |
+| PXE_HTTP_PORT | `8081` |
+| MAPPER_URL | `http://192.168.1.116:8003` |
+| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin |
-| Model | Qwen4-35B-A3B-UD-IQ4_XS |
+| LLM_HOST | `127.0.0.1` |
+| LLM_PORT | `8080` |
+| MODEL | `qwen2.5-coder-14b` |
+| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| ORIN_HOST | `192.168.1.128` |
+| ORIN_NANO_HOST | `192.168.1.116` |
+| ROUTER_URL | `http://192.168.1.116:8085/v1` |
+| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
+| SSH_USER | `ubuntu` |
+| SSH_KEY_PATH | `<redacted>` |
+| PXE_HOST | `127.0.0.1` |
+| PXE_HTTP_PORT | `8081` |
+| MAPPER_URL | `http://192.168.1.116:8003` |
+| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
 
-### Configuration Files
+## 3. Deployment/wiring (ports, systemd, playbooks)
 
-#### `config.py`
+### Ports
 
-```python
-import os
-from pathlib import Path
-from dotenv import load_dotenv
+| Tier | Service | Port |
+|------|---------|------|
+| Tier-0 | llama-server | `8080` |
+| Tier-1 | llama-server | `8080` |
+| Tier-2 | llama-server | `8080` |
+| Tier-0 | router_triage.py | `8085` |
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+### systemd
 
-LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
-LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
-API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
-MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
+| Service | Unit File | Host |
+|---------|-----------|------|
+| llama-server | `llama-server.service` | `orin-nano`, `maynard-Z170N-Gaming-5`, `agx-orin` |
+| router_triage.py | `router_triage.service` | `orin-nano` |
 
-# Actual model identifiers reported by each inference server.
-ORIN_NANO_MODEL = os.getenv(
-    "ORIN_NANO_MODEL",
-    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
-)
-Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
-ORIN_MODEL = os.getenv(
-    "ORIN_MODEL",
-    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-)
+### Playbooks
 
-ORIN_HOST = os.getenv("ORIN_HOST", "192.168.1.128")
-ORIN_NANO_HOST = os.getenv("ORIN_NANO_HOST", "192.168.1.116")
+| Playbook | Role | Host |
+|----------|------|------|
+| `deploy_llama_server.yml` | Deploy llama-server | `orin-nano`, `maynard-Z170N-Gaming-5`, `agx-orin` |
+| `deploy_router_triage.yml` | Deploy router_triage.py | `orin-nano` |
 
-ROUTER_URL = os.getenv("ROUTER_URL", f"http://{ORIN_NANO_HOST}:8085/v1")
-ORIN_LLM_URL = os.getenv("ORIN_LLM_URL", f"http://{ORIN_HOST}:8080/v1")
-VISION_URL = os.getenv("VISION_URL", f"http://{ORIN_HOST}:8082/v1/chat/completions")
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-STT_URL = os.getenv("STT_URL", f"http://{ORIN_NANO_HOST}:8001/v1/audio/transcriptions")
-TTS_URL = os.getenv("TTS_URL", f"http://{ORIN_NANO_HOST}:8880/v1/audio/speech")
-RAG_URL = os.getenv("RAG_URL", f"http://{ORIN_HOST}:8002")
-
-SSH_USER = os.getenv("SSH_USER", os.getenv("USER", "ubuntu"))
-SSH_KEY_PATH = <redacted>
-
-PXE_HOST = os.getenv("PXE_HOST", "127.0.0.1")
-PXE_HTTP_PORT = int(os.getenv("PXE_HTTP_PORT", "8081"))
-
-MAPPER_URL = os.getenv("MAPPER_URL", f"http://{ORIN_NANO_HOST}:8003")
-Z170N_LLM_URL = os.getenv("Z170N_LLM_URL", "http://192.168.1." + "103:8080/v1")
-
-WIKI
-... [truncated]
-```
-
-#### `router_triage.py`
-
-```python
-import json
-import urllib.request
-from config import ROUTER_URL
-
-TRIAGE_SYSTEM = (
-    "Classify the user prompt into exactly one tier word: CHAT, CODE, or STRATEGY.\n"
-    "- CHAT: greetings, thanks, acknowledgments, simple conversational replies, no tools or multi-step planning.\n"
-    "- CODE: single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.\n"
-    "- STRATEGY: architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.\n"
-    "Reply with ONLY one word: CHAT, CODE, or STRATEGY."
-)
-
-
-def classify_tier(prompt: str) -> str:
-    p = (prompt or "").strip()
-    low = p.lower()
-    if "@router" in low or "@3b" in low:
-        return "CHAT"
-    if "@14b" in low or "@tactician" in low:
-        return "CODE"
-    if "@32b" in low or "@35b" in low or "@strategist" in low or "@think" in low or len(p) >= 601:
-        return "STRATEGY"
-
-    strat_triggers = ("architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd")
-    if any(t in low for t in strat_triggers):
-        return "STRATEGY"
-
-    known_targets = ("ai-master", "z170n", "agx-orin", "orin-nano", "pihole", "sandbox", "appliance", "worker-01", "cluster", "all", ".py", ".yml", ".md", ".json", ".js", ".html")
-    if len(low.split()) <= 4 and not any(k in low for k in known_targets):
-        return "CHAT"
-
-    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "
-... [truncated]
-```
-
-#### `profile_infra.yaml`
-
-```yaml
-schema_version
+- **llama-server**: An OpenAI-compatible HTTP server for running language models.
+- **Qwen2.5-3B-Instruct**: A 3B parameter language model designed for instruction-following.
+- **Qwen2.5-Coder-7B**: A 7B parameter language model optimized for coding tasks.
+- **Qwen4-35B-A3B-UD-IQ4
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:09 AM EST.*
