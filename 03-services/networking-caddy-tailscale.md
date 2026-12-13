@@ -35,21 +35,17 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and is managed by systemd.
 
-#### Configuration Files
-
-- **Caddyfile**: Defines the reverse proxy rules and basic authentication.
-- **Docker Compose**: Manages the Caddy container.
-
-#### Example Caddyfile
+#### Caddyfile
 
 ```caddyfile
 :80 {
-    reverse_proxy /raphael.home http://host.docker.internal:8090 {
+    reverse_proxy / {
         header_up Host {http.request.host}
+        header_up X-Real-IP {http.request.remote.host}
+        header_up X-Forwarded-For {http.request.remote.host}
+        header_up X-Forwarded-Proto {http.request.scheme}
+        to http://host.docker.internal:8090
     }
-    reverse_proxy /jellyfin.home http://family_apps:8080
-    reverse_proxy /immich.home http://family_apps:3000
-    reverse_proxy /wiki.home http://wiki:80
 }
 ```
 
@@ -57,29 +53,19 @@ Caddy is configured to listen on port `80` and route requests based on the `Host
 
 Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
 
-#### Configuration
+#### autossh Configuration
 
-- **Tailscale**: Manages the encrypted mesh network.
-- **Autossh**: Manages the SSH tunnel.
-
-#### Example Autossh Command
-
-```sh
-autossh -M 0 -o "ServerAliveInterval 60" -o "ServerAliveCountMax 3" -R 8090:ai-master:8090 maynard@tailscale_ip
+```bash
+autossh -M 0 -f -N -R 8090:localhost:8090 maynard@ai-master.home
 ```
 
-### PXE Boot Service
+### dnsmasq
 
 dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs.
 
-#### Configuration Files
+#### dnsmasq Configuration File
 
-- **dnsmasq.conf**: Defines the PXE boot settings.
-- **dnsmasq.d/02-pxe.conf**: Excludes Raspberry Pi MACs and sets up netboot.xyz.
-
-#### Example dnsmasq.d/02-pxe.conf
-
-```sh
+```ini
 dhcp-match=set:bios,option:client-arch,0
 dhcp-match=set:efi-x86_64,option:client-arch,7
 dhcp-match=set:efi-x86_64,option:client-arch,9
@@ -105,35 +91,74 @@ dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,192.168.1.2
 
 - **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
 - **Caddy**: 80 (HTTP)
-- **Tailscale**: 4164 (UDP)
-- **Autossh**: 8090 (TCP)
+- **Tailscale**: 4164 (Tailscale control plane), 8090 (Raphael web runner)
 - **dnsmasq**: 53 (DNS), 67 (DHCP), 68 (DHCP), 69 (TFTP)
 
 ### systemd
 
-- **pihole.service**: Manages the Pi-hole service.
-- **caddy.service**: Manages the Caddy service.
-- **tailscaled.service**: Manages the Tailscale service.
+Caddy is managed by systemd:
+
+```bash
+systemctl start caddy
+systemctl enable caddy
+```
 
 ### Playbooks
 
-- **pihole.yml**: Configures Pi-hole, reverse proxy, PXE TFTP, and dashboard tunnels.
-- **caddy.yml**: Deploys and configures Caddy.
-- **tailscale.yml**: Manages Tailscale and autossh tunnel.
+The Ansible playbook `pihole.yml` configures Pi-hole, Caddy, dnsmasq, and sets up the autossh tunnel.
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+```yaml
+- name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
+  hosts: pihole
+  become: true
 
-- **Pi-hole**: A network-wide ad-blocking DNS sinkhole.
-- **Caddy**: A modern, open-source web server and reverse proxy.
-- **Tailscale**: A zero-config encrypted network for remote access.
-- **Autossh**: A utility for maintaining SSH connections over unreliable networks.
-- **DHCP**: Dynamic Host Configuration Protocol for IP address assignment.
-- **TFTP**: Trivial File Transfer Protocol for booting network devices.
-- **MAC**: Media Access Control address for network devices.
-- **SSH**: Secure Shell for secure remote login and command execution.
-- **DNS**: Domain Name System for mapping human-readable domain names to IP addresses.
-- **HTTP**: Hypertext Transfer Protocol for web communication.
-- **HTTPS**: Hypertext Transfer Protocol Secure for secure web communication.
+  vars_files:
+    - ../vars/secrets.yml
+
+  vars:
+    pihole_ip: "192.168.1.2"
+    family_apps_ip: "192.168.1.10"
+    ai_master_ip: "192.168.1.102"
+    tunnel_user: "maynard"
+
+    pihole_upstreams:
+      - "1.1.1.1"
+      - "1.0.0.1"
+
+    pihole_hosts:
+      - "192.168.1.2 pihole.home"
+      - "192.168.1.2 jellyfin.home"
+      - "192.168.1.2 immich.home"
+      - "192.168.1.2 raphael.home"
+      - "192.168.1.2 wiki.home"
+
+    dnsmasq_configs:
+      - name: "02-pxe.conf"
+        content: |
+          dhcp-match=set:bios,option:client-arch,0
+          dhcp-match=set:efi-x86_64,option:client-arch,7
+          dhcp-match=set:efi-x86_64,option:client-arch,9
+
+          dhcp-mac=set:rpi,dc:a6:32:*:*:*
+          dhcp-mac=set:rpi,e4:5f:01:*:*:*
+          dhcp-mac=set:rpi,d8:3a:dd:*:*:*
+          dhcp-mac=set:rpi,2c:cf:67:*:*:*
+
+          log-dhcp
+          enable-tftp
+          tftp-root=/opt/infra/pxe
+          pxe-prompt="Raspberry Pi Boot",0
+          pxe-service=0,"Raspberry Pi Boot"
+
+          dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,{{ pihole_ip }}
+          dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,{{ pihole_ip }}
+      - name: "05-raphael-dns.conf"
+        content: |
+          address=/raphael.home/{{ pihole_ip }}
+
+    autossh_tunnels:
+      - name: "raphael-tunnel"
+        description: "SSH Tunnel to Raphael Web Runner on ai
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:16 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:55 AM EST.*
