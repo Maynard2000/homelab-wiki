@@ -23,19 +23,21 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Wiki Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
+- **Curate Tool:** `curate_wiki` discovers new subjects, synthesizes content, and publishes pages
+- **Write Tool:** `wiki_write` commits pages to the Git repository
 
 ### Raphael Mapper Components
 
-- **FastAPI Microservice:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
-- **Code-Editing Pipeline:** Enables efficient code analysis by reducing context-window consumption
+- **FastAPI Service:** Listens on port `8003`
+- **AST Parser:** Parses Python source code using the `ast` module
+- **Web Contract Maps:** Generates structured representations of imports, classes, functions, and call graphs
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for API access
+- **OtterWiki:** Port `8080`
+- **Raphael Mapper:** Port `8003`
 
 ### systemd Units
 
@@ -49,7 +51,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/otterwiki --port 8080 --git-repo /path/to/WIKI_REPO
+ExecStart=/usr/bin/otterwiki --host 0.0.0.0 --port 8080
 Restart=always
 
 [Install]
@@ -89,11 +91,6 @@ WantedBy=multi-user.target
           - python3-otterwiki
         state: present
 
-    - name: Configure OtterWiki
-      template:
-        src: otterwiki.conf.j2
-        dest: /etc/otterwiki/otterwiki.conf
-
     - name: Start and enable OtterWiki service
       systemd:
         name: otterwiki.service
@@ -113,13 +110,8 @@ WantedBy=multi-user.target
       apt:
         name:
           - python3-uvicorn
-          - python3-fastapi
+          - python3-ast
         state: present
-
-    - name: Configure Raphael Mapper
-      template:
-        src: raphael_mapper.conf.j2
-        dest: /etc/raphael-mapper/raphael_mapper.conf
 
     - name: Start and enable Raphael Mapper service
       systemd:
@@ -131,16 +123,12 @@ WantedBy=multi-user.target
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **OtterWiki:** A human-readable documentation hub for Markdown pages.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **Web Contract Maps:** Descriptions of web APIs and their contracts.
-- **Config Key Maps:** Maps of configuration keys and their values.
-- **Scout & Surgeon:** A code-editing pipeline designed for efficient code analysis.
-- **LLM:** Large Language Model, a type of artificial intelligence model designed to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve the quality of generated text.
-- **SSH:** Secure Shell, a network protocol that provides secure communication between two computers.
-- **Git:** A distributed version control system for tracking changes in source code during software development.
+- **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
+- **LLM:** Large Language Model, a type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a method that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **Scout & Surgeon:** A code-editing pipeline that uses AST parsing to provide context and insights during code analysis tasks.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **Uvicorn:** An ASGI server implementation for Python, used to run FastAPI applications.
+- **systemd:** A system and service manager for Linux operating systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:50 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:31 PM EST.*
