@@ -33,54 +33,60 @@ This script classifies user prompts into one of three tiers:
 - **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
 - **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
-### capability_gate.py — Intent & Tool Matching
+### capability_gate.py — Tool Matching
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
-- **Tool Matching** — Selects tools from a registry based on the prompt's intent.
-- **Context History** — Decides whether to include context history in the prompt.
+- **Intent Matching** — Uses the 3B router model to classify the intent of the prompt.
+- **Tool Selection** — Selects tools from the `REGISTRY` based on the intent and prompt content.
+- **Context History** — Determines if the prompt requires context history for accurate execution.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size, ensuring that the prompt does not exceed the model's VRAM capacity:
+This script manages the context window size to ensure that the model does not exceed the VRAM limit:
 
-- **Window Size** — Adjusts the context window based on the prompt's length and complexity.
-- **Token Count** — Counts the number of tokens in the prompt to ensure it stays within the model's VRAM limits.
+- **Window Size** — Adjusts the context window size based on the prompt length and complexity.
+- **Token Count** — Counts the number of tokens in the prompt and context history to ensure it does not exceed the VRAM limit.
 
 ### runner.py — Prompt Dispatch
 
 This script dispatches the prompt to the appropriate model or tool:
 
-- **Model Selection** — Routes the prompt to the 3B router model for triage or the 14B/32B+ model for reasoning.
-- **Tool Execution** — Executes the selected tools and combines their outputs into a single response.
+- **Model Selection** — Selects the appropriate model based on the prompt tier.
+- **Tool Execution** — Executes the selected tools and combines their outputs to generate the final response.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Router Model** — Exposes a REST API on `ROUTER_URL` for classification and tool matching.
-- **RAG Pipeline** — Exposes a REST API on `RAG_URL` for vector indexing and search.
+- **ROUTER_URL** — The endpoint for the 3B router model, typically running on port 8000.
+- **RAG_URL** — The endpoint for the Qdrant vector index, typically running on port 6333.
 
 ### systemd
 
-- **Router Service** — Runs `router_triage.py` and `capability_gate.py` as a systemd service.
-- **RAG Service** — Runs `sync_rag.py` as a systemd service.
+The following systemd services are used to manage the components:
+
+- **router_triage.service** — Manages the `router_triage.py` script.
+- **capability_gate.service** — Manages the `capability_gate.py` script.
+- **history_budget.service** — Manages the `history_budget.py` script.
+- **runner.service** — Manages the `runner.py` script.
+- **sync_rag.service** — Manages the `sync_rag.py` script.
 
 ### Playbooks
 
-- **Router Playbook** — Deploys and configures the router model and API.
-- **RAG Playbook** — Deploys and configures the RAG pipeline and API.
+The following Ansible playbooks are used to deploy and manage the components:
+
+- **deploy.yml** — Deploys the components to the lab-runner server.
+- **update.yml** — Updates the components to the latest version.
+- **restart.yml** — Restarts the components to apply changes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store data for rendering.
-- **Triage** — The process of sorting and prioritizing tasks or patients based on their urgency and severity.
-- **Intent** — The purpose or goal of a user's request or action.
-- **Tool Matching** — The process of selecting the appropriate tools or resources to fulfill a user's request.
-- **Context History** — The previous interactions or data that are relevant to a user's current request.
-- **Token Count** — The number of discrete units of text (usually words or subwords) in a prompt or response.
-- **REST API** — Representational State Transfer Application Programming Interface, a set of rules for building web services that allows for communication between different software systems.
+- **VRAM** — Video RAM, a type of memory used to store data for display on a computer screen.
+- **Qdrant** — A vector database for efficient similarity search and clustering of high-dimensional data.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **systemd** — A system and service manager for Linux operating systems.
+- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:40 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:21 PM EST.*
