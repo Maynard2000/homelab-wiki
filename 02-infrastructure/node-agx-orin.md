@@ -12,7 +12,7 @@ The node also hosts the **RAG pipeline** (Qdrant vector store + raphael-rag API)
 
 | Spec | Value |
 |---|---|
-| Model | NVIDIA Jetson AGX Orin Dev Kit |
+| Model | NVIDIA Jetson AGX Orin Developer Kit |
 | Architecture | aarch64 |
 | SoC | NVIDIA Jetson AGX Orin |
 | Accelerator | Orin (nvgpu) |
@@ -29,118 +29,57 @@ The node also hosts the **RAG pipeline** (Qdrant vector store + raphael-rag API)
 
 No drift exists between defined and detected state — the node matches its intended configuration exactly.
 
----
-
 ## Configuration & Components
 
 ### Services
 
-Three services run persistently on `agx-orin`, all enabled and confirmed running:
+Three services run persistently on `agx-orin`, all enabled and running:
 
-| Service | Port | Unit File | State |
-|---|---|---|---|
-| qdrant | 6333 | `qdrant.service` | enabled / running |
-| raphael-rag | 8002 | `raphael-rag.service` | enabled / running |
-| llama-server | 8080 | `llama-server.service` | enabled / running |
+1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
+2. **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
+3. **Llama-Server**: A server for hosting and serving language models. It runs on port `8080`.
 
-A future **vision-model** service is planned (on-demand, not yet deployed).
+### Components
 
-### Loaded Model
+- **Qwen4-35B-A3B**: A large language model used for deep reasoning tasks. It is loaded on port `8080`.
+- **Vision Model**: A model for vision inference, which is planned to be deployed on demand.
 
-The `llama-server` instance serves:
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
-```
-Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-```
+### Ports
 
-This is a multi-part GGUF model stored at `/opt/models/UD-IQ4_XS/`. The binary lives at `/opt/llama.cpp/build/bin/llama-server` and binds to `0.0.0.0:8080` with a context window of **65 536 tokens**.
-
-### Power & Performance Tuning
-
-The node runs in **MAXN power mode** (mode 0) with clocks locked to maximum via `jetson_clocks`. This is enforced at two levels:
-
-1. **Boot-time systemd unit** (`jetson-clocks.service`) — a oneshot service that runs `/usr/bin/jetson_clocks` after `multi-user.target`, ensuring clocks are locked on every boot.
-2. **Ansible playbook re-tuning** (`tune-agx-architect.yml`) — re-applies `nvpmodel -m 0` and `jetson_clocks` whenever the Architect role is reconfigured, guaranteeing consistent performance.
-
-### CUDA Environment
-
-CUDA paths are configured system-wide via `/etc/profile.d/cuda.sh`:
-
-```bash
-export PATH=/usr/local/cuda/bin${PATH:+:${PATH}}
-export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
-```
-
----
-
-## Deployment & Wiring
-
-### Network Configuration
-
-| Setting | Value |
+| Service | Port |
 |---|---|
-| Static IP | `192.168.1.128/24` |
-| Gateway | `192.168.1.1` |
-| DNS | `192.168.1.2`, `1.1.1.1` |
-| Interface | `eno1` (Wired connection 1) |
+| Qdrant | 6333 |
+| Raphaël-RAG | 8002 |
+| Llama-Server | 8080 |
+| Vision Model | ${INVENTORY.agx-orin.services.vision.port} |
 
-Network is managed via **NetworkManager** (`nmcli`). The static IP is applied through the `setup-agx-orin.yml` playbook using the `community.general.nmcli` module.
+### systemd
 
-### User & Access
+Each service is managed by a systemd service unit file:
 
-The service user is `maynard`, configured with passwordless sudo via `/etc/sudoers.d/maynard`.
+- **qdrant.service**
+- **raphael-rag.service**
+- **llama-server.service**
 
-### Ansible Playbooks
+### Playbooks
 
-Two playbooks govern `agx-orin`:
+The deployment is automated using Ansible playbooks:
 
-**`setup-agx-orin.yml`** — Baseline provisioning:
-- Configures static IP, DNS, and gateway
-- Sets passwordless sudo for `maynard`
-- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- Configures CUDA environment paths
-- Sets MAXN power mode and creates `jetson-clocks.service`
-- Ensures Docker is started and enabled
-
-**`tune-agx-architect.yml`** — Role-specific tuning:
-- Re-applies MAXN power mode and locked clocks
-- Deploys the `llama-server.service` systemd unit configured for the Architect role (Qwen4-35B, 65536 context, bind `0.0.0.0:8080`)
-
-### systemd Unit: llama-server
-
-The deployed unit file (`/etc/systemd/system/llama-server.service`) is described as:
-
-> *llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)*
-
-It starts after `network.target`, runs as user `maynard`, and invokes the llama-server binary with the model path, context size, and bind address specified in the playbook variables.
-
-### Drift Status
-
-| State | Value |
-|---|---|
-| Defined | active |
-| Detected | active |
-| Drift | **none** |
-
-The node is fully aligned with its declared intent — no configuration drift detected.
-
----
+- **setup-agx-orin.yml**: Configures the node's network settings, installs necessary packages, and sets up the services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|---|---|
-| **AGX Orin** | NVIDIA's high-performance ARM-based system-on-chip designed for edge AI and robotics workloads. |
-| **SoC** | System on a Chip — all computing components (CPU, GPU, memory controller) integrated onto a single chip. |
-| **aarch64** | 64-bit ARM architecture; the instruction set used by the Jetson's processor. |
-| **nvgpu** | NVIDIA GPU driver/kernel module for Jetson platforms. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector store before answering, improving factual accuracy. |
-| **Qdrant** | An open-source vector database used to store and search document embeddings for the RAG pipeline. |
-| **GGUF** | A file format for storing quantized large language models, used by llama.cpp. |
-| **UD-IQ4_XS** | A quantization scheme (Ultra-Deep 4-bit, Extra Small) that compresses model weights to reduce memory usage with minimal quality loss. |
-| **Context window** | The maximum number of tokens (word fragments) the model can "see" at once — here, 65 536 tokens. |
-| **MAXN** | Maximum Performance power mode on Jetson devices — unlocks all CPU/GPU cores at highest clock speeds. |
-| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to their maximum frequencies for consistent
+- **NVIDIA Jetson AGX Orin**: A high-performance, AI-capable developer kit based on the NVIDIA Jetson Orin SoC.
+- **ARM64 (aarch64)**: A 64-bit ARM architecture used in many modern devices, including the Jetson AGX Orin.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
+- **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors.
+- **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant.
+- **Llama-Server**: A server for hosting and serving language models.
+- **Vision Model**: A model for vision inference, which can be used for tasks like object detection and image classification.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:34 AM EST.*
