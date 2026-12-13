@@ -17,149 +17,46 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 - **Capability gating** (`capability_gate.py`): determines whether a request needs escalation beyond Tier-0.
 - **Router triage** (`router_triage.py`): classifies incoming prompts and dispatches to the correct inference backend.
 - **History budget** (`history_budget.py`): manages context window allocation across tiers.
-- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant database.
+- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant vector database.
 
 ## Configuration & Components
 
 ### Inventory Management
 
-The inventory is managed using a JSON file (`inventory.json`) that details each node's specifications and status. This file is used by the infrastructure as code (IaC) repository to provision and manage nodes.
+The inventory is managed using `inventory.json`, which details the hardware and software configuration of each node in the homelab. This file is used by the infrastructure as code (IAC) repository to provision and manage the nodes.
 
-```json
-{
-  "updated_utc": "2026-12-11T03:03:04Z",
-  "nodes": [
-    {
-      "hostname": "orin-nano",
-      "ip": "192.168.1.116",
-      "os": "Ubuntu 22.04.5 LTS",
-      "init": "systemd",
-      "arch": "aarch64",
-      "hardware": "Jetson Orin NX Developer Kit",
-      "ram_gb": 8.0,
-      "gpu": "Orin (nvgpu)",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-11T03:03:04Z"
-    },
-    {
-      "hostname": "maynard-Z170N-Gaming-5",
-      "ip": "192.168.1.103",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "x86_64",
-      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
-      "ram_gb": 15.1,
-      "gpu": "NVIDIA GeForce GTX 1080 Ti",
-      "docker": false,
-      "status": "online",
-      "last_seen_utc": "2026-12-11T03:03:04Z"
-    },
-    {
-      "hostname": "ai-master",
-      "ip": "192.168.1.102",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "x86_64",
-      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
-      "ram_gb": 15.0,
-      "gpu": "none",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-11T03:03:04Z"
-    }
-  ]
-}
-```
+### Profile Infrastructure
 
-### Infrastructure as Code (IaC)
+The `profile_infra.yaml` file defines the roles, services, and hardware specifications for each node. This file is used by the IAC repository to ensure that each node is configured correctly.
 
-The IaC repository (`homelab-iac`) uses a YAML file (`profile_infra.yaml`) to define and manage the infrastructure. This file includes details about each node's hardware, roles, and services.
+### Configuration Script
 
-```yaml
-schema_version: '1.0'
-inventory_source: ~/homelab-iac/inventory.json
-iac_repo: ~/homelab-iac
-inventory_snapshot: '2026-12-03T13:50:21Z'
-state_semantics:
-  defined: Operator-authored intent; authoritative.
-  detected: Machine-observed reality; read-only, refreshed by discovery.
-  future: Planned work; excluded from drift calculations.
-nodes:
-  agx-orin:
-    registered: true
-    endpoint:
-      address: ${INVENTORY.agx-orin.ip}
-      ssh_port: ${INVENTORY.agx-orin.ssh_port}
-      fqdn: ${INVENTORY.agx-orin.fqdn}
-    hardware_specs:
-      model: NVIDIA Jetson AGX Orin Developer Kit
-      arch: aarch64
-      soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.agx-orin.ram_gb}
-      accelerator: Orin (nvgpu)
-      os: ${INVENTORY.agx-orin.os}
-      init: ${INVENTORY.agx-orin.init}
-      docker: ${INVENTORY.agx-orin.docker}
-    roles:
-      defined:
-      - tier-2-deep-strategist
-      - edge-ai-worker
-      detected:
-      - tier-2-deep-strategist
-      - edge-ai-worker
-      future:
-      - vision-inference
-      - ml-offload
-    services:
-      defined:
-      - name: qdrant
-        port: '6333'
-        unit: qdrant.service
-        state: enabled
-      - name: raphael-rag
-        port: '8002'
-        unit: raphael-rag.service
-        state: enabled
-      - name: llama-server
-        port: '8080'
-        unit: llama-server.service
-        state: enabled
-      detected:
-      - name: qdrant
-        port: '6333'
-        state: running
-      - name: raphael-rag
-        port: '8002'
-        state: running
-      - name: llama-server
-        port: '8080'
-        state: running
-```
+The `config.py` script is used to set environment variables and configure the AI inference system. This script is used by the `lab-runner` to route requests to the appropriate inference backend.
 
-### Configuration Files
+## Deployment/Wiring
 
-The configuration files (`config.py`) define environment variables and settings for the AI inference system. These files are used by the inference servers and the control plane to communicate with each other.
+### Ports
 
-```python
-import os
-from pathlib import Path
-from dotenv import load_dotenv
+- **Tier-0 (orin-nano)**: 8080 (LLM Server)
+- **Tier-1 (maynard-Z170N-Gaming-5)**: 8080 (LLM Server)
+- **Tier-2 (agx-orin)**: 8002 (RAG Pipeline), 8080 (LLM Server)
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+### Systemd Services
 
-LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
-LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
-API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
-MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
+- **qdrant.service**: Runs the Qdrant vector database on `agx-orin`.
+- **raphael-rag.service**: Runs the RAG pipeline on `agx-orin`.
+- **llama-server.service**: Runs the LLaMA server on `orin-nano` and `maynard-Z170N-Gaming-5`.
 
-# Actual model identifiers reported by each inference server.
-ORIN_NANO_MODEL = os.getenv(
-    "ORIN_NANO_MODEL",
-    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
-)
-Z170N_MODEL
+### Playbooks
+
+The IAC repository contains playbooks for provisioning and configuring the nodes. These playbooks are written in Ansible and are executed using the `ansible-playbook` command.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+- **VRAM**: Video RAM, a type of RAM used by graphics processing units (GPUs) to store data for rendering.
+- **Qdrant**: An open-source vector database that allows for efficient similarity search and retrieval of data.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generation-based models to improve performance.
+- **LLM**: Large Language Model, a type of deep learning model that has been trained on a large corpus of text to understand and generate human-like text.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:54 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:32 AM EST.*
