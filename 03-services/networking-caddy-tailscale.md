@@ -31,54 +31,142 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 
 All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy.
 
-### Reverse Proxy with Caddy
+### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. The configuration is managed via an Ansible playbook that sets up the necessary Caddyfile entries.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and can be configured using a Caddyfile. The Caddyfile for the homelab setup might look like this:
 
-### Secure Remote Access with Tailscale
+```caddyfile
+:80 {
+    reverse_proxy /raphael.home http://host.docker.internal:8090 {
+        header_up Host {http.request.host}
+    }
+    reverse_proxy /jellyfin.home http://family_apps:8080
+    reverse_proxy /immich.home http://family_apps:3000
+    reverse_proxy /wiki.home http://wiki:80
+}
+```
 
-Tailscale is used for encrypted mesh networking, allowing devices to communicate securely without the need for VPNs. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
+### Tailscale
 
-### PXE Boot Service with dnsmasq
+Tailscale is used for encrypted mesh networking. The `autossh` tunnel is configured to forward port `8090` to the Raphael web runner on ai-master. The `autossh` command might look like this:
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that only non-Raspberry Pi devices can boot from the network.
+```sh
+autossh -M 0 -f -N -R 8090:ai-master:8090 maynard@tailscale_ip
+```
+
+### dnsmasq
+
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. The dnsmasq configuration might look like this:
+
+```sh
+dhcp-match=set:bios,option:client-arch,0
+dhcp-match=set:efi-x86_64,option:client-arch,7
+dhcp-match=set:efi-x86_64,option:client-arch,9
+
+dhcp-mac=set:rpi,dc:a6:32:*:*:*
+dhcp-mac=set:rpi,e4:5f:01:*:*:*
+dhcp-mac=set:rpi,d8:3a:dd:*:*:*
+dhcp-mac=set:rpi,2c:cf:67:*:*:*
+
+log-dhcp
+enable-tftp
+tftp-root=/opt/infra/pxe
+pxe-prompt="Raspberry Pi Boot",0
+pxe-service=0,"Raspberry Pi Boot"
+
+dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,192.168.1.2
+dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,192.168.1.2
+```
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Pi-hole**: DNS on `53`, DHCP on `67`, TFTP on `69`
-- **Caddy**: Reverse proxy on `80`
-- **Tailscale**: Mesh networking (dynamic ports)
-- **dnsmasq**: DHCP on `67`, TFTP on `69`
+- **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
+- **Caddy**: 80 (HTTP)
+- **Tailscale**: 4164 (Tailscale control plane), 8090 (SSH tunnel)
+- **dnsmasq**: 53 (DNS), 67 (DHCP), 68 (DHCP), 69 (TFTP)
 
-### systemd Services
+### systemd
 
-- **Pi-hole**: `pihole-FTL.service`
-- **Caddy**: `caddy.service`
-- **Tailscale**: `tailscaled.service`
-- **dnsmasq**: `dnsmasq.service`
+Pi-hole and Caddy are managed by systemd services. The Pi-hole service might look like this:
 
-### Ansible Playbooks
+```ini
+[Unit]
+Description=Pi-hole DNS server
+After=network.target
 
-The deployment is automated using Ansible playbooks. Key playbooks include:
+[Service]
+User=pihole
+Group=pihole
+ExecStart=/usr/local/bin/pihole-FTL
+Restart=on-failure
 
-- `pihole.yml`: Configures Pi-hole, reverse proxy, PXE TFTP, and dashboard tunnels.
-- `caddy.yml`: Sets up Caddy as a reverse proxy.
-- `tailscale.yml`: Installs and configures Tailscale for encrypted mesh networking.
-- `dnsmasq.yml`: Configures dnsmasq for PXE boot.
+[Install]
+WantedBy=multi-user.target
+```
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+The Caddy service might look like this:
 
-- **Pi-hole**: A DNS sinkhole that blocks ads and trackers.
-- **Caddy**: A modern, open-source web server and reverse proxy.
-- **Tailscale**: A network tool that provides encrypted mesh networking.
-- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **autossh**: A utility that automatically restarts SSH sessions and tunnels.
-- **MAC**: Media Access Control address, uniquely identifying network devices.
-- **PXE**: Preboot Execution Environment, a standard for booting computers over a network.
-- **BIOS**: Basic Input/Output System, firmware that initializes hardware and loads the operating system.
-- **EFI**: Extensible Firmware Interface, a successor to BIOS, providing a more secure and flexible boot process.
+```ini
+[Unit]
+Description=Caddy web server
+Documentation=https://caddyserver.com/docs
+After=network.target
+
+[Service]
+User=caddy
+Group=caddy
+ExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile --environ --restart=always
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Playbooks
+
+The Ansible playbook for configuring the Pi-hole node might look like this:
+
+```yaml
+---
+- name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
+  hosts: pihole
+  become: true
+
+  vars_files:
+    - ../vars/secrets.yml
+
+  vars:
+    pihole_ip: "192.168.1.2"
+    family_apps_ip: "192.168.1.10"
+    ai_master_ip: "192.168.1.102"
+    tunnel_user: "maynard"
+
+    pihole_upstreams:
+      - "1.1.1.1"
+      - "1.0.0.1"
+
+    pihole_hosts:
+      - "192.168.1.2 pihole.home"
+      - "192.168.1.2 jellyfin.home"
+      - "192.168.1.2 immich.home"
+      - "192.168.1.2 raphael.home"
+      - "192.168.1.2 wiki.home"
+
+    dnsmasq_configs:
+      - name: "02-pxe.conf"
+        content: |
+          dhcp-match=set:bios,option:client-arch,0
+          dhcp-match=set:efi-x86_64,option:client-arch,7
+          dhcp-match=set:efi-x86_64,option:client-arch,9
+
+          dhcp-mac=set:rpi,dc:a6:32:*:*:*
+          dhcp-mac=set:rpi,e4:5f:01:*:*:*
+          dhcp-mac=set:rpi,d8:3a:dd:*:*:*
+          dhcp-mac=set:rpi,2c:cf:67:*:*:*
+
+          log-dhcp
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:00 AM EST.*
