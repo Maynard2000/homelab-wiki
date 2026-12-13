@@ -26,77 +26,71 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are designed to automate the deployment and configuration of various services across the homelab. Each playbook is tailored to the specific needs of the target node, ensuring that the correct services and configurations are applied.
+Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
+
+- `otterwiki.yml` — Deploys and configures OtterWiki.
+- `pihole.yml` — Installs and configures Pi-hole.
+- `home-assistant.yml` — Deploys and configures Home Assistant.
 
 ### Roles
 
-Roles are used to organize playbooks and make them reusable. Each role contains a set of tasks, handlers, and templates that are used to configure a specific service or application. Roles are stored in `~/homelab-iac/roles/` and are referenced in playbooks using the `include_role` module.
+Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
 
-### Handlers
-
-Handlers are used to ensure that certain tasks are only executed when a change occurs. For example, a handler might be used to restart a service when a configuration file is updated. Handlers are defined in the `handlers` section of a playbook and are triggered by tasks that modify the state of the system.
+- `otterwiki` — Manages OtterWiki installation and configuration.
+- `pihole` — Manages Pi-hole installation and configuration.
+- `home-assistant` — Manages Home Assistant installation and configuration.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-Each node in the homelab has a set of ports that are used to communicate with other nodes and services. The most common ports used are:
-
-- **22** — SSH for remote access.
-- **80** — HTTP for web services.
-- **443** — HTTPS for secure web services.
-- **2222** — SSH for the sandbox nodes.
+- **SSH:** 22 (default)
+- **HTTP:** 80
+- **HTTPS:** 443
+- **Nginx:** 8080
 
 ### systemd
 
-systemd is used to manage services on each node in the homelab. Each service is defined in a separate unit file, which is stored in `/etc/systemd/system/`. The unit files are referenced in playbooks using the `systemd` module.
+Systemd services are managed in `~/homelab-iac/roles/<role_name>/tasks/main.yml`. Key services include:
+
+- `otterwiki.service` — Manages OtterWiki service.
+- `pihole.service` — Manages Pi-hole service.
+- `home-assistant.service` — Manages Home Assistant service.
 
 ### Playbooks
 
-Playbooks are used to deploy and configure services on each node in the homelab. Playbooks are written in YAML and are stored in `~/homelab-iac/playbooks/`. Each playbook is designed to automate the deployment and configuration of a specific service or application.
+Playbooks are executed using `ansible-playbook` with the appropriate inventory file. Key commands include:
 
-### Deployment Process
-
-The deployment process is automated using Ansible. The following steps are typically followed:
-
-1. **Inventory** — The inventory file is used to define the nodes that will be managed by Ansible. The inventory file is stored in `~/homelab-iac/inventory.ini` and is referenced in playbooks using the `-i` option.
-2. **Playbook** — The playbook is used to deploy and configure services on each node. The playbook is stored in `~/homelab-iac/playbooks/` and is referenced using the `-m` option.
-3. **Role** — The role is used to organize playbooks and make them reusable. The role is stored in `~/homelab-iac/roles/` and is referenced in playbooks using the `include_role` module.
-4. **Handler** — The handler is used to ensure that certain tasks are only executed when a change occurs. The handler is defined in the `handlers` section of a playbook and is triggered by tasks that modify the state of the system.
-5. **Deployment** — The deployment process is automated using Ansible. The deployment process is triggered by running the `ansible-playbook` command with the appropriate options.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki to production nodes.
+- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki to sandbox nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — An open-source automation tool that simplifies IT infrastructure management.
-- **Inventory** — A file that defines the nodes that will be managed by Ansible.
-- **Playbook** — A file that defines the tasks that will be executed on each node.
-- **Role** — A reusable set of tasks, handlers, and templates that are used to configure a specific service or application.
-- **Handler** — A task that is only executed when a change occurs.
-- **systemd** — A system and service manager for Linux operating systems.
-- **SSH** — A network protocol that provides secure remote access to a computer system.
-- **HTTP** — A protocol for transmitting data over the internet.
-- **HTTPS** — A protocol for transmitting data over the internet using SSL/TLS encryption.
-- **TCP/IP** — A set of communication protocols that enable devices to communicate over a network.
-- **IP Address** — A unique identifier for a device on a network.
-- **Port** — A communication endpoint on a device that is used to send and receive data.
-- **Firewall** — A network security system that controls incoming and outgoing network traffic.
-- **Network** — A collection of devices that are connected together and can communicate with each other.
-- **Router** — A device that forwards data packets between different networks.
-- **Switch** — A device that forwards data packets between devices on the same network.
-- **Firewall** — A network security system that controls incoming and outgoing network traffic.
-- **VPN** — A virtual private network that provides a secure and encrypted connection between two or more devices.
-- **SSH** — A network protocol that provides secure remote access to a computer system.
-- **HTTP** — A protocol for transmitting data over the internet.
-- **HTTPS** — A protocol for transmitting data over the internet using SSL/TLS encryption.
-- **TCP/IP** — A set of communication protocols that enable devices to communicate over a network.
-- **IP Address** — A unique identifier for a device on a network.
-- **Port** — A communication endpoint on a device that is used to send and receive data.
-- **Firewall** — A network security system that controls incoming and outgoing network traffic.
-- **Network** — A collection of devices that are connected together and can communicate with each other.
-- **Router** — A device that forwards data packets between different networks.
-- **Switch** — A device that forwards data packets between devices on the same network.
-- **Firewall** — A network security system that controls incoming and outgoing network traffic.
-- **VPN** — A virtual private network that provides a secure and encrypted connection between two or more devices.
+- **Ansible:** An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
+- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
+- **Playbook:** A YAML file that defines the tasks to be executed on the managed hosts.
+- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
+- **HTTP:** A protocol for transmitting data over the web.
+- **HTTPS:** A secure version of HTTP that encrypts the data being transmitted.
+- **Nginx:** An open-source web server and reverse proxy server.
+- **Port:** A communication endpoint on a network device.
+- **Service:** A process that runs in the background and provides a specific function.
+- **Task:** A single action that Ansible will perform on a managed host.
+- **Variable:** A value that can be used in a playbook or role.
+- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
+- **Playbook:** A YAML file that defines the tasks to be executed on the managed hosts.
+- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
+- **HTTP:** A protocol for transmitting data over the web.
+- **HTTPS:** A secure version of HTTP that encrypts the data being transmitted.
+- **Nginx:** An open-source web server and reverse proxy server.
+- **Port:** A communication endpoint on a network device.
+- **Service:** A process that runs in the background and provides a specific function.
+- **Task:** A single action that Ansible will perform on a managed host.
+- **Variable:** A value that can be used in a playbook or role.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:06 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:48 AM EST.*
