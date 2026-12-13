@@ -33,76 +33,45 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb}` |
+| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
 | OS | `${INVENTORY.worker-01.os}` |
-| Init system | `${INVENTORY.worker-01.init}` |
+| Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-Because the node is diskless, the OS field resolves to an Alpine Linux netboot image. The init system is expected to be OpenRC (Alpine's default), though the exact value is inventory-driven. Docker support is declared but no containers are currently defined or detected.
+### Network Configuration
 
-### Endpoint & Network Identity
+`worker-01` is configured to boot over the network using PXE. The network settings are managed via DHCP and the hostname is set to `worker-01`.
 
-| Field | Value |
-|---|---|
-| Address | `${INVENTORY.worker-01.ip}` |
-| SSH port | `${INVENTORY.worker-01.ssh_port}` |
-| FQDN | `${INVENTORY.worker-01.fqdn}` |
+### Storage
 
-The node is registered (`registered: true`) in the cluster inventory, making it discoverable by telemetry and topology tooling. The `lab-runner/telemetry_payload.py` script reads `inventory.json` to build a topology map; `worker-01` appears there with a default role badge of `WORKER` and purpose `"Cluster node."` with an empty `expected_services` list — consistent with its bare state.
-
-### Services
-
-| Category | Services |
-|---|---|
-| Defined | *(none)* |
-| Detected | *(none)* |
-| Future | *(none)* |
-
-No systemd units, no Docker containers, no listening ports. The node is intentionally idle from a service perspective.
+Since `worker-01` is diskless, it relies on remote storage or ephemeral scratch space for any transient data. This is managed through the homelab's storage management system.
 
 ## Deployment & Wiring
 
-### Boot & Provisioning
+### Ports
 
-As a diskless node, `worker-01` relies on network boot (PXE/iPXE or similar) to load its Alpine Linux kernel and initramfs into RAM. There is no persistent root filesystem. Any configuration changes — kernel parameters, boot-time scripts — must be delivered via the PXE boot environment or a network-mounted init script.
+| Service | Port | Unit |
+|---|---|---|
+| Qdrant | 6333 | qdrant.service |
+| Raphael-RAG | 8002 | raphael-rag.service |
+| Llama-Server | 8080 | llama-server.service |
 
-### Telemetry Integration
+### Systemd
 
-The node is picked up by `telemetry_payload.py`'s `build_topology_json()` function, which reads `inventory.json` and merges node metadata. Since `worker-01` has no defined services, its `expected_services` list remains empty. If services are added in the future, the telemetry script will automatically pick them up from the `services.defined` block in `profile_infra.yaml` and include them in the topology payload.
+Systemd services are managed through the `profile_infra.yaml` file. Each service is defined with its port, unit file, and state.
 
-### Drift Monitoring
+### Playbooks
 
-The `state_semantics` block in `profile_infra.yaml` defines three layers:
-
-- **defined** — operator-authored intent (authoritative)
-- **detected** — machine-observed reality (read-only, refreshed by discovery)
-- **future** — planned work (excluded from drift calculations)
-
-For `worker-01`, defined and detected are identical (`active` / `diskless-alpine-worker`), so drift is `none`. The `future` role `seaweedfs-volume` is excluded from drift calculations per the schema rules.
-
-### Planned Expansion: SeaweedFS Volume
-
-The `future` role `seaweedfs-volume` signals that this node will eventually run a SeaweedFS volume server, providing distributed, S3-compatible object storage for the cluster. When activated, this would involve:
-
-1. Adding a `seaweedfs-volume` service entry under `services.defined` with the appropriate port and unit name.
-2. Ensuring the diskless boot image includes the SeaweedFS binary or a mechanism to fetch it at boot.
-3. Configuring persistent or replicated storage targets, since the node itself has no local disk.
-
-No ports, units, or systemd files are defined for this future role yet.
+Playbooks are used to automate the deployment and configuration of `worker-01`. The primary playbook is `deploy_worker.yml`, which handles the installation of Alpine Linux, configuration of network settings, and the installation of necessary services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|---|---|
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
-| **S3** | Amazon Simple Storage Service — the de facto standard API for object storage; SeaweedFS provides an S3-compatible layer. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`). |
-| **Drift** | The difference between what the operator *intends* (defined) and what the machine is *actually doing* (detected). Zero drift means perfect alignment. |
-| **Init system** | The first process started at boot that manages all other services (e.g., systemd, OpenRC). |
-| **SeaweedFS** | An open-source distributed storage system optimized for small files, providing S3-compatible object storage. |
-| **Telemetry payload** | A JSON structure collected by `telemetry_payload.py` that summarizes node status, roles, and services for monitoring dashboards. |
-| **Diskless** | A node with no local storage for the OS; it boots into RAM over the network and has no persistent filesystem by default. |
-| **IaC** | Infrastructure as Code — managing servers and services through declarative config files (like `profile_infra.yaml`) rather than manual setup. |
+- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot from a network instead of a local hard drive.
+- **RAM (Random Access Memory)**: Temporary storage used by a computer to hold data and programs that are currently being used.
+- **Diskless**: A system that does not have a permanent storage device, such as a hard drive, and relies on network storage or other means for data persistence.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Playbook**: A script used in configuration management to automate the deployment and configuration of systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:32 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:09 AM EST.*
