@@ -33,15 +33,15 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and can be managed using `docker-compose`.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and is managed by systemd.
 
 ### Tailscale
 
-Tailscale is used for encrypted mesh networking, allowing secure remote access to the homelab. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
+Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
 
 ### dnsmasq
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This is done through drop-in configuration files in `/etc/dnsmasq.d/`.
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This is done through drop-ins in the dnsmasq configuration.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -49,30 +49,29 @@ dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excl
 
 - **Pi-hole**: DNS on `53`, DHCP on `67`, TFTP on `69`
 - **Caddy**: HTTP on `80`
-- **Tailscale**: Mesh networking
-- **autossh**: SSH tunnel on `8090`
+- **Tailscale**: SSH tunnel on `8090`
+- **dnsmasq**: DHCP on `67`, TFTP on `69`
 
 ### systemd
 
-- **Pi-hole**: `pihole-FTL.service`
+- **Pi-hole**: `pihole.service`
 - **Caddy**: `caddy.service`
 - **Tailscale**: `tailscaled.service`
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The main playbook `pihole.yml` configures Pi-hole, Caddy, dnsmasq, and Tailscale. It includes tasks for installing required packages, configuring services, and setting up the autossh tunnel.
+The deployment is managed using Ansible playbooks. The main playbook is `pihole.yml`, which includes tasks for configuring Pi-hole, Caddy, dnsmasq, and setting up the Tailscale autossh tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
+- **Pi-hole**: A DNS sinkhole that blocks ads and trackers.
 - **Caddy**: A modern, open-source web server that is easy to use and configure.
-- **Tailscale**: A network tool that provides secure, encrypted mesh networking.
+- **Tailscale**: A network that provides encrypted, peer-to-peer connections.
+- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
 - **autossh**: A utility that automatically restarts SSH sessions and tunnels.
-- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
-- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used for booting.
-- **PXE**: Preboot Execution Environment — A network boot protocol that allows a computer to boot from a network.
-
-This setup ensures a robust and secure networking environment for the homelab, providing DNS resolution, reverse proxying, remote access, and PXE boot capabilities.
+- **DHCP**: Dynamic Host Configuration Protocol, used to assign IP addresses to devices on a network.
+- **TFTP**: Trivial File Transfer Protocol, used for transferring files between a client and a server over a network.
+- **MAC**: Media Access Control address, a unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:19 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:00 PM EST.*
