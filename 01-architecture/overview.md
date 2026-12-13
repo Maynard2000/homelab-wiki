@@ -23,24 +23,24 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### `inventory.json`
 
-This file defines the inventory of nodes in the homelab, including their IP addresses, hardware specifications, and roles.
+This JSON file defines the inventory of nodes in the homelab. Each node has details such as hostname, IP, OS, architecture, hardware, RAM, GPU, Docker status, and last seen time.
 
 ```json
 {
-  "updated_utc": "2026-12-13T14:28:56Z",
+  "updated_utc": "2026-12-13T15:21:53Z",
   "nodes": [
     {
       "hostname": "orin-nano",
       "ip": "192.168.1.116",
-      "os": "Ubuntu 22.04.5 LTS",
+      "os": "Ubuntu 26.04.1 LTS",
       "init": "systemd",
       "arch": "aarch64",
-      "hardware": "Jetson Orin NX",
-      "ram_gb": 8.0,
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
       "gpu": "Orin (nvgpu)",
       "docker": true,
       "status": "online",
-      "last_seen_utc": "2026-12-13T14:28:56Z"
+      "last_seen_utc": "2026-12-13T15:21:53Z"
     },
     {
       "hostname": "maynard-Z170N-Gaming-5",
@@ -53,7 +53,7 @@ This file defines the inventory of nodes in the homelab, including their IP addr
       "gpu": "NVIDIA GeForce GTX 1080 Ti",
       "docker": false,
       "status": "online",
-      "last_seen_utc": "2026-12-13T14:28:56Z"
+      "last_seen_utc": "2026-12-13T15:21:53Z"
     },
     {
       "hostname": "agx-orin",
@@ -64,9 +64,9 @@ This file defines the inventory of nodes in the homelab, including their IP addr
       "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
       "ram_gb": 30.0,
       "gpu": "Orin (nvgpu)",
-      "docker": true,
+      "docker": false,
       "status": "online",
-      "last_seen_utc": "2026-12-13T14:28:56Z"
+      "last_seen_utc": "2026-12-13T15:21:53Z"
     }
   ]
 }
@@ -74,7 +74,7 @@ This file defines the inventory of nodes in the homelab, including their IP addr
 
 ### `profile_infra.yaml`
 
-This file defines the infrastructure profile, including the roles and services for each node.
+This YAML file defines the infrastructure profile, including inventory source, IAC repo, and node details.
 
 ```yaml
 schema_version: '1.0'
@@ -86,24 +86,24 @@ state_semantics:
   detected: Machine-observed reality; read-only, refreshed by discovery.
   future: Planned work; excluded from drift calculations.
 nodes:
-  agx-orin:
+  orin-nano:
     registered: false
     endpoint:
-      address: ${INVENTORY.agx-orin.ip}
-      ssh_port: ${INVENTORY.agx-orin.ssh_port}
-      fqdn: ${INVENTORY.agx-orin.fqdn}
+      address: ${INVENTORY.orin-nano.ip}
+      ssh_port: ${INVENTORY.orin-nano.ssh_port}
+      fqdn: ${INVENTORY.orin-nano.fqdn}
     hardware_specs:
       model: NVIDIA Jetson AGX Orin Developer Kit
       arch: aarch64
       soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.agx-orin.ram_gb}
+      memory_gb: ${INVENTORY.orin-nano.ram_gb}
       accelerator: Orin (nvgpu)
-      os: ${INVENTORY.agx-orin.os}
-      init: ${INVENTORY.agx-orin.init}
-      docker: ${INVENTORY.agx-orin.docker}
+      os: ${INVENTORY.orin-nano.os}
+      init: ${INVENTORY.orin-nano.init}
+      docker: ${INVENTORY.orin-nano.docker}
     roles:
       defined:
-      - tier-2-deep-strategist
+      - tier-0-fast-triage
       - edge-ai-worker
       detected: []
       future:
@@ -111,23 +111,15 @@ nodes:
       - ml-offload
     services:
       defined:
-      - name: qdrant
-        port: '6333'
-        unit: qdrant.service
-        state: enabled
-      - name: raphael-rag
-        port: '8002'
-        unit: raphael-rag.service
-        state: enabled
-      - name: llama-server
+      - name: qwen2.5-3b-instruct
         port: '8080'
-        unit: llama-server.service
+        unit: qwen2.5-3b-instruct.service
         state: enabled
       detected: []
       future:
       - name: vision-model
-        port: ${INVENTORY.agx-orin.services.vision.port}
-        unit: ${INVENTORY.agx-orin.services.vision.unit}
+        port: ${INVENTORY.orin-nano.services.vision.port}
+        unit: ${INVENTORY.orin-nano.services.vision.unit}
         state: on-demand
     status:
       defined: active
@@ -137,7 +129,7 @@ nodes:
 
 ### `config.py`
 
-This file contains configuration settings for the AI inference system, including the host and port for each inference server.
+This Python configuration file sets up environment variables and defines URLs for various services.
 
 ```python
 import os
@@ -163,7 +155,8 @@ ORIN_MODEL = os.getenv(
     "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 )
 
-ORIN_HOST = os.getenv("OR
+ORIN_HOST = os.getenv("ORIN_HOST", "192.168.1.128")
+ORIN_NANO_HOST = os.getenv
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:48 AM EST.*
