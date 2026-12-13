@@ -17,13 +17,13 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 - **Capability gating** (`capability_gate.py`): determines whether a request needs escalation beyond Tier-0.
 - **Router triage** (`router_triage.py`): classifies incoming prompts and dispatches to the correct inference backend.
 - **History budget** (`history_budget.py`): manages context window allocation across tiers.
-- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant vector database.
+- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant database.
 
 ## Configuration & Components
 
-### `inventory.json`
+### Inventory Management
 
-This JSON file defines the inventory of nodes in the homelab. Each node has details such as hostname, IP, OS, architecture, hardware, RAM, GPU, Docker status, and last seen time.
+The inventory is managed using a JSON file (`inventory.json`) that lists all nodes in the homelab. Each node has details such as hostname, IP, OS, hardware, and resource specifications.
 
 ```json
 {
@@ -64,7 +64,7 @@ This JSON file defines the inventory of nodes in the homelab. Each node has deta
       "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
       "ram_gb": 30.0,
       "gpu": "Orin (nvgpu)",
-      "docker": false,
+      "docker": true,
       "status": "online",
       "last_seen_utc": "2026-12-13T15:21:53Z"
     }
@@ -72,9 +72,9 @@ This JSON file defines the inventory of nodes in the homelab. Each node has deta
 }
 ```
 
-### `profile_infra.yaml`
+### Profile Configuration
 
-This YAML file defines the infrastructure profile, including inventory source, IAC repo, and node details.
+The profile configuration (`profile_infra.yaml`) specifies the roles, services, and hardware specifications for each node. This file is used by infrastructure as code (IAC) tools to manage the nodes.
 
 ```yaml
 schema_version: '1.0'
@@ -111,9 +111,9 @@ nodes:
       - ml-offload
     services:
       defined:
-      - name: qwen2.5-3b-instruct
+      - name: llama-server
         port: '8080'
-        unit: qwen2.5-3b-instruct.service
+        unit: llama-server.service
         state: enabled
       detected: []
       future:
@@ -123,13 +123,13 @@ nodes:
         state: on-demand
     status:
       defined: active
-      detected: unreachable
+      detected: online
       future:
 ```
 
-### `config.py`
+### Configuration Files
 
-This Python configuration file sets up environment variables and defines URLs for various services.
+The configuration files (`config.py`) define environment variables and service URLs for the inference servers.
 
 ```python
 import os
@@ -156,7 +156,7 @@ ORIN_MODEL = os.getenv(
 )
 
 ORIN_HOST = os.getenv("ORIN_HOST", "192.168.1.128")
-ORIN_NANO_HOST = os.getenv
+ORIN_NANO_HOST = os.getenv("
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:31 AM EST.*
