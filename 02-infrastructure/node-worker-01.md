@@ -40,7 +40,7 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Network Configuration
 
-`worker-01` is configured to boot over the network using PXE. It has the following network settings:
+`worker-01` is configured to boot over the network using PXE. The network settings are defined in the inventory file and injected into the node at boot time.
 
 | Property | Value |
 |---|---|
@@ -51,46 +51,60 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Role Configuration
 
-The node is currently configured with the following roles:
+The node's role is defined as `diskless-alpine-worker`, indicating that it is a minimal compute node without persistent storage. The future role is `seaweedfs-volume`, indicating that the node will be used for distributed object storage.
 
-| Role | State |
+| Role | Status |
 |---|---|
-| diskless-alpine-worker | defined |
-| seaweedfs-volume | future |
+| Defined Role | diskless-alpine-worker |
+| Detected Role | diskless-alpine-worker |
+| Future Role | seaweedfs-volume |
 
 ### Service Configuration
 
-The node is currently configured with the following services:
+The node currently has no defined or detected services. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
 
-| Service | Port | Unit | State |
-|---|---|---|---|
-| *(none)* | *(none)* | *(none)* | *(none)* |
+| Service | Status |
+|---|---|
+| Defined Services | [] |
+| Detected Services | [] |
+| Future Services | [] |
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-The node does not have any defined services, so it does not require any specific ports.
+The node does not have any defined ports. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
+
+| Port | Service |
+|---|---|
+| None | None |
 
 ### systemd
 
-The node does not have any defined services, so it does not require any specific systemd units.
+The node does not have any defined systemd services. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
+
+| Service | Unit | State |
+|---|---|---|
+| None | None | None |
 
 ### Playbooks
 
-The node is managed using Ansible playbooks located in the `~/homelab-iac/playbooks` directory. The following playbooks are relevant to `worker-01`:
+The node does not have any defined playbooks. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
 
 | Playbook | Description |
 |---|---|
-| `deploy_worker.yml` | Deploys the `diskless-alpine-worker` role to the node. |
-| `scale_out_seaweedfs.yml` | Scales out the `seaweedfs-volume` role to the node. |
+| None | None |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot an operating system from a network server.
-- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the execution of a program.
-- **Drift**: The difference between the defined state of a system and its detected state. Drift indicates that the system has changed in a way that is not aligned with the operator's intent.
-- **Elastic Capacity**: The ability of a system to scale up or down to meet changing demand, without requiring significant changes to the underlying infrastructure.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **Diskless**: A system that does not have a local hard drive, relying instead on network storage or ephemeral storage.
+- **Stateless**: A system that does not store data locally, making it easy to scale and maintain.
+- **Drift**: The difference between the defined state of a system and its actual state, indicating that the system has changed in an unintended way.
+- **Inventory**: A list of all the hardware and software assets in a system, used to manage and provision resources.
+- **Profile**: A set of configuration files that define the desired state of a system.
+- **IAC (Infrastructure as Code)**: A method of managing infrastructure using code, allowing for automation, version control, and collaboration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:04 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:42 AM EST.*
