@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab leverages **Ansible** as its primary configuration management and deployment engine. All playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+The homelab utilizes **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
 
 Two deployment tiers are defined:
 
@@ -26,21 +26,19 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
+Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
-- `setup.yml` — Initial setup of new nodes.
-- `services.yml` — Deployment and management of systemd services.
-- `docker.yml` — Deployment and management of Docker containers.
-- `networking.yml` — Configuration of network settings.
+- `nginx.yml` — Configures Nginx on production nodes.
+- `docker-compose.yml` — Deploys Docker containers on production nodes.
+- `otterwiki.yml` — Migrates OtterWiki from one node to another.
 
 ### Roles
 
-Roles are used to encapsulate reusable playbooks and variables. Key roles include:
+Roles are stored in `~/homelab-iac/roles/` and are reusable components for common tasks. Key roles include:
 
-- `common` — Common configurations across all nodes.
-- `services` — Role for deploying and managing services.
-- `docker` — Role for deploying and managing Docker containers.
-- `network` — Role for configuring network settings.
+- `nginx` — Installs and configures Nginx.
+- `docker` — Installs and configures Docker.
+- `otterwiki` — Installs and configures OtterWiki.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -53,32 +51,28 @@ Roles are used to encapsulate reusable playbooks and variables. Key roles includ
 
 ### systemd
 
-Systemd services are managed through the `services.yml` playbook. Key services include:
+Systemd services are managed via `~/homelab-iac/playbooks/services.yml`. Key services include:
 
-- `nginx` — Web server.
-- `docker` — Container runtime.
-- `pihole` — DNS sinkhole.
+- `nginx.service`
+- `docker.service`
+- `otterwiki.service`
 
 ### Playbooks
 
 Playbooks are executed using the `ansible-playbook` command. Key commands include:
 
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/setup.yml` — Initial setup of new nodes.
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/services.yml` — Deployment and management of systemd services.
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/docker.yml` — Deployment and management of Docker containers.
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/networking.yml` — Configuration of network settings.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml` — Deploys Nginx on all production nodes.
+- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml` — Migrates OtterWiki to the sandbox.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible:** Open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** File that defines the list of managed hosts and their variables.
-- **Playbook:** YAML file that contains a series of tasks to be executed on managed hosts.
-- **Role:** Encapsulated set of tasks, variables, and files that can be reused across multiple playbooks.
-- **Systemd:** System and service manager for Linux operating systems.
-- **SSH:** Secure Shell protocol for secure remote login and command execution.
-- **Docker:** Platform for developing, shipping, and running applications in containers.
-- **HTTP:** Hypertext Transfer Protocol for transmitting data over the web.
-- **HTTPS:** Secure version of HTTP that encrypts data transmitted between the client and server.
+- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory:** A file that lists all the hosts and groups that Ansible manages.
+- **Playbook:** A YAML file that contains a series of tasks to be executed on one or more hosts.
+- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **SSH:** A network protocol that provides secure, encrypted communication between two computers.
+- **Docker:** An open-source platform for developing, shipping, and running applications in containers.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:50 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:30 PM EST.*
