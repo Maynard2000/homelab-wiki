@@ -2,19 +2,16 @@
 
 ## 1. Purpose & Architecture
 
-This subsystem is the **Tier-0 intelligence layer** of lab-runner. Before any prompt reaches a reasoning model, it passes through three sequential gates that decide *what kind of model should handle it*, *which tools it may invoke*, and *how much context history to carry forward*. The design goal is **VRAM isolation**: a small 3B model handles routing and triage cheaply, reserving larger models (14B, 32B+) for tasks that genuinely need deep reasoning.
+This subsystem acts as the **Tier-0 intelligence layer** of lab-runner, ensuring that user prompts are routed to the appropriate models and tools based on their complexity and requirements. The architecture is designed to achieve **VRAM isolation** by using a small 3B model for routing and triage, while larger models (14B, 32B+) handle the actual reasoning and task execution.
 
-The pipeline flows as follows:
+The pipeline consists of the following components:
 
-```
-User Prompt
-  → router_triage.py   (CHAT / CODE / STRATEGY tier)
-  → capability_gate.py (intent + tool matching)
-  → history_budget.py  (context window management)
-  → runner.py          (dispatch to target model)
-```
+1. **router_triage.py** - Classifies user prompts into three tiers: **CHAT**, **CODE**, or **STRATEGY**.
+2. **capability_gate.py** - Determines the appropriate tools and whether the prompt requires context history.
+3. **history_budget.py** - Manages the context window size.
+4. **runner.py** - Dispatches the prompt to the appropriate model or tool.
 
-A parallel **RAG pipeline** (`sync_rag.py` → Qdrant) keeps a vector index of all homelab documentation, wiki pages, and repo files so that tool calls like `rag_search` can retrieve grounded answers without bloating context.
+A parallel **RAG pipeline** (`sync_rag.py` → Qdrant) maintains a vector index of homelab documentation, wiki pages, and repo files, enabling tool calls like `rag_search` to retrieve grounded answers efficiently.
 
 ### Key Design Decisions
 
@@ -24,65 +21,65 @@ A parallel **RAG pipeline** (`sync_rag.py` → Qdrant) keeps a vector index of a
 | Capability Gate | `qwen2.5-3b-instruct` | Intent + tool matching |
 | Reasoning | 14B / 32B+ (routed) | Actual task execution |
 
-The 3B router model is queried via the `ROUTER_URL` endpoint (OpenAI-compatible `/chat/completions` and `/models` API). Both `router_triage.py` and `capability_gate.py` share this endpoint, keeping the routing footprint minimal.
+The 3B router model is queried via the `ROUTER_URL` endpoint, which is compatible with OpenAI's `/chat/completions` and `/models` API. Both `router_triage.py` and `capability_gate.py` share this endpoint to minimize routing overhead.
 
 ## 2. Configuration & Components
 
 ### router_triage.py — Tier Classification
 
-Classifies every prompt into exactly one of three tiers:
+This script classifies user prompts into one of three tiers:
 
-- **CHAT** — greetings, thanks, simple conversational replies. No tools needed.
-- **CODE** — single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
-- **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
+- **CHAT** — Greetings, thanks, simple conversational replies. No tools needed.
+- **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
+- **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
 ### capability_gate.py — Intent & Tool Matching
 
-Determines the intent of the user prompt and matches it with available tools:
-
-- **Intent** — Classifies the prompt as `REASONING`, `ACTION_AVAILABLE`, or `ACTION_MISSING`.
-- **Tool Matching** — Selects the appropriate tool from the `REGISTRY` based on the prompt's intent.
+This script determines the appropriate tools and whether the prompt requires context history. It uses a JSON prompt to classify the user intent and match it with available tools.
 
 ### history_budget.py — Context Window Management
 
-Manages the context window size to ensure that the model does not consume excessive VRAM:
+This script manages the size of the context window, ensuring that the model does not carry unnecessary historical context.
 
-- **Context Window** — Limits the amount of historical context passed to the model to prevent resource exhaustion.
+### runner.py — Dispatch
 
-### runner.py — Model Dispatch
+This script dispatches the user prompt to the appropriate model or tool based on the classification and tool matching results.
 
-Dispatches the prompt to the appropriate model based on the routing and triage decisions:
+### sync_rag.py — RAG Pipeline
 
-- **Model Selection** — Routes the prompt to the 3B router model for triage and the 14B/32B+ model for actual reasoning.
+This script maintains a vector index of homelab documentation, wiki pages, and repo files, enabling efficient retrieval of grounded answers through tool calls like `rag_search`.
 
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+## 3. Deployment & Wiring
 
 ### Ports
 
-- **Router Model** — Listens on `ROUTER_URL` (default: `http://localhost:8080`).
-- **Qdrant** — Listens on `RAG_URL` (default: `http://localhost:6333`).
+- **ROUTER_URL** — OpenAI-compatible `/chat/completions` and `/models` API endpoint.
+- **RAG_URL** — Qdrant vector index endpoint.
 
-### systemd
+### systemd Services
 
-- **Router Service** — Manages the `router_triage.py` service.
-- **Capability Gate Service** — Manages the `capability_gate.py` service.
-- **History Budget Service** — Manages the `history_budget.py` service.
-- **Runner Service** — Manages the `runner.py` service.
-- **RAG Sync Service** — Manages the `sync_rag.py` service.
+- **router_triage.service** — Manages the `router_triage.py` script.
+- **capability_gate.service** — Manages the `capability_gate.py` script.
+- **history_budget.service** — Manages the `history_budget.py` script.
+- **runner.service** — Manages the `runner.py` script.
+- **sync_rag.service** — Manages the `sync_rag.py` script.
 
 ### Playbooks
 
-- **Install Playbook** — Installs all necessary dependencies and configurations.
-- **Deploy Playbook** — Deploys the services to the target machine.
-- **Update Playbook** — Updates the services to the latest version.
+- **deploy.yml** — Deploys all necessary components and services.
+- **update.yml** — Updates the RAG index and other components.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used in graphics processing units to store images and data.
-- **Qdrant** — An open-source vector similarity search engine.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their models.
-- **systemd** — A system and service manager for Linux operating systems.
-- **Playbook** — A set of instructions for automating a task or process.
+- **VRAM** — Video RAM, a type of memory used in graphics processing units to store images and other data.
+- **QDRANT** — A vector database that allows efficient similarity search and retrieval of data.
+- **CHAT** — Short for chatbot, a type of artificial intelligence designed to simulate human conversation.
+- **CODE** — Short for coding, the process of writing computer programs.
+- **STRATEGY** — A plan or approach to achieve a specific goal.
+- **TOOL** — A software application or program used to perform a specific task.
+- **CONTEXT** — The information or data that provides background and helps understand a particular situation or task.
+- **HISTORY** — A record of past events or actions.
+- **RAG** — Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:34 AM EST.*
