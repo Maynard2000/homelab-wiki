@@ -22,65 +22,90 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 | Production | `~/homelab-iac/inventory.ini` | All homelab hosts |
 | Sandbox | `~/.hermes/inventories/sandbox/hosts.yml` | `.99`, `.167` |
 
-The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned:
+The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-## RAG Knowledge Hits
+### Playbooks & Components
 
-## Canonical Git Files
-### LESSONS.md
-# Homelab IaC & Sandbox Lessons Learned
+- **Playbooks Directory:** `~/homelab-iac/playbooks/`
+- **Inventory Files:**
+  - `~/homelab-iac/inventory.ini` for production nodes.
+  - `~/.hermes/inventories/sandbox/hosts.yml` for sandbox nodes.
+- **Playbook Examples:**
+  - `~/homelab-iac/playbooks/nginx.yml` for deploying Nginx.
+  - `~/homelab-iac/playbooks/docker-compose.yml` for managing Docker Compose services.
 
-> Persistent engineering log maintained by Raphael (`ai-master`) during container prototyping on `sandbox-pi` (`192.168.1.99`) and deployments to `appliance-pi` (`192.168.1.167`).
+### Components
 
-## Quick Reference Rules
-- **`sandbox-pi` (`192.168.1.99`):** ARM64 Raspberry Pi. Always verify container images support `linux/arm64`.
-- **`appliance-pi` (`192.168.1.167`):** Alpine Linux (`apk` + OpenRC, no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
-- **Inventory:** Always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
+- **Ansible Control Node:** `ai-master` (`192.168.1.102`)
+- **Managed Nodes:** `sandbox-pi` (`192.168.1.99`), `appliance-pi` (`192.168.1.167`), and others.
+- **Inventory Management:** YAML files for defining node groups and variables.
+- **Playbook Execution:** Using `ansible-playbook` command with appropriate inventory files.
 
----
-
-## Log Entries
-
-### 2026-11-30 — Initial Sandbox Inventory Fix
-- **Target Node:** `sandbox-pi` (`192.168.1.99`)
-- **Issue / Mistake:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml` used play-level list syntax and `ansible_connection: local`, risking local execution on `ai-master` instead of SSH to `.99`.
-- **Root Cause & Fix:** Converted inventory to standard YAML `all -> children -> sandbox / appliance` structure using SSH with `/home/maynard/.ssh/id_ed25519_homelab`.
-- **Verified Working Pattern:** Always run `ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping` before running new staging playbooks.
-
-### 2026-11-30 — Nginx Container Test & Reserved Port `8080` (`sandbox-pi`)
-- **Target Node:** `sandbox-pi` (`192.168.1.99`)
-- **Issue / Mistake:** Binding container port `80` to host port `8080` failed with `address already in use` on `sandbox-pi` because an existing `python3` service already listens on port `80`.
-- **Root Cause & Fix:** Stopped the conflicting `python3` service and verified the Nginx container binds correctly.
-
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22
-- **HTTP:** 80
-- **HTTPS:** 443
-- **Nginx:** 8080
+- **SSH:** 22 (default)
+- **HTTP/HTTPS:** 80, 443
+- **Docker Registry:** 5000
+- **Container Registry:** 5001
 
-### systemd Services
+### Systemd Services
 
 - **Nginx:** `nginx.service`
-- **Python3:** `python3.service`
+- **Docker:** `docker.service`
+- **Docker Compose:** `docker-compose.service`
 
-### Playbooks
+### Playbook Deployment
 
-- **Nginx Deployment:** `~/homelab-iac/playbooks/nginx.yml`
-- **Python3 Setup:** `~/homelab-iac/playbooks/python3.yml`
+1. **Prepare Inventory:**
+   ```bash
+   ansible -i ~/homelab-iac/inventory.ini all -m ping
+   ```
+
+2. **Run Playbook:**
+   ```bash
+   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml
+   ```
+
+3. **Check Playbook Execution:**
+   ```bash
+   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml --check --diff
+   ```
+
+### Deployment Steps
+
+1. **Stop Container:**
+   ```bash
+   docker-compose -f /opt/otterwiki/docker-compose.yml down
+   ```
+
+2. **Sync Data:**
+   ```bash
+   rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/
+   ```
+
+3. **Update Playbooks:**
+   ```bash
+   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
+   ```
+
+4. **Verify & Clean Up:**
+   ```bash
+   # Verify deployment
+   # Clean up old host
+   ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
 - **Inventory:** A file that defines the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that defines a set of tasks to be executed on one or more hosts.
-- **SSH:** A network protocol for secure remote login and other secure network services.
-- **systemd:** A system and service manager for Linux operating systems.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **Qwen2.5-Coder-14B:** A language model used for code editing and generation.
-- **Qwen2.5-32B:** A language model used for code editing and generation.
+- **Playbook:** A YAML file that contains a set of instructions for Ansible to execute.
+- **SSH:** A network protocol that provides secure encrypted communication between two computers.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **Docker:** An open-source platform for developing, shipping, and running applications in containers.
+- **Docker Compose:** A tool for defining and running multi-container Docker applications.
+- **Rsync:** A utility for efficiently transferring and synchronizing files between hosts.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:32 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:11 AM EST.*
