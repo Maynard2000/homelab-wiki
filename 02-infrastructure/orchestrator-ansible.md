@@ -24,98 +24,60 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here is an example snippet:
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly configured without hardcoding. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, allowing for flexible and scalable provisioning.
 
-```json
-{
-  "ai-master": {
-    "ansible_host": "192.168.1.100",
-    "ansible_user": "admin"
-  },
-  "orin-nano": {
-    "ansible_host": "192.168.1.101",
-    "ansible_user": "admin"
-  },
-  "maynard-Z170N-Gaming-5": {
-    "ansible_host": "192.168.1.102",
-    "ansible_user": "admin"
-  },
-  "agx-orin": {
-    "ansible_host": "192.168.1.103",
-    "ansible_user": "admin"
-  }
-}
-```
+### Ansible Playbooks
 
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here is an example snippet:
+Ansible playbooks are used to automate the provisioning and management of the homelab infrastructure. These playbooks are stored in the `homelab-iac` repository and are executed from the `ai-master` control plane. Each playbook is designed to handle a specific task, such as installing software, configuring services, or setting up network interfaces.
 
-```yaml
-role_slots:
-  control_plane:
-    - ai-master
-  sensory_rag_hub:
-    - orin-nano
-  tier_1_fast_tactician:
-    - maynard-Z170N-Gaming-5
-  tier_2_deep_strategist:
-    - agx-orin
+### Role-Based Configuration
 
-services:
-  raphael_web:
-    role_slots: [control_plane]
-  raphael_router:
-    role_slots: [sensory_rag_hub]
-  llama_server:
-    role_slots: [tier_1_fast_tactician]
-  rag_mirror:
-    role_slots: [tier_2_deep_strategist]
-```
+The homelab uses role-based configuration to ensure that each node is correctly configured for its assigned role. Roles are defined in the `homelab-iac` repository and are applied to nodes based on the information in the `inventory.json` and `profile_infra.yaml` files.
 
-### Playbooks & Roles
-
-Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. Here are some key roles:
-
-- **`role/raphael-web`**: Installs and configures the Raphael control plane.
-- **`role/raphael-router`**: Installs and configures the router.
-- **`role/llama-server`**: Installs and configures the GPU inference server.
-- **`role/rag-mirror`**: Installs and configures the RAG mirror.
-
-Each role contains tasks, handlers, and templates to ensure the desired state is achieved.
-
-## Deployment & Wiring
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **22**: SSH for remote management.
-- **80**: HTTP for web access.
-- **443**: HTTPS for secure web access.
-- **8080**: Additional HTTP port for specific services.
+The homelab uses a variety of ports for communication between nodes and services. The following table summarizes the ports used by each node:
+
+| Node / Role Slot | Ports |
+|:---|:---|
+| Control Plane | 22 (SSH), 80 (HTTP), 443 (HTTPS) |
+| Sensory & RAG Hub | 22 (SSH), 80 (HTTP), 443 (HTTPS), 5000 (STT/TTS), 6333 (Qdrant), 2049 (NFS) |
+| Tier-1 Fast Tactician | 22 (SSH), 80 (HTTP), 443 (HTTPS), 8080 (LLaMA Server) |
+| Tier-2 Deep Strategist | 22 (SSH), 80 (HTTP), 443 (HTTPS), 8080 (Deep Reasoning), 6333 (RAG Mirror), 5000 (Vision/ML Offload) |
 
 ### Systemd Services
 
-- **`ansible.service`**: Manages the Ansible controller service.
-- **`inventory-sync.service`**: Synchronizes the inventory file dynamically.
-- **`profile-sync.service`**: Synchronizes the profile file dynamically.
+The homelab uses Systemd services to manage the provisioning and management of the infrastructure. The following table summarizes the Systemd services used by each node:
+
+| Node / Role Slot | Systemd Services |
+|:---|:---|
+| Control Plane | `raphael-web.service`, `ansible.service` |
+| Sensory & RAG Hub | `raphael-router.service`, `stt-tts.service`, `qdrant.service`, `nfs.service` |
+| Tier-1 Fast Tactician | `llama-server.service` |
+| Tier-2 Deep Strategist | `deep-reasoning.service`, `rag-mirror.service`, `vision-ml-offload.service` |
 
 ### Playbooks
 
-- **`deploy.yml`**: Main playbook to deploy all roles.
-- **`sync_inventory.yml`**: Syncs the inventory file.
-- **`sync_profile.yml`**: Syncs the profile file.
+The homelab uses Ansible playbooks to automate the provisioning and management of the infrastructure. The following table summarizes the playbooks used by each node:
+
+| Node / Role Slot | Playbooks |
+|:---|:---|
+| Control Plane | `control-plane.yml` |
+| Sensory & RAG Hub | `sensory-rag-hub.yml` |
+| Tier-1 Fast Tactician | `tier-1-fast-tactician.yml` |
+| Tier-2 Deep Strategist | `tier-2-deep-strategist.yml` |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
-- **Cluster 3-State Model**: A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **Cluster 3-State Model**: A model that evaluates nodes for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
 - **Inventory File**: A file that maps hostnames to IP addresses and connection details.
 - **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role**: A self-contained set of tasks, handlers, and templates that encapsulate a specific aspect of the infrastructure.
-- **Playbook**: A script that defines a series of tasks to be executed by Ansible.
+- **Role-Based Configuration**: A method of configuring infrastructure based on the assigned role of each node.
 - **Systemd**: A system and service manager for Linux operating systems.
-- **SSH**: A network protocol for secure remote login and command execution.
-- **HTTP/HTTPS**: Protocols for transmitting data over the internet.
-- **Port**: A communication endpoint on a network device.
-- **Service**: A process that runs in the background and provides a specific function.
+- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:53 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:34 PM EST.*
