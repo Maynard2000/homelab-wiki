@@ -59,20 +59,20 @@ dashboard:
     - title: CPU Usage
       type: graph
       targets:
-        - metric: cpu.usage
+        - query: cpu_usage
     - title: Memory Usage
       type: graph
       targets:
-        - metric: memory.usage
+        - query: memory_usage
 ```
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Telemetry Daemon**: 5000
-- **SQLite Collector API**: 8000
-- **Grafana Dashboard**: 3000
+- **Telemetry Daemon**: 5000 (HTTP)
+- **SQLite Collector API**: 8080 (HTTP)
+- **Grafana Dashboard**: 3000 (HTTP)
 
 ### systemd
 
@@ -89,7 +89,7 @@ After=network.target
 [Service]
 User=homelab-telemetry
 Group=homelab-telemetry
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon.py
+ExecStart=/usr/bin/python3 /opt/homelab-telemetry/telemetry_daemon.py
 Restart=always
 
 [Install]
@@ -98,14 +98,14 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The `homelab-telemetry` project includes a Ansible playbook located at `/usr/local/share/ansible/playbooks/homelab-telemetry.yml`.
+The `homelab-telemetry` project includes a set of Ansible playbooks located in the `/opt/homelab-telemetry/playbooks` directory.
 
 #### Playbook Example
 
 ```yaml
-# /usr/local/share/ansible/playbooks/homelab-telemetry.yml
+# /opt/homelab-telemetry/playbooks/install.yml
 ---
-- name: Deploy homelab-telemetry
+- name: Install homelab-telemetry
   hosts: homelab
   become: yes
   tasks:
@@ -114,6 +114,7 @@ The `homelab-telemetry` project includes a Ansible playbook located at `/usr/loc
         name:
           - python3
           - python3-pip
+          - sqlite3
         state: present
 
     - name: Install homelab-telemetry
@@ -139,9 +140,10 @@ The `homelab-telemetry` project includes a Ansible playbook located at `/usr/loc
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability, including dashboards, alerts, and logging.
+- **Grafana**: An open-source platform for monitoring and observability, providing a unified interface for data visualization and alerting.
 - **SQLite**: A C-language library that implements a small, fast, self-contained, high-reliability, full-featured, SQL database engine.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that is both fast and versatile.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:11 PM EST.*
