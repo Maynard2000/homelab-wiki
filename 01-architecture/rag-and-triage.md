@@ -33,62 +33,53 @@ This script classifies user prompts into one of three tiers:
 - **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
 - **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
-### capability_gate.py — Tool Matching
+### capability_gate.py — Intent & Tool Matching
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent Matching** — Determines if the prompt requires reasoning or action.
-- **Tool Selection** — Selects the appropriate tool from the `REGISTRY` based on the intent and prompt content.
-- **Context History** — Decides whether to include context history in the prompt.
+- **Intent** — Classifies the prompt into **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
+- **Tool Matching** — Selects tools from a registry based on the prompt's requirements.
+- **Context History** — Manages whether the prompt requires historical context.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size, ensuring that the prompt does not exceed the VRAM capacity of the model:
+This script manages the context window size to ensure that the model does not exceed its VRAM limits:
 
-- **Window Size** — Sets the maximum number of tokens in the context window.
-- **Token Count** — Counts the number of tokens in the current context.
-- **Trimming** — Trims the context window if it exceeds the maximum size.
+- **Window Size** — Adjusts the context window based on the prompt's complexity.
+- **Token Count** — Counts the number of tokens in the prompt to ensure it stays within the model's capacity.
 
 ### runner.py — Prompt Dispatch
 
 This script dispatches the prompt to the appropriate model or tool:
 
-- **Model Selection** — Selects the appropriate model based on the prompt tier.
-- **Tool Execution** — Executes the selected tool and returns the result.
-- **Error Handling** — Handles errors and retries if necessary.
+- **Model Selection** — Routes the prompt to the appropriate model based on the tier classification.
+- **Tool Execution** — Executes the selected tools and combines their outputs.
+- **Context Management** — Manages the context window for multi-step prompts.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — The URL of the router model, typically `http://localhost:8080`.
-- **RAG_URL** — The URL of the Qdrant vector index, typically `http://localhost:6333`.
+- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via HTTP/HTTPS.
+- **RAG_URL** — The endpoint for the Qdrant vector index, typically accessible via HTTP/HTTPS.
 
 ### systemd
 
-The following systemd services are used to manage the components:
-
-- **router.service** — Manages the `router_triage.py` script.
-- **capability.service** — Manages the `capability_gate.py` script.
-- **history.service** — Manages the `history_budget.py` script.
-- **runner.service** — Manages the `runner.py` script.
-- **rag.service** — Manages the `sync_rag.py` script.
+- **lab-runner.service** — Manages the main lab-runner service, which includes the Capability Gate and RAG pipeline.
+- **sync_rag.service** — Manages the RAG pipeline service, which rebuilds or updates the Qdrant index.
 
 ### Playbooks
 
-The following Ansible playbooks are used to deploy and manage the components:
-
-- **deploy.yml** — Deploys the components to the target host.
-- **update.yml** — Updates the components to the latest version.
-- **restart.yml** — Restarts the components to apply changes.
+- **deploy_lab_runner.yml** — Deploys the lab-runner service, including the Capability Gate and RAG pipeline.
+- **deploy_rag_pipeline.yml** — Deploys the RAG pipeline service, which rebuilds or updates the Qdrant index.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used to store graphics data in a computer's video card.
-- **Qdrant** — A vector database that allows efficient similarity search and retrieval of data.
-- **Ansible** — An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **systemd** — A system and service manager for Linux operating systems.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models.
+- **VRAM** — Video RAM, a type of memory used to store images and other data for display on a computer screen.
+- **Qdrant** — A vector search engine that allows for efficient similarity search and retrieval of data.
+- **Ansible** — An open-source automation tool that simplifies IT infrastructure management.
+- **systemd** — A system and service manager for Linux operating systems, providing a system and service manager for Linux operating systems.
+- **HTTP/HTTPS** — Hypertext Transfer Protocol (HTTP) and Hypertext Transfer Protocol Secure (HTTPS), protocols used for transmitting data over the internet.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:36 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:18 PM EST.*
