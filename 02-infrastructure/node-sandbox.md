@@ -2,36 +2,53 @@
 
 ## Purpose & Architecture
 
-The **sandbox** node is a Debian-based Raspberry Pi serving as the homelab's staging and CI sandbox environment. Its defining architectural characteristic is an **immutable root filesystem** — all changes to the base OS are ephemeral and reset on reboot. This makes it ideal for testing Ansible playbooks, validating container deployments, and experimenting with services without risking permanent configuration drift.
+The **sandbox** node is a Debian-based Raspberry Pi designed for staging and CI/CD environments. Its key architectural features include:
 
-The node runs **overlayroot** in tmpfs mode (`tmpfs:size=1536m`), meaning the root filesystem is a RAM-backed overlay on top of a read-only base image. Persistent data lives on an externally attached USB SSD mounted at `/mnt/ssd`. This separation of ephemeral OS state from persistent storage is the core design principle.
+1. **Immutable Root Filesystem**: The root filesystem is ephemeral and resets on reboot, ensuring that all changes are discarded. This is achieved using `overlayroot` in tmpfs mode, with persistent data stored on an externally attached USB SSD.
 
-### Roles
+2. **Persistent Storage**: A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 and mounted at `/mnt/ssd`. This allows for persistent storage of data that needs to survive reboots.
 
-| Role | Description |
-|------|-------------|
-| `staging-worker` | Pre-production testing target |
-| `ci-sandbox` | CI/CD pipeline validation |
-| `immutable-debian-sandbox` | Disposable OS environment |
+3. **Overlayroot**: The `overlayroot` package is used to create a writable overlay on top of a read-only base image. This setup ensures that the OS remains unchanged between reboots, making it ideal for testing and development.
 
-The node is registered, active, and shows **zero drift** between defined and detected state. No LLM models are loaded — this is not an inference node.
+4. **Roles**: The node is configured with specific roles, including `staging-worker`, `ci-sandbox`, and `immutable-debian-sandbox`, each serving a distinct purpose in the homelab environment.
 
 ## Configuration & Components
 
 ### Immutable Root Filesystem
 
-The `sandbox-immutable.yml` playbook installs the `overlayroot` package and writes `/etc/overlayroot.conf`:
+The `sandbox-immutable.yml` playbook configures the immutable root filesystem using `overlayroot`:
 
-```ini
-overlayroot_cfgdisk="disabled"
-overlayroot="tmpfs:size=1536m"
+```yaml
+- name: Configure immutable tmpfs overlayroot on Debian sandbox
+  hosts: sandbox
+  become: true
+  vars:
+    overlay_mode: "tmpfs:size=1536m"
+  tasks:
+    - name: Install overlayroot package
+      ansible.builtin.apt:
+        name: overlayroot
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Configure /etc/overlayroot.conf
+      ansible.builtin.copy:
+        dest: /etc/overlayroot.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          overlayroot_cfgdisk="disabled"
+          overlayroot="{{ overlay_mode }}"
+
+    - name: Rebuild initramfs so overlayroot hook is active at boot
+      ansible.builtin.command: update-initramfs -u
 ```
-
-After configuration, `update-initramfs -u` rebuilds the initramfs so the overlayroot hook activates at boot. To update the base OS, you must temporarily disable the overlay (`-e overlay_mode=disabled`), reboot, apply patches, then re-enable.
 
 ### USB SSD Storage
 
-A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles the formatting and mounting:
+The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
 
 ```yaml
 - name: Format & Persist USB SSD on Immutable Sandbox Pi
@@ -69,74 +86,11 @@ A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd
           mkdir -p {{ mount_point }}
           grep -q "LABEL=ee-ssd" /etc/fstab || echo "LABEL=ee-ssd {{ mount_point }} ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
         '
-      args:
-        executable: /bin/bash
 ```
 
-### Nginx Deployment
+### Services & Containers
 
-The `sandbox_nginx.yml` playbook deploys Nginx in a Docker container:
-
-```yaml
-- name: Deploy and Verify Nginx on sandbox-pi
-  hosts: sandbox
-  become: true
-  gather_facts: false
-  vars:
-    container_name: nginx_sandbox
-    container_image: nginx:alpine
-    host_port: 8088
-    container_port: 80
-
-  tasks:
-    - name: Ensure Docker is installed
-      ansible.builtin.package:
-        name: docker.io
-        state: present
-        update_cache: true
-
-    - name: Add user to docker group
-      ansible.builtin.user:
-        name: maynard
-        groups: docker
-        append: true
-
-    - name: Start Docker service
-      ansible.builtin.service:
-        name: docker
-        state: started
-        enabled: true
-
-    - name: Run Nginx container on sandbox-pi
-      community.docker.docker_container:
-        name: "{{ container_name }}"
-        image: "{{ container_image }}"
-        pull: true
-        state: started
-        restart_policy: unless-stopped
-        ports:
-          - "{{ host_port }}:{{ container_port }}"
-
-    - name: Wait for Nginx to respond on port 8088
-      ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:{{ host_port }}"
-        status_code: 200
-        timeout: 5
-      delegate_to: localhost
-      become: false
-      register: nginx_status
-      until: nginx_status.status == 200
-      retries: 10
-      delay: 2
-
-    - name: Report Nginx verification status
-      ansible.builtin.debug:
-        msg: "Nginx verified on {{ ansible_host }}:{{ host_port }} (HTTP {{ nginx_status.status }})"
-```
-
-### Enabling Services
-
-The `enable_sandbox_services.yml` playbook enables Docker and Samba services permanently:
+The `enable_sandbox_services.yml` playbook configures and starts services and containers:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -174,30 +128,32 @@ The `enable_sandbox_services.yml` playbook enables Docker and Samba services per
 
 ### Ports
 
-- **Nginx**: 8088
-- **Samba**: 445 (default), 137-139 (default)
+- **Nginx**: Port 8088
+- **Samba**: Port 445
+- **Kanban Web Service**: Port 8088
 
-### systemd Services
+### systemd
 
-- `docker.service`
-- `smbd.service`
-- `ee-kanban-web.service`
+- **overlayroot**: Ensures the root filesystem is writable in tmpfs mode.
+- **docker.service**: Manages Docker containers.
+- **smbd.service**: Manages Samba file sharing.
 
 ### Playbooks
 
-- `sandbox-immutable.yml`: Configures immutable tmpfs overlayroot.
-- `setup_sandbox_ssd.yml`: Formats and mounts USB SSD.
-- `sandbox_nginx.yml`: Deploys Nginx in a Docker container.
-- `enable_sandbox_services.yml`: Enables Docker and Samba services.
+- **sandbox-immutable.yml**: Configures the immutable root filesystem.
+- **setup_sandbox_ssd.yml**: Formats and mounts the USB SSD.
+- **enable_sandbox_services.yml**: Configures and starts services and containers.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A package that allows the root filesystem to be a writable overlay on top of a read-only base image, providing an immutable root filesystem.
-- **tmpfs**: A temporary filesystem that resides in RAM, providing fast access to data but losing all data on reboot.
-- **USB SSD**: A solid-state drive connected via USB, often used for persistent storage in homelab environments.
+- **overlayroot**: A package that allows for an immutable root filesystem by creating a writable overlay on top of a read-only base image.
+- **tmpfs**: Temporary file storage in memory, which is faster than disk storage but loses data on reboot.
+- **USB SSD**: A solid-state drive connected via USB, providing fast storage and durability.
 - **Docker**: A platform for developing, shipping, and running applications in containers.
+- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+
+These components and configurations ensure that the sandbox node is a robust and isolated environment for testing and development in the homelab.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:01 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:39 AM EST.*
