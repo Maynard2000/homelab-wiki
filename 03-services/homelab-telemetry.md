@@ -59,66 +59,30 @@ dashboard:
   password: admin
 ```
 
-## Deployment/Wiring
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **Telemetry Daemon**: Listens on port 5000 for incoming data.
-- **SQLite Collector API**: Listens on port 8000 for incoming requests.
-- **Grafana Dashboard**: Listens on port 3000 for incoming web traffic.
+- **Telemetry Daemon**: 5000
+- **SQLite Collector API**: 8000
+- **Grafana Dashboard**: 3000
 
-### systemd
+### Systemd
 
-To manage the services, you can use `systemd`. Below are the service files for each component.
+The `homelab-telemetry` project includes a systemd service file located at `/etc/systemd/system/homelab-telemetry.service`.
 
-#### Telemetry Daemon
+#### Service File Example
 
 ```ini
 # /etc/systemd/system/homelab-telemetry.service
 [Unit]
-Description=Homelab Telemetry Daemon
+Description=Homelab Telemetry Service
 After=network.target
 
 [Service]
-User=homelab
-Group=homelab
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### SQLite Collector API
-
-```ini
-# /etc/systemd/system/homelab-telemetry-api.service
-[Unit]
-Description=Homelab Telemetry API
-After=network.target
-
-[Service]
-User=homelab
-Group=homelab
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-api.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### Grafana Dashboard
-
-```ini
-# /etc/systemd/system/homelab-grafana.service
-[Unit]
-Description=Homelab Grafana Dashboard
-After=network.target
-
-[Service]
-User=homelab
-Group=homelab
-ExecStart=/usr/bin/grafana-server --config=/etc/grafana/grafana.ini
+User=homelab-telemetry
+Group=homelab-telemetry
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon
 Restart=always
 
 [Install]
@@ -127,12 +91,14 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-To automate the deployment and configuration, you can use Ansible playbooks. Below is an example playbook.
+The `homelab-telemetry` project includes a set of Ansible playbooks located in the `playbooks` directory.
+
+#### Playbook Example
 
 ```yaml
-# /etc/ansible/playbooks/homelab-telemetry.yml
+# playbooks/deploy.yml
 ---
-- name: Deploy homelab telemetry
+- name: Deploy homelab-telemetry
   hosts: homelab
   become: yes
   tasks:
@@ -141,35 +107,26 @@ To automate the deployment and configuration, you can use Ansible playbooks. Bel
         name:
           - python3
           - python3-pip
-          - sqlite3
-          - grafana
         state: present
 
-    - name: Copy configuration files
-      copy:
-        src: /etc/homelab-telemetry/
-        dest: /etc/homelab-telemetry/
-        owner: homelab
-        group: homelab
-        mode: '0644'
+    - name: Install homelab-telemetry
+      pip:
+        name: homelab-telemetry
+        state: present
 
-    - name: Start and enable services
+    - name: Start homelab-telemetry service
       systemd:
-        name: "{{ item }}"
+        name: homelab-telemetry
         state: started
         enabled: yes
-      loop:
-        - homelab-telemetry
-        - homelab-telemetry-api
-        - homelab-grafana
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability. It allows users to create custom dashboards to visualize and analyze data.
+- **Grafana**: An open-source platform for monitoring and observability, providing features for creating, managing, and sharing dashboards.
 - **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
-- **systemd**: A system and service manager for Linux operating systems. It is designed to replace the traditional SysV init system and provide a more flexible and powerful system initialization and management system.
+- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:58 PM EST.*
