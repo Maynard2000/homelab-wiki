@@ -35,7 +35,7 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Inventory Setup
 
-All deployment configuration flows through a single Ansible inventory file. Copy the provided example and set four key variables:
+All deployment is driven by a single Ansible inventory file. Copy the provided example and set four key variables:
 
 | Variable | Purpose |
 |---|---|
@@ -53,31 +53,19 @@ cp inventory.example.yml inventory.yml
 
 The server exposes three primary REST endpoints:
 
-| Endpoint | Function |
-|---|---|
-| `/api/lint` | Server-side HTML/JS linting |
-| `/api/git/init` | Initialize per-project Git repos |
-| `/api/project/archive` | Archive completed projects |
+- **`/api/lint`** — Server-side HTML/JS linter. Validates front-end code before it reaches the browser sandbox, catching syntax and structural errors early.
+- **`/api/git/init`** — Initializes a per-project Git repository on the host. Each Kanban project maps to an isolated repo, keeping version history clean and portable.
+- **`/api/project/archive`** — Archives completed projects. Moves finished work out of the active board while preserving full Git history.
 
 ### LLM Backend
 
-The runner is **LLM-agnostic**. On first launch, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
+The runner is **LLM-agnostic**. On first load, the top bar of the Kanban UI prompts for one or more OpenAI-compatible endpoint URLs. This means you can point it at:
 
-- Cloud providers (OpenAI, Anthropic via proxy, etc.)
+- Cloud APIs (OpenAI, Anthropic via proxy, etc.)
 - Local inference servers (Ollama, vLLM, llama.cpp)
-- Any endpoint that implements the OpenAI chat completions API
+- Any endpoint that implements the OpenAI chat completions interface
 
-No API keys or model-specific configuration is baked into the platform — the user supplies endpoints at runtime.
-
-### Task Decomposition Pipeline
-
-Every work item on the Kanban board passes through three enforced stages:
-
-1. **Architect** — The AI generates a high-level design document.
-2. **Gate** — A validation checkpoint reviews the architecture before any code is written.
-3. **Atomic Dev Decomposition** — The design is broken into small, isolated units, each with its own unit test and sandbox QA pass.
-
-This pipeline ensures that no implementation begins without architectural sign-off, and no code is promoted without passing both unit-level and behavioral sandbox tests.
+No code changes are needed to swap backends — just update the URL in the UI.
 
 ---
 
@@ -85,57 +73,64 @@ This pipeline ensures that no implementation begins without architectural sign-o
 
 ### Ansible Playbook
 
-Deployment is a single-command operation:
+The entire stack deploys with a single command:
 
 ```bash
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-This playbook handles all server provisioning on the target host. There is no manual setup required beyond having Ansible installed on your control node and SSH access to the target.
+This playbook handles:
+
+1. SSHing into the target host using credentials from `inventory.yml`
+2. Installing runtime dependencies
+3. Cloning or updating the application code
+4. Starting the server on the configured `kanban_port`
 
 ### Port & Access
 
-| Item | Value |
+| Item | Detail |
 |---|---|
 | Default port | `8088` |
 | Access URL | `http://<ansible_host>:8088` |
-| Protocol | HTTP / REST |
+| Protocol | HTTP (REST + browser UI) |
 
-The port is configurable via the `kanban_port` variable in your inventory file. Once deployed, open the URL in a browser, enter your LLM endpoint(s), and the board is ready for use.
+No reverse proxy or TLS termination is baked in — place the service behind nginx or Caddy if external access is needed.
 
-### State Management
+### State & Persistence
 
 State is stored entirely in **per-project Git repositories** on the host filesystem. This means:
 
-- No database to maintain or back up separately
-- Full version history for free via Git
-- Projects can be archived via `/api/project/archive` without data loss
-- Workspace paths are set in the inventory file, giving you control over where data lives
+- **No database** to provision, back up, or migrate.
+- **Full history** is preserved via Git — every task transition, code change, and test result is committed.
+- **Portability** — copy the workspace directory to migrate the entire board to a new host.
 
-### Hardware Telemetry Integration
+### Quickstart Checklist
 
-The homelab infrastructure includes hardware monitoring hooks (visible in `lab-runner/metrics_ring.py`) that read GPU load, power draw via INA3221 sensors, and thermal zone temperatures from sysfs. These can feed into the Kanban board's QA layer for hardware-in-the-loop validation during DVT/PVT phases.
+1. Copy `inventory.example.yml` → `inventory.yml`, set host/user/port/paths.
+2. Run `ansible-playbook -i inventory.yml deploy.yml`.
+3. Open `http://<ansible_host>:8088` in a browser.
+4. Enter your OpenAI-compatible LLM endpoint URL in the top bar.
+5. Create a project — the system initializes a Git repo and presents the Kanban board.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase testing to confirm the design meets specs |
-| **PVT** | Production Validation Test — final phase validating manufacturability at scale |
-| **Kanban** | Visual workflow board with columns representing task stages |
-| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation code |
-| **LLM** | Large Language Model — AI model capable of generating and reasoning about code/text |
-| **REST** | Representational State Transfer — standard API style using HTTP methods |
-| **Ansible** | Automation tool for configuring and deploying software over SSH |
-| **Git** | Distributed version control system for tracking code changes |
-| **Sandbox QA** | Isolated testing environment where code runs without affecting production |
-| **sysfs** | Linux virtual filesystem exposing kernel and device information |
-| **INA3221** | Texas Instruments power monitor IC used for current/voltage sensing |
-| **Ollama** | Local LLM inference server supporting OpenAI-compatible API |
-| **vLLM** | High-throughput LLM inference engine for local or cloud deployment |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify core design feasibility. |
+| **DVT** | Design Validation Test — mid-phase testing to confirm the design meets all specifications. |
+| **PVT** | Production Validation Test — final phase validating that the design can be manufactured at scale. |
+| **Kanban** | A visual board (columns like "To Do," "In Progress," "Done") for tracking work items through a pipeline. |
+| **TDD** | Test-Driven Development — writing tests before (or alongside) code to enforce correctness. |
+| **LLM** | Large Language Model — an AI model (e.g., GPT, Llama) that generates text or code from prompts. |
+| **REST** | Representational State Transfer — a standard way for software to communicate over HTTP using simple requests and responses. |
+| **Ansible** | An automation tool that configures and deploys software across servers using simple YAML files. |
+| **Playbook** | An Ansible file (`deploy.yml`) that describes the exact steps to deploy or configure a system. |
+| **Inventory** | An Ansible file listing target hosts and connection details (hostname, user, port). |
+| **Sandbox QA** | An isolated browser environment (`<iframe>`) where generated code runs safely without affecting the host system. |
+| **Lint / Linter** | A tool that automatically checks source code for syntax errors, style issues, and potential bugs. |
+| **OpenAI-compatible endpoint** | Any API server that accepts the same request format as OpenAI's API, enabling drop-in model swapping. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:37 AM EST.*
