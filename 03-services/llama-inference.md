@@ -32,81 +32,78 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 | Hardware | NVIDIA Jetson Orin Nano |
 | Model | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
 | Model path | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Router port | `8085` |
-| STT port | `8001` |
-| TTS port | `8880` |
-| Mapper port | `8003` |
+| API port | `8085` |
+| Role | Prompt classification + lightweight chat |
 
-The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), and a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for voice and lightweight inference.
+The router also hosts adjacent services: STT on port `8001`, TTS on port `8880`, and a mapper service on port `8003`.
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | Intel i7-6700K + GTX 1080 Ti (11 GB VRAM) |
+| Hardware | Intel i7-6700K, NVIDIA GTX 1080 Ti (11 GB VRAM) |
 | Model | Qwen2.5-Coder-7B (detected) |
-| LLM port | `8080` |
+| API port | `8080` |
 | Context size | `24,576` tokens |
 | KV cache | `q8_0` (both K and V) |
 | GPU layers | `99` (full offload) |
-| Parallel slots | `1` |
 | Flash Attention | `on` |
-| Chat template | Jinja via `--chat-template-file` |
+| Parallel slots | `1` |
+| Chat template | Jinja (`--jinja` + template file) |
 | Alias | `qwen2.5-coder-14b` |
 
-The Ansible playbook (`tune-z170n-coder.yml`) deploys `llama-server` as a systemd service with `Restart=always` and `RestartSec=5`. The `--jinja` flag enables Jinja2 chat-template rendering, and `--cache-type-k q8_0 --cache-type-v q8_0` quantizes the KV cache to save VRAM on the 1080 Ti's limited 11 GB.
+The systemd unit (`llama-server.service`) runs as a dedicated `service_user`, starts with `Restart=always` / `RestartSec=5`, and is ordered `After=network.target`. The Ansible playbook `tune-z170n-coder.yml` manages deployment and triggers a handler (`Restart llama-server`) with `daemon_reload: true` on config changes.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified) |
-| Model | Qwen4-35B-A3B-UD-IQ4_XS |
+| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
+| Model | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) |
 | Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| LLM port | `8080` |
-| Vision port | `8082` (on-demand `Qwen2.5-VL-7B`) |
-| RAG port | `8002` |
-| Qdrant port | `6333` |
+| API port | `8080` |
 | Context size | `24,576` tokens |
 | KV cache | `q8_0` |
+| Flash Attention | `on` |
 | Parallel slots | `1` |
 
-The AGX Orin also runs **Qdrant** (vector DB on `:6333`) and **Raphael-RAG** (retrieval-augmented generation service on `:8002`), making it the knowledge backbone alongside inference.
+The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`) as co-located services. A **Vision** endpoint (`Qwen2.5-VL-7B`, port `8082`) is available on-demand via a systemd socket.
+
+### Shared Config (`config.py`)
+
+All endpoint URLs are driven by environment variables with sensible defaults:
+
+| Variable | Default |
+|----------|---------|
+| `ROUTER_URL` | `http://192.168.1.116:8085/v1` |
+| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` |
+| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` |
+| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` |
+| `RAG_URL` | `http://192.168.1.128:8002` |
+
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` objects for dynamic node discovery.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Ports at a Glance
+### Triage Classification Logic
 
-| Host | Service | Port |
-|------|---------|------|
-| `orin-nano` (`192.168.1.116`) | Router / Triage | `8085` |
-| `orin-nano` | STT (Whisper) | `8001` |
-| `orin-nano` | TTS | `8880` |
-| `orin-nano` | Mapper | `8003` |
-| `maynard-Z170N` (`192.168.1.103`) | llama-server (Tier-1) | `8080` |
-| `agx-orin` (`192.168.1.128`) | llama-server (Tier-2) | `8080` |
-| `agx-orin` | Vision (on-demand) | `8082` |
-| `agx-orin` | Raphael-RAG | `8002` |
-| `agx-orin` | Qdrant | `6333` |
+`classify_tier()` in `router_triage.py` applies rules in strict order:
 
-### Systemd & Ansible
+1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
+2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd".
+3. **Short-prompt heuristic** — ≤ 4 words with no known target (hostnames, file extensions) → CHAT.
+4. **Tool keywords** — "hardware", "status", "health", "restart", "deploy", "git", "rag", "wiki", "gpu", etc. → CODE.
+5. **3B model fallback** — sends truncated prompt (500 chars) to `ROUTER_URL` with `max_tokens: 6`, `temperature: 0.0`, 2.5 s timeout. Parses response for CHAT/CODE/STRATEGY.
+6. **Default** — falls back to STRATEGY if strategy keywords match, otherwise CODE.
 
-Each `llama-server` instance runs as a **systemd service** (`llama-server.service`) managed by Ansible playbooks:
+### Port Map
 
-- **`tune-z170n-coder.yml`** — Deploys and tunes the Tier-1 server on the Z170N box. Uses `daemon_reload: true` and a `Restart llama-server` handler to apply config changes without manual intervention.
-- **`z170n.yml`** — Broader provisioning playbook for the Z170N host.
-
-All services use `Type=simple`, run under a templated `{{ service_user }}`, and bind to `{{ bind_host }}:{{ bind_port }}` via Jinja2 variables resolved from the Ansible inventory.
-
-### Environment & Config
-
-The Python `config.py` centralizes all endpoint URLs via environment variables with sensible defaults:
-
-- `ROUTER_URL` → `http://192.168.1.116:8085/v1`
-- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
-- `ORIN_LLM_URL` →
+| Host | Port | Service |
+|------|------|---------|
+| `orin-nano` (`192.168.1.116`) | `8085` | Triage router |
+| `orin-nano` | `8001` | STT
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:42 PM EST.*
