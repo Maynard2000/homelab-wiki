@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-`maynard-Z170N-Gaming-5` (`192.168.1.103`) is the homelab's **Tier-1 Fast Tactician** — a bare-metal inference node designed for low-latency, code-focused language model serving. It is built around a Skylake-era desktop CPU paired with a dedicated GPU for accelerated inference.
+`maynard-Z170N-Gaming-5` (`192.168.1.103`) is a bare-metal inference node designed for low-latency, code-focused language model serving. It is built around a Skylake-era desktop CPU paired with a dedicated GPU for accelerated inference.
 
 The primary mission of this node is to serve as a fast, responsive inference endpoint for coding tasks. It currently hosts the `qwen2.5-coder-7b` model, optimized for code generation and completion workloads. Its role classification — `tier-1-fast-tactician` — distinguishes it from the deeper, slower reasoning performed by Tier-2 nodes like `agx-orin`, which handle larger models (Qwen4-35B) for strategic analysis.
 
@@ -35,113 +35,62 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 
 ### Software Stack
 
-The node runs a minimal Linux distribution tailored for inference tasks. The key components include:
+The node runs a minimal Linux distribution optimized for inference workloads. The primary components include:
 
-- **Operating System**: Ubuntu Server 20.04 LTS
-- **Docker**: Containerization platform for running inference services
-- **LLaMA Server**: The inference service for the `qwen2.5-coder-7b` model
+- **Operating System**: Ubuntu Server 22.04 LTS
+- **Container Runtime**: Docker
+- **Inference Engine**: LLaMA Server (for hosting language models)
+- **Monitoring & Logging**: Prometheus, Grafana
 
-### Docker Configuration
+### Services
 
-Docker is configured to run the LLaMA Server container. The Docker Compose file (`docker-compose.yml`) is as follows:
+The following services are defined and managed on `maynard-Z170N-Gaming-5`:
 
-```yaml
-version: '3.8'
-services:
-  llama-server:
-    image: raphael/llama-server:qwen2.5-coder-7b
-    ports:
-      - "8080:8080"
-    environment:
-      - MODEL_PATH=/models/qwen2.5-coder-7b
-    volumes:
-      - ./models:/models
-```
+| Service | Port | Unit | State |
+|---|---|---|---|
+| LLaMA Server | 8080 | llama-server.service | enabled |
 
-### LLaMA Server Configuration
+### Role Classification
 
-The LLaMA Server is configured to serve the `qwen2.5-coder-7b` model. The configuration file (`llama-server-config.yaml`) is as follows:
+The node is classified as a `tier-1-fast-tactician`, focusing on fast, responsive inference for coding tasks. Future roles, such as `code-scout`, are planned but not yet active.
 
-```yaml
-server:
-  port: 8080
-model:
-  path: /models/qwen2.5-coder-7b
-```
-
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
-- **8080**: LLaMA Server for the `qwen2.5-coder-7b` model
+- **SSH**: 22 (for remote management)
+- **LLaMA Server**: 8080 (for model inference)
 
 ### Systemd Services
 
-The LLaMA Server is managed by a Systemd service (`llama-server.service`). The service file (`/etc/systemd/system/llama-server.service`) is as follows:
+The following systemd services are configured on the node:
 
-```ini
-[Unit]
-Description=LLaMA Server
-After=docker.service
-Requires=docker.service
-
-[Service]
-Restart=always
-ExecStart=/usr/bin/docker-compose -f /path/to/docker-compose.yml up -d
-ExecStop=/usr/bin/docker-compose -f /path/to/docker-compose.yml down
-
-[Install]
-WantedBy=multi-user.target
-```
+- `llama-server.service`: Manages the LLaMA Server instance.
 
 ### Playbooks
 
-The deployment and configuration of the node are automated using Ansible playbooks. The main playbook (`deploy.yml`) is as follows:
+Playbooks are used to automate the deployment and configuration of the node. The primary playbook is `deploy_maynard.yml`, which includes tasks for:
 
-```yaml
----
-- name: Deploy and configure maynard-Z170N-Gaming-5
-  hosts: maynard-Z170N-Gaming-5
-  become: yes
-  tasks:
-    - name: Install Docker
-      apt:
-        name: docker.io
-        state: present
-
-    - name: Start and enable Docker
-      service:
-        name: docker
-        state: started
-        enabled: yes
-
-    - name: Copy Docker Compose file
-      copy:
-        src: docker-compose.yml
-        dest: /path/to/docker-compose.yml
-
-    - name: Copy LLaMA Server configuration file
-      copy:
-        src: llama-server-config.yaml
-        dest: /path/to/llama-server-config.yaml
-
-    - name: Start and enable LLaMA Server service
-      systemd:
-        name: llama-server
-        state: started
-        enabled: yes
-```
+- Installing dependencies
+- Configuring Docker
+- Deploying the LLaMA Server
+- Setting up monitoring and logging
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **TLAs**: Three-Letter Acronyms
-- **Mini-ITX**: Mini-Industrial Technology eXtended — A form factor for small computers
-- **Skylake**: A microarchitecture for Intel x86-64 processors
-- **GDDR5X**: Graphics Double Data Rate fifth generation, extended — A type of high-speed memory used in graphics processing units
-- **Docker**: An open-source platform for developing, shipping, and running applications
-- **LLaMA Server**: A server for running large language models
-- **Systemd**: A system and service manager for Linux operating systems
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation
+- **LLaMA**: Large Language Model Meta AI, a family of deep learning models designed for natural language understanding and generation.
+- **Qwen**: A specific model within the LLaMA family, optimized for coding tasks.
+- **TIA**: Total Installed Area, a measure of the total area occupied by a building or structure.
+- **TLA**: Three-Letter Acronym, a term used to describe an acronym that is itself an acronym.
+- **FQDN**: Fully Qualified Domain Name, a unique name for a computer on the internet.
+- **BIOS**: Basic Input/Output System, a firmware that initializes hardware and loads the operating system.
+- **DIMM**: Dual In-line Memory Module, a type of memory module used in computers.
+- **DDR4**: Double Data Rate Synchronous Dynamic Random Access Memory, a type of RAM used in computers.
+- **GDDR5X**: Graphics Double Data Rate fifth generation, a type of memory used in graphics processing units.
+- **NVIDIA Jetson AGX Orin**: A series of single-board computers designed for AI and machine learning applications.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **Prometheus**: An open-source monitoring system and time series database.
+- **Grafana**: An open-source platform for monitoring and observability, designed to be easy to use and highly extensible.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:54 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:34 PM EST.*
