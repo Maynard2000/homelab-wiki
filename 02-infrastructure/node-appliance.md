@@ -39,10 +39,10 @@ The `appliance.yml` Ansible playbook installs the following baseline packages vi
 
 ### Sudoers Configuration
 
-The playbook enforces two critical sudo settings:
+The playbook enforces two sudo-related tasks:
 
 1. **`/etc/sudoers`** — ensures the `#includedir /etc/sudoers.d` directive is present, validated with `visudo -cf`.
-2. **`/etc/sudoers.d/wheel`** — grants passwordless sudo to user `maynard` and the `wheel` group, with `!requiretty` to allow non-interactive sessions.
+2. **`/etc/sudoers.d/wheel`** — grants passwordless sudo to user `maynard` and the `wheel` group, with `!requiretty` set. File permissions are `0440`, owned by `root:root`.
 
 ### OpenRC Services
 
@@ -60,27 +60,27 @@ Unlike systemd-based nodes, `appliance` manages services through OpenRC. The pla
 
 ### Ansible Playbook
 
-The node is provisioned via `appliance.yml`, an Ansible playbook targeting `hosts: appliance` with `become: true`. The playbook performs three tasks in sequence:
+The node is configured via `appliance.yml`, an Ansible playbook targeting `hosts: appliance` with `become: true` (root escalation). The playbook is idempotent — safe to re-run on schedule or after drift detection.
 
-1. **Package installation** — uses `community.general.apk` to install all baseline packages with cache update.
-2. **Sudoers hardening** — ensures `#includedir` is active and writes the `wheel` sudoers drop-in.
-3. **Service enablement** — loops over `sshd`, `acpid`, `syslog` to enable and start each via `ansible.builtin.service`.
+**Key tasks in order:**
+
+1. Install baseline packages via `community.general.apk` with cache update.
+2. Ensure `/etc/sudoers` includes the `sudoers.d` drop-in directory.
+3. Deploy `/etc/sudoers.d/wheel` with passwordless sudo rules.
+4. Enable and start `sshd`, `acpid`, and `syslog` via the `ansible.builtin.service` module (OpenRC-compatible).
 
 ### Service Bringup
 
-Per the Service Bringup SOP, `appliance` is a valid node selection for new services. The standard procedure applies:
+Per the **Service Bringup SOP**, `appliance` is listed as a valid node selection for new service deployments. When bringing up a service here, note:
 
-1. Select `appliance` from the inventory based on service requirements.
-2. Create a service directory (e.g., `/opt/<service>`).
-3. Deploy service files and configure OpenRC init scripts (not systemd units, as this node uses OpenRC).
+- **No systemd** — use OpenRC init scripts or `rc-service` / `rc-update` commands instead of `systemctl`.
+- **No Docker** — the node's Docker capability is not confirmed in inventory; verify before containerized deployments.
+- **Directory convention** — create service directories under `/opt/<service>`.
+- **Port availability** — verify required ports are free before binding; no services currently occupy ports on this node.
 
-### Ports & Endpoints
+### Drift & Status
 
-The node's endpoint details (IP address, SSH port, FQDN) are resolved from the inventory via `${INVENTORY.appliance.*}` variables. No service ports are currently registered — the `services.defined` and `services.detected` arrays are both empty.
-
-### Drift Status
-
-The node reports **no drift**: defined, detected, and future states are all `active`. No models are loaded (`loaded_models: []`), consistent with its utility-only role.
+The node reports **zero drift** — defined state matches detected state. No models are loaded. The node is registered and reachable via SSH on its configured port.
 
 ---
 
@@ -88,21 +88,22 @@ The node reports **no drift**: defined, detected, and future states are all `act
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` is the daemon that listens for ACPI events (e.g., power button press). |
-| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Common in containers and minimal deployments. |
-| **Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems over SSH. |
-| **apk** | Alpine Package Keeper — the package manager for Alpine Linux (equivalent to `apt` or `yum`). |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System — translates domain names (e.g., `example.com`) to IP addresses. `dnsmasq` provides lightweight DNS/DHCP. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host, including the domain suffix (e.g., `appliance.homelab.local`). |
-| **Init system** | The first process started at boot that manages all other processes. Alpine uses **OpenRC**; most other nodes in this cluster use **systemd**. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and other non-systemd distributions. Manages services via `/etc/init.d/` scripts. |
-| **SeaweedFS** | An open-source distributed storage system designed for large amounts of small files. Planned as a future role for this node. |
-| **Sudoers** | The configuration file(s) that control which users can run commands as superuser (root). Managed via `visudo`. |
-| **SSHD** | OpenSSH Daemon — the server process that accepts incoming SSH connections for remote terminal access. |
-| **Syslog** | The system logging facility. On Alpine, the `syslog` service collects and stores system messages. |
-| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word (e.g., DNS, DHCP). |
-| **Wheel group** | A Unix group traditionally granted administrative/sudo privileges. Membership allows passwordless root access in this configuration. |
+| **ACPI** | Advanced Configuration and Power Interface — standard for power management and hardware event handling |
+| **APK** | Alpine Package Keeper — the package manager for Alpine Linux |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **Drift** | Divergence between defined (intended) state and detected (actual) state on a node |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host (e.g., `appliance.home.lan`) |
+| **GPU** | Graphics Processing Unit — specialized processor for parallel workloads like AI inference |
+| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files |
+| **Init** | Initialization system — the first process started at boot that manages other services |
+| **OpenRC** | Dependency-based init system used by Alpine Linux (alternative to systemd) |
+| **SOP** | Standard Operating Procedure — documented step-by-step process for repeatable tasks |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **SSHD** | SSH Daemon — the background service that accepts incoming SSH connections |
+| **Syslog** | System logging protocol/daemon — collects and stores system and application log messages |
+| **TLA** | Three-Letter Acronym — abbreviation formed from the initial letters of each word |
+| **VRAM** | Video RAM — memory on a GPU, critical for loading large AI models |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:33 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:12 AM EST.*
