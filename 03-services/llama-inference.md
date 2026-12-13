@@ -32,78 +32,81 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 | Hardware | NVIDIA Jetson Orin Nano |
 | Model | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
 | Model path | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| API port | `8085` |
-| Role | Prompt classification + lightweight chat |
+| Router port | `8085` |
+| STT port | `8001` |
+| TTS port | `8880` |
+| Mapper port | `8003` |
 
-The router also hosts adjacent services: STT on port `8001`, TTS on port `8880`, and a mapper service on port `8003`.
+The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), and a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for voice and routing duties.
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | Intel i7-6700K, NVIDIA GTX 1080 Ti (11 GB VRAM) |
+| Hardware | Intel i7-6700K + GTX 1080 Ti (11 GB VRAM) |
 | Model | Qwen2.5-Coder-7B (detected) |
-| API port | `8080` |
+| LLM port | `8080` |
 | Context size | `24,576` tokens |
 | KV cache | `q8_0` (both K and V) |
 | GPU layers | `99` (full offload) |
-| Flash Attention | `on` |
 | Parallel slots | `1` |
-| Chat template | Jinja (`--jinja` + template file) |
+| Flash Attention | `on` |
+| Chat template | Jinja via `--chat-template-file` |
 | Alias | `qwen2.5-coder-14b` |
 
-The systemd unit (`llama-server.service`) runs as a dedicated `service_user`, starts with `Restart=always` / `RestartSec=5`, and is ordered `After=network.target`. The Ansible playbook `tune-z170n-coder.yml` manages deployment and triggers a handler (`Restart llama-server`) with `daemon_reload: true` on config changes.
+The Ansible playbook `tune-z170n-coder.yml` manages this service. It templates a systemd unit with `Restart=always` and `RestartSec=5`, then fires a `Restart llama-server` handler on any config change.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
-| Model | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) |
-| Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| API port | `8080` |
-| Context size | `24,576` tokens |
-| KV cache | `q8_0` |
-| Flash Attention | `on` |
-| Parallel slots | `1` |
+| Hardware | NVIDIA Jetson AGX Orin (32 GB unified) |
+| Model | Qwen4-35B-A3B-UD-IQ4_XS |
+| Model path | `/opt/models/UD-IQ4_XS/` (2-part GGUF) |
+| LLM port | `8080` |
+| Vision port | `8082` (on-demand `Qwen2.5-VL-7B`) |
+| RAG port | `8002` |
+| Qdrant port | `6333` |
 
-The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`) as co-located services. A **Vision** endpoint (`Qwen2.5-VL-7B`, port `8082`) is available on-demand via a systemd socket.
-
-### Shared Config (`config.py`)
-
-All endpoint URLs are driven by environment variables with sensible defaults:
-
-| Variable | Default |
-|----------|---------|
-| `ROUTER_URL` | `http://192.168.1.116:8085/v1` |
-| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` |
-| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` |
-| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` |
-| `RAG_URL` | `http://192.168.1.128:8002` |
-
-An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` objects for dynamic node discovery.
+The AGX Orin also runs `raphael-rag.service` (port `8002`) and `qdrant.service` (port `6333`) for retrieval-augmented generation, making it the knowledge anchor of the cluster.
 
 ---
 
 ## 3. Deployment & Wiring
-
-### Triage Classification Logic
-
-`classify_tier()` in `router_triage.py` applies rules in strict order:
-
-1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
-2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd".
-3. **Short-prompt heuristic** — ≤ 4 words with no known target (hostnames, file extensions) → CHAT.
-4. **Tool keywords** — "hardware", "status", "health", "restart", "deploy", "git", "rag", "wiki", "gpu", etc. → CODE.
-5. **3B model fallback** — sends truncated prompt (500 chars) to `ROUTER_URL` with `max_tokens: 6`, `temperature: 0.0`, 2.5 s timeout. Parses response for CHAT/CODE/STRATEGY.
-6. **Default** — falls back to STRATEGY if strategy keywords match, otherwise CODE.
 
 ### Port Map
 
 | Host | Port | Service |
 |------|------|---------|
 | `orin-nano` (`192.168.1.116`) | `8085` | Triage router |
-| `orin-nano` | `8001` | STT
+| `orin-nano` | `8001` | STT |
+| `orin-nano` | `8880` | TTS |
+| `orin-nano` | `8003` | Mapper |
+| `maynard-Z170N` (`192.168.1.103`) | `8080` | llama-server (Tier-1) |
+| `agx-orin` (`192.168.1.128`) | `8080` | llama-server (Tier-2) |
+| `agx-orin` | `8082` | Vision (on-demand) |
+| `agx-orin` | `8002` | RAG |
+| `agx-orin` | `6333` | Qdrant |
+
+### Environment Variables (`config.py`)
+
+All URLs are assembled from env vars with sensible defaults:
+
+- `ROUTER_URL` → `http://192.168.1.116:8085/v1`
+- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
+- `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1`
+- `VISION_URL` → `http://192.168.1.128:8082/v1/chat/completions`
+- `RAG_URL` → `http://192.168.1.128:8002`
+
+An `EXTRA_LLM_NODES` env var accepts a JSON array of `{id, url}` dicts for dynamically adding inference backends without code changes.
+
+### Triage Logic (`router_triage.py`)
+
+The `classify_tier()` function applies rules in strict priority order:
+
+1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
+2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd".
+3. **Short-prompt heuristic** — ≤ 4 words with no known
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:42 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:22 PM EST.*
