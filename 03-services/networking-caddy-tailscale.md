@@ -35,30 +35,30 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy Reverse Proxy
 
-The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`). It defines host-based routing:
+The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`) and defines routing rules:
 
-| Hostname | Proxied To | Auth |
+| Hostname | Backend | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
-| `jellyfin.home` | `family_apps:8096` | None |
-| `immich.home` | `family_apps:2283` | None |
+| `jellyfin.home` | `192.168.1.10:8096` | None |
+| `immich.home` | `192.168.1.10:2283` | None |
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `:80` catch-all block also proxies to `host.docker.internal:8080`. Only `raphael.home` is gated behind HTTP basic auth, with credentials stored in `secrets.yml` as a hashed password.
+The `:80` catch-all block also proxies to `host.docker.internal:8080`. The `raphael.home` route is the only one gated by HTTP basic auth, using credentials from `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
 
 ### Autossh Tunnels
 
-The `raphael-tunnel` service maintains a persistent SSH tunnel from the Pi-hole host to ai-master (`192.168.1.102`), forwarding local port `8090` to the Raphael web runner. This allows Caddy to reach the runner via `host.docker.internal:8090` without exposing the runner directly on the LAN.
+A single tunnel is defined: **raphael-tunnel**, forwarding local port `8090` to the Raphael web runner on ai-master (`192.168.1.102`). This runs as an autossh service under user `maynard`, ensuring the tunnel reconnects automatically if dropped.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (arch 0) and EFI x86_64 (arch 7, 9) clients, and serves `netboot.xyz.kpxe` or `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac` rules.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (arch 0) and EFI x86_64 (arch 7/9) clients, and serves `netboot.xyz.kpxe` or `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac` rules.
 - **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
 
-Pi-hole v6's `misc.etc_dnsmasq_d` option is enabled so these drop-ins are loaded.
+Pi-hole v6 is configured to load `/etc/dnsmasq.d` via `pihole-FTL --config misc.etc_dnsmasq_d true`.
 
 ---
 
@@ -75,48 +75,48 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `ai_master_ip` | `192.168.1.102` |
 | `tunnel_user` | `maynard` |
 
-### Package Installation
+Secrets are loaded from `../vars/secrets.yml`.
 
-The playbook installs `autossh`, `docker.io`, `docker-compose`, and `tailscale` via apt.
+### Installed Packages
+
+The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 
 ### Directory Structure
 
-The playbook creates under `/opt/infra/`:
+All infrastructure files live under `/opt/infra/`, owned by `maynard`:
 
-- `caddy/` — Caddyfile, `data/`, and `config/` subdirectories
-- `pxe/` — TFTP root for netboot images
+- `/opt/infra/caddy/` — Caddyfile, data, and config directories
+- `/opt/infra/pxe/` — PXE boot images (netboot.xyz)
 
-All owned by `maynard:maynard`, mode `0755`.
-
-### Service Wiring Summary
+### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
-| Pi-hole DNS | `53` | UDP/TCP |
-| Caddy (HTTP) | `80` | TCP |
-| Autossh tunnel | `8090` | TCP |
-| TFTP (PXE) | `69` | UDP |
+| Caddy (reverse proxy) | `80` | HTTP |
+| Pi-hole web UI | `8080` | HTTP |
+| Raphael tunnel | `8090` | HTTP |
+| Jellyfin (remote) | `8096` | HTTP |
+| Immich (remote) | `2283` | HTTP |
+| Wiki (remote) | `8080` | HTTP |
+| TFTP (PXE) | `69` | TFTP |
 
-### Drift Detection
+### Handlers
 
-The wiki planner watches `pihole`, `caddy`, `tailscale`, and `profile_infra.yaml` for changes, triggering regeneration of this page when any of those sources are modified.
+Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler, ensuring DNS configuration takes effect immediately after playbook runs.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE clients to download boot images. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; a firmware standard for booting PCs. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for booting PCs. |
-| **MAC** | Media Access Control — a unique hardware address assigned to a network interface. |
-| **SSH** | Secure Shell — an encrypted protocol for remote terminal access and tunneling. |
-| **TLS** | Transport Layer Security — the cryptographic protocol that secures HTTPS connections. |
-| **FTL** | Pi-hole's "Faster Than Light" DNS engine — the core daemon that handles DNS filtering and resolution. |
-| **Mesh VPN** | A peer-to-peer encrypted network where every node can reach
+| **DNS** | Domain Name System — translates human-readable hostnames (e.g., `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — a protocol that allows a machine to boot from the network instead of a local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a lightweight protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used for booting on UEFI systems. |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC booting. |
+| **MAC** | Media Access Control — a unique hardware address assigned to a network interface (e.g., `dc:a6:32:*:*:*`). |
+| **SSH** | Secure
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:08 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:48 AM EST.*
