@@ -39,32 +39,32 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
-| OtterWiki | 8080 | `otterwiki.service` |
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
+| OtterWiki | 8080 | `otterwiki.service` |
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-| Service | Port | Description |
-|---|---|---|
-| NFS Server | 2049 | Network File System (NFS) server for file sharing. |
-| Qdrant | 6333 | Vector database for storing and querying embeddings. |
-| Raphael STT | 8001 | Speech-to-Text (STT) service for voice recognition. |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware text generation. |
-| Raphael Mapper | 8003 | Mapper service for managing and routing requests. |
-| OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
-| Raphael Router | 8085 | Router service for handling incoming requests and routing them to appropriate services. |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service for generating speech from text. |
+| Service | Port |
+|---|---|
+| NFS Server | 2049 |
+| Qdrant (vector DB) | 6333 |
+| Raphael STT | 8001 |
+| Raphael RAG | 8002 |
+| Raphael Mapper | 8003 |
+| Raphael Router | 8085 |
+| Raphael TTS | 8880 |
+| OtterWiki | 8080 |
 
-### Systemd
+### systemd
 
-orin-nano uses systemd to manage its services. Each service is defined in a separate unit file located in `/etc/systemd/system/`. For example, the `raphael-stt.service` unit file might look like this:
+All services are managed via systemd units. For example, the `raphael-stt.service` might look like this:
 
 ```ini
 [Unit]
-Description=Raphael STT Service
+Description=Raphael Speech-to-Text Service
 After=network.target
 
 [Service]
@@ -77,19 +77,12 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-To start, stop, or enable a service, you can use the following commands:
-
-```sh
-sudo systemctl start raphael-stt.service
-sudo systemctl stop raphael-stt.service
-sudo systemctl enable raphael-stt.service
-```
-
 ### Playbooks
 
-orin-nano uses Ansible playbooks to automate the deployment and configuration of its services. The `migrate-tier0-to-orin-nano.yml` playbook is used to deploy the Tier-0 Sensory, Voice, and RAG sidecars on orin-nano. Here is a snippet from the playbook:
+Ansible playbooks are used for deployment and configuration. For example, `migrate-tier0-to-orin-nano.yml` sets up the necessary environment and services on the orin-nano:
 
 ```yaml
+---
 - name: Deploy Tier-0 Sensory, Voice, and RAG Sidecars on Orin Nano
   hosts: orin-nano
   become: true
@@ -149,21 +142,16 @@ orin-nano uses Ansible playbooks to automate the deployment and configuration of
         virtualenv: "{{ multimodal_root }}/venv"
 ```
 
-To run the playbook, use the following command:
-
-```sh
-ansible-playbook migrate-tier0-to-orin-nano.yml
-```
-
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
-- **Qdrant**: An open-source vector database that allows efficient storage and querying of embeddings.
-- **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to produce more accurate and contextually relevant text.
-- **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
+- **Qdrant**: An open-source vector database that provides efficient similarity search and clustering capabilities.
+- **STT (Speech-to-Text)**: The process of converting spoken language into written text.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to improve the quality of generated text.
+- **TTS (Text-to-Speech)**: The process of converting written text into spoken language.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
 - **systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:01 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:42 PM EST.*
