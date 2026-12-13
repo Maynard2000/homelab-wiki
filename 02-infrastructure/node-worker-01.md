@@ -33,61 +33,75 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
+| Memory (GB) | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
 ### Network Configuration
 
-The node is configured to boot over the network using PXE. The network settings are defined in the inventory file and injected into the node's configuration.
+`worker-01` is configured to boot over the network using PXE. It will receive its network configuration (IP address, gateway, DNS) from the DHCP server.
 
-| Property | Source |
+### Storage
+
+Since `worker-01` is diskless, it relies on remote storage for any persistent data. This can be achieved using NFS, iSCSI, or any other network-attached storage solution.
+
+### Services
+
+Currently, `worker-01` does not have any defined or detected services. It is a bare compute resource.
+
+### Roles
+
+| Role | Description |
 |---|---|
-| IP Address | `${INVENTORY.worker-01.ip}` |
-| Subnet Mask | `${INVENTORY.worker-01.subnet}` |
-| Gateway | `${INVENTORY.worker-01.gateway}` |
-| DNS Servers | `${INVENTORY.worker-01.dns}` |
+| diskless-alpine-worker | A minimal-footprint, stateless machine designed to execute workloads without persistent local storage. |
+| seaweedfs-volume | A planned expansion into distributed object storage, providing a horizontally-scalable S3-compatible layer. |
 
-### Roles & Services
-
-The node has a defined role of `diskless-alpine-worker` and a future role of `seaweedfs-volume`. No services are currently defined or detected.
-
-| Role | Status |
-|---|---|
-| diskless-alpine-worker | Defined |
-| seaweedfs-volume | Future |
-
-## Deployment & Wiring
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-The node does not expose any ports as it is a stateless compute resource. All communication is handled over the network.
+`worker-01` does not have any defined services, so it does not require any specific ports.
 
-### Systemd
+### systemd
 
-Systemd is used to manage the node's services. No services are currently defined or detected.
-
-| Service | Unit | State |
-|---|---|---|
-| qdrant | qdrant.service | Enabled |
-| raphael-rag | raphael-rag.service | Enabled |
-| llama-server | llama-server.service | Enabled |
+Since `worker-01` is a diskless node, it does not have any systemd services defined. However, if you were to add a service, you would create a systemd unit file and enable it using `systemctl enable <service-name>.service`.
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of the node. The `worker-01` playbook is responsible for setting up the node's hardware, network, and roles.
+To deploy `worker-01`, you would use a playbook that configures the hardware, network, and storage. The playbook would also register the node in the homelab cluster.
 
-| Playbook | Description |
-|---|---|
-| worker-01 | Deploys and configures the `worker-01` node |
+Here is an example playbook:
+
+```yaml
+---
+- name: Deploy worker-01
+  hosts: worker-01
+  become: yes
+  tasks:
+    - name: Install Alpine Linux
+      ansible.builtin.package:
+        name: alpine-base
+        state: present
+
+    - name: Configure network
+      ansible.builtin.lineinfile:
+        path: /etc/network/interfaces
+        line: "auto eth0\niface eth0 inet dhcp"
+
+    - name: Register node in homelab cluster
+      ansible.builtin.shell:
+        cmd: "homelab-register worker-01"
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot from a network instead of a local hard drive.
-- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the operation of a computer.
-- **Drift**: The difference between the defined state of a system and its actual state, indicating that the system has changed in an unintended way.
-- **Stateless**: A system or component that does not store state between requests or operations, ensuring that each request is processed independently of previous requests.
+- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot from a network instead of a local disk.
+- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to in any order.
+- **NFS (Network File System)**: A distributed file system protocol that allows a client to access files on a remote server as if they were on the local machine.
+- **iSCSI (Internet Small Computer System Interface)**: A network-attached storage protocol that allows a storage device to be accessed over a network.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool that automates configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:49 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:30 PM EST.*
