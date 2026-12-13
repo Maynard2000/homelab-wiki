@@ -28,17 +28,16 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 ### Raphael Mapper Components
 
-- **FastAPI Service:** Listens on port `8003` and parses source repositories
-- **AST Parsing:** Produces structured representations of Python source code
-- **Web Contract Maps:** Maps web contracts to code
-- **Config Key Maps:** Maps configuration keys to code
+- **FastAPI Service:** Listens on port `8003` and provides endpoints for parsing source repositories
+- **AST Parsing:** Uses Python's `ast` module to parse Python source code
+- **Output Formats:** Produces AST, Web Contract Maps, and Config Key Maps
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** `8080`
-- **Raphael Mapper:** `8003`
+- **OtterWiki:** Port `8080` for web interface
+- **Raphael Mapper:** Port `8003` for FastAPI service
 
 ### Systemd Units
 
@@ -71,7 +70,7 @@ After=network.target
 User=raphael
 Group=raphael
 WorkingDirectory=/home/raphael/raphael-mapper
-ExecStart=/usr/bin/python3 /home/raphael/raphael-mapper/raphael-mapper.py
+ExecStart=/usr/bin/python3 /home/raphael/raphael-mapper/app.py
 Restart=always
 
 [Install]
@@ -146,13 +145,16 @@ WantedBy=multi-user.target
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A human-readable documentation hub accessible via a web interface.
+- **OtterWiki:** A human-readable documentation hub.
 - **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **LLM:** Large Language Model, a type of deep learning model designed to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based models to improve the quality of generated text.
-- **Scout & Surgeon:** A code-editing pipeline that uses AST parsing and LLMs to provide intelligent code analysis and suggestions.
-- **Web Contract Maps:** Maps web contracts to code, enabling better understanding of API interactions.
-- **Config Key Maps:** Maps configuration keys to code, facilitating easier configuration management and debugging.
+- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **LLM:** Large Language Model, a type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generative models.
+- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two networked devices.
+- **Git:** A distributed version control system that tracks changes in source code during software development.
+- **Markdown:** A plain-text formatting syntax that is easy to read and write, and can be converted to HTML and other formats.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **Ansible:** An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:47 PM EST.*
