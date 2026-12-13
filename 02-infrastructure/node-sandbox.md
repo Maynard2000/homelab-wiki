@@ -98,7 +98,7 @@ The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
 
 ### Services
 
-The `enable_sandbox_services.yml` playbook enables and starts necessary services:
+The `enable_sandbox_services.yml` playbook configures and starts necessary services:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -143,9 +143,9 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
 
 ### systemd
 
-- `overlayroot.service`: Manages the overlayroot setup.
-- `docker.service`: Manages Docker service.
-- `smbd.service`: Manages Samba service.
+- `overlayroot.service`: Manages the overlayroot configuration.
+- `docker.service`: Manages the Docker daemon.
+- `smbd.service`: Manages the Samba daemon.
 - `ee-kanban-web.service`: Manages the static web server for Kanban.
 
 ### Playbooks
@@ -157,14 +157,13 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows a read-only root filesystem to be made writable by overlaying a temporary writable layer on top.
-- **tmpfs**: Temporary file storage in memory, often used for caching and temporary data.
-- **USB SSD**: A solid-state drive connected via USB, providing fast read/write speeds.
-- **ext4**: A fourth extended file system, a widely used file system for Linux.
-- **samba**: A software suite that implements the SMB networking protocol, allowing file and printer sharing between different operating systems.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
+- **overlayroot**: A tool that allows a read-only root filesystem to be made writable by overlaying a temporary writable layer on top of it.
+- **tmpfs**: A temporary filesystem that stores data in memory, providing fast access but data is lost on reboot.
+- **ext4**: A widely used file system for Linux, known for its reliability and performance.
+- **USB SSD**: A solid-state drive connected via USB, providing fast storage and durability.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **Samba**: A software suite that provides file and print services for various operating systems, using the SMB/CIFS networking protocol.
 - **systemd**: A system and service manager for Linux operating systems, providing a system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:41 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:21 PM EST.*
