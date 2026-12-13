@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-This subsystem acts as the **Tier-0 intelligence layer** of lab-runner, ensuring that user prompts are routed to the appropriate models and tools based on their complexity and requirements. The architecture is designed to achieve **VRAM isolation** by using a small 3B model for routing and triage, while larger models (14B, 32B+) handle the actual reasoning and task execution.
+The **Capability Gate** subsystem acts as the **Tier-0 intelligence layer** of lab-runner, ensuring that user prompts are routed to the appropriate models and tools based on their complexity and requirements. The architecture is designed to achieve **VRAM isolation** by using a small 3B model for routing and triage, while larger models (14B, 32B+) handle the actual reasoning and task execution.
 
 The pipeline consists of the following components:
 
@@ -37,54 +37,58 @@ This script classifies user prompts into one of three tiers:
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent + Tool Matching**: Analyzes the user prompt to identify the required tools and whether context history is needed.
+- **Intent** — Classifies the user's intent as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
+- **Tool Matching** — Selects the appropriate tools from the `REGISTRY` based on the user's intent.
+- **Context History** — Decides whether the prompt requires access to the context history.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size to ensure that the model does not exceed its VRAM limits:
+This script manages the context window size to ensure that the model does not exceed its VRAM capacity:
 
-- **Context Window Size**: Adjusts the size of the context window based on the complexity of the prompt.
+- **Window Size** — Adjusts the context window size based on the complexity of the prompt.
+- **Token Count** — Counts the number of tokens in the context window to prevent overflow.
 
 ### runner.py — Prompt Dispatch
 
 This script dispatches the prompt to the appropriate model or tool:
 
-- **Model/Tool Dispatch**: Routes the prompt to the correct model or tool based on the classification and tool matching results.
+- **Model Selection** — Routes the prompt to the appropriate model based on the tier classification.
+- **Tool Execution** — Executes the selected tools and returns the results.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Router Model**: Listens on `ROUTER_URL` (e.g., `http://localhost:8000`)
-- **RAG Pipeline**: Listens on `RAG_URL` (e.g., `http://localhost:8001`)
+- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via `http://<router-host>:<port>/chat/completions`.
+- **RAG_URL** — The endpoint for the Qdrant vector index, typically accessible via `http://<rag-host>:<port>/index`.
 
 ### systemd
 
-- **router_triage.service**: Manages the `router_triage.py` script
-- **capability_gate.service**: Manages the `capability_gate.py` script
-- **history_budget.service**: Manages the `history_budget.py` script
-- **runner.service**: Manages the `runner.py` script
-- **sync_rag.service**: Manages the `sync_rag.py` script
+To deploy the subsystem, you can use the following systemd service files:
+
+- **router.service** — Manages the `router_triage.py` script.
+- **capability.service** — Manages the `capability_gate.py` script.
+- **history.service** — Manages the `history_budget.py` script.
+- **runner.service** — Manages the `runner.py` script.
+- **rag.service** — Manages the `sync_rag.py` script.
 
 ### Playbooks
 
-- **deploy.yml**: Deploys the subsystem to the homelab
-- **update.yml**: Updates the subsystem to the latest version
-- **rollback.yml**: Rolls back the subsystem to a previous version
+To deploy the subsystem using Ansible, you can use the following playbooks:
+
+- **deploy_router.yml** — Deploys the `router_triage.py` script.
+- **deploy_capability.yml** — Deploys the `capability_gate.py` script.
+- **deploy_history.yml** — Deploys the `history_budget.py` script.
+- **deploy_runner.yml** — Deploys the `runner.py` script.
+- **deploy_rag.yml** — Deploys the `sync_rag.py` script.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM**: Video RAM, a type of memory used to store images and other data for display on a computer screen.
-- **Qdrant**: An open-source vector search engine that allows for efficient similarity search and retrieval of data.
-- **CHAT**: Chat, a type of communication where messages are exchanged in a back-and-forth manner.
-- **CODE**: Code, a set of instructions written in a programming language that are executed by a computer.
-- **STRATEGY**: Strategy, a plan or approach for achieving a specific goal or set of goals.
-- **Triage**: Triage, the process of sorting and prioritizing tasks or patients based on their urgency and severity.
-- **Router Model**: A model used for routing and classifying user prompts.
-- **Capability Gate**: A model used for determining the appropriate tools and whether the prompt requires context history.
-- **History Budget**: A model used for managing the context window size to ensure that the model does not exceed its VRAM limits.
-- **Runner**: A script used for dispatching prompts to the appropriate model or tool.
-- **RAG Pipeline**: A pipeline used for maintaining a vector index of homelab documentation, wiki pages, and repo files, enabling tool calls like `rag_search` to retrieve grounded answers efficiently.
+- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store images and other data.
+- **Qdrant** — An open-source vector search engine designed for efficient similarity search and clustering of large datasets.
+- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models, including GPT-3 and GPT-4.
+- **systemd** — A system and service manager for Linux operating systems, designed to start, stop, and manage system services.
+- **Ansible** — An automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:50 AM EST.*
