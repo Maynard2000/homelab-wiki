@@ -37,15 +37,16 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 | TTS port | `8880` |
 | Mapper port | `8003` |
 
-The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), and a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for voice and routing.
+The router also hosts speech-to-text (`STT_URL`) and text-to-speech (`TTS_URL`) endpoints, plus a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for voice and routing.
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | Intel i7-6700K + GTX 1080 Ti (11 GB VRAM) |
+| CPU | Intel i7-6700K @ 4.00 GHz |
+| GPU | NVIDIA GTX 1080 Ti (11 GB VRAM) |
 | Model | Qwen2.5-Coder-7B |
-| LLM port | `8080` |
+| Port | `8080` |
 | Context size | `24,576` tokens |
 | KV cache | `q8_0` (K and V) |
 | GPU layers | `99` (full offload) |
@@ -53,25 +54,40 @@ The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), an
 | Flash Attention | `on` |
 | Chat template | Jinja (`--jinja`) |
 
-The Ansible playbook (`tune-z170n-coder.yml`) deploys a systemd unit with `Restart=always` and `RestartSec=5`, ensuring the server recovers from crashes automatically.
+The Ansible playbook `tune-z170n-coder.yml` manages this service. The systemd unit runs `llama-server` with `--n-gpu-layers 99`, `--parallel 1`, `--jinja`, and a chat-template file. It uses `Restart=always` with a 5-second restart delay and `WantedBy=multi-user.target`.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
+| Hardware | NVIDIA Jetson AGX Orin (32 GB unified) |
 | Model | Qwen4-35B-A3B-UD-IQ4_XS |
 | Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
 | LLM port | `8080` |
-| Vision port | `8082` (on-demand `Qwen2.5-VL-7B`) |
+| Vision port | `8082` (on-demand) |
 | RAG port | `8002` |
 | Qdrant port | `6333` |
 | Context size | `24,576` tokens |
 | KV cache | `q8_0` |
-| Flash Attention | `on` |
+| Flash Attention | enabled |
 | Parallel slots | `1` |
 
-The AGX Orin also runs **Qdrant** (vector database) and **Raphael-RAG** (retrieval-augmented generation service), making it the knowledge backbone alongside inference.
+The AGX Orin also runs **Qdrant** (vector DB on `:6333`) and **raphael-rag** (retrieval-augmented generation service on `:8002`), making it the knowledge backbone alongside inference. A vision model (`Qwen2.5-VL-7B`) is available on-demand via systemd socket activation on port `8082`.
+
+### Triage Classification Logic
+
+The `classify_tier()` function in `router_triage.py` applies rules in strict order:
+
+| Priority | Rule | Result |
+|----------|------|--------|
+| 1 | `@router` or `@3b` mention | `CHAT` |
+| 2 | `@14b` or `@tactician` mention | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or prompt ≥ 601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible, etc.) | `STRATEGY` |
+| 5 | ≤ 4 words with no known target | `CHAT` |
+| 6 | Tool keywords (status, deploy, git, etc.) | `CODE` |
+| 7 | 3B model fallback call (2.5 s timeout) | model's answer |
+| 8 | Default fallback | `STRATEGY` or `CODE` |
 
 ---
 
@@ -79,35 +95,25 @@ The AGX Orin also runs **Qdrant** (vector database) and **Raphael-RAG** (retriev
 
 ### Ports & Endpoints
 
-| Service | Host | Port | URL pattern |
-|---------|------|------|-------------|
-| Router triage | `orin-nano` | `8085` | `http://192.168.1.116:8085/v1` |
-| Tier-1 LLM | `maynard-Z170N` | `8080` | `http://192.168.1.103:8080/v1` |
-| Tier-2 LLM | `agx-orin` | `8080` | `http://192.168.1.128:8080/v1` |
-| Vision (on-demand) | `agx-orin` | `8082` | `http://192.168.1.128:8082/v1/chat/completions` |
-| RAG | `agx-orin` | `8002` | `http://192.168.1.128:8002` |
-| STT | `orin-nano` | `8001` | `http://192.168.1.116:8001/v1/audio/transcriptions` |
-| TTS | `orin-nano` | `8880` | `http://192.168.1.116:8880/v1/audio/speech` |
-| Qdrant | `agx-orin` | `6333` | `http://192.168.1.128:6333` |
+| Service | Host | Port |
+|---------|------|------|
+| Router triage | `orin-nano` | `8085` |
+| Tier-1 LLM | `maynard-Z170N-Gaming-5` | `8080` |
+| Tier-2 LLM | `agx-orin` | `8080` |
+| Vision (on-demand) | `agx-orin` | `8082` |
+| RAG service | `agx-orin` | `8002` |
+| Qdrant vector DB | `agx-orin` | `6333` |
+| STT | `orin-nano` | `8001` |
+| TTS | `orin-nano` | `8880` |
 
-All endpoints expose OpenAI-compatible `/v1/chat/completions` routes, so any client (PWA, CLI, automation) can swap backends by changing the base URL.
+All LLM endpoints expose the OpenAI-compatible `/v1/chat/completions` API.
 
-### Configuration (`config.py`)
+### Environment Configuration
 
-All URLs and model paths are driven by environment variables with sensible defaults. Key variables:
+`config.py` centralizes all endpoint URLs via environment variables with sensible defaults:
 
-- `ROUTER_URL` — triage endpoint (defaults to `orin-nano:8085`)
-- `Z170N_LLM_URL` — Tier-1 endpoint
-- `ORIN_LLM_URL` — Tier-2 endpoint
-- `VISION_URL` — on-demand vision model
-- `RAG_URL` — retrieval service
-- `EXTRA_LLM_NODES` — JSON array for adding additional inference nodes dynamically
-
-### Triage Logic (`router_triage.py`)
-
-The `classify_tier()` function uses a layered decision cascade:
-
-1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician`
+- `ROUTER_URL` → `http://192.168.1.116:8085/v1`
+- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:35 AM EST.*
