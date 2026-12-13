@@ -2,13 +2,13 @@
 
 ## Purpose & Architecture
 
-The `appliance` node is a lightweight, diskless Alpine Linux machine designed for minimal utility tasks in the homelab cluster. Its primary role is to serve as a utility box, capable of running essential services such as DNS/DHCP (via `dnsmasq`) and firewall rules (via `iptables`). The node is configured to be always available and ready for future roles, such as distributed storage using SeaweedFS.
+The `appliance` node serves as a lightweight, diskless Alpine Linux machine in the homelab cluster. Its primary roles include providing essential services such as DNS/DHCP (via `dnsmasq`) and firewall rules (via `iptables`). The node is designed to be always available and ready for future roles, such as distributed storage using SeaweedFS.
 
 ### Architecture Highlights
 
 - **Diskless**: The node runs a minimal operating system, relying on network access and remote management.
 - **Alpine Linux**: Utilizes the lightweight Alpine Linux distribution.
-- **OpenRC**: Uses OpenRC as its init system, differentiating it from other nodes that use systemd.
+- **OpenRC**: Uses OpenRC as its init system, distinguishing it from other nodes that use systemd.
 - **Future Role**: Planned to host SeaweedFS for distributed storage.
 
 ## Configuration & Components
@@ -51,18 +51,15 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 - `acpid`
 - `syslog`
 
-### Playbooks
-
-The `appliance.yml` playbook is used to configure the `appliance` node. It ensures that the necessary packages are installed and that essential services are enabled and started.
-
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler configuration.
-- **SSH**: A network protocol for secure remote login and other secure network services.
+- **Alpine Linux**: A lightweight Linux distribution known for its small footprint and simplicity.
+- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler design.
+- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A user-space utility program that allows for configuration of IPv4 packet filter rules and NAT rules.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **iptables**: A packet filtering system for Linux, used to configure network traffic rules.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **YAML**: A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:03 PM EST.*
