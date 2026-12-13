@@ -2,12 +2,12 @@
 
 ## Purpose & Architecture
 
-The Raphael Tool Registry is the central dispatch and governance layer that controls how incoming prompts are classified, routed, and executed across the homelab's AI infrastructure. It enforces a three-tier routing model—**CHAT**, **CODE**, and **STRATEGY**—ensuring that every user request lands on the appropriate model or toolchain without manual intervention.
+The Raphael Tool Registry is the central dispatch and governance layer controlling how incoming prompts are classified, routed, and executed across the homelab's AI infrastructure. It enforces a three-tier routing model—**CHAT**, **CODE**, and **STRATEGY**—ensuring every user request lands on the appropriate model or toolchain without manual intervention.
 
 At its core, the registry consists of two cooperating subsystems:
 
 1. **Router Triage (`router_triage.py`)** — A lightweight classifier that inspects each prompt and assigns it to exactly one tier. It uses a layered decision strategy: explicit `@mention` overrides first, then keyword triggers, then a fallback call to a small local model (`qwen2.5-3b-instruct`) for ambiguous cases.
-2. **Wiki & RAG Toolchain (`lab-runner/tools/`)** — A suite of Python modules responsible for wiki page generation, RAG (Retrieval-Augmented Generation) indexing, and tool discovery. These modules feed context back into the routing pipeline so that tier-appropriate knowledge is available at execution time.
+2. **Wiki & RAG Toolchain (`lab-runner/tools/`)** — A suite of Python modules responsible for wiki page generation, RAG indexing, and tool discovery. These modules feed context back into the routing pipeline so tier-appropriate knowledge is available at execution time.
 
 The architecture is intentionally minimal on the routing side—no external dependencies beyond `urllib` and a JSON payload to the local inference endpoint. This keeps triage latency under 2.5 seconds even on edge hardware.
 
@@ -23,82 +23,78 @@ The architecture is intentionally minimal on the routing side—no external depe
 
 ### Router Triage Logic
 
-The `classify_tier()` function in `router_triage.py` evaluates prompts through a strict priority cascade:
+The `classify_tier()` function in `router_triage.py` evaluates prompts through a waterfall of checks:
 
-1. **Explicit mentions** — `@router` or `@3b` forces CHAT; `@14b` or `@tactician` forces CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompts ≥601 characters force STRATEGY.
-2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` immediately escalate to STRATEGY.
-3. **Short-prompt heuristic** — Prompts of ≤4 words with no known target host or file extension default to CHAT.
-4. **Tool keyword triggers** — Terms like `hardware`, `status`, `deploy`, `rag`, `wiki`, `restart`, `service`, `gpu` route to CODE.
-5. **Model fallback** — If all heuristics are inconclusive, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the configured `ROUTER_URL` with `max_tokens: 6` and `temperature: 0.0` for deterministic classification.
-6. **Final fallback** — On timeout or exception, strategy triggers are re-checked; otherwise CODE is the default.
+1. **Explicit `@mention` overrides** — `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompt length ≥ 601 chars → STRATEGY.
+2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` force STRATEGY.
+3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it defaults to CHAT.
+4. **Tool/CODE keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `rag`, `wiki`, `log`, `restart` route to CODE.
+5. **LLM fallback** — If no rule fires, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Final fallback** — On timeout or exception, the function re-checks strategy triggers; if none match, it defaults to CODE.
 
-### Tool Registry Modules
+### Known Hostnames & File Extensions
 
-The `lab-runner/tools/` package contains the following key modules:
+The triage logic references these known targets to prevent short prompts from being misrouted:
 
-| Module | Role |
-|--------|------|
-| `_wiki_architect.py` | Generates wiki page structure from canonical sources |
-| `_wiki_planner.py` | Plans page content, identifies stale sections |
-| `curate_wiki.py` | Orchestrates wiki updates, removes outdated entries |
-| `sync_rag.py` | Synchronizes canonical files into the RAG vector store |
-| `rag_search.py` | Queries the RAG index for relevant knowledge hits |
-| `find_tool.py` | Discovers and validates available tools for execution |
-| `__init__.py` | Package initialization and tool registration |
+| Hostname | Hostname | Hostname |
+|----------|----------|----------|
+| `ai-master` | `z170n` | `agx-orin` |
+| `orin-nano` | `pihole` | `sandbox` |
+| `appliance` | `worker-01` | `cluster` |
 
-### Guardrails
+File extensions `.py`, `.yml`, `.md`, `.json`, `.js`, `.html` also count as known targets.
 
-The registry enforces several guardrails:
+### TTS & Mapper Services
 
-- **Deterministic routing** — Temperature 0.0 on the fallback model ensures reproducible classifications.
-- **Timeout protection** — The triage HTTP call has a hard 2.5-second timeout, preventing pipeline stalls.
-- **Graceful degradation** — If the model endpoint is unreachable, the system falls back to keyword-based classification rather than failing.
-- **Prompt truncation** — User input is capped at 500 characters for the model call, preventing token overflow.
+Two ancillary services integrate with the registry's toolchain:
+
+- **Raphael TTS** — Deployed via `deploy_raphael_tts_ubuntu.yml` to a compute node (default: `thinkpad-p53`). Installs Piper TTS with the `en_US-amy-medium` voice model, plus `ffmpeg`, `yt-dlp`, and `espeak-ng` dependencies. Runs from `/opt/raphael-tts`.
+- **Raphael AST Repo & Web Contract Mapper** — Deployed via `deploy_mapper.yml` to `orin-nano`. Runs as a systemd service (`raphael-mapper`) under a dedicated system user on port **8003**, installed to `/opt/raphael-mapper` with its own Python venv.
 
 ## Deployment & Wiring
 
-### Service Deployment
+### Ports & Endpoints
 
-The Raphael ecosystem deploys across multiple hosts via Ansible playbooks:
+| Service | Host | Port |
+|---------|------|------|
+| Raphael Mapper | `orin-nano` | 8003 |
+| Router LLM endpoint | local inference | via `ROUTER_URL` |
 
-| Service | Host | Port | Install Path |
-|---------|------|------|--------------|
-| Raphael Mapper | `orin-nano` | 8003 | `/opt/raphael-mapper` |
-| Raphael TTS | `thinkpad-p53` | — | `/opt/raphael-tts` |
-| AI Master | (per playbook) | — | systemd-managed |
+### Systemd & Service Accounts
 
-### Key Playbooks
+The mapper playbook creates a system user `raphael` with `/usr/sbin/nologin` shell and no home directory. A systemd unit is deployed via `ansible.builtin.copy` to ensure the service starts on boot. The TTS service runs under the `ansible_user` (default: `maynard`) on the target worker node.
 
-- **`deploy_mapper.yml`** — Deploys the AST Repo & Web Contract Mapper to `orin-nano`. Creates a system user `raphael` (nologin shell), sets up a Python venv at `/opt/raphael-mapper/venv`, and installs mapper dependencies. Runs on port **8003**.
-- **`deploy_raphael_tts_ubuntu.yml`** — Deploys the TTS server and pipeline to a configurable worker (default: `thinkpad-p53`). Installs `ffmpeg`, `yt-dlp`, `espeak-ng`, and `python3-venv`. Downloads the Piper voice model `en_US-amy-medium` from HuggingFace.
-- **`deploy_ai_master.yml`** — Deploys the AI Master service with a systemd unit file for process management.
+### Ansible Playbooks
 
-### Router Configuration
+| Playbook | Target Host | Purpose |
+|----------|-------------|---------|
+| `deploy_mapper.yml` | `orin-nano` | AST mapper service |
+| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` (default) | TTS pipeline |
+| `deploy_ai_master.yml` | ai-master | Core AI master service |
 
-The router triage module reads its endpoint from `config.ROUTER_URL`, which should point to the local inference server (e.g., an Ollama or vLLM instance serving `qwen2.5-3b-instruct`). The connection uses standard OpenAI-compatible `/chat/completions` API format.
+All playbooks use `become: true` for privilege escalation and follow a consistent pattern: create user → create directory → set up venv → install dependencies → deploy systemd unit.
 
-### Systemd Integration
+### Guardrails Summary
 
-Services deploy as systemd units managed by Ansible's `ansible.builtin.copy` module, ensuring automatic restart on failure and boot-time activation. The TTS service runs under the deploying user's context (default: `maynard`), while the Mapper runs under a dedicated system user.
+- **No external API calls** — Triage uses only `urllib` to hit the local inference endpoint.
+- **Timeout enforcement** — 2.5-second timeout on the LLM fallback call prevents blocking.
+- **Deterministic fallback** — If the LLM fails, the system falls back to keyword matching with a safe default of CODE.
+- **Prompt truncation** — User prompts are capped at 500 chars for the LLM call to control token usage.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents from a vector store and injects them into an LLM prompt to ground responses in factual data. |
-| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis and mapping. |
-| **TTS** | Text-to-Speech — the process of converting written text into spoken audio. |
-| **TLA** | Three-Letter Acronym — shorthand abbreviations like RAG, AST, TTS. |
-| **CHAT tier** | The simplest routing tier for conversational exchanges requiring no tools or planning. |
-| **CODE tier** | Mid-complexity tier for single-file operations, tool lookups, and status checks. |
-| **STRATEGY tier** | Highest complexity tier for multi-file surgery, architecture decisions, and system-level planning. |
-| **Guardrails** | Safety constraints that prevent misrouting, timeout hangs, or token overflow in the AI pipeline. |
-| **Piper** | A fast, local neural TTS engine used for voice synthesis in the homelab. |
-| **venv** | Python virtual environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts. |
-| **systemd** | The init system and service manager on Linux; manages daemon lifecycle, restarts, and boot ordering. |
-| **Ansible playbook** | A YAML file defining automated deployment tasks executed over SSH against target hosts. |
-| **Ollama** | A local LLM inference server that exposes an OpenAI-compatible API for running models on-premises. |
-| **
+| **RAG** | Retrieval-Augmented Generation — a technique that feeds relevant documents into an LLM's context to improve accuracy. |
+| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio. |
+| **LLM** | Large Language Model — the AI models (3B, 14B, 32B parameters) used for inference. |
+| **venv** | Python Virtual Environment — an isolated Python installation to avoid dependency conflicts. |
+| **systemd** | The init system and service manager on Linux; controls how daemons start, stop, and restart. |
+| **Triage** | Rapid classification of incoming requests to determine the appropriate processing path. |
+| **Guardrails** | Safety constraints that prevent misrouting, timeout hangs, or unintended external calls. |
+| **Piper** | A fast, local neural TTS engine used for the Raphael voice pipeline. |
+| **`become: true`** | An Ansible directive meaning "run this task with elevated (sudo) privileges." |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:07 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:50 PM EST.*
