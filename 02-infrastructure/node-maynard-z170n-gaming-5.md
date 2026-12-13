@@ -31,21 +31,21 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Both installed modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Skylake memory controller on this board without XMP overclocking. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 32 GB (or 64 GB with all four slots populated).
+Both installed modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Z170 chipset without XMP profile support on this board. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
 
 ## Configuration & Components
 
 ### Role Definitions
 
-The node carries three role classifications in `profile_infra.yaml`:
+The node carries two active roles and one planned role:
 
-| Category | Roles |
-|---|---|
-| **Defined** (intent) | `tier-1-fast-tactician`, `bare-metal-inference` |
-| **Detected** (observed) | `tier-1-fast-tactician`, `bare-metal-inference` |
-| **Future** (planned) | `code-scout` |
+| Role | Status | Description |
+|---|---|---|
+| `tier-1-fast-tactician` | Active | Fast, low-latency inference |
+| `bare-metal-inference` | Active | Direct hardware access, no VM |
+| `code-scout` | Future | Planned code review/scouting |
 
-Defined and detected roles are in full alignment — no drift. The `code-scout` role is excluded from drift calculations per the state semantics in `profile_infra.yaml`.
+Both defined and detected roles match — there is **no configuration drift** on this node. The status is `active` across defined, detected, and future states.
 
 ### Service: llama-server
 
@@ -55,78 +55,74 @@ The node runs a single defined service:
 |---|---|
 | Service name | `llama-server` |
 | Port | `8080` |
-| Systemd unit | Defined via inventory variable |
-| State | `enabled` (defined), `running` (detected) |
+| Systemd unit | Defined in inventory |
+| State | Enabled & running |
 | Loaded model | `qwen2.5-coder-7b` |
 
-The `llama-server` service is the sole inference endpoint. It listens on port **8080** and serves the `qwen2.5-coder-7b` model. This is confirmed by both the defined service configuration and the detected runtime state, with no drift between intent and reality.
+The `llama-server` service is the sole inference endpoint. It listens on port **8080** and serves the `qwen2.5-coder-7b` model — a 7-billion-parameter model fine-tuned for code generation. This is confirmed by the `loaded_models` status entry: `:8080 -> qwen2.5-coder-7b`.
 
-### Node Status
-
-| Field | Value |
-|---|---|
-| Defined status | `active` |
-| Detected status | `active` |
-| Drift | `none` |
-| Loaded models | `:8080` → `qwen2.5-coder-7b` |
-
-The node is fully operational with zero configuration drift. All defined services are running as expected.
-
-### Endpoint Configuration
-
-The node's endpoint details (IP address, SSH port, FQDN) are managed through inventory variables in `profile_infra.yaml`:
-
-- **Address**: `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → resolves to `192.168.1.103`
-- **SSH port**: Managed via inventory
-- **FQDN**: Managed via inventory
-
-## Deployment & Wiring
-
-### Network Exposure
-
-The node exposes a single service port:
-
-| Port | Service | Protocol |
-|---|---|---|
-| 8080 | `llama-server` | HTTP |
-
-This is the standard port for llama.cpp-based inference servers, providing an OpenAI-compatible API for chat completions, code generation, and other LLM tasks.
-
-### Systemd Integration
-
-The `llama-server` service is configured as a systemd unit with `enabled` state, ensuring it starts automatically on boot. The unit name is defined via the inventory variable `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, keeping the configuration DRY and centrally managed.
-
-### Infrastructure-as-Code
-
-The node is fully registered in the homelab IaC stack:
-
-- **Hardware spec**: Defined in `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`
-- **Role & service profile**: Defined in `homelab-iac/profile_infra.yaml`
-- **Inventory source**: `~/homelab-iac/inventory.json`
-- **IaC repo**: `~/homelab-iac`
-
-The inventory snapshot date is `2026-12-03T13:50:21Z`. All hardware specs, roles, and services flow from this central inventory through variable references, enabling consistent management across the homelab.
+Unlike `agx-orin`, which runs multiple services (Qdrant, Raphael-RAG, and llama-server), `maynard` is intentionally lean — a single-purpose inference node with minimal overhead.
 
 ### Comparison with Tier-2 Node
 
-| Aspect | maynard (Tier-1) | agx-orin (Tier-2) |
+| Property | maynard (Tier-1) | agx-orin (Tier-2) |
 |---|---|---|
-| Model | qwen2.5-coder-7b | Qwen4-35B |
-| Focus | Code generation | Strategic reasoning |
-| Arch | x86_64 | aarch64 |
-| Services | llama-server | llama-server, qdrant, raphael-rag |
+| CPU | i7-6700K (x86_64) | Jetson AGX Orin (aarch64) |
+| GPU | GTX 1080 Ti (11 GB) | Orin nvgpu |
+| Model | qwen2.5-coder-7b | Qwen4-35B-A3B |
+| Services | 1 (llama-server) | 3 (llama, qdrant, rag) |
 
-The Tier-1/Tier-2 split allows the homelab to route fast, code-focused requests to `maynard` while reserving `agx-orin` for deeper analysis with larger models and additional services like vector search (Qdrant) and RAG pipelines.
+The tier split is deliberate: maynard handles fast, frequent code queries while agx-orin takes on heavier strategic reasoning with larger models.
+
+## Deployment & Wiring
+
+### Network & Endpoint
+
+The node is registered in `profile_infra.yaml` with its endpoint details resolved from the inventory:
+
+- **IP Address:** `192.168.1.103`
+- **SSH Port:** Defined in inventory (`ssh_port`)
+- **FQDN:** Defined in inventory (`fqdn`)
+
+The node is accessible on the local network at `192.168.1.103`. The `llama-server` API is reachable at `192.168.1.103:8080`.
+
+### Systemd & Init
+
+The `llama-server` service is managed as a systemd unit (the `unit` field is defined in inventory). The service state is `enabled`, meaning it starts automatically on boot. The node's init system is defined in the inventory under `init` — consistent with a standard Linux installation running systemd.
+
+### Infrastructure as Code
+
+The node is fully declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. All configuration follows the homelab's state semantics:
+
+- **Defined:** Operator-authored intent (authoritative)
+- **Detected:** Machine-observed reality (read-only, refreshed by discovery)
+- **Future:** Planned work (excluded from drift calculations)
+
+Currently, defined and detected states are in perfect alignment — no drift. The `future` array for services is empty, meaning no additional services are planned beyond the `code-scout` role.
+
+### Drift Status
+
+| State | Value |
+|---|---|
+| Defined | active |
+| Detected | active |
+| Future | active |
+| Drift | **none** |
+
+The node is healthy and matches its declared configuration exactly.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
-| **MT/s** | Mega Transfers per second — measures memory data rate. DDR4-2133 transfers 2133 million times per second. |
 | **VRAM** | Video RAM — memory on a GPU, used for model weights and inference buffers. |
-| **GDDR5X** | A high-speed GPU memory standard used on the GTX 1080 Ti. |
-| **IaC** | Infrastructure as Code — managing servers through declarative config files
+| **DDR4** | Double Data Rate 4 SDRAM — the current-generation (pre-DDR5) system memory standard. |
+| **MT/s** | Mega Transfers per second — measures memory data rate. |
+| **XMP** | Extreme Memory Profile — an Intel BIOS feature for running RAM at rated speeds above the chipset default. |
+| **LLM** | Large Language Model — a neural network trained on text, capable of generation and reasoning. |
+| **7B** | 7 Billion parameters — a model size class balancing capability and hardware requirements. |
+| **Systemd unit** | A service definition file managed by systemd, Linux's init system. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:57 AM EST.*
