@@ -33,15 +33,71 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. The configuration is managed via an Ansible playbook, ensuring that any changes are automatically applied.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and is managed by systemd.
+
+#### Configuration Files
+
+- **Caddyfile**: Defines the reverse proxy rules and basic authentication.
+- **Docker Compose**: Manages the Caddy container.
+
+#### Example Caddyfile
+
+```caddyfile
+:80 {
+    reverse_proxy /raphael.home http://host.docker.internal:8090 {
+        header_up Host {http.request.host}
+    }
+    reverse_proxy /jellyfin.home http://family_apps:8080
+    reverse_proxy /immich.home http://family_apps:3000
+    reverse_proxy /wiki.home http://wiki:80
+}
+```
 
 ### Tailscale
 
-Tailscale is used for secure, encrypted mesh networking. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master, ensuring secure remote access.
+Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
 
-### dnsmasq
+#### Configuration
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that only non-Raspberry Pi devices can boot from the PXE server.
+- **Tailscale**: Manages the encrypted mesh network.
+- **Autossh**: Manages the SSH tunnel.
+
+#### Example Autossh Command
+
+```sh
+autossh -M 0 -o "ServerAliveInterval 60" -o "ServerAliveCountMax 3" -R 8090:ai-master:8090 maynard@tailscale_ip
+```
+
+### PXE Boot Service
+
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs.
+
+#### Configuration Files
+
+- **dnsmasq.conf**: Defines the PXE boot settings.
+- **dnsmasq.d/02-pxe.conf**: Excludes Raspberry Pi MACs and sets up netboot.xyz.
+
+#### Example dnsmasq.d/02-pxe.conf
+
+```sh
+dhcp-match=set:bios,option:client-arch,0
+dhcp-match=set:efi-x86_64,option:client-arch,7
+dhcp-match=set:efi-x86_64,option:client-arch,9
+
+dhcp-mac=set:rpi,dc:a6:32:*:*:*
+dhcp-mac=set:rpi,e4:5f:01:*:*:*
+dhcp-mac=set:rpi,d8:3a:dd:*:*:*
+dhcp-mac=set:rpi,2c:cf:67:*:*:*
+
+log-dhcp
+enable-tftp
+tftp-root=/opt/infra/pxe
+pxe-prompt="Raspberry Pi Boot",0
+pxe-service=0,"Raspberry Pi Boot"
+
+dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,192.168.1.2
+dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,192.168.1.2
+```
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -49,29 +105,35 @@ dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excl
 
 - **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
 - **Caddy**: 80 (HTTP)
-- **Tailscale**: 41641 (Tailscale control plane)
-- **autossh**: 8090 (forwarded to Raphael web runner)
+- **Tailscale**: 4164 (UDP)
+- **Autossh**: 8090 (TCP)
+- **dnsmasq**: 53 (DNS), 67 (DHCP), 68 (DHCP), 69 (TFTP)
 
 ### systemd
 
-- **Pi-hole**: `pihole.service`
-- **Caddy**: `caddy.service`
-- **Tailscale**: `tailscaled.service`
-- **autossh**: `raphael-tunnel.service`
+- **pihole.service**: Manages the Pi-hole service.
+- **caddy.service**: Manages the Caddy service.
+- **tailscaled.service**: Manages the Tailscale service.
 
 ### Playbooks
 
-The deployment is managed via Ansible playbooks, ensuring that all components are configured and running correctly. The main playbook (`pihole.yml`) handles the configuration of Pi-hole, Caddy, dnsmasq, and the `autossh` tunnel.
+- **pihole.yml**: Configures Pi-hole, reverse proxy, PXE TFTP, and dashboard tunnels.
+- **caddy.yml**: Deploys and configures Caddy.
+- **tailscale.yml**: Manages Tailscale and autossh tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
-- **Caddy**: A modern, open-source web server that automatically handles HTTPS.
-- **Tailscale**: A network tool that provides encrypted, peer-to-peer networking.
-- **autossh**: A utility that automatically restarts SSH sessions and tunnels.
-- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
-- **PXE**: Preboot Execution Environment — Allows a computer to boot from a network.
-- **MAC**: Media Access Control — A unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
+- **Pi-hole**: A network-wide ad-blocking DNS sinkhole.
+- **Caddy**: A modern, open-source web server and reverse proxy.
+- **Tailscale**: A zero-config encrypted network for remote access.
+- **Autossh**: A utility for maintaining SSH connections over unreliable networks.
+- **DHCP**: Dynamic Host Configuration Protocol for IP address assignment.
+- **TFTP**: Trivial File Transfer Protocol for booting network devices.
+- **MAC**: Media Access Control address for network devices.
+- **SSH**: Secure Shell for secure remote login and command execution.
+- **DNS**: Domain Name System for mapping human-readable domain names to IP addresses.
+- **HTTP**: Hypertext Transfer Protocol for web communication.
+- **HTTPS**: Hypertext Transfer Protocol Secure for secure web communication.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:16 AM EST.*
