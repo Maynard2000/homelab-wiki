@@ -75,7 +75,7 @@ A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd
 
 ### Nginx Deployment
 
-The `sandbox_nginx.yml` playbook deploys Nginx as a Docker container:
+The `sandbox_nginx.yml` playbook deploys and verifies Nginx on the sandbox:
 
 ```yaml
 - name: Deploy and Verify Nginx on sandbox-pi
@@ -138,29 +138,29 @@ The `sandbox_nginx.yml` playbook deploys Nginx as a Docker container:
 
 ### Ports
 
-- **Nginx**: Port 8088
-- **Samba**: Port 445 (default), 137-139 (default)
+- **Nginx**: 8088
+- **Samba**: 445
 
-### systemd
+### systemd Services
 
-- **overlayroot**: Managed by `overlayroot` package
-- **Docker**: Managed by `docker.service`
-- **Samba**: Managed by `smbd.service`
+- `overlayroot.service`: Manages the overlayroot filesystem.
+- `docker.service`: Manages Docker containers.
+- `smbd.service`: Manages Samba file sharing.
 
 ### Playbooks
 
-- **sandbox-immutable.yml**: Configures immutable tmpfs overlayroot
-- **setup_sandbox_ssd.yml**: Formats and mounts USB SSD
-- **sandbox_nginx.yml**: Deploys Nginx as a Docker container
+- `sandbox-immutable.yml`: Configures the immutable root filesystem.
+- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
+- `sandbox_nginx.yml`: Deploys and verifies Nginx.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows you to create a writable overlay on top of a read-only root filesystem, enabling the creation of immutable systems.
-- **tmpfs**: Temporary file storage that resides in RAM, providing fast access to data but losing data on reboot.
-- **USB SSD**: A solid-state drive connected via USB, providing high-speed storage.
+- **overlayroot**: A tool that allows the root filesystem to be a writable overlay on top of a read-only base image, providing an immutable root filesystem.
+- **tmpfs**: A temporary filesystem that resides in RAM, providing fast access to data but losing all data on reboot.
+- **USB SSD**: A solid-state drive connected via USB, used for persistent storage on the sandbox node.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS networking protocol.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs as a background process.
+- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
+- **systemd**: A system and service manager for Linux operating systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:05 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:44 AM EST.*
