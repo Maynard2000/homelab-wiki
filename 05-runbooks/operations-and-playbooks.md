@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab leverages **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+The homelab utilizes **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
 
 Two deployment tiers are defined:
 
@@ -22,61 +22,52 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 | Production | `~/homelab-iac/inventory.ini` | All homelab hosts |
 | Sandbox | `~/.hermes/inventories/sandbox/hosts.yml` | `.99`, `.167` |
 
-The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
+The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22 (default)
-- **HTTP/HTTPS:** 80, 443 (if applicable)
-- **Ansible Control:** 22 (for SSH connections)
+- **SSH:** 22
+- **HTTP:** 80
+- **HTTPS:** 443
+- **Ansible API:** 5000
 
-### Systemd Services
+### systemd
 
-- **Production:** All services are managed by systemd.
-- **Sandbox:** `appliance-pi` uses OpenRC instead of systemd.
+- **Service Name:** `ansible-playbook.service`
+- **Description:** Runs Ansible playbooks on `ai-master`.
+- **Configuration File:** `/etc/systemd/system/ansible-playbook.service`
 
 ### Playbooks
 
-Playbooks are located in `~/homelab-iac/playbooks/`. Example playbooks include:
-
-- `setup.yml`: Installs base system packages.
-- `services.yml`: Manages systemd services.
-- `docker.yml`: Deploys and manages Docker containers.
+- **Location:** `~/homelab-iac/playbooks/`
+- **Example Playbook:** `~/homelab-iac/playbooks/deploy_webserver.yml`
 
 ### Deployment Steps
 
 1. **Prepare Inventory:**
-   - Ensure the inventory files are correctly configured for the target nodes.
+   - Ensure the inventory file is correctly configured for the target nodes.
+   - Example for production: `~/homelab-iac/inventory.ini`
 
-2. **Run Playbooks:**
-   - Use the following command to run a playbook:
-     ```bash
-     ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/setup.yml
-     ```
+2. **Run Playbook:**
+   - Use the `ansible-playbook` command to execute the playbook.
+   - Example: `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/deploy_webserver.yml`
 
 3. **Verify Deployment:**
-   - Check the status of services and containers using:
-     ```bash
-     ansible -i ~/homelab-iac/inventory.ini all -m service --list
-     ansible -i ~/homelab-iac/inventory.ini all -m docker_container --list
-     ```
+   - Check the status of the deployed services using `systemctl` or `journalctl`.
+   - Example: `systemctl status nginx`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
 - **Inventory:** A file that defines the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that contains a series of tasks to be executed on one or more hosts.
-- **SSH:** A network protocol for secure remote login and command-line access to computer systems.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **OpenRC:** A lightweight init system for Unix-like operating systems.
-- **Docker:** A platform for developing, shipping, and running applications in containers.
-- **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
-- **Qwen2.5-Coder-14B:** A language model used for code editing and analysis.
-- **Qwen2.5-32B:** A language model used for code editing and analysis.
-
-These terms and concepts are essential for understanding and managing the homelab's infrastructure and deployments.
+- **Playbook:** A YAML file that contains a series of tasks to be executed on the target hosts.
+- **SSH:** A network protocol that provides secure, encrypted communication between two computers.
+- **systemd:** A system and service manager for Linux operating systems.
+- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
+- **Qwen2.5-Coder-14B:** A language model used for code editing and generation.
+- **Qwen2.5-32B:** A language model used for code editing and generation with a larger model size.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:14 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:55 PM EST.*
