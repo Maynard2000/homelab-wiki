@@ -1,4 +1,4 @@
-# Service Deep-Dive: Speech-to-Text (STT) & Text-to-Speech (TTS)
+# Page: Speech-to-Text (STT) & Text-to-Speech (TTS)
 
 ## Purpose & Architecture
 
@@ -25,32 +25,45 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Defines environment variables and paths for various services.
-- **deploy_raphael_tts_alpine.yml**: Ansible playbook for deploying TTS on Alpine Linux.
-- **deploy_raphael_tts_ubuntu.yml**: Ansible playbook for deploying TTS on Ubuntu.
-- **migrate-raphael-voice.yml**: Ansible playbook for exporting fine-tuned voice models.
-- **nightly-tts-train.yml**: Ansible playbook for configuring nightly training of GPT-SoVITS.
+- **config.py**: Contains environment variables and paths for the TTS and STT services. Key variables include `STT_URL` and `TTS_URL`.
+
+### Deployment
+
+#### Deploying on Orin Nano
+
+The `deploy_raphael_tts_ubuntu.yml` playbook deploys the Kokoro TTS engine and Faster-Whisper STT service on the Orin Nano. It installs necessary dependencies, creates directory structures, and sets up the Python environment.
+
+#### Deploying on AGX Orin
+
+The `deploy_raphael_tts_alpine.yml` playbook deploys the legacy Piper TTS engine on the AGX Orin. It installs dependencies, creates directory structures, and sets up the Python environment.
+
+#### Migrating Voice Models
+
+The `migrate-raphael-voice.yml` playbook exports a fine-tuned voice model from the ThinkPad P53 to the Orin Nano. It finds the latest checkpoint, exports it to ONNX format, and copies the configuration file.
+
+#### Nightly Training
+
+The `nightly-tts-train.yml` playbook configures an autonomous nightly training process for the GPT-SoVITS voice optimizer. It removes deprecated scripts, copies the new optimizer script, sets up sudo privileges for the `maynard` user, and creates a systemd service to run the training process.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **STT**: `8001` (Faster-Whisper)
-- **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX)
-- **TTS (training)**: Not exposed (GPT-SoVITS)
+- **STT**: Faster-Whisper runs on port `8001`.
+- **TTS (primary)**: Kokoro-82M ONNX runs on port `8880`.
+- **TTS (legacy)**: Piper ONNX runs on port `8880`.
 
 ### Systemd Services
 
-- **raphael-tts**: Manages the Kokoro-82M TTS service.
-- **gpt-sovits-backend**: Manages the GPT-SoVITS training backend.
+- **raphael-tts**: Manages the Kokoro TTS engine.
+- **gpt-sovits-backend**: Manages the GPT-SoVITS voice optimizer.
 
 ### Playbooks
 
-- **deploy_raphael_tts_alpine.yml**: Deploys TTS on Alpine Linux.
-- **deploy_raphael_tts_ubuntu.yml**: Deploys TTS on Ubuntu.
-- **migrate-raphael-voice.yml**: Exports fine-tuned voice models.
-- **nightly-tts-train.yml**: Configures nightly training of GPT-SoVITS.
+- **deploy_raphael_tts_ubuntu.yml**: Deploys the Kokoro TTS engine and Faster-Whisper STT service on the Orin Nano.
+- **deploy_raphael_tts_alpine.yml**: Deploys the legacy Piper TTS engine on the AGX Orin.
+- **migrate-raphael-voice.yml**: Exports a fine-tuned voice model from the ThinkPad P53 to the Orin Nano.
+- **nightly-tts-train.yml**: Configures an autonomous nightly training process for the GPT-SoVITS voice optimizer.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -59,31 +72,9 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **ONNX**: Open Neural Network Exchange
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **CUDA**: Compute Unified Device Architecture by NVIDIA, a parallel computing platform and application programming interface (API) model created by NVIDIA for general computing on graphical processing units (GPUs).
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard
+- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training neural networks.
+- **systemd**: A system and service manager for Linux operating systems.
+- **ansible**: An open-source automation tool that automates configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:04 AM EST.*
