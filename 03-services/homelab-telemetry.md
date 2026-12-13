@@ -59,37 +59,71 @@ dashboard:
     - title: CPU Usage
       type: graph
       targets:
-        - query: cpu_usage
+        - metric: cpu.usage
     - title: Memory Usage
       type: graph
       targets:
-        - query: memory_usage
+        - metric: memory.usage
 ```
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Telemetry Daemon**: 5000 (HTTP)
-- **SQLite Collector API**: 8080 (HTTP)
-- **Grafana Dashboard**: 3000 (HTTP)
+- **Telemetry Daemon**: 5000
+- **SQLite Collector API**: 8000
+- **Grafana Dashboard**: 3000
 
-### systemd
+### systemd Services
 
-The `homelab-telemetry` project includes a systemd service file located at `/etc/systemd/system/homelab-telemetry.service`.
-
-#### Service File Example
+#### Telemetry Daemon
 
 ```ini
 # /etc/systemd/system/homelab-telemetry.service
 [Unit]
-Description=Homelab Telemetry Service
+Description=Homelab Telemetry Daemon
 After=network.target
 
 [Service]
-User=homelab-telemetry
-Group=homelab-telemetry
-ExecStart=/usr/bin/python3 /opt/homelab-telemetry/telemetry_daemon.py
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon.py /etc/homelab-telemetry/config.yaml
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### SQLite Collector API
+
+```ini
+# /etc/systemd/system/homelab-telemetry-api.service
+[Unit]
+Description=Homelab Telemetry API
+After=network.target
+
+[Service]
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-api.py /etc/homelab-telemetry/api.yaml
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### Grafana Dashboard
+
+```ini
+# /etc/systemd/system/homelab-telemetry-grafana.service
+[Unit]
+Description=Homelab Telemetry Grafana
+After=network.target
+
+[Service]
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/grafana-server --config=/etc/grafana/grafana.ini
 Restart=always
 
 [Install]
@@ -98,14 +132,12 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The `homelab-telemetry` project includes a set of Ansible playbooks located in the `/opt/homelab-telemetry/playbooks` directory.
-
-#### Playbook Example
+#### Deploy Playbook
 
 ```yaml
-# /opt/homelab-telemetry/playbooks/install.yml
+# deploy.yml
 ---
-- name: Install homelab-telemetry
+- name: Deploy homelab-telemetry
   hosts: homelab
   become: yes
   tasks:
@@ -114,36 +146,50 @@ The `homelab-telemetry` project includes a set of Ansible playbooks located in t
         name:
           - python3
           - python3-pip
-          - sqlite3
+          - grafana
         state: present
 
-    - name: Install homelab-telemetry
-      pip:
-        name: homelab-telemetry
-        state: present
-
-    - name: Configure homelab-telemetry
+    - name: Copy configuration files
       copy:
-        src: /etc/homelab-telemetry/config.yaml
+        src: /path/to/config.yaml
         dest: /etc/homelab-telemetry/config.yaml
-        owner: homelab-telemetry
-        group: homelab-telemetry
-        mode: '0644'
+      notify: Restart Telemetry Daemon
 
-    - name: Start homelab-telemetry service
+    - name: Copy API configuration files
+      copy:
+        src: /path/to/api.yaml
+        dest: /etc/homelab-telemetry/api.yaml
+      notify: Restart SQLite Collector API
+
+    - name: Copy Grafana configuration files
+      copy:
+        src: /path/to/grafana.yaml
+        dest: /etc/homelab-telemetry/grafana.yaml
+      notify: Restart Grafana Dashboard
+
+  handlers:
+    - name: Restart Telemetry Daemon
       systemd:
         name: homelab-telemetry
-        state: started
-        enabled: yes
+        state: restarted
+
+    - name: Restart SQLite Collector API
+      systemd:
+        name: homelab-telemetry-api
+        state: restarted
+
+    - name: Restart Grafana Dashboard
+      systemd:
+        name: homelab-telemetry-grafana
+        state: restarted
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability, providing a unified interface for data visualization and alerting.
-- **SQLite**: A C-language library that implements a small, fast, self-contained, high-reliability, full-featured, SQL database engine.
+- **Grafana**: An open-source platform for monitoring and observability, providing tools for data visualization and alerting.
+- **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that is both fast and versatile.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:52 PM EST.*
