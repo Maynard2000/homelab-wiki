@@ -31,90 +31,97 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Both modules are G.Skill sticks (part `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native speed ceiling of the Skylake memory controller on this Z170 board without XMP profile support. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 32 GB if larger models or KV-cache headroom are needed.
+Both modules are G.Skill sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for Skylake on this board without XMP profile support. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
 
 ## Configuration & Components
 
 ### Role Definitions
 
-The node carries two active roles and one future role as declared in `profile_infra.yaml`:
+The node carries two active roles and one planned role:
 
-| Role | Status | Description |
+| Role | Status | Purpose |
 |---|---|---|
-| `tier-1-fast-tactician` | Active | Fast, low-latency inference |
-| `bare-metal-inference` | Active | Direct hardware access, no VM |
-| `code-scout` | Future | Planned code review/scouting |
+| `tier-1-fast-tactician` | Active | Low-latency code inference |
+| `bare-metal-inference` | Active | Direct GPU access, no containers |
+| `code-scout` | Future | Automated code review (planned) |
 
 Both defined and detected roles match — there is **no configuration drift** on this node.
 
-### Services
+### Service: llama-server
 
-The node runs a single defined service:
+The node runs a single service:
 
-| Service | Port | Unit | State |
-|---|---|---|---|
-| `llama-server` | 8080 | (per inventory) | Enabled, running |
+| Property | Value |
+|---|---|
+| Service name | `llama-server` |
+| Port | `8080` |
+| State | Enabled / Running |
+| Loaded model | `qwen2.5-coder-7b` |
 
-The detected model on port 8080 is `qwen2.5-coder-7b`, confirmed in the status block as `:8080 -> qwen2.5-coder-7b`. This is the node's sole inference workload.
+The `llama-server` process serves the `qwen2.5-coder-7b` model on port 8080. This is the same port used by `llama-server` on `agx-orin`, but the models differ — maynard runs the 7B coder variant for fast code completion, while agx-orin runs the 35B strategic model for deeper reasoning.
 
 ### Status & Drift
 
-| Field | Value |
-|---|---|
-| Defined status | Active |
-| Detected status | Active |
-| Drift | None |
+The node's status is fully aligned across all dimensions:
 
-The node is fully aligned between operator intent and machine-observed reality. No remediation is required.
+- **Defined state:** active
+- **Detected state:** active
+- **Future state:** active
+- **Drift:** none
+
+The loaded model on port 8080 is confirmed as `qwen2.5-coder-7b`, matching the defined intent.
 
 ## Deployment & Wiring
 
 ### Network Endpoint
 
-The node is registered in the homelab inventory with the following endpoint details:
+The node is registered in the homelab inventory with the following endpoint configuration:
 
-- **IP Address:** `192.168.1.103`
-- **SSH Port:** Defined per inventory variable
-- **FQDN:** Defined per inventory variable
+| Property | Value |
+|---|---|
+| IP address | `192.168.1.103` |
+| SSH port | Defined via inventory |
+| FQDN | Defined via inventory |
+| Inference port | `8080` |
 
-The node is reachable on the local network at its static IP. The `llama-server` API is exposed on port **8080**, following the same convention used across the homelab (e.g., `agx-orin` also serves its model on 8080).
+The node is accessible on the local network at `192.168.1.103`. The `llama-server` API is exposed on port 8080, making it reachable by other homelab services or client applications for code generation requests.
 
-### Service Management
+### Infrastructure as Code
 
-The `llama-server` service is configured as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit name is referenced via inventory variables (`${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`), keeping the service definition consistent with the homelab's infrastructure-as-code approach.
+The node is fully declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Its hardware specs, roles, services, and status are all managed through the IaC repository at `~/homelab-iac`. The node's hardware details are further specified in `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`.
 
-### Infrastructure-as-Code Integration
+Key inventory references used by the profile:
 
-This node is fully declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Its hardware specs, roles, services, and status are all tracked. The inventory source is `~/homelab-iac/inventory.json`, and the IaC repo lives at `~/homelab-iac`. Hardware-specific details (DIMM slots, BIOS version, board vendor) are captured in the dedicated file `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`.
+- `${INVENTORY.maynard-Z170N-Gaming-5.ip}` — network address
+- `${INVENTORY.maynard-Z170N-Gaming-5.ram_gb}` — total RAM
+- `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}` — inference port
+- `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` — systemd unit name
 
 ### Comparison with Tier-2 Node
 
-| Attribute | maynard (Tier-1) | agx-orin (Tier-2) |
+| Aspect | maynard (Tier-1) | agx-orin (Tier-2) |
 |---|---|---|
 | Model | qwen2.5-coder-7b | Qwen4-35B-A3B |
+| Focus | Code generation | Strategic reasoning |
 | GPU | GTX 1080 Ti (11 GB) | Orin nvgpu |
-| Arch | x86_64 | aarch64 |
 | Extra services | None | qdrant, raphael-rag |
 
-The Tier-1 node is intentionally lean — a single model, single service, no vector database or RAG stack. This keeps it fast and focused for code completion tasks, while heavier reasoning and retrieval workloads are offloaded to `agx-orin`.
+Maynard is purpose-built for speed and code tasks. It runs lean — one service, one model — without the vector database or RAG services that agx-orin carries.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small builds. |
-| **Skylake** | Intel's 6th-generation Core processor architecture (2015–2016). |
-| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference buffers. |
-| **GDDR5X** | A high-speed GPU memory standard; the GTX 1080 Ti uses 11 GB of it. |
-| **DDR4** | Fourth-generation double data rate system memory (RAM). |
-| **MT/s** | Mega Transfers per second — a measure of memory speed. |
-| **XMP** | Extreme Memory Profile — an Intel BIOS feature for RAM overclocking. |
-| **KV-cache** | Key-Value cache — stores attention keys/values during LLM inference to avoid recomputation. |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files. |
-| **Drift** | Mismatch between declared intent and actual machine state. |
-| **FQDN** | Fully Qualified Domain Name — a hostname with its full domain suffix. |
-| **Tier-1 Fast Tactician** | Homelab role: fast, low-latency inference for quick tasks. |
-| **Tier-2
+| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
+| **Skylake** | Intel's 6th-generation Core processor architecture (2015–2016), succeeded by Kaby Lake. |
+| **DDR4** | Double Data Rate 4 SDRAM — the current mainstream memory standard before DDR5. |
+| **MT/s** | Mega Transfers per second — measures memory data rate. 2133 MT/s is the base Skylake speed. |
+| **XMP** | Extreme Memory Profile — Intel's overclocking profile for RAM to run above base speeds. |
+| **VRAM** | Video RAM — memory on the GPU, critical for loading large model weights. |
+| **GDDR5X** | A high-bandwidth GPU memory type used on the GTX 1080 Ti. |
+| **IaC** | Infrastructure as Code — managing server configs through declarative files (YAML, etc.) rather than manual setup. |
+| **Drift** | A mismatch between defined intent and detected reality — signals misconfiguration. |
+| **Tier-1 Fast Tact
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:43 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:22 AM EST.*
