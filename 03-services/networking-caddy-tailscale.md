@@ -44,7 +44,7 @@ Caddy is configured to listen on port `80` and route requests based on the `Host
         header_up X-Real-IP {http.request.remote.host}
         header_up X-Forwarded-For {http.request.remote.host}
         header_up X-Forwarded-Proto {http.request.scheme}
-        to http://host.docker.internal:8090
+        to http://localhost:8090
     }
 }
 ```
@@ -55,7 +55,7 @@ Tailscale is used for secure remote access. An `autossh` tunnel is set up to for
 
 #### autossh Configuration
 
-```bash
+```sh
 autossh -M 0 -f -N -R 8090:localhost:8090 maynard@ai-master.home
 ```
 
@@ -65,7 +65,7 @@ dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excl
 
 #### dnsmasq Configuration File
 
-```ini
+```sh
 dhcp-match=set:bios,option:client-arch,0
 dhcp-match=set:efi-x86_64,option:client-arch,7
 dhcp-match=set:efi-x86_64,option:client-arch,9
@@ -91,21 +91,18 @@ dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,192.168.1.2
 
 - **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
 - **Caddy**: 80 (HTTP)
-- **Tailscale**: 4164 (Tailscale control plane), 8090 (Raphael web runner)
+- **Tailscale**: 4164 (Tailscale control plane), 8090 (SSH tunnel)
 - **dnsmasq**: 53 (DNS), 67 (DHCP), 68 (DHCP), 69 (TFTP)
 
 ### systemd
 
-Caddy is managed by systemd:
-
-```bash
-systemctl start caddy
-systemctl enable caddy
-```
+- **Pi-hole**: `pihole.service`
+- **Caddy**: `caddy.service`
+- **Tailscale**: `tailscaled.service`
 
 ### Playbooks
 
-The Ansible playbook `pihole.yml` configures Pi-hole, Caddy, dnsmasq, and sets up the autossh tunnel.
+#### pihole.yml
 
 ```yaml
 - name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
@@ -158,7 +155,11 @@ The Ansible playbook `pihole.yml` configures Pi-hole, Caddy, dnsmasq, and sets u
 
     autossh_tunnels:
       - name: "raphael-tunnel"
-        description: "SSH Tunnel to Raphael Web Runner on ai
+        description: "SSH Tunnel to Raphael Web Runner on ai-master"
+        port: 8090
+
+  tasks:
+    - name: Install required packages
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:38 AM EST.*
