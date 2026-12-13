@@ -40,47 +40,52 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Networking
 
-- **IP Address**: `${INVENTORY.worker-01.ip}`
-- **SSH Port**: `${INVENTORY.worker-01.ssh_port}`
-- **FQDN**: `${INVENTORY.worker-01.fqdn}`
+- **PXE Boot**: Configured to boot over the network using PXE.
+- **IP Address**: Assigned dynamically via DHCP.
+- **SSH Access**: Enabled with a predefined SSH key.
 
-### Roles
+### Storage
 
-- **Defined**: `diskless-alpine-worker`
-- **Future**: `seaweedfs-volume`
+- **Remote Storage**: Utilizes remote storage for persistent data.
+- **Ephemeral Scratch Space**: Uses ephemeral storage for transient data.
 
 ### Services
 
-- **Defined**: None
-- **Detected**: None
-- **Future**: None
+- **Defined Services**: None.
+- **Detected Services**: None.
+- **Future Services**: Vision model (on-demand).
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
-- **SSH**: 22
-- **PXE Boot**: 67/68 (DHCP and TFTP)
+| Service | Port | Unit |
+|---|---|---|
+| Vision Model | ${INVENTORY.worker-01.services.vision.port} | ${INVENTORY.worker-01.services.vision.unit} |
 
-### systemd
+### Systemd
 
-- **Service Units**: None defined
+- **Service Units**: None defined.
+- **Future Units**: Vision model service.
 
 ### Playbooks
 
-- **Inventory**: `~/homelab-iac/inventory.json`
-- **Profile**: `profile_infra.yaml`
-- **Playbook**: `deploy_worker.yml`
+- **Inventory Playbook**: `~/homelab-iac/inventory.yml`
+- **Profile Playbook**: `~/homelab-iac/profile_infra.yaml`
+- **Deployment Playbook**: `~/homelab-iac/deploy_worker.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **PXE**: Preboot Execution Environment — A standard for booting a computer over a network.
-- **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to assign IP addresses to devices on a network.
-- **TFTP**: Trivial File Transfer Protocol — A simple protocol used for transferring files between a client and a server over a network.
-- **FQDN**: Fully Qualified Domain Name — A unique name for a device on a network, including the domain name.
-- **Drift**: The difference between the defined state (what the operator intends) and the detected state (what the machine is actually doing).
-- **Diskless**: A system that does not use local storage, relying instead on remote storage or ephemeral storage.
-- **Stateless**: A system that does not store state between operations, ensuring that each operation is independent of previous ones.
+- **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to automatically assign IP addresses to devices on a network.
+- **SSH**: Secure Shell — A network protocol that provides secure encrypted communication between two networked computers.
+- **RAM**: Random Access Memory — A type of computer memory that can be read and written to during the operation of a computer.
+- **Ephemeral Storage**: Storage that is temporary and is lost when the system is powered off or rebooted.
+- **Remote Storage**: Storage that is not physically located on the same machine as the system that is accessing it.
+- **PXE Boot**: Booting a computer over a network using the PXE protocol.
+- **Inventory**: A list of all the hardware and software assets in a network or system.
+- **Profile**: A set of configuration settings that define the behavior of a system or application.
+- **Playbook**: A script or set of instructions that automates a task or process.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:25 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:05 PM EST.*
