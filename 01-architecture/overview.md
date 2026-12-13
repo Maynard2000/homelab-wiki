@@ -23,146 +23,41 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### Inventory Management
 
-The inventory is managed using `inventory.json` and `profile_infra.yaml`. These files define the nodes, their roles, and services.
-
-#### inventory.json
-
-```json
-{
-  "updated_utc": "2026-12-13T15:21:53Z",
-  "nodes": [
-    {
-      "hostname": "orin-nano",
-      "ip": "192.168.1.116",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "aarch64",
-      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
-      "ram_gb": 30.0,
-      "gpu": "Orin (nvgpu)",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    },
-    {
-      "hostname": "maynard-Z170N-Gaming-5",
-      "ip": "192.168.1.103",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "x86_64",
-      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
-      "ram_gb": 15.1,
-      "gpu": "NVIDIA GeForce GTX 1080 Ti",
-      "docker": false,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    },
-    {
-      "hostname": "agx-orin",
-      "ip": "192.168.1.128",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "aarch64",
-      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
-      "ram_gb": 30.0,
-      "gpu": "Orin (nvgpu)",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    },
-    {
-      "hostname": "ai-master",
-      "ip": "192.168.1.102",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "x86_64",
-      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
-      "ram_gb": 15.0,
-      "gpu": "none",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    }
-  ]
-}
-```
-
-#### profile_infra.yaml
-
-```yaml
-schema_version: '1.0'
-inventory_source: ~/homelab-iac/inventory.json
-iac_repo: ~/homelab-iac
-inventory_snapshot: '2026-12-03T13:50:21Z'
-state_semantics:
-  defined: Operator-authored intent; authoritative.
-  detected: Machine-observed reality; read-only, refreshed by discovery.
-  future: Planned work; excluded from drift calculations.
-nodes:
-  orin-nano:
-    registered: false
-    endpoint:
-      address: ${INVENTORY.orin-nano.ip}
-      ssh_port: ${INVENTORY.orin-nano.ssh_port}
-      fqdn: ${INVENTORY.orin-nano.fqdn}
-    hardware_specs:
-      model: NVIDIA Jetson AGX Orin Developer Kit
-      arch: aarch64
-      soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.orin-nano.ram_gb}
-      accelerator: Orin (nvgpu)
-      os: ${INVENTORY.orin-nano.os}
-      init: ${INVENTORY.orin-nano.init}
-      docker: ${INVENTORY.orin-nano.docker}
-    roles:
-      defined:
-      - tier-0-fast-triage
-      - edge-ai-worker
-      detected: []
-      future:
-      - vision-inference
-      - ml-offload
-    services:
-      defined:
-      - name: qwen2.5-3b-instruct
-        port: '8080'
-        unit: qwen2.5-3b-instruct.service
-        state: enabled
-      detected: []
-      future:
-      - name: vision-model
-        port: ${INVENTORY.orin-nano.services.vision.port}
-        unit: ${INVENTORY.orin-nano.services.vision.unit}
-        state: on-demand
-    status:
-      defined: active
-      detected: unreachable
-      future:
-```
+The inventory is managed using a JSON file (`inventory.json`) which details the configuration of each node in the homelab. This file is used by the infrastructure as code (IaC) repository to manage and deploy services across the nodes.
 
 ### Configuration Files
 
-The configuration is managed using `config.py`, which sets environment variables and defines URLs for various services.
+#### `profile_infra.yaml`
 
-#### config.py
+This YAML file defines the configuration for each node, including hardware specifications, roles, and services. It is used by the IaC repository to ensure that each node is correctly configured and provisioned.
 
-```python
-import os
-from pathlib import Path
-from dotenv import load_dotenv
+#### `config.py`
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+This Python script loads configuration settings from environment variables and provides a centralized location for accessing these settings. It includes details about the models, hosts, and URLs for each inference tier.
 
-LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
-LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
-API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
-MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
-# Actual model identifiers reported by each inference server.
-ORIN_NANO_MODEL = os.getenv(
-    "ORIN_NANO_MODEL",
-    "/opt/models/Qwen2.5-3B-In
+### Ports
+
+- **Tier-0 (`orin-nano`)**: Port 8080 for Qwen2.5-3B-Instruct model.
+- **Tier-1 (`maynard-Z170N-Gaming-5`)**: Port 8080 for Qwen2.5-Coder-7B model.
+- **Tier-2 (`agx-orin`)**: Port 8002 for RAG pipeline, Port 8080 for Qwen4-35B-A3B model.
+
+### systemd Services
+
+Each node runs several systemd services to manage its components. For example, the `agx-orin` node runs services for Qdrant, RAG pipeline, and LLaMA server.
+
+### Playbooks
+
+Playbooks are used to automate the deployment and configuration of services across the nodes. These playbooks are stored in the IaC repository and are executed using Ansible or another automation tool.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+- **VRAM**: Video RAM, a type of memory used in graphics processing units (GPUs) to store images and other graphical data.
+- **Qwen**: A family of AI models developed by Alibaba Cloud.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **Qdrant**: An open-source vector database that allows for efficient storage and retrieval of high-dimensional vectors.
+- **systemd**: A system and service manager for Linux operating systems, used to manage the startup and running of services on the system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:19 PM EST.*
