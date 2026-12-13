@@ -33,22 +33,22 @@ After configuration, `update-initramfs -u` rebuilds the initramfs so the overlay
 
 ### USB SSD Storage
 
-A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles formatting, mounting, and persisting the fstab entry inside the read-only rootfs via `overlayroot-chroot`. Mount options are `defaults,noatime,nofail`.
-
-A USB quirk fix (`fix_sandbox_usb_quirk.yml`) adds `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` to ensure reliable device enumeration.
+A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles formatting, mounting, and persisting the fstab entry inside the read-only rootfs via `overlayroot-chroot`. A companion playbook `fix_sandbox_usb_quirk.yml` adds `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` to resolve a USB enumeration issue with this bridge chipset.
 
 ### Services & Workloads
 
-| Service | Port | Mechanism |
-|---------|------|-----------|
-| Docker | — | `docker.io` package |
-| Samba (smbd) | 445 | Authenticated share |
-| EE Kanban Web | 8088 | systemd + Python HTTP |
-| Nginx (container) | 8088 | Docker `nginx:alpine` |
+Despite the immutable root, services can be enabled persistently by writing into the overlay's chroot. The `enable_sandbox_services.yml` playbook uses `overlayroot-chroot` to run `systemctl enable docker.service smbd.service`, then starts them immediately.
 
-The `enable_sandbox_services.yml` playbook enables Docker and Samba inside the read-only rootfs using `overlayroot-chroot`, then starts them. The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share at `/srv/ee-workspace` (user `maynard`, mask `0664`/`0775`) and deploys a static web server via systemd unit `ee-kanban-web.service` on port 8088.
+| Service | Port | Purpose |
+|---------|------|---------|
+| Docker | — | Container runtime |
+| Samba (`smbd`) | 445 | File sharing (`ee-workspace`) |
+| `ee-kanban-web` | 8088 | Static Kanban HTML server |
+| Nginx (container) | 8088→80 | Reverse proxy / static content |
 
-The `sandbox_nginx.yml` playbook deploys an Nginx Alpine container on port 8088 with health-check verification (10 retries, 2s delay).
+The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share at `/srv/ee-workspace` (user `maynard`, no guest access) and deploys a systemd unit `ee-kanban-web.service` that runs `python3 -m http.server 8088` from the workspace's `web/` subdirectory.
+
+The `sandbox_nginx.yml` playbook deploys an `nginx:alpine` container via Docker Compose, mapping host port 8088 to container port 80, with a health-check loop that polls until HTTP 200 is returned.
 
 ---
 
@@ -58,31 +58,47 @@ The `sandbox_nginx.yml` playbook deploys an Nginx Alpine container on port 8088 
 
 | Order | Playbook | Purpose |
 |-------|----------|---------|
-| 1 | `fix_sandbox_usb_quirk.yml` | Kernel USB quirk + reboot |
-| 2 | `setup_sandbox_ssd.yml` | Format & mount USB SSD |
-| 3 | `sandbox-immutable.yml` | Enable overlayroot |
-| 4 | `enable_sandbox_services.yml` | Docker + Samba |
-| 5 | `deploy_ee_kanban_sandbox.yml` | Kanban web + Samba share |
-| 6 | `sandbox_nginx.yml` | Nginx container |
-
-### Key Ports
-
-| Port | Service | Protocol |
-|------|---------|----------|
-| 8088 | EE Kanban / Nginx | HTTP |
-| 445 | Samba (smbd) | SMB |
+| 1 | `fix_sandbox_usb_quirk.yml` | Kernel quirk for USB SSD |
+| 2 | `sandbox-immutable.yml` | Enable overlayroot |
+| 3 | `setup_sandbox_ssd.yml` | Format & mount USB SSD |
+| 4 | `enable_sandbox_services.yml` | Docker + Samba persist |
+| 5 | `deploy_ee_kanban_sandbox.yml` | Samba share + web server |
+| 6 | `sandbox_nginx.yml` | Nginx container (alt. to #5) |
 
 ### Systemd Units
 
-- **`ee-kanban-web.service`** — runs `python3 -m http.server 8088` from `/srv/ee-workspace/web`, user `maynard`, `Restart=always`, `WantedBy=multi-user.target`.
-- **Docker & smbd** — enabled via `overlayroot-chroot` so they persist across reboots within the overlay layer.
+The `ee-kanban-web.service` unit is deployed to `/etc/systemd/system/` with mode `0644`:
+
+```ini
+[Unit]
+Description=EE Kanban Static Web Server
+After=network.target
+
+[Service]
+User=maynard
+WorkingDirectory=/srv/ee-workspace/web
+ExecStart=/usr/bin/python3 -m http.server 8088
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Handlers trigger `daemon_reload` and service restart on change.
+
+### Key Ports
+
+| Port | Protocol | Service |
+|------|----------|---------|
+| 445 | SMB | Samba file share |
+| 8088 | HTTP | Kanban web / Nginx |
 
 ### Operational Notes
 
-- All playbooks target `hosts: sandbox` with `become: true`.
-- The `overlayroot-chroot` pattern is used whenever persistent system changes (fstab, systemctl enable) must survive the immutable rootfs cycle.
-- Docker Compose projects live under `/mnt/ssd/ee-kanban` for persistence.
-- The node has no defined services in `profile_infra.yaml` — services are managed entirely through playbooks rather than the infra profile registry.
+- **Reboot resets everything** on the root filesystem. Persistent state must live on `/mnt/ssd`.
+- Docker containers and their volumes should be stored under `/mnt/ssd` to survive reboots.
+- The `overlayroot-chroot` command is the only way to make persistent system-level changes (systemd enables, fstab edits) without disabling the overlay.
+- No Tailscale route advertisement is configured on this node — that role belongs to the router.
 
 ---
 
@@ -90,18 +106,16 @@ The `sandbox_nginx.yml` playbook deploys an Nginx Alpine container on port 8088 
 
 | Term | Definition |
 |------|------------|
-| **overlayroot** | A Debian mechanism that mounts a read-only base filesystem with a writable RAM (tmpfs) overlay on top; all writes are lost on reboot. |
-| **tmpfs** | A temporary filesystem stored in volatile memory (RAM). Fast but non-persistent. |
-| **initramfs** | Initial RAM filesystem — a minimal root loaded by the kernel at boot to prepare the real root filesystem. |
-| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. |
-| **SMB / smbd** | Server Message Block protocol; `smbd` is the Samba daemon providing file-sharing services. |
-| **fstab** | `/etc/fstab` — system file listing filesystems to mount at boot. |
-| **USB quirk** | A kernel parameter that overrides default USB device behavior (here, forcing the `u` flag for reliable operation). |
-| **drift** | The difference between defined (desired) state and detected (actual) state in infrastructure. |
-| **systemd unit** | A service configuration file managed by systemd, the init system on modern Linux. |
+| **overlayroot** | A Debian/Ubuntu mechanism that mounts a read-only root filesystem with a writable RAM (tmpfs) overlay on top. All writes go to the overlay and vanish on reboot. |
+| **tmpfs** | A temporary filesystem stored in volatile memory (RAM). Data is lost on power-off or reboot. |
+| **initramfs** | Initial RAM filesystem — a small filesystem loaded into memory at boot that contains drivers and scripts needed to mount the real root filesystem. |
 | **ext4** | Fourth Extended filesystem — a standard Linux journaling filesystem. |
-| **nofail** | Mount option that prevents boot failure if the device is absent. |
-| **noatime** | Mount option that skips updating file access timestamps, reducing writes. |
+| **fstab** | `/etc/fstab` — configuration file listing filesystems to mount at boot. |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and deploying code. |
+| **Samba / smbd** | SMB/CIFS file-sharing protocol implementation for Linux; `smbd` is the daemon process. |
+| **drift** | The difference between defined (desired) state and detected (actual) state of a node. Zero drift means the system matches its declared configuration. |
+| **chroot** | Change root — temporarily changing the apparent root directory for a process. Here, `overlayroot-chroot` lets you write into the persistent base image despite the active overlay. |
+| **ASMedia 174c:55aa** | A USB-to-SATA bridge chipset; requires a kernel quirk (`usb-storage.quirks=…:u`) on some Raspberry Pi models to enumerate reliably. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:36 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:16 AM EST.*
