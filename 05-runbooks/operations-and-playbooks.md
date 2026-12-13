@@ -44,14 +44,15 @@ Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. K
 
 ### Ports
 
-- **SSH:** 22 (default)
+- **SSH:** 22
 - **HTTP:** 80
 - **HTTPS:** 443
-- **Nginx:** 8080
+- **Home Assistant:** 8123
+- **Pi-hole:** 53, 80, 443
 
 ### systemd
 
-Systemd services are managed in `~/homelab-iac/roles/<role_name>/tasks/main.yml`. Key services include:
+Systemd services are managed by Ansible playbooks. Key services include:
 
 - `otterwiki.service` — Manages OtterWiki service.
 - `pihole.service` — Manages Pi-hole service.
@@ -59,38 +60,23 @@ Systemd services are managed in `~/homelab-iac/roles/<role_name>/tasks/main.yml`
 
 ### Playbooks
 
-Playbooks are executed using `ansible-playbook` with the appropriate inventory file. Key commands include:
+Playbooks are executed using the `ansible-playbook` command. Key commands include:
 
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki to production nodes.
-- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki to sandbox nodes.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki.
+- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/pihole.yml` — Deploys Pi-hole on sandbox nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible:** An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
-- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
-- **Playbook:** A YAML file that defines the tasks to be executed on the managed hosts.
+- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook:** A YAML file that defines a set of tasks to be executed on one or more hosts.
 - **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
 - **Systemd:** A system and service manager for Linux operating systems.
 - **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
 - **HTTP:** A protocol for transmitting data over the web.
-- **HTTPS:** A secure version of HTTP that encrypts the data being transmitted.
-- **Nginx:** An open-source web server and reverse proxy server.
-- **Port:** A communication endpoint on a network device.
-- **Service:** A process that runs in the background and provides a specific function.
-- **Task:** A single action that Ansible will perform on a managed host.
-- **Variable:** A value that can be used in a playbook or role.
-- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
-- **Playbook:** A YAML file that defines the tasks to be executed on the managed hosts.
-- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
-- **HTTP:** A protocol for transmitting data over the web.
-- **HTTPS:** A secure version of HTTP that encrypts the data being transmitted.
-- **Nginx:** An open-source web server and reverse proxy server.
-- **Port:** A communication endpoint on a network device.
-- **Service:** A process that runs in the background and provides a specific function.
-- **Task:** A single action that Ansible will perform on a managed host.
-- **Variable:** A value that can be used in a playbook or role.
+- **HTTPS:** A secure version of HTTP that encrypts data transmitted over the web.
+- **Home Assistant:** An open-source home automation platform that allows users to control their smart home devices from a web interface.
+- **Pi-hole:** An open-source network-level ad blocker that protects devices on a network from unwanted ads and trackers.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:29 PM EST.*
