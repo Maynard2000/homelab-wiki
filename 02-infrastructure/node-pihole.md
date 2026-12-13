@@ -43,10 +43,10 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 
 **`02-pxe.conf`** — PXE boot server configuration:
 - Matches BIOS (arch 0) and EFI x86_64 (arch 7, 9) clients
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them `rpi`
 - Enables TFTP with root at `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients
-- Raspberry Pi clients receive a dedicated "Raspberry Pi Boot" prompt
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients
+- Raspberry Pi clients get a dedicated boot prompt instead
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 - Pins `raphael.home` to `192.168.1.2`
@@ -83,17 +83,15 @@ A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Rap
 
 ### Ansible Playbook
 
-The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
+The `pihole.yml` playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks in execution order:
 
-1. **Install packages** — apt with cache refresh
+1. **Install packages** — apt with 3600s cache validity
 2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
 3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams`
 4. **Set local DNS hosts** — `pihole-FTL --config dns.hosts`
-5. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`
+5. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf`, notifies handler to restart `pihole-FTL`
 6. **Create directory structure** — `/opt/infra/` tree with correct ownership
-7. **Download PXE images** — Alpine Linux and netboot.xyz binaries
-
-Secrets are loaded from `../vars/secrets.yml`.
+7. **Download boot images** — Alpine Linux and PXE binaries to `/opt/infra/pxe`
 
 ### Key Variables
 
@@ -104,6 +102,10 @@ Secrets are loaded from `../vars/secrets.yml`.
 | `ai_master_ip` | `192.168.1.102` |
 | `tunnel_user` | `maynard` |
 
+### Drift Detection
+
+The profile declares two services (`pihole-FTL`, `caddy`) and discovery confirms both running on their expected ports. No future services are planned. Drift is **none** across all three state dimensions (defined, detected, future).
+
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
@@ -111,20 +113,22 @@ Secrets are loaded from `../vars/secrets.yml`.
 | Term | Plain-English Definition |
 |------|--------------------------|
 | **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses |
-| **FTL** | Faster Than Light — Pi-hole's core DNS engine that replaced legacy dnsmasq-only mode |
-| **PXE** | Preboot eXecution Environment — protocol allowing machines to boot from the network instead of a local disk |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used during PXE boot to deliver boot images |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; the firmware standard on most current PCs |
-| **BIOS** | Basic Input/Output System — legacy firmware interface for older hardware |
-| **MAC** | Media Access Control — unique hardware address assigned to every network interface |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access to machines |
-| **TLS** | Transport Layer Security — encryption protocol that secures HTTPS connections |
-| **Drift** | Mismatch between declared intent (defined) and observed reality (detected); zero drift means the system matches its spec |
-| **Drop-in** | A small config file placed in a directory that the main service reads automatically to extend behavior |
-| **Autossh** | Auto-restarting SSH — tool that maintains a persistent SSH tunnel, reconnecting if it drops |
-| **Sinkhole** | A DNS server that blocks (black-holes) unwanted domains like ad servers, returning no answer |
-| **Reverse Proxy** | A server that sits in front of other services, routing incoming HTTP requests to the correct backend |
-| **Systemd Unit** | A service definition file managed by systemd (Linux's init system) to start/stop/enable services |
+| **FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering and DHCP |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk |
+| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE to download boot images |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; the firmware that starts your computer |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for booting hardware |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices joining a network |
+| **MAC** | Media Access Control — a unique hardware identifier burned into every network interface |
+| **SSH** | Secure Shell — encrypted remote-login protocol used for tunneling and administration |
+| **TLS** | Transport Layer Security — cryptographic protocol that secures HTTP traffic (HTTPS) |
+| **Drift** | The gap between declared intent (defined) and observed reality (detected); zero drift means the system matches its spec |
+| **Sinkhole** | A DNS server that blocks requests to known ad/tracking domains by returning no answer |
+| **Reverse Proxy** | A server that sits in front of other services, routing incoming HTTP requests to the right backend |
+| **Autossh** | A tool that wraps SSH to automatically reconnect tunnels if they drop |
+| **Tailscale** | A mesh VPN that creates a private network between devices without manual port-forwarding |
+| **dnsmasq** | A lightweight DNS/DHCP server; Pi-hole embeds it internally and supports drop-in config files |
+| **netboot.xyz** | A project
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:49 AM EST.*
