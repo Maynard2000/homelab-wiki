@@ -38,7 +38,7 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-Because the node is diskless, the OS field refers to a netboot image (typically Alpine Linux running from RAM). The init system and Docker availability are declared in inventory but not yet exercised — no services are defined or detected.
+Because the node is diskless, the OS field resolves to an Alpine Linux netboot image. The init system and Docker availability are inventory-driven, allowing the same profile to describe physical or virtual workers interchangeably.
 
 ### Endpoint
 
@@ -48,70 +48,84 @@ Because the node is diskless, the OS field refers to a netboot image (typically 
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-All three are resolved from `inventory.json` at render time. No hardcoded IPs or hostnames appear in `profile_infra.yaml`.
+All three endpoint values are templated from `inventory.json`. The telemetry system (`lab-runner/telemetry_payload.py`) reads these at collection time to build the topology map.
 
 ### Services
 
-The services block is intentionally empty across all three states:
+The node has an empty service list across all three states:
 
-| State | Defined | Detected | Future |
-|---|---|---|---|
-| Services | `[]` | `[]` | `[]` |
+| State | Services |
+|---|---|
+| defined | *(none)* |
+| detected | *(none)* |
+| future | *(none)* |
 
-No systemd units, no Docker containers, no listening ports. The telemetry collector (`lab-runner/telemetry_payload.py`) will still enumerate any services that appear at runtime and merge them into `expected_services`, so if something is manually started it will be caught on the next telemetry pass.
+No systemd units, no Docker containers, and no listening ports are declared. The telemetry collector's `_merged_meta()` function will still register the node with a default role badge of `WORKER` and purpose `"Cluster node."`, but `expected_services` remains an empty list.
 
 ### Role Roadmap
 
-| Phase | Role | Notes |
-|---|---|---|
-| Current | diskless-alpine-worker | Stateless compute |
-| Future | seaweedfs-volume | Distributed S3 storage |
+| State | Role |
+|---|---|
+| defined | diskless-alpine-worker |
+| detected | diskless-alpine-worker |
+| future | seaweedfs-volume |
 
-The `seaweedfs-volume` future role is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`. When activated, it will require at minimum a SeaweedFS volume server unit, a defined port, and likely persistent or replicated storage — a significant departure from the current diskless model.
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. When activated, this role would add SeaweedFS volume server services — likely a systemd unit and a data port — to the node's service definitions.
 
 ## Deployment & Wiring
 
 ### Network Boot & Registration
 
-The node is marked `registered: true` in `profile_infra.yaml`, meaning the IaC layer considers it part of the managed fleet. Network boot (PXE/iPXE) delivers the Alpine kernel and initramfs; the node mounts its root filesystem as a tmpfs or RAM disk. SSH access is available once the network stack is up, using the credentials and port defined in inventory.
+As a diskless node, `worker-01` does not carry a local OS image. Bootstrapping involves:
+
+1. **PXE boot** — the node's firmware requests an address and boot image from the network. Alpine's netboot ISO or a custom initramfs is served via TFTP/HTTP.
+2. **Inventory registration** — the node is marked `registered: true` in `profile_infra.yaml`, making it visible to the telemetry pipeline and Ansible playbooks.
+3. **Endpoint resolution** — IP, SSH port, and FQDN are pulled from `inventory.json` at render time, so the node is reachable by the control plane without hard-coded addresses.
 
 ### Telemetry Integration
 
-The `lab-runner/telemetry_payload.py` script collects live telemetry from all registered nodes. For `worker-01`, the default metadata payload assigns:
+The `lab-runner/telemetry_payload.py` script collects node state by:
 
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** `[]` (empty)
+- Reading `inventory.json` for node list and thresholds.
+- Merging metadata from `_merged_meta()`, which assigns a default role badge (`WORKER`) and purpose (`"Cluster node."`) for any node not explicitly overridden.
+- Building `topology.json` with live telemetry or a static snapshot.
 
-The script's `_merged_meta()` function reads `profile_infra.yaml` and appends any defined service units to the expected list. Since `worker-01` has no defined services, the expected list stays empty. If a service is later added to the profile, it will automatically appear in telemetry expectations without code changes.
+Since `worker-01` has no services, its telemetry payload will show zero expected services and zero detected services — a clean baseline.
 
 ### Drift Monitoring
 
-Drift is calculated by comparing `defined` vs. `detected` states. For `worker-01`, both are `active` with matching roles, so drift is `none`. The `future` state (`seaweedfs-volume`) is explicitly excluded from drift math. This means the node will not generate false-positive drift alerts when the future role is planned but not yet implemented.
+The `profile_infra.yaml` schema defines three status dimensions:
+
+- **defined** — operator-authored intent (authoritative).
+- **detected** — machine-observed reality (read-only, refreshed by discovery).
+- **future** — planned work (excluded from drift calculations).
+
+Currently, `worker-01` shows `drift: none` because defined and detected states match perfectly. Any future service additions (e.g., SeaweedFS) would first appear in `defined`, then — once deployed — in `detected`. Until both align, drift would be flagged.
 
 ### Playbook & Automation Notes
 
-No Ansible playbooks or systemd units are currently referenced for `worker-01` in the canonical files. Deployment is handled entirely through:
+No Ansible playbooks or systemd units are currently referenced for `worker-01` in the canonical files. When the `seaweedfs-volume` role is activated, expect:
 
-1. **Network boot infrastructure** (PXE server, DHCP, TFTP) — outside the scope of `profile_infra.yaml`.
-2. **Inventory injection** — `inventory.json` provides all hardware and endpoint details.
-3. **Telemetry polling** — `telemetry_payload.py` monitors the node's status passively.
+- A new service entry under `services.defined` with a unit name and port.
+- A corresponding Ansible task or systemd drop-in to install and enable the SeaweedFS volume server.
+- An update to `inventory.json` if new ports or configuration paths are needed.
 
-When `seaweedfs-volume` is activated, expect new entries in the `services.defined` block (unit name, port, state) and corresponding Ansible or systemd provisioning steps.
+The node's empty service list means it is safe to repurpose or reconfigure without risk of disrupting running workloads.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from the network instead of a local disk. |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed storage systems. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable config files rather than manual processes. |
-| **Drift** | The difference between *defined* (intended) state and *detected* (actual) state on a node. Zero drift means the node matches its declared configuration. |
-| **tmpfs** | A temporary filesystem that lives in RAM. Data is lost on reboot — ideal for diskless, stateless nodes. |
-| **SeaweedFS** | An open-source distributed object storage system designed for horizontal scaling and S3 compatibility. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`). |
-| **Telemetry** | Automated collection of metrics and status data from nodes, used for monitoring and drift detection. |
-| **Systemd unit** | A service definition file used by the systemd init system to manage processes (start, stop, restart, enable at boot). |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over the network during startup. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), including both hostname and domain suffix. |
+| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard. SeaweedFS provides an S3-compatible layer for self-hosted object storage. |
+| **Drift** | The difference between what the operator *intends* (defined state) and what the machine *actually* reports (detected state). Zero drift means perfect alignment. |
+| **RAM** | Random Access Memory — volatile memory. A diskless node runs entirely from RAM, meaning all state is lost on reboot. |
+| **TFTP** | Trivial File Transfer Protocol — a simple network protocol often used during PXE boot to transfer small files like bootloaders. |
+| **Init** | Initialization system — the first process started at boot (PID 1) that manages all other services. Common options include systemd, OpenRC, and BusyBox init. |
+| **SeaweedFS** | An open-source distributed storage system designed for small files at scale. It provides file system, S3-compatible, and FUSE interfaces. |
+| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation using exactly three letters (e.g., PXE, RAM, S3). |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:55 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:35 AM EST.*
