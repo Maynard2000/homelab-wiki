@@ -43,63 +43,27 @@ The single service on this node:
 
 - **8090**: Used by the `raphael-web` service for the web UI.
 
-### systemd
+### systemd Services
 
-The `raphael-web` service is managed by systemd. The service file is located at `/etc/systemd/system/raphael-web.service` and is configured as follows:
-
-```ini
-[Unit]
-Description=Raphael Web UI
-After=network.target
-
-[Service]
-ExecStart=/usr/bin/raphael-web
-Restart=always
-User=raphael
-Group=raphael
-
-[Install]
-WantedBy=multi-user.target
-```
+- **raphael-web.service**: Manages the Raphael web UI service.
 
 ### Playbooks
 
-Ansible playbooks are used to manage the configuration and deployment of services on the homelab. The main playbook for `ai-master` is located at `~/homelab-iac/playbooks/ai-master.yml`. The playbook includes tasks to install dependencies, configure services, and start the `raphael-web` service.
-
-```yaml
----
-- name: Configure ai-master
-  hosts: ai-master
-  become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - python3
-          - python3-pip
-        state: present
-
-    - name: Install raphael-web
-      pip:
-        name: raphael-web
-        state: present
-
-    - name: Start raphael-web service
-      systemd:
-        name: raphael-web
-        state: started
-        enabled: yes
-```
+- **main.yml**: The main playbook that orchestrates the configuration and deployment of the homelab.
+- **inventory.yml**: Manages the inventory state and updates the node roles and services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, a specialized processor designed to accelerate the rendering of 3D graphics and other parallel computing tasks.
-- **Ansible**: An open-source automation tool that simplifies IT infrastructure management by automating configuration management, application deployment, and task automation.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs as a background process and starts, stops, and manages services.
-- **playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
-- **service**: A process or program that runs in the background and provides a specific function or set of functions to other programs or users.
-- **drift**: The difference between the intended state and the actual state of a system or configuration.
+- **GPU**: Graphics Processing Unit, used for rendering graphics and performing complex calculations.
+- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
+- **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
+- **Init system**: The process that starts up and manages other processes on a computer.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **Inventory**: A list of all the nodes and their properties in the homelab.
+- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
+- **Drift**: The difference between the intended state and the actual state of the system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:35 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:13 AM EST.*
