@@ -24,101 +24,64 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here is an example snippet:
-
-```json
-{
-  "ai-master": {
-    "ansible_host": "192.168.1.100",
-    "ansible_user": "admin"
-  },
-  "orin-nano": {
-    "ansible_host": "192.168.1.101",
-    "ansible_user": "admin"
-  },
-  "maynard-Z170N-Gaming-5": {
-    "ansible_host": "192.168.1.102",
-    "ansible_user": "admin"
-  },
-  "agx-orin": {
-    "ansible_host": "192.168.1.103",
-    "ansible_user": "admin"
-  }
-}
-```
-
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here is an example snippet:
-
-```yaml
-role_slots:
-  control_plane:
-    - ai-master
-  sensory_rag_hub:
-    - orin-nano
-  tier_1_fast_tactician:
-    - maynard-Z170N-Gaming-5
-  tier_2_deep_strategist:
-    - agx-orin
-
-service_assignments:
-  raphael_web:
-    - ai-master
-  raphael_router:
-    - orin-nano
-  llama_server:
-    - maynard-Z170N-Gaming-5
-  qdrant:
-    - orin-nano
-  nfs:
-    - orin-nano
-  deep_reasoning:
-    - agx-orin
-  rag_mirror:
-    - agx-orin
-  vision_ml_offload:
-    - agx-orin
-```
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles.
 
 ### Playbooks & Roles
 
-Ansible playbooks are organized into roles, each responsible for a specific task. For example, the `llama-server` role might look like this:
+Playbooks are organized into roles, each responsible for a specific component or service. Key roles include:
+
+- **`role/raphael-web`** — Manages the Raphael control plane web interface.
+- **`role/raphael-router`** — Configures the router for network services.
+- **`role/llama-server`** — Manages GPU inference services.
+- **`role/qdrant`** — Deploys and manages the Qdrant vector database.
+
+### Example Playbook
 
 ```yaml
-# roles/llama-server/tasks/main.yml
-- name: Install dependencies
-  apt:
-    name: "{{ item }}"
-    state: present
-  loop:
-    - python3
-    - python3-pip
-
-- name: Install llama-server
-  pip:
-    name: llama-server
-    state: present
+---
+- name: Provision homelab nodes
+  hosts: all
+  become: yes
+  roles:
+    - role/raphael-web
+    - role/raphael-router
+    - role/llama-server
+    - role/qdrant
 ```
 
 ## Deployment & Wiring
 
 ### Ports
 
-- **22** — SSH for remote access.
-- **80** — HTTP for web services.
-- **443** — HTTPS for secure web services.
+- **`ai-master`** (`192.168.1.100`):
+  - **22** — SSH
+  - **80** — HTTP
+  - **443** — HTTPS
+
+- **`orin-nano`** (`192.168.1.101`):
+  - **22** — SSH
+  - **5000** — STT/TTS
+  - **6333** — Qdrant
+  - **2049** — NFS
+
+- **`maynard-Z170N-Gaming-5`** (`192.168.1.102`):
+  - **22** — SSH
+  - **8080** — GPU inference
+
+- **`agx-orin`** (`192.168.1.103`):
+  - **22** — SSH
+  - **8081** — Deep reasoning
+  - **8082** — Vision/ML offload
 
 ### Systemd Services
 
-- **`ansible.service`** — Manages the Ansible controller.
-- **`raphael-web.service`** — Manages the Raphael control plane.
+- **`ansible.service`** — Manages the Ansible controller service.
+- **`raphael-web.service`** — Manages the Raphael control plane web service.
 
 ### Playbooks
 
-Playbooks are executed using the `ansible-playbook` command. For example, to apply the `llama-server` role to `maynard-Z170N-Gaming-5`, you would run:
-
-```sh
-ansible-playbook -i inventory.json -l maynard-Z170N-Gaming-5 roles/llama-server/main.yml
-```
+- **`playbooks/provision.yml`** — Main playbook to provision all nodes.
+- **`playbooks/update.yml`** — Playbook to update all nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -129,6 +92,8 @@ ansible-playbook -i inventory.json -l maynard-Z170N-Gaming-5 roles/llama-server/
 - **Role** — A self-contained set of tasks and handlers that can be reused across multiple playbooks.
 - **Playbook** — A YAML file that defines a series of tasks to be executed on one or more hosts.
 - **Systemd** — A system and service manager for Linux operating systems.
+- **NFS** — Network File System, a distributed file system protocol.
+- **Qdrant** — A vector database that allows efficient similarity search and clustering of high-dimensional vectors.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:46 AM EST.*
