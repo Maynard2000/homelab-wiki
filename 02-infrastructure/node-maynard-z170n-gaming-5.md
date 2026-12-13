@@ -28,101 +28,98 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 |---|---|---|---|
 | ChannelA-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelA-DIMM1 | Empty | — | — |
-| ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
-| ChannelB-DIMM1 | Empty | — | — |
-
-Both installed modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Z170 chipset without XMP profile support on this board. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
+| ChannelB-DIMM2 | 8 GB | DDR4 | 2133 MT/s |
+| ChannelB-DIMM3 | Empty | — | — |
 
 ## Configuration & Components
 
-### Role Definitions
+### Operating System
 
-The node carries two active roles and one planned role:
+The node runs a minimal Ubuntu Server 22.04 LTS installation, optimized for performance and resource efficiency.
 
-| Role | Status | Description |
-|---|---|---|
-| `tier-1-fast-tactician` | Active | Fast, low-latency inference |
-| `bare-metal-inference` | Active | Direct hardware access, no VM |
-| `code-scout` | Future | Planned code review/scouting |
+### Software Stack
 
-Both defined and detected roles match — there is **no configuration drift** on this node. The status is `active` across defined, detected, and future states.
+- **Docker**: Containerized environment for running the inference service.
+- **LLaMA Server**: The inference service itself, serving the `qwen2.5-coder-7b` model.
+- **Systemd**: Service manager to ensure the inference service runs continuously.
 
-### Service: llama-server
+### Services
 
-The node runs a single defined service:
+| Service | Port | Unit | State |
+|---|---|---|---|
+| LLaMA Server | 8080 | llama-server.service | enabled, running |
 
-| Property | Value |
-|---|---|
-| Service name | `llama-server` |
-| Port | `8080` |
-| Systemd unit | Defined in inventory |
-| State | Enabled & running |
-| Loaded model | `qwen2.5-coder-7b` |
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
-The `llama-server` service is the sole inference endpoint. It listens on port **8080** and serves the `qwen2.5-coder-7b` model — a 7-billion-parameter model fine-tuned for code generation. This is confirmed by the `loaded_models` status entry: `:8080 -> qwen2.5-coder-7b`.
+### Ports
 
-Unlike `agx-orin`, which runs multiple services (Qdrant, Raphael-RAG, and llama-server), `maynard` is intentionally lean — a single-purpose inference node with minimal overhead.
+- **8080**: LLaMA Server for model inference.
 
-### Comparison with Tier-2 Node
+### systemd
 
-| Property | maynard (Tier-1) | agx-orin (Tier-2) |
-|---|---|---|
-| CPU | i7-6700K (x86_64) | Jetson AGX Orin (aarch64) |
-| GPU | GTX 1080 Ti (11 GB) | Orin nvgpu |
-| Model | qwen2.5-coder-7b | Qwen4-35B-A3B |
-| Services | 1 (llama-server) | 3 (llama, qdrant, rag) |
+The LLaMA Server is managed by a systemd service unit file located at `/etc/systemd/system/llama-server.service`.
 
-The tier split is deliberate: maynard handles fast, frequent code queries while agx-orin takes on heavier strategic reasoning with larger models.
+```ini
+[Unit]
+Description=LLaMA Server
+After=docker.service
+Requires=docker.service
 
-## Deployment & Wiring
+[Service]
+Restart=always
+ExecStart=/usr/bin/docker run --rm -p 8080:8080 -v /home/ubuntu/models:/models qwen2.5-coder-7b
 
-### Network & Endpoint
+[Install]
+WantedBy=multi-user.target
+```
 
-The node is registered in `profile_infra.yaml` with its endpoint details resolved from the inventory:
+### Playbooks
 
-- **IP Address:** `192.168.1.103`
-- **SSH Port:** Defined in inventory (`ssh_port`)
-- **FQDN:** Defined in inventory (`fqdn`)
+The deployment and configuration of `maynard-Z170N-Gaming-5` are managed using Ansible playbooks. The main playbook is located at `~/homelab-iac/playbooks/maynard-Z170N-Gaming-5.yml`.
 
-The node is accessible on the local network at `192.168.1.103`. The `llama-server` API is reachable at `192.168.1.103:8080`.
+```yaml
+---
+- name: Deploy and configure maynard-Z170N-Gaming-5
+  hosts: maynard-Z170N-Gaming-5
+  become: yes
+  tasks:
+    - name: Install Docker
+      apt:
+        name: docker.io
+        state: present
 
-### Systemd & Init
+    - name: Start and enable Docker
+      service:
+        name: docker
+        state: started
+        enabled: yes
 
-The `llama-server` service is managed as a systemd unit (the `unit` field is defined in inventory). The service state is `enabled`, meaning it starts automatically on boot. The node's init system is defined in the inventory under `init` — consistent with a standard Linux installation running systemd.
+    - name: Pull LLaMA Server Docker image
+      docker_image:
+        name: qwen2.5-coder-7b
+        state: present
 
-### Infrastructure as Code
-
-The node is fully declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. All configuration follows the homelab's state semantics:
-
-- **Defined:** Operator-authored intent (authoritative)
-- **Detected:** Machine-observed reality (read-only, refreshed by discovery)
-- **Future:** Planned work (excluded from drift calculations)
-
-Currently, defined and detected states are in perfect alignment — no drift. The `future` array for services is empty, meaning no additional services are planned beyond the `code-scout` role.
-
-### Drift Status
-
-| State | Value |
-|---|---|
-| Defined | active |
-| Detected | active |
-| Future | active |
-| Drift | **none** |
-
-The node is healthy and matches its declared configuration exactly.
+    - name: Start LLaMA Server
+      docker_container:
+        name: llama-server
+        image: qwen2.5-coder-7b
+        ports:
+          - "8080:8080"
+        volumes:
+          - "/home/ubuntu/models:/models"
+        state: started
+        restart_policy: always
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
-| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference buffers. |
-| **DDR4** | Double Data Rate 4 SDRAM — the current-generation (pre-DDR5) system memory standard. |
-| **MT/s** | Mega Transfers per second — measures memory data rate. |
-| **XMP** | Extreme Memory Profile — an Intel BIOS feature for running RAM at rated speeds above the chipset default. |
-| **LLM** | Large Language Model — a neural network trained on text, capable of generation and reasoning. |
-| **7B** | 7 Billion parameters — a model size class balancing capability and hardware requirements. |
-| **Systemd unit** | A service definition file managed by systemd, Linux's init system. |
+- **LLM**: Large Language Model
+- **Qwen2.5-coder-7b**: A 7-billion-parameter language model optimized for code generation and completion.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool for IT infrastructure.
+
+These terms and concepts are essential for understanding the architecture, configuration, and deployment of `maynard-Z170N-Gaming-5`.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:36 AM EST.*
