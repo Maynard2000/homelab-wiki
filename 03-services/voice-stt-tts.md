@@ -25,69 +25,63 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts/` on `orin-nano`. Key fi
 
 | File | Purpose |
 |---|---|
-| `kokoro-v1.0.onnx` | Quantized Kokoro-82M model |
-| `voices-v1.0.bin` | Voice embeddings binary |
+| `kokoro-v1.0.onnx` | Quantized Kokoro-82M model weights |
+| `voices-v1.0.bin` | Pre-built voice embeddings |
 | `raphael_dsp.json` | Custom DSP post-processing config |
 
-The FastAPI app uses two lazy-loaded globals (`_kokoro`, `_dsp`). On first request, `get_engine()` instantiates `Kokoro(MODEL_PATH, VOICES_PATH)` and `get_dsp()` reads the JSON config. The `apply_raphael_dsp()` function takes raw numpy audio arrays and the sample rate, applies the DSP chain, and returns encoded audio bytes. The service listens on port **8880** and exposes `/v1/audio/speech` (referenced by `TTS_URL` in `config.py`).
+The FastAPI app uses two lazy-loaded globals: `_kokoro` (the `Kokoro` engine instance) and `_dsp` (the DSP config dict). On the first request to `/v1/audio/speech`, `get_engine()` instantiates `Kokoro(MODEL_PATH, VOICES_PATH)` and `get_dsp()` reads the JSON config. The `apply_raphael_dsp()` function then post-processes the raw audio array before encoding it to bytes. This lazy pattern keeps cold-start fast and avoids loading ~300 MB of model weights until actually needed.
+
+The endpoint is exposed at `TTS_URL` (`http://orin-nano:8880/v1/audio/speech`), following the OpenAI TTS API shape so Raphael's core code can call it interchangeably.
 
 ### Faster-Whisper STT
 
-Faster-Whisper runs on `orin-nano` at port **8001**, exposing an OpenAI-compatible `/v1/audio/transcriptions` endpoint. The URL is configured via the `STT_URL` environment variable in `config.py`, defaulting to `http://192.168.1.116:8001/v1/audio/transcriptions`.
+Faster-Whisper runs on `orin-nano` at port `8001`, exposing `/v1/audio/transcriptions`. The URL is configured via the `STT_URL` environment variable in `config.py`, defaulting to `http://192.168.1.116:8001/v1/audio/transcriptions`. It accepts audio input and returns transcribed text, completing the "listen" half of the voice loop.
 
-### Legacy Piper TTS
+### Legacy Piper TTS (Historical)
 
-Two Ansible playbooks deployed Piper TTS historically:
+Two Ansible playbooks deployed Piper-based TTS:
 
-- **`deploy_raphael_tts_ubuntu.yml`** — targets `thinkpad-p53`, installs `onnxruntime-gpu` in a venv at `/opt/piper/venv`, downloads the `en_US-amy-medium` voice model, and deploys a `server.py` that uses `CUDAExecutionProvider` for GPU-accelerated inference. Phonemization is handled by `espeak-ng`.
-- **`deploy_raphael_tts_alpine.yml`** — targets `worker-01` (Alpine Linux), installs native `py3-onnxruntime` and `espeak-ng` via `apk` (zero C++ compilation), deploys a synthesis wrapper script.
+- **`deploy_raphael_tts_ubuntu.yml`** — targets Ubuntu nodes (e.g., `thinkpad-p53`). Installs `onnxruntime-gpu` in a venv at `/opt/piper/venv`, downloads the `en_US-amy-medium` ONNX model and config, then deploys a `server.py` that runs an `ort.InferenceSession` with `CUDAExecutionProvider`. It uses `espeak-ng` for phoneme ID mapping and serves audio via a `ThreadingHTTPServer`.
 
-Both playbooks also deploy a reference audio extraction script (`extract_ref.sh`) that uses `yt-dlp` and `ffmpeg` to pull and normalize a reference clip from YouTube for voice cloning.
+- **`deploy_raphael_tts_alpine.yml`** — targets Alpine-based worker nodes (e.g., `worker-01`). Uses `apk` packages (`py3-onnxruntime`, `py3-numpy`, `espeak-ng`) for zero-compilation deployment. Also includes a reference audio extraction script (`extract_ref.sh`) that pulls a clip from YouTube via `yt-dlp` and normalizes it with `ffmpeg` (highpass/lowpass filtering, loudness normalization to −16 LUFS).
 
-### Voice Migration Pipeline
-
-The `migrate-raphael-voice.yml` playbook orchestrates the full voice lifecycle:
-
-1. **Export** — finds the latest PyTorch Lightning `.ckpt` on `thinkpad-p53`, exports it to `raphael.onnx` via `piper.train.export_onnx`.
-2. **Deploy** — copies `raphael.onnx` + `raphael.onnx.json` to `agx-orin` at `/opt/raphael-multimodal/tts/voices/`, restarts `raphael-tts`, and verifies health at `http://localhost:8880/health`.
-3. **Retire** — stops and disables legacy `raphael-tts` on `thinkpad-p53` and `worker-01`.
+- **`migrate-raphael-voice.yml`** — the three-phase migration playbook. Phase 1 exports the latest PyTorch Lightning checkpoint from `thinkpad-p53` to `raphael.onnx` via `piper.train.export_onnx`. Phase 2 copies the ONNX model to `agx-orin` at `/opt/raphael-multimodal/tts/voices/` and restarts the `raphael-tts` systemd service, then verifies health at `http://localhost:8880/health`. Phase 3 retires the legacy service on `worker-01`.
 
 ### GPT-SoVITS Nightly Training
 
-The `nightly-tts-train.yml` playbook configures autonomous voice optimization on `orin-nano`:
+The **`nightly-tts-train.yml`** playbook configures autonomous voice optimization on `orin-nano`:
 
-- Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`.
-- Creates a systemd oneshot service (`raphael-tts-nightly-train.service`) running under user `maynard` with CUDA library paths pointing to the GPT-SoVITS venv at `/opt/gpt-sovits/venv`.
-- A companion timer fires daily at **03:00 AM**.
-- Grants `maynard` passwordless `systemctl` access for `gpt-sovits-backend` and `raphael-tts` start/stop/restart only (via `/etc/sudoers.d/raphael-tts-train`).
+- Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`
+- Creates a sudoers rule (`/etc/sudoers.d/raphael-tts-train`) allowing user `maynard` to start/stop/restart `gpt-sovits-backend` and `raphael-tts` without a password
+- Installs a `oneshot` systemd service (`raphael-tts-nightly-train.service`) that runs the optimizer script with CUDA library paths pointing to the GPT-SoVITS venv at `/opt/gpt-sovits/venv`
+- Activates a daily timer at **03:00 AM** via `raphael-tts-nightly-train.timer`
+
+The `LD_LIBRARY_PATH` is explicitly set to include NVIDIA CUDA shared libraries (`cudss`, `cusparselt`) and the system CUDA 12.6 paths for aarch64.
 
 ## Deployment & Wiring
 
-### Ports & Endpoints
+### Port Map
 
-| Service | Port | Endpoint | Host |
-|---|---|---|---|
-| Faster-Whisper STT | `8001` | `/v1/audio/transcriptions` | `orin-nano` |
-| Kokoro TTS | `8880` | `/v1/audio/speech` | `orin-nano` |
-| Piper TTS (legacy) | `8880` | `/health` | `agx-orin` |
-
-### Systemd Services
-
-| Unit | Type | Host | Trigger |
-|---|---|---|---|
-| `raphael-tts` | long-running | `orin-nano`, `agx-orin` | Manual/boot |
-| `raphael-tts-nightly-train` | oneshot | `orin-nano` | Timer (03:00) |
-| `gpt-sovits-backend` | long-running | `orin-nano` | Manual/boot |
-
-### Ansible Playbooks
-
-| Playbook | Target | Purpose |
+| Port | Service | Protocol |
 |---|---|---|
-| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | Legacy Piper TTS + GPU |
-| `deploy_raphael_tts_alpine.yml` | `worker-01` | Legacy Piper TTS (Alpine) |
-| `migrate-raphael-voice.yml` | `thinkpad-p53`, `agx-orin`, `worker-01` | Export & deploy fine-tuned voice |
-| `nightly-tts-train.yml` | `orin-nano` | GPT-SoVITS nightly training |
-| `
+| `8001` | Faster-Whisper STT | HTTP (OpenAI-compat) |
+| `8880` | Kokoro TTS / legacy Piper | HTTP (OpenAI-compat) |
+
+### Systemd Services on `orin-nano`
+
+| Unit | Type | Trigger |
+|---|---|---|
+| `raphael-tts` | long-running | Manual / boot |
+| `gpt-sovits-backend` | long-running | Manual / boot |
+| `raphael-tts-nightly-train.service` | oneshot | Timer (03:00 daily) |
+| `raphael-tts-nightly-train.timer` | timer | Persistent |
+
+### Environment Variables (from `config.py`)
+
+| Variable | Default |
+|---|---|
+| `STT_URL` | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| `TTS_URL` | `http://19
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:32 AM EST.*
