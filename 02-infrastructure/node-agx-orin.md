@@ -35,54 +35,50 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and running:
 
-1. **Qdrant**: A vector database for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
-2. **Raphaël-RAG API**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
+1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
+2. **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
 3. **Llama-Server**: A server for running the Qwen4-35B-A3B model. It runs on port `8080`.
 
 ### Components
 
-- **Qwen4-35B-A3B Model**: A large language model capable of handling complex reasoning tasks.
-- **RAG Pipeline**: A system combining a vector store (Qdrant) and a retrieval API (raphael-rag) to provide knowledge retrieval capabilities.
-- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces for vision tasks.
-- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson for better performance and efficiency.
+- **Qwen4-35B-A3B**: A large language model used for deep reasoning tasks.
+- **RAG Pipeline**: Combines Qdrant and raphaël-rag to provide a knowledge retrieval backend.
+- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces.
+- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-| Service | Port | Description |
-|---|---|---|
-| Qdrant | 6333 | Vector database for similarity search and clustering. |
-| Raphaël-RAG API | 8002 | Knowledge retrieval API. |
-| Llama-Server | 8080 | Server for running the Qwen4-35B-A3B model. |
+- **Qdrant**: Port `6333`
+- **Raphaël-RAG**: Port `8002`
+- **Llama-Server**: Port `8080`
 
-### systemd
+### systemd Services
 
-The services are managed using systemd units:
+Each service is managed by a systemd service unit file:
 
 - **qdrant.service**
-- **raphael-rag.service**
+- **raphaël-rag.service**
 - **llama-server.service**
 
 ### Playbooks
 
-The deployment is automated using Ansible playbooks:
+The deployment and configuration of `agx-orin` are handled by Ansible playbooks:
 
-- **setup-agx-orin.yml**: Configures the node with static IP, updates packages, installs necessary tools, and sets up the required services.
+- **profile_infra.yaml**: Defines the inventory and configuration for the node.
+- **setup-agx-orin.yml**: Baseline configuration for the Jetson AGX Orin, including network settings, package installation, and service configuration.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based platform for AI and machine learning applications.
-- **ARM64 (aarch64)**: A 64-bit ARM architecture used in many modern devices.
-- **NVIDIA Jetson AGX Orin**: The specific model of the Jetson AGX Orin Developer Kit.
-- **Orin (nvgpu)**: The GPU accelerator integrated into the Jetson AGX Orin.
+- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based development kit for AI and machine learning applications.
+- **aarch64**: ARM64 architecture, used by the Jetson AGX Orin.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
-- **Qdrant**: A vector database for efficient similarity search and clustering.
-- **Raphaël-RAG API**: A knowledge retrieval API built on top of Qdrant.
-- **Llama-Server**: A server for running large language models like Qwen4-35B-A3B.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **Qwen4-35B-A3B**: A large language model used for deep reasoning tasks.
+- **RAG Pipeline**: A combination of Qdrant and raphaël-rag for efficient knowledge retrieval.
 - **Vision Inference**: The process of using machine learning models to interpret and understand visual data.
-- **ML Offload**: The process of transferring machine learning tasks to a more powerful device for better performance and efficiency.
+- **ML Offload**: The process of transferring machine learning tasks from a high-performance computing system to a lower-power system, such as a Jetson AGX Orin.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:08 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:50 AM EST.*
