@@ -16,8 +16,6 @@ The node runs on an ARM aarch64 architecture with an onboard NVIDIA GPU accelera
 
 The design philosophy is **low-latency edge inference**: orin-nano handles small, fast models (Qwen2.5-3B for routing, Whisper-small for STT, Kokoro-82M for TTS) so that heavier tier-1 and tier-2 nodes (`maynard-Z170N-Gaming-5` and `agx-orin`) are reserved for deep strategic reasoning and large-model workloads.
 
----
-
 ## Configuration & Components
 
 ### Hardware Profile
@@ -41,90 +39,115 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
-| OtterWiki | 8080 | `otterwiki.service` |
-| Raphael Router | 8085 | `raphael-router.service` |
-| Raphael TTS | 8880 | `raphael-tts.service` |
 
-### Loaded Models
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
-| Port | Model |
-|---|---|
-| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+### Ports
 
-### Software Stack (from deploy playbooks)
+| Service | Port | Description |
+|---|---|---|
+| NFS Server | 2049 | Network File System (NFS) service |
+| Qdrant (vector DB) | 6333 | Vector database service |
+| Raphael STT | 8001 | Speech-to-Text (STT) service |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service |
+| Raphael Mapper | 8003 | Mapper service |
 
-The Tier-0 deployment installs the following into `/opt/raphael-multimodal`:
+### systemd
 
-- **Python venv** with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`, `soundfile`, `numpy`
-- **System packages**: `ffmpeg`, `libsndfile1`, `python3-venv`, `python3-pip`, `curl`
-- **Kokoro-82M ONNX model** (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) staged from ai-master
-- **Custom DSP parameters** (`raphael_dsp.json`) with tuned pitch lift, pre-emphasis, and reverb taps for the Great Sage voice profile
+All services are managed via systemd units:
 
-Directory layout on NVMe:
+```bash
+# Example systemd unit file for Raphael STT
+[Unit]
+Description=Raphael STT Service
+After=network.target
 
+[Service]
+User=maynard
+Group=maynard
+ExecStart=/opt/raphael-stt/raphael-stt.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
 ```
-/opt/raphael-multimodal/
-├── stt/          # faster-whisper server
-├── tts/
-│   └── kokoro/   # Kokoro-82M model + DSP config
-├── venv/         # isolated Python environment
-/opt/raphael-rag/
-├── qdrant_storage/
-└── cache/
-```
-
----
-
-## Deployment & Wiring
 
 ### Playbooks
 
-| Playbook | Purpose |
-|---|---|
-| `migrate-tier0-to-orin-nano.yml` | Full Tier-0 sensory stack (STT, TTS, RAG) |
-| `deploy_mapper.yml` | Raphael AST Repo & Web Contract Mapper |
+Ansible playbooks are used for deployment and configuration:
 
-Both playbooks target `hosts: orin-nano` with `become: true` (root privileges).
-
-### Port Map
-
-| Port | Service | Protocol |
-|---|---|---|
-| 2049 | NFS | TCP/UDP |
-| 6333 | Qdrant | HTTP |
-| 8001 | Raphael STT | HTTP (FastAPI) |
-| 8002 | Raphael RAG | HTTP |
-| 8003 | Raphael Mapper | HTTP |
-| 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router | HTTP (llama-server) |
-| 8880 | Raphael TTS | HTTP (FastAPI) |
-
-### Systemd Units
-
-Every service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-tts.service`, etc.), ensuring automatic restart on failure and boot-time activation. The STT server exposes `/health` and `/v1/audio/transcriptions` endpoints via FastAPI/Uvicorn. The router runs a `llama-server` instance loaded with `Qwen2.5-3B-Instruct-Q4_K_M.gguf` for fast triage decisions.
-
-### Drift Status
-
-The node reports **zero drift** — all defined services are detected and running. The `future` role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
-
+```yaml
+# Example Ansible playbook for deploying Tier-0 services on orin-nano
 ---
+- name: Deploy Tier-0 Sensory, Voice, and RAG Sidecars on Orin Nano
+  hosts: orin-nano
+  become: true
+  vars:
+    multimodal_root: /opt/raphael-multimodal
+    kokoro_dir: /opt/raphael-multimodal/tts/kokoro
+    rag_root: /opt/raphael-rag
+    stt_port: 8001
+    tts_port: 8880
+    qdrant_port: 6333
+    rag_api_port: 8002
+
+  tasks:
+    - name: Install system audio and Python dependencies
+      ansible.builtin.apt:
+        name:
+          - python3-venv
+          - python3-pip
+          - ffmpeg
+          - libsndfile1
+          - curl
+        state: present
+        update_cache: true
+
+    - name: Create Tier-0 directory structure on Orin Nano NVMe
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: maynard
+        group: maynard
+        mode: "0755"
+      loop:
+        - "{{ multimodal_root }}"
+        - "{{ multimodal_root }}/stt"
+        - "{{ multimodal_root }}/tts"
+        - "{{ kokoro_dir }}"
+        - "{{ rag_root }}"
+        - "{{ rag_root }}/qdrant_storage"
+        - "{{ rag_root }}/cache"
+
+    - name: Create isolated Python venv for STT and TTS sidecars
+      ansible.builtin.command:
+        cmd: python3 -m venv {{ multimodal_root }}/venv
+        creates: "{{ multimodal_root }}/venv/bin/pip"
+
+    - name: Install faster-whisper, kokoro-onnx, and FastAPI server packages
+      ansible.builtin.pip:
+        name:
+          - fastapi
+          - uvicorn[standard]
+          - python-multipart
+          - faster-whisper
+          - kokoro-onnx
+          - onnxruntime
+          - soundfile
+          - numpy
+        virtualenv: "{{ multimodal_root }}/venv"
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and mapping |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference |
-| **NFS** | Network File System — a protocol allowing remote file access over the network |
-| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models |
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector DB before answering |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
-| **STT** | Speech-to-Text — converting spoken audio into written text (Whisper model) |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (Kokoro model) |
-| **Venv** | Python Virtual Environment — an isolated directory for Python packages, avoiding system-wide conflicts |
-| **Zero Drift** | State where all defined/intended services match what is actually running — no gaps or extras |
+- **NFS (Network File System)**: A distributed file system protocol that allows a user on a client computer to access files over a network as if they were stored on the local file system.
+- **Qdrant**: An open-source vector database that allows efficient storage and retrieval of high-dimensional vectors.
+- **STT (Speech-to-Text)**: The process of converting spoken language into text.
+- **RAG (Retrieval-Augmented Generation)**: A method for improving the quality of generated text by incorporating relevant information from a knowledge base.
+- **TTS (Text-to-Speech)**: The process of converting text into spoken language.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:21 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:38 AM EST.*
