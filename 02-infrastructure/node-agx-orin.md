@@ -37,34 +37,38 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and confirmed running:
 
-| Service | Port | Unit | State |
+| Service | Port | Unit File | State |
 |---|---|---|---|
-| qdrant | 6333 | qdrant.service | running |
-| raphael-rag | 8002 | raphael-rag.service | running |
-| llama-server | 8080 | llama-server.service | running |
+| qdrant | 6333 | qdrant.service | enabled / running |
+| raphael-rag | 8002 | raphael-rag.service | enabled / running |
+| llama-server | 8080 | llama-server.service | enabled / running |
 
-The **llama-server** instance is loaded with the model `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, served from `/opt/models/UD-IQ4_XS/`. It binds to `0.0.0.0:8080` with a context size of **65 536 tokens**, making it accessible to other homelab nodes on the LAN.
+A future **vision-model** service is planned (on-demand, port TBD) to support the vision-inference role.
 
-A future **vision-model** service is planned (on-demand state) to leverage the Jetson's camera and CUDA capabilities, though its port and unit are not yet finalized.
+### Loaded Model
 
-### Power & Performance Tuning
+The `llama-server` instance serves:
 
-The node is locked to **MAXN power mode** (mode 0) via `nvpmodel -m 0` and clocks are pinned to maximum with `jetson_clocks`. A dedicated systemd oneshot unit (`jetson-clocks.service`) ensures clocks are re-applied on every boot after `multi-user.target`.
+```
+Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+```
+
+This is a two-part GGUF model stored at `/opt/models/UD-IQ4_XS/`, quantised to IQ4_XS precision for efficient GPU memory usage on the Orin's unified memory architecture.
 
 ### Network Configuration
 
-Static IPv4 is configured on interface `eno1` via NetworkManager (`nmcli`):
+The node is configured with a static IP via NetworkManager:
 
 | Setting | Value |
 |---|---|
-| IP address | 192.168.1.128/24 |
+| Static IP | 192.168.1.128/24 |
 | Gateway | 192.168.1.1 |
-| DNS servers | 192.168.1.2, 1.1.1.1 |
-| Connection name | Wired connection 1 |
+| DNS | 192.168.1.2, 1.1.1.1 |
+| Interface | eno1 ("Wired connection 1") |
 
-### CUDA Environment
+### Power & Performance Tuning
 
-CUDA paths are exported system-wide via `/etc/profile.d/cuda.sh`, adding `/usr/local/cuda/bin` to `PATH` and `/usr/local/cuda/lib64` to `LD_LIBRARY_PATH`.
+The node runs at **MAXN power mode** (mode 0) with clocks locked to maximum via `jetson_clocks`. A dedicated `jetson-clocks.service` ensures clock locking persists across reboots.
 
 ---
 
@@ -74,45 +78,62 @@ CUDA paths are exported system-wide via `/etc/profile.d/cuda.sh`, adding `/usr/l
 
 Two playbooks manage `agx-orin`:
 
-**1. `setup-agx-orin.yml` — Baseline Provisioning**
-
-This playbook performs initial node setup:
+**1. `setup-agx-orin.yml`** — Baseline provisioning:
 
 - Configures passwordless sudo for user `maynard`
-- Sets static IP via `nmcli` on `eno1`
-- Runs `apt update` and safe upgrades
-- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- Deploys CUDA environment profile script
-- Sets MAXN power mode and creates `jetson-clocks.service`
+- Sets static IPv4 via `nmcli` on `eno1`
+- Updates apt cache and applies safe upgrades
+- Installs baseline packages: curl, git, htop, tmux, cmake, build-essential, python3-venv
+- Configures CUDA PATH and LD_LIBRARY_PATH in `/etc/profile.d/cuda.sh`
+- Sets Jetson power mode to MAXN (`nvpmodel -m 0`)
+- Creates and enables `jetson-clocks.service` for boot-time clock locking
 - Ensures Docker is started and enabled
 
-**2. `tune-agx-architect.yml` — Role-Specific Tuning**
+**2. `tune-agx-architect.yml`** — Role-specific tuning:
 
-This playbook configures the node for its Architect role:
+- Locks MAXN power mode and clocks (idempotent re-application)
+- Deploys the `llama-server.service` systemd unit configured for the Architect role with:
+  - Binary: `/opt/llama.cpp/build/bin/llama-server`
+  - Model: `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+  - Bind: `0.0.0.0:8080`
+  - Context size: 65 536 tokens
+  - Service user: `maynard`
 
-- Re-applies MAXN power mode and `jetson_clocks`
-- Deploys the `llama-server.service` systemd unit targeting the Qwen4-35B model
-- Sets service user to `maynard`
-- Binary path: `/opt/llama.cpp/build/bin/llama-server`
-- Model path: `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-- Binds to `0.0.0.0:8080` with 65 536-token context
+### Systemd Unit: llama-server.service
 
-### Key Ports
+```ini
+[Unit]
+Description=llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)
+After=network.target
+
+[Service]
+Type=simple
+User=maynard
+ExecStart=/opt/llama.cpp/build/bin/llama-server \
+  --model /opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+  --host 0.0.0.0 --port 8080 --ctx-size 65536
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Port Map
 
 | Port | Service | Purpose |
 |---|---|---|
-| 6333 | qdrant | Vector DB API |
-| 8002 | raphael-rag | RAG retrieval API |
-| 8080 | llama-server | LLM inference API |
+| 6333 | qdrant | Vector similarity search |
+| 8002 | raphael-rag | RAG API endpoint |
+| 8080 | llama-server | LLM inference (OpenAI-compat) |
 
-### systemd Units
+### Drift Status
 
-| Unit | Type | Purpose |
-|---|---|---|
-| jetson-clocks.service | oneshot | Lock clocks at boot |
-| qdrant.service | long-running | Vector store |
-| raphael-rag.service | long-running | RAG pipeline |
-| llama-server.service | long-running | LLM inference |
+| State | Value |
+|---|---|
+| Defined | active |
+| Detected | active |
+| Drift | none |
+
+The node is fully aligned with its declared intent — no remediation required.
 
 ---
 
@@ -120,21 +141,18 @@ This playbook configures the node for its Architect role:
 
 | Term | Definition |
 |---|---|
-| **SoC** | System on a Chip — a complete computer integrated into a single chip |
-| **GPU** | Graphics Processing Unit — parallel processor optimized for math-heavy workloads |
-| **nvgpu** | NVIDIA GPU driver/kernel module for Jetson platforms |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API |
-| **RAG** | Retrieval-Augmented Generation — technique that feeds retrieved documents into an LLM prompt for grounded answers |
-| **LLM** | Large Language Model — a neural network trained on text to generate and reason about language |
-| **GGUF** | GPT-Generated Unified Format — file format for quantized llama.cpp models |
-| **UD-IQ4_XS** | Ultra-Dense 4-bit quantization, extra-small variant — a compression scheme reducing model size with minimal quality loss |
-| **Qwen4-35B-A3B** | A 35-billion-parameter Qwen4 model with 3B active parameters (Mixture-of-Experts architecture) |
-| **Context size** | Maximum number of tokens the model can consider in a single prompt window |
-| **MAXN** | Maximum Performance power mode on Jetson — unlocks all CPU/GPU cores at full clock |
-| **jetson_clocks** | NVIDIA utility that pins CPU, GPU, and memory clocks to their maximum frequencies |
-| **nvpmodel** | NVIDIA power-model command to select Jetson power profiles |
-| **systemd** | Init system and service manager for Linux; manages unit files for startup/shutdown |
-| **oneshot** | A systemd service type that runs
+| **AGX Orin** | NVIDIA's high-performance embedded SoC module targeting edge AI and robotics workloads |
+| **aarch64** | 64-bit ARM processor architecture; the instruction set used by the Jetson's CPU |
+| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
+| **GGUF** | A binary file format for storing large language models, optimised for use with llama.cpp |
+| **IQ4_XS** | A quantisation scheme (4-bit, extra-small) that reduces model memory footprint with minimal quality loss |
+| **RAG** | Retrieval-Augmented Generation — a technique that feeds relevant documents from a vector store into an LLM's context to improve factual accuracy |
+| **Qdrant** | An open-source vector similarity search engine used to store and query document embeddings |
+| **nvgpu** | The NVIDIA GPU kernel driver on Tegra/Jetson platforms |
+| **MAXN** | The highest power mode on Jetson devices, unlocking all CPU/GPU cores at maximum frequency |
+| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to their maximum supported frequencies for deterministic performance |
+| **nvpmodel** | NVIDIA command-line tool to switch between predefined power modes on Jetson hardware |
+| **systemd** | The init
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:06 AM EST.*
