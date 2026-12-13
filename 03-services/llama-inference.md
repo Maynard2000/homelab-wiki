@@ -29,78 +29,69 @@ This design ensures that simple queries are handled efficiently while complex ta
 
 | Setting | Value |
 |---------|-------|
-| LLM_HOST | 127.0.0.1 |
-| LLM_PORT | 8080 |
-| MODEL | qwen2.5-coder-14b |
-| ORIN_NANO_MODEL | /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf |
-| ORIN_HOST | 192.168.1.128 |
-| ORIN_NANO_HOST | 192.168.1.116 |
-| ROUTER_URL | http://192.168.1.116:8085/v1 |
-| ORIN_LLM_URL | http://192.168.1.128:8080/v1 |
-| VISION_URL | http://192.168.1.128:8082/v1/chat/completions |
-| STT_URL | http://192.168.1.116:8001/v1/audio/transcriptions |
-| TTS_URL | http://192.168.1.116:8880/v1/audio/speech |
-| RAG_URL | http://192.168.1.128:8002 |
-| SSH_USER | ubuntu |
-| SSH_KEY_PATH | <redacted> |
-| PXE_HOST | 127.0.0.1 |
-| PXE_HTTP_PORT | 8081 |
-| MAPPER_URL | http://192.168.1.116:8003 |
-| Z170N_LLM_URL | http://192.168.1.103:8080/v1 |
+| LLM_HOST | `127.0.0.1` |
+| LLM_PORT | `8080` |
+| MODEL | `qwen2.5-coder-14b` |
+| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| ORIN_HOST | `192.168.1.128` |
+| ORIN_NANO_HOST | `192.168.1.116` |
+| ROUTER_URL | `http://192.168.1.116:8085/v1` |
+| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
+| VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
+| STT_URL | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS_URL | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG_URL | `http://192.168.1.128:8002` |
+| SSH_USER | `ubuntu` |
+| SSH_KEY_PATH | `<redacted>` |
+| PXE_HOST | `127.0.0.1` |
+| PXE_HTTP_PORT | `8081` |
+| MAPPER_URL | `http://192.168.1.116:8003` |
+| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| LLM_HOST | 127.0.0.1 |
-| LLM_PORT | 8080 |
-| MODEL | qwen2.5-coder-7b |
-| ORIN_NANO_MODEL | /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf |
-| ORIN_HOST | 192.168.1.128 |
-| ORIN_NANO_HOST | 192.168.1.116 |
-| ROUTER_URL | http://192.168.1.116:8085/v1 |
-| ORIN_LLM_URL | http://192.168.1.128:8080/v1 |
-| VISION_URL | http://192.168.1.128:8082/v1/chat/completions |
-| STT_URL | http://192.168.1.116:8001/v1/audio/transcriptions |
-| TTS_URL | http://192.168.1.116:8880/v1/audio/speech |
-| RAG_URL | http://192.168.1.128:8002 |
-| SSH_USER | ubuntu |
-| SSH_KEY_PATH | <redacted> |
-| PXE_HOST | 127.0.0.1 |
-| PXE_HTTP_PORT | 8081 |
-| MAPPER_URL | http://192.168.1.116:8003 |
-| Z170N_LLM_URL | http://192.168.1.103:8080/v1 |
+| LLM_HOST | `127.0.0.1` |
+| LLM_PORT | `8080` |
+| MODEL | `qwen2.5-coder-7b` |
+| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| ORIN_HOST | `192.168.1.128` |
+| ORIN_NANO_HOST | `192.168.1.116` |
+| ROUTER_URL | `http://192.168.1.116:8085/v1` |
+| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
+| VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
+| STT_URL | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS_URL | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG_URL | `http://192.168.1.128:8002` |
+| SSH_USER | `ubuntu` |
+| SSH_KEY_PATH | `<redacted>` |
+| PXE_HOST | `127.0.0.1` |
+| PXE_HTTP_PORT | `8081` |
+| MAPPER_URL | `http://192.168.1.116:8003` |
+| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| LLM_HOST | 127.0.0.1 |
-| LLM_PORT | 8080 |
-| MODEL | qwen4-35b-a3b-ud-iq4_xs |
-| ORIN_NANO_MODEL | /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf |
-| ORIN_HOST | 192.168.1.128 |
-| ORIN_NANO_HOST | 192.168.1.116 |
-| ROUTER_URL | http://192.168.1.116:8085/v1 |
-| ORIN_LLM_URL | http://192.168.1.128:8080/v1 |
-| VISION_URL | http://192.168.1.128:8082/v1/chat/completions |
-| STT_URL | http://192.168.1.116:8001/v1/audio/transcriptions |
-| TTS_URL | http://192.168.1.116:8880/v1/audio/speech |
-| RAG_URL | http://192.168.1.128:8002 |
-| SSH_USER | ubuntu |
-| SSH_KEY_PATH | <redacted> |
-| PXE_HOST | 127.0.0.1 |
-| PXE_HTTP_PORT | 8081 |
-| MAPPER_URL | http://192.168.1.116:8003 |
-| Z170N_LLM_URL | http://192.168.1.103:8080/v1 |
-
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
-
-### Ports
-
-| Host | Port | Service |
-|------|------|---------|
-| orin-nano | 8
+| LLM_HOST | `127.0.0.1` |
+| LLM_PORT | `8080` |
+| MODEL | `qwen4-35b-a3b-ud-iq4_xs` |
+| ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| ORIN_HOST | `192.168.1.128` |
+| ORIN_NANO_HOST | `192.168.1.116` |
+| ROUTER_URL | `http://192.168.1.116:8085/v1` |
+| ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
+| VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
+| STT_URL | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS_URL | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG_URL | `http://192.168.1.128:8002` |
+| SSH_USER | `ubuntu` |
+| SSH_KEY_PATH | `<redacted>` |
+| PXE_HOST | `127.0.0.1` |
+| PXE_HTTP_PORT | `8081` |
+| MAPPER_URL | `http://192.168.1.116:8
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:28 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:08 PM EST.*
