@@ -39,7 +39,7 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
-| OtterWiki | 8080 | `otterwiki.service` |
+| Otterwiki | 8080 | `otterwiki.service` |
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
@@ -49,117 +49,45 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System (NFS) service for file sharing. |
-| Qdrant (vector DB) | 6333 | Vector database for efficient similarity search. |
-| Raphael STT | 8001 | Speech-to-Text (STT) service for voice input. |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
-| Raphael Mapper | 8003 | Mapper service for data mapping and transformation. |
-| OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
-| Raphael Router | 8085 | Router service for request triage and routing. |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service for voice output. |
+| NFS Server | 2049 | Network File System Server |
+| Qdrant | 6333 | Vector Database |
+| Raphael STT | 8001 | Speech-to-Text Service |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation Service |
+| Raphael Mapper | 8003 | Data Mapping Service |
+| Otterwiki | 8080 | Wiki Service |
+| Raphael Router | 8085 | Request Router Service |
+| Raphael TTS | 8880 | Text-to-Speech Service |
 
 ### Systemd
 
-orin-nano uses systemd to manage services. Each service is defined in a separate unit file located in `/etc/systemd/system/`. For example, the `raphael-stt.service` unit file might look like this:
+All services are managed via systemd units. Here are some key units:
 
-```ini
-[Unit]
-Description=Raphael STT Service
-After=network.target
-
-[Service]
-User=maynard
-Group=maynard
-ExecStart=/usr/bin/python3 /opt/raphael-stt/app.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-To start, stop, or enable a service, use the following commands:
-
-```sh
-sudo systemctl start raphael-stt.service
-sudo systemctl stop raphael-stt.service
-sudo systemctl enable raphael-stt.service
-```
+- `nfs-kernel-server.service`: Manages the NFS server.
+- `qdrant.service`: Manages the Qdrant vector database.
+- `raphael-stt.service`: Manages the Raphael STT service.
+- `raphael-rag.service`: Manages the Raphael RAG service.
+- `raphael-mapper.service`: Manages the Raphael Mapper service.
+- `otterwiki.service`: Manages the Otterwiki service.
+- `raphael-router.service`: Manages the Raphael Router service.
+- `raphael-tts.service`: Manages the Raphael TTS service.
 
 ### Playbooks
 
-Ansible playbooks are used to automate the deployment and configuration of services on orin-nano. The `migrate-tier0-to-orin-nano.yml` playbook is an example of a playbook that deploys Tier-0 services (STT, TTS, and RAG) on orin-nano. Here is a snippet of the playbook:
+Playbooks are used to automate the deployment and configuration of services on the orin-nano. Here are some key playbooks:
 
-```yaml
-- name: Deploy Tier-0 Sensory, Voice, and RAG Sidecars on Orin Nano
-  hosts: orin-nano
-  become: true
-  vars:
-    multimodal_root: /opt/raphael-multimodal
-    kokoro_dir: /opt/raphael-multimodal/tts/kokoro
-    rag_root: /opt/raphael-rag
-    stt_port: 8001
-    tts_port: 8880
-    qdrant_port: 6333
-    rag_api_port: 8002
-
-  tasks:
-    - name: Install system audio and Python dependencies
-      ansible.builtin.apt:
-        name:
-          - python3-venv
-          - python3-pip
-          - ffmpeg
-          - libsndfile1
-          - curl
-        state: present
-        update_cache: true
-
-    - name: Create Tier-0 directory structure on Orin Nano NVMe
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        owner: maynard
-        group: maynard
-        mode: "0755"
-      loop:
-        - "{{ multimodal_root }}"
-        - "{{ multimodal_root }}/stt"
-        - "{{ multimodal_root }}/tts"
-        - "{{ kokoro_dir }}"
-        - "{{ rag_root }}"
-        - "{{ rag_root }}/qdrant_storage"
-        - "{{ rag_root }}/cache"
-
-    - name: Create isolated Python venv for STT and TTS sidecars
-      ansible.builtin.command:
-        cmd: python3 -m venv {{ multimodal_root }}/venv
-        creates: "{{ multimodal_root }}/venv/bin/pip"
-
-    - name: Install faster-whisper, kokoro-onnx, and FastAPI server packages
-      ansible.builtin.pip:
-        name:
-          - fastapi
-          - uvicorn[standard]
-          - python-multipart
-          - faster-whisper
-          - kokoro-onnx
-          - onnxruntime
-          - soundfile
-          - numpy
-        virtualenv: "{{ multimodal_root }}/venv"
-```
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on the orin-nano.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
-- **Qdrant**: An open-source vector database designed for efficient similarity search.
+- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
+- **Qdrant**: An open-source vector database that allows efficient storage and retrieval of high-dimensional data.
 - **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generation-based models to produce more accurate and context-aware responses.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to improve the quality of generated text.
 - **TTS (Text-to-Speech)**: The process of converting text into spoken language.
 - **Systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
 
 These components and concepts are essential for understanding the architecture and operation of the orin-nano compute node in the homelab.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:33 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:11 AM EST.*
