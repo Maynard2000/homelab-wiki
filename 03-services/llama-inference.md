@@ -45,30 +45,31 @@ The router also hosts adjacent services: STT on port `8001`, TTS on port `8880`,
 | Model | Qwen2.5-Coder-7B |
 | API port | `8080` |
 | LLM URL | `http://192.168.1.103:8080/v1` |
+| GPU layers | `--n-gpu-layers 99` (full offload) |
 
-The Z170N runs `llama-server` with `--n-gpu-layers 99` (full offload), `--parallel 1`, `--jinja` chat template, and `q8_0` KV-cache quantization. Context size is set via the `ctx_size` variable in the Ansible playbook. The systemd unit is `llama-server.service`, configured with `Restart=always` and `RestartSec=5`.
+The Ansible playbook `tune-z170n-coder.yml` manages this service. Key `llama-server` flags include `--ctx-size` (templated), `--parallel 1`, `--jinja`, `--chat-template-file`, `--cache-type-k q8_0`, `--cache-type-v q8_0`, and `-fa on` (Flash Attention). The service alias is `qwen2.5-coder-14b` in the template, though the detected running model is `qwen2.5-coder-7b`.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified) |
+| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
 | Model | Qwen4-35B-A3B-UD-IQ4_XS |
 | Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
 | API port | `8080` |
 | LLM URL | `http://192.168.1.128:8080/v1` |
 
-The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`) alongside the inference server. A vision model (`Qwen2.5-VL-7B`) is available on-demand via systemd socket activation on port `8082`.
+The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`). A vision model (`Qwen2.5-VL-7B`) is available on-demand via systemd socket activation on port `8082`.
 
 ### Triage Classification Logic
 
-The `classify_tier()` function uses a layered decision tree:
+`classify_tier()` uses a layered decision cascade:
 
 1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
-2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "ansible", "playbook", "systemd" → STRATEGY.
+2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "ansible", "playbook", "systemd".
 3. **Short-prompt heuristic** — ≤ 4 words with no known target names → CHAT.
 4. **Tool keywords** — "hardware", "status", "health", "restart", "deploy", "git", "rag", "wiki", etc. → CODE.
-5. **3B model fallback** — sends truncated prompt (500 chars) to the Tier-0 model with `max_tokens: 6`, `temperature: 0.0`, and a 2.5 s timeout.
+5. **3B model fallback** — sends first 500 chars to the Tier-0 model with `max_tokens: 6`, `temperature: 0.0`, 2.5 s timeout.
 6. **Default** — falls back to STRATEGY if strategy keywords match, otherwise CODE.
 
 ---
@@ -79,9 +80,9 @@ The `classify_tier()` function uses a layered decision tree:
 
 | Service | Host | Port |
 |---------|------|------|
-| Tier-0 Router | `orin-nano` | `8085` |
-| Tier-1 LLM | `maynard-Z170N-Gaming-5` | `8080` |
-| Tier-2 LLM | `agx-orin` | `8080` |
+| Router (Tier-0) | `orin-nano` | `8085` |
+| LLM (Tier-1) | `maynard-Z170N-Gaming-5` | `8080` |
+| LLM (Tier-2) | `agx-orin` | `8080` |
 | Vision (on-demand) | `agx-orin` | `8082` |
 | STT | `orin-nano` | `8001` |
 | TTS | `orin-nano` | `8880` |
@@ -91,14 +92,13 @@ The `classify_tier()` function uses a layered decision tree:
 
 ### Systemd & Ansible
 
-All `llama-server` instances run as systemd services (`llama-server.service`) with `WantedBy=multi-user.target`. The Z170N playbook (`tune-z170n-coder.yml`) templates the unit file with:
+Each `llama-server` instance runs as a systemd service (`llama-server.service`) with `Restart=always` and `RestartSec=5`. The Z170N playbook (`tune-z170n-coder.yml`) templates the unit file with variables for `service_user`, `llama_bin`, `model_path`, `bind_host`, `bind_port`, `ctx_size`, and `template_path`. A handler triggers `daemon_reload` and service restart on config changes.
 
-- `ExecStart` pointing to the `llama_bin` binary with `-m {{ model_path }}`, `--host {{ bind_host }}`, `--port {{ bind_port }}`.
-- `--n-gpu-layers 99` for full GPU offload.
-- `--cache-type-k q8_0 --cache-type-v q8_0` for KV-cache quantization.
-- `-fa on` for Flash Attention.
-- `--alias qwen2.5-coder-14b` (or current model alias).
-- A handler `
+### Environment Configuration
+
+All endpoints are defined in `config.py` with `.env` overrides. Key variables:
+
+- `ROUTER_URL` — defaults to
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:36 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:16 AM EST.*
