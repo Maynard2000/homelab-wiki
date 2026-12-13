@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab utilizes **Ansible** as its primary configuration management and deployment engine. All playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+The homelab leverages **Ansible** as its primary configuration management and deployment engine. All playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
 
 Two deployment tiers are defined:
 
@@ -24,59 +24,77 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 
 The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-### Playbooks
+### Playbook Structure
 
 Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
-- `otterwiki.yml` — Deploys and configures OtterWiki.
-- `pihole.yml` — Installs and configures Pi-hole.
-- `home-assistant.yml` — Deploys and configures Home Assistant.
+- `base.yml` — Base configuration for all nodes.
+- `production.yml` — Production-specific configurations.
+- `sandbox.yml` — Sandbox-specific configurations.
+- `services.yml` — Deployment of services like Nginx, PostgreSQL, etc.
 
-### Roles
+### Role Structure
 
 Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
 
-- `otterwiki` — Manages OtterWiki installation and configuration.
-- `pihole` — Manages Pi-hole installation and configuration.
-- `home-assistant` — Manages Home Assistant installation and configuration.
+- `common` — Common configurations for all nodes.
+- `production` — Production-specific configurations.
+- `sandbox` — Sandbox-specific configurations.
+- `services` — Deployment of services like Nginx, PostgreSQL, etc.
 
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22
-- **HTTP:** 80
-- **HTTPS:** 443
-- **Home Assistant:** 8123
-- **Pi-hole:** 53, 80, 443
+- **SSH** (`22`) — Used for Ansible control and management.
+- **HTTP/HTTPS** (`80`, `443`) — Used for web services.
+- **Nginx** (`8080`) — Used for reverse proxying.
+- **PostgreSQL** (`5432`) — Used for database services.
 
-### systemd
+### Systemd Services
 
-Systemd services are managed by Ansible playbooks. Key services include:
+- **Nginx** — `nginx.service`
+- **PostgreSQL** — `postgresql.service`
 
-- `otterwiki.service` — Manages OtterWiki service.
-- `pihole.service` — Manages Pi-hole service.
-- `home-assistant.service` — Manages Home Assistant service.
+### Playbook Deployment
 
-### Playbooks
+To deploy a playbook, use the following command:
 
-Playbooks are executed using the `ansible-playbook` command. Key commands include:
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/production.yml
+```
 
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki.
-- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/pihole.yml` — Deploys Pi-hole on sandbox nodes.
+To deploy a sandbox playbook, use the following command:
+
+```bash
+ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/sandbox.yml
+```
+
+### Example Playbook
+
+Here is an example playbook for deploying Nginx:
+
+```yaml
+---
+- name: Deploy Nginx
+  hosts: all
+  become: yes
+  roles:
+    - common
+    - production
+    - services
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that defines the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that defines a set of tasks to be executed on one or more hosts.
-- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
-- **HTTP:** A protocol for transmitting data over the web.
-- **HTTPS:** A secure version of HTTP that encrypts data transmitted over the web.
-- **Home Assistant:** An open-source home automation platform that allows users to control their smart home devices from a web interface.
-- **Pi-hole:** An open-source network-level ad blocker that protects devices on a network from unwanted ads and trackers.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory** — A list of managed hosts and their associated variables.
+- **Playbook** — A YAML file that defines a set of tasks to be executed on one or more hosts.
+- **Role** — A set of tasks, variables, and files that can be reused across multiple playbooks.
+- **Systemd** — A system and service manager for Linux operating systems.
+- **SSH** — A network protocol for secure remote login and command-line access to computer systems.
+- **Nginx** — An open-source web server and reverse proxy server.
+- **PostgreSQL** — An open-source object-relational database system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:09 PM EST.*
