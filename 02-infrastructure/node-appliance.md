@@ -53,14 +53,17 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs)
 
-- **OpenRC**: Open-RC is a service management system for Unix-like operating systems, similar to systemd but with a different approach and design philosophy.
-- **dnsmasq**: dnsmasq is a lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: iptables is a packet filtering system for the Linux kernel, used to configure network traffic rules.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **OpenRC**: A service management system for Unix-like operating systems, similar to systemd but with a simpler design.
+- **SSH**: Secure Shell, a network protocol providing secure encrypted communication between two networked computers.
+- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **iptables**: A table-based firewall utility for Linux, allowing for the configuration of network traffic rules.
 
 ## RAG Knowledge Hits
 
-- **RAG**: RAG stands for Retrieval-Augmented Generation, a technique used in natural language processing to improve the quality of generated text by incorporating information from a retrieval system.
-- **Inventory**: An inventory is a list or record of items, often used in homelab management to keep track of hardware and software assets.
+- **RAG**: Represents the three pillars of the system: **R**ecommendations, **A**nalysis, and **G**eneration.
+- **Inventory**: A list of all the resources in the homelab, including hardware, software, and network configurations.
+- **IAC**: Infrastructure as Code, a method of managing infrastructure using code, typically through configuration management tools like Ansible.
 
 ## Canonical Git Files
 
@@ -199,6 +202,9 @@ appliance:
     future: active
     drift: none
     loaded_models: []
+```
+
+This configuration ensures that the `appliance` node is set up with the necessary services and packages to function as a lightweight, diskless server in the homelab cluster.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:24 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:06 PM EST.*
