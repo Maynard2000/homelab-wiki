@@ -37,21 +37,30 @@ The `appliance.yml` Ansible playbook installs the following baseline packages vi
 | Disk & FS | `dosfstools`, `e2fsprogs`, `openssl` |
 | Python | `python3`, `py3-pip`, `py3-virtualenv` |
 
-### User & Privileges
+### Sudoers Configuration
 
-The playbook configures the `maynard` user with passwordless sudo access. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory, then writes a dedicated file at `/etc/sudoers.d/wheel` granting both `maynard` and the `wheel` group full `NOPASSWD: ALL` sudo rights. The `!requiretty` default is set so that automated scripts and Ansible tasks can execute sudo commands without a controlling terminal.
+The playbook enforces two critical sudo settings:
+
+1. **`/etc/sudoers`** — ensures the `#includedir /etc/sudoers.d` directive is present, validated with `visudo -cf`.
+2. **`/etc/sudoers.d/wheel`** — grants passwordless sudo to user `maynard` and the `wheel` group:
+
+```
+Defaults:maynard !requiretty
+maynard ALL=(ALL:ALL) NOPASSWD: ALL
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL
+```
+
+This allows remote Ansible execution and interactive admin access without password prompts.
 
 ### OpenRC Services
 
-Unlike systemd-based nodes, `appliance` manages services through **OpenRC**. The playbook enables and starts three essential services:
+The playbook enables and starts three essential OpenRC services:
 
 | Service | Purpose |
 |---|---|
 | `sshd` | Remote SSH access |
-| `acpid` | ACPI event handling |
-| `syslog` | System logging |
-
-No additional services are currently registered or running. The node's service list (`defined`, `detected`, and `future`) is empty in the inventory, confirming it operates as a bare utility box with no active workloads.
+| `acpid` | ACPI event handling (power events) |
+| `syslog` | System logging daemon |
 
 ---
 
@@ -59,29 +68,29 @@ No additional services are currently registered or running. The node's service l
 
 ### Ansible Playbook
 
-The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook performs three categories of tasks:
+The node is configured via `appliance.yml`, an Ansible playbook targeting `hosts: appliance` with `become: true` (root escalation). The playbook runs three tasks in sequence:
 
-1. **Package installation** — Uses `community.general.apk` to install all baseline packages with cache update.
-2. **Sudo configuration** — Ensures the sudoers drop-in directory exists and writes the `wheel` sudoers file with validation via `visudo -cf`.
-3. **Service enablement** — Loops over `sshd`, `acpid`, and `syslog` to enable and start each via the `ansible.builtin.service` module (which maps to OpenRC on Alpine).
+1. **Package installation** — uses `community.general.apk` module to install all baseline packages with `update_cache: true`.
+2. **Sudoers hardening** — uses `ansible.builtin.lineinfile` and `ansible.builtin.copy` to enforce sudo rules.
+3. **Service enablement** — uses `ansible.builtin.service` to enable and start `sshd`, `acpid`, and `syslog`.
 
-### Inventory & Endpoint
+### Service Bringup
 
-The node's endpoint details (IP address, SSH port, FQDN) are resolved from the inventory at `${INVENTORY.appliance.*}`. The node is marked `registered: true` and is selectable as a target in the **Service Bringup SOP** for deploying new services when resource requirements are minimal.
+Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new services. When deploying a service here, follow the standard procedure:
+
+1. Select `appliance` as the target node.
+2. Create the service directory at `/opt/<service>`.
+3. Deploy service files and configure the appropriate init system.
+
+**Important:** Since `appliance` runs OpenRC (not systemd), service units must use OpenRC init scripts or runit-style supervision, not systemd unit files. The standard systemd unit pattern used on other nodes (e.g., `deploy_mapper.yml`) does not apply here.
+
+### Ports & Network
+
+No services are currently registered on `appliance`, so no ports are formally allocated. The node's SSH port is defined in the inventory (`${INVENTORY.appliance.ssh_port}`). When a future service is deployed (e.g., SeaweedFS volume server), port availability must be verified per the SOP before binding.
 
 ### Drift Status
 
-The node reports **no drift** — its defined, detected, and future states all show `active`. There are no loaded models or running services, consistent with its role as a minimal utility node.
-
-### Future Deployment Path
-
-When the `seaweedfs-volume` role is activated, the node will require:
-- SeaweedFS binary installation
-- An OpenRC service unit for the volume server
-- Port configuration for SeaweedFS data/serving ports
-- Local or network-attached storage provisioning
-
-This has not been implemented. Until then, the node remains a clean, minimal base ready for lightweight network tasks or as a staging target for small services per the bringup SOP.
+The node reports **zero drift** — defined, detected, and future states are all aligned. No loaded models are present, consistent with its utility-only role.
 
 ---
 
@@ -89,18 +98,21 @@ This has not been implemented. Until then, the node remains a clean, minimal bas
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for OS-level power management and hardware event handling. |
-| **APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` or `dnf`. |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System — translates domain names to IP addresses; `dnsmasq` provides lightweight DNS/DHCP. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `appliance.homelab.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor for parallel computation, often used for AI/ML workloads. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distros, as an alternative to systemd. |
-| **SOP** | Standard Operating Procedure — a documented step-by-step process for performing routine operations. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **systemd** | The dominant init system and service manager on most modern Linux distributions; not used on Alpine. |
-| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word (e.g., DNS, SSH). |
-| **VRAM** | Video RAM — memory on a GPU, critical for loading large AI models. |
+| **ACPI** | Advanced Configuration and Power Interface — standard for power management and hardware event reporting |
+| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and busybox |
+| **Ansible** | An automation tool that uses YAML playbooks to configure and manage remote machines over SSH |
+| **APK** | Alpine Package Keeper — the package manager for Alpine Linux |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to network devices |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **Drift** | A mismatch between defined (intended) state and detected (actual) state on a node |
+| **GPU** | Graphics Processing Unit — specialized hardware for parallel computation and AI inference |
+| **Init system** | The first process started at boot that manages other services (e.g., systemd, OpenRC) |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distros |
+| **SeaweedFS** | A distributed file system designed for storing large amounts of small files |
+| **SOP** | Standard Operating Procedure — a documented step-by-step process for routine operations |
+| **Sudoers** | Configuration file(s) controlling which users can run commands as root |
+| **systemd** | The dominant init system on most modern Linux distributions; uses unit files for service management |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation like DNS, GPU, or SOP |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:34 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:13 AM EST.*
