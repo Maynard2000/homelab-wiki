@@ -23,41 +23,143 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### Inventory Management
 
-The inventory is managed using `inventory.json`, which details each node's configuration and status. This file is used by the Infrastructure as Code (IaC) repository to provision and manage resources.
+The inventory is managed using a JSON file (`inventory.json`) that lists all nodes in the homelab. Each node has details such as hostname, IP, OS, architecture, hardware, and resource usage.
 
-### Profile Configuration
+```json
+{
+  "updated_utc": "2026-12-13T15:21:53Z",
+  "nodes": [
+    {
+      "hostname": "orin-nano",
+      "ip": "192.168.1.116",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "maynard-Z170N-Gaming-5",
+      "ip": "192.168.1.103",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+      "ram_gb": 15.1,
+      "gpu": "NVIDIA GeForce GTX 1080 Ti",
+      "docker": false,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "ai-master",
+      "ip": "192.168.1.102",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
+      "ram_gb": 15.0,
+      "gpu": "none",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    }
+  ]
+}
+```
 
-The `profile_infra.yaml` file defines the configuration for each node, including hardware specifications, roles, and services. This file is used by the IaC repository to ensure that each node is provisioned with the correct resources and services.
+### Configuration Files
 
-### Configuration Script
+The configuration for each node is managed using a YAML file (`profile_infra.yaml`). This file specifies the roles, services, and hardware specifications for each node.
 
-The `config.py` script loads environment variables and sets up configuration parameters for the AI inference system. This script is used by the control plane to route requests to the appropriate inference backend.
+```yaml
+schema_version: '1.0'
+inventory_source: ~/homelab-iac/inventory.json
+iac_repo: ~/homelab-iac
+inventory_snapshot: '2026-12-03T13:50:21Z'
+state_semantics:
+  defined: Operator-authored intent; authoritative.
+  detected: Machine-observed reality; read-only, refreshed by discovery.
+  future: Planned work; excluded from drift calculations.
+nodes:
+  orin-nano:
+    registered: false
+    endpoint:
+      address: ${INVENTORY.orin-nano.ip}
+      ssh_port: ${INVENTORY.orin-nano.ssh_port}
+      fqdn: ${INVENTORY.orin-nano.fqdn}
+    hardware_specs:
+      model: NVIDIA Jetson AGX Orin Developer Kit
+      arch: aarch64
+      soc: NVIDIA Jetson AGX Orin
+      memory_gb: ${INVENTORY.orin-nano.ram_gb}
+      accelerator: Orin (nvgpu)
+      os: ${INVENTORY.orin-nano.os}
+      init: ${INVENTORY.orin-nano.init}
+      docker: ${INVENTORY.orin-nano.docker}
+    roles:
+      defined:
+      - tier-2-deep-strategist
+      - edge-ai-worker
+      detected: []
+      future:
+      - vision-inference
+      - ml-offload
+    services:
+      defined:
+      - name: qdrant
+        port: '6333'
+        unit: qdrant.service
+        state: enabled
+      - name: raphael-rag
+        port: '8002'
+        unit: raphael-rag.service
+        state: enabled
+      - name: llama-server
+        port: '8080'
+        unit: llama-server.service
+        state: enabled
+      detected: []
+      future:
+      - name: vision-model
+        port: ${INVENTORY.orin-nano.services.vision.port}
+        unit: ${INVENTORY.orin-nano.services.vision.unit}
+        state: on-demand
+    status:
+      defined: active
+      detected: unreachable
+      future:
+```
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+### Environment Variables
 
-### Ports
+The environment variables are managed using a `.env` file. This file contains configuration settings for the application, such as the host and port for the inference server.
 
-- **Tier-0 (orin-nano)**: 8080 (LLM)
-- **Tier-1 (maynard-Z170N-Gaming-5)**: 8080 (LLM)
-- **Tier-2 (agx-orin)**: 8002 (RAG), 8080 (LLM)
+```python
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 
-### Systemd Services
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
-- `qdrant.service`: Runs the Qdrant vector database.
-- `raphael-rag.service`: Runs the RAG pipeline.
-- `llama-server.service`: Runs the LLaMA language model server.
+LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
+LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
+API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
+MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
 
-### Playbooks
-
-The deployment is managed using Ansible playbooks, which automate the provisioning and configuration of each node. The playbooks are stored in the `~/homelab-iac` repository and are executed using the `ansible-playbook` command.
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-- **VRAM**: Video RAM, used for storing graphics data and temporary data during rendering.
-- **Qdrant**: An open-source vector database that stores and retrieves vectors efficiently.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generative models to improve performance.
-- **LLM**: Large Language Model, a type of deep learning model that has been trained on a large corpus of text to understand and generate human-like text.
-- **PXE**: Preboot Execution Environment, a network boot protocol that allows a computer to boot from a network instead of a local hard drive.
+# Actual model identifiers reported by each inference server.
+ORIN_NANO_MODEL = os.getenv(
+    "ORIN_NANO_MODEL",
+    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+)
+Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
+ORIN_MODEL = os.getenv(
+    "ORIN_MODEL",
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:12 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:52 PM EST.*
