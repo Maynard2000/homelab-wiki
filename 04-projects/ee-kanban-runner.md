@@ -35,49 +35,46 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Inventory Setup
 
-The entire deployment is driven by a single Ansible inventory file. Copy the provided example and set four key variables:
-
-| Variable | Purpose |
-|---|---|
-| `ansible_host` | Target hostname or IP |
-| `ansible_user` | SSH user on target |
-| `kanban_port` | Port for the Kanban UI (default `8088`) |
-| workspace paths | Filesystem locations for project repos |
+All deployment is driven through an Ansible inventory file. Copy the provided example and fill in your target host details:
 
 ```bash
 cp inventory.example.yml inventory.yml
-# Edit inventory.yml with your values
 ```
+
+| Key | Purpose |
+|-----|---------|
+| `ansible_host` | Target hostname or IP |
+| `ansible_user` | SSH user for deployment |
+| `kanban_port` | Port for the Kanban UI (default `8088`) |
+| Workspace paths | Filesystem locations for project repos |
 
 ### API Endpoints
 
-The server exposes three primary REST endpoints:
+The server exposes three core REST endpoints:
 
 | Endpoint | Function |
-|---|---|
+|----------|----------|
 | `/api/lint` | Server-side HTML/JS linting |
 | `/api/git/init` | Initialize per-project Git repos |
 | `/api/project/archive` | Archive completed projects |
 
 ### LLM Backend
 
-The runner is **LLM-agnostic**. On first launch, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
+The runner is **LLM-agnostic**. On first launch, navigate to `http://<ansible_host>:8088` and enter your OpenAI-compatible LLM endpoint URL(s) in the top bar. This means you can point it at:
 
-- Cloud providers (OpenAI, Anthropic via proxy, etc.)
-- Local inference servers (Ollama, vLLM, llama.cpp)
-- Any endpoint that implements the OpenAI chat completions API
+- Cloud providers (OpenAI, Azure OpenAI, etc.)
+- Local inference servers (Ollama, vLLM, llama.cpp servers)
+- Any service exposing an OpenAI-compatible `/v1/chat/completions` API
 
-No code changes are needed to swap backends — the URL is a runtime configuration.
+No code changes are needed to swap backends — just update the URL in the UI.
 
 ### Task Decomposition Pipeline
 
-Every work item flows through three mandatory stages:
+Every task on the Kanban board flows through three mandatory stages:
 
 1. **Architect** — The AI generates a high-level design document for the task.
 2. **Gate** — A validation checkpoint reviews the architecture before any code is written. This prevents wasted implementation effort on flawed designs.
-3. **Atomic Dev Decomposition** — The approved design is broken into small, isolated units. Each unit gets its own **per-function unit test** and passes through a **behavioral sandbox QA** layer (rendered in an `<iframe>`) before it can be promoted.
-
-This pipeline enforces test-driven discipline on hardware-adjacent software work, ensuring that nothing ships without passing both static and behavioral checks.
+3. **Atomic Dev Decomposition** — The approved design is broken into small, isolated units. Each unit gets its own per-function unit test and behavioral sandbox QA via `<iframe>`, ensuring correctness at the atomic level before integration.
 
 ---
 
@@ -91,51 +88,53 @@ Deployment is a single command:
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-This playbook handles all server provisioning on the target host. No manual setup steps are required beyond having SSH access and Ansible installed on your control node.
+This playbook handles all server provisioning, file placement, and service startup on the target host. No manual steps are required beyond inventory configuration.
 
 ### Port & Access
 
 | Item | Value |
-|---|---|
-| Default port | `8088` (configurable via `kanban_port`) |
+|------|-------|
+| Default port | `8088` |
 | Access URL | `http://<ansible_host>:8088` |
 | Protocol | HTTP / REST |
 
-After deployment, open the URL in a browser, enter your LLM endpoint URL(s) in the top bar, and the board is ready for use.
+The port is configurable via the `kanban_port` key in your inventory file.
 
 ### State Management
 
-State is stored entirely in **per-project Git repositories** on the host filesystem. This means:
+State is stored entirely in **per-project Git repositories** on the host filesystem. This design choice means:
 
-- No database server to maintain
-- Full version history for free via Git
-- Projects can be archived via `/api/project/archive`
-- Workspace paths are set in the inventory file
+- No external database dependency
+- Full version history for every project
+- Easy backup via standard Git workflows
+- Portability — copy the workspace directory to migrate
 
-### Hardware Telemetry Integration
+### Hardware Context
 
-The homelab infrastructure includes hardware monitoring hooks (via `metrics_ring.py`) that read GPU load, power draw (INA3221 sensors), and thermal zone data from Linux sysfs paths. These can feed into the Kanban board's hardware validation workflows, particularly during DVT and PVT phases where thermal and power characteristics are critical acceptance criteria.
+In the homelab, this platform runs alongside hardware test infrastructure. The `metrics_ring.py` component on lab-runner nodes collects GPU load, power draw (via INA3221 sensors), and thermal zone data from `/sys` filesystem paths, feeding real-time hardware telemetry into the workflow. This enables hardware validation tasks to be informed by live device metrics during EVT/DVT/PVT cycles.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase testing to confirm the design meets specs |
-| **PVT** | Production Validation Test — final phase ensuring the design works at production scale |
-| **Kanban** | Visual task management board with columns representing workflow stages |
-| **TDD** | Test-Driven Development — writing tests before (or alongside) code to enforce correctness |
-| **LLM** | Large Language Model — AI model capable of generating text/code (e.g., GPT, Llama) |
-| **REST** | Representational State Transfer — standard API style using HTTP methods |
-| **Ansible** | Automation tool that provisions and configures servers via YAML playbooks |
+| Term | Definition |
+|------|------------|
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design functionality |
+| **DVT** | Design Validation Test — mid-phase testing with production-like materials |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
+| **Kanban** | Visual workflow board with columns representing task stages |
+| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation |
+| **LLM** | Large Language Model — AI model capable of text generation and reasoning |
+| **REST** | Representational State Transfer — API style using HTTP verbs on URLs |
+| **Ansible** | Automation tool for provisioning and configuring servers via YAML playbooks |
+| **QA** | Quality Assurance — systematic testing to verify correctness |
+| **Sandbox** | Isolated environment for running untrusted or test code safely |
 | **Git** | Distributed version control system for tracking code changes |
-| **Sandbox QA** | Isolated testing environment where code runs without affecting production |
-| **Architect → Gate → Atomic Dev** | Three-stage pipeline: design, validate design, then decompose into testable units |
-| **OpenAI-compatible endpoint** | Any API server that accepts the same request format as OpenAI's chat API |
-| **sysfs** | Linux virtual filesystem exposing kernel and hardware device information |
-| **INA3221** | Hardware power monitor chip readable via I²C sensors on the homelab |
+| **API** | Application Programming Interface — defined way for software components to communicate |
+| **Gate** | A checkpoint that blocks progress until validation criteria are met |
+| **Atomic** | Indivisible — a task unit small enough to be tested in isolation |
+| **INA3221** | Texas Instruments power monitor IC used for current/voltage sensing |
+| **GPU** | Graphics Processing Unit — parallel compute hardware used for AI inference |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:22 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:00 AM EST.*
