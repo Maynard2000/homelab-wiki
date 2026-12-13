@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab utilizes **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+The homelab leverages **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
 
 Two deployment tiers are defined:
 
@@ -26,15 +26,15 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
+Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
 - `nginx.yml` — Configures Nginx on production nodes.
-- `docker-compose.yml` — Deploys Docker containers on production nodes.
-- `otterwiki.yml` — Migrates OtterWiki from one node to another.
+- `docker.yml` — Manages Docker containers on all nodes.
+- `otterwiki.yml` — Deploys and configures OtterWiki on sandbox nodes.
 
 ### Roles
 
-Roles are stored in `~/homelab-iac/roles/` and are reusable components for common tasks. Key roles include:
+Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
 
 - `nginx` — Installs and configures Nginx.
 - `docker` — Installs and configures Docker.
@@ -44,35 +44,39 @@ Roles are stored in `~/homelab-iac/roles/` and are reusable components for commo
 
 ### Ports
 
-- **SSH:** 22 (default)
+- **SSH:** 22
 - **HTTP:** 80
 - **HTTPS:** 443
-- **Docker Registry:** 5000
+- **Nginx:** 8080
 
 ### systemd
 
-Systemd services are managed via `~/homelab-iac/playbooks/services.yml`. Key services include:
+Systemd services are managed by Ansible playbooks. Key services include:
 
-- `nginx.service`
-- `docker.service`
-- `otterwiki.service`
+- `nginx.service` — Nginx web server.
+- `docker.service` — Docker container runtime.
+- `otterwiki.service` — OtterWiki web application.
 
 ### Playbooks
 
 Playbooks are executed using the `ansible-playbook` command. Key commands include:
 
 - `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml` — Deploys Nginx on all production nodes.
-- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml` — Migrates OtterWiki to the sandbox.
+- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki on sandbox nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that lists all the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that contains a series of tasks to be executed on one or more hosts.
+- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
+- **Playbook:** A YAML file that defines a set of tasks to be executed on one or more hosts.
 - **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
 - **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol that provides secure, encrypted communication between two computers.
+- **SSH:** A network protocol that provides secure encrypted communication between two computers.
+- **HTTP:** A protocol for transmitting data over the internet.
+- **HTTPS:** A secure version of HTTP that encrypts the data being transmitted.
+- **Nginx:** An open-source web server and reverse proxy server.
 - **Docker:** An open-source platform for developing, shipping, and running applications in containers.
+- **OtterWiki:** A simple, lightweight wiki system written in Python.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:30 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:11 PM EST.*
