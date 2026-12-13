@@ -21,148 +21,64 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ## Configuration & Components
 
+### Inventory Management
+
+The inventory is managed using `inventory.json` and `profile_infra.yaml`. These files define the hardware, software, and roles of each node in the homelab.
+
+- **inventory.json**: Contains detailed information about each node, including IP address, OS, hardware, and services.
+- **profile_infra.yaml**: Defines the roles and services for each node, including the Qdrant vector database and the RAG pipeline.
+
 ### Configuration Files
 
-#### `inventory.json`
+The configuration is managed using `config.py`, which loads environment variables and sets up the necessary URLs and paths.
 
-This file defines the inventory of nodes in the homelab, including their IP addresses, hardware specifications, and roles.
+- **config.py**: Defines the URLs and paths for each inference server, as well as the SSH user and key path.
 
-```json
-{
-  "updated_utc": "2026-12-13T15:21:53Z",
-  "nodes": [
-    {
-      "hostname": "orin-nano",
-      "ip": "192.168.1.116",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "aarch64",
-      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
-      "ram_gb": 30.0,
-      "gpu": "Orin (nvgpu)",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    },
-    {
-      "hostname": "maynard-Z170N-Gaming-5",
-      "ip": "192.168.1.103",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "x86_64",
-      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
-      "ram_gb": 15.1,
-      "gpu": "NVIDIA GeForce GTX 1080 Ti",
-      "docker": false,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    },
-    {
-      "hostname": "agx-orin",
-      "ip": "192.168.1.128",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "aarch64",
-      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
-      "ram_gb": 30.0,
-      "gpu": "Orin (nvgpu)",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    }
-  ]
-}
-```
+### Control Plane
 
-#### `profile_infra.yaml`
+The control plane is managed using `lab-runner`, which orchestrates the routing and dispatching of inference requests.
 
-This file defines the infrastructure profile for each node, including its roles, services, and hardware specifications.
+- **capability_gate.py**: Determines whether a request needs escalation beyond Tier-0.
+- **router_triage.py**: Classifies incoming prompts and dispatches to the correct inference backend.
+- **history_budget.py**: Manages context window allocation across tiers.
+- **raphael-rag**: Retrieves relevant context from a Qdrant vector database.
 
-```yaml
-schema_version: '1.0'
-inventory_source: ~/homelab-iac/inventory.json
-iac_repo: ~/homelab-iac
-inventory_snapshot: '2026-12-03T13:50:21Z'
-state_semantics:
-  defined: Operator-authored intent; authoritative.
-  detected: Machine-observed reality; read-only, refreshed by discovery.
-  future: Planned work; excluded from drift calculations.
-nodes:
-  agx-orin:
-    registered: false
-    endpoint:
-      address: ${INVENTORY.agx-orin.ip}
-      ssh_port: ${INVENTORY.agx-orin.ssh_port}
-      fqdn: ${INVENTORY.agx-orin.fqdn}
-    hardware_specs:
-      model: NVIDIA Jetson AGX Orin Developer Kit
-      arch: aarch64
-      soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.agx-orin.ram_gb}
-      accelerator: Orin (nvgpu)
-      os: ${INVENTORY.agx-orin.os}
-      init: ${INVENTORY.agx-orin.init}
-      docker: ${INVENTORY.agx-orin.docker}
-    roles:
-      defined:
-      - tier-2-deep-strategist
-      - edge-ai-worker
-      detected: []
-      future:
-      - vision-inference
-      - ml-offload
-    services:
-      defined:
-      - name: qdrant
-        port: '6333'
-        unit: qdrant.service
-        state: enabled
-      - name: raphael-rag
-        port: '8002'
-        unit: raphael-rag.service
-        state: enabled
-      - name: llama-server
-        port: '8080'
-        unit: llama-server.service
-        state: enabled
-      detected: []
-      future:
-      - name: vision-model
-        port: ${INVENTORY.agx-orin.services.vision.port}
-        unit: ${INVENTORY.agx-orin.services.vision.unit}
-        state: on-demand
-    status:
-      defined: active
-      detected: unreachable
-      future:
-```
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
-#### `config.py`
+### Ports
 
-This file contains configuration settings for the AI inference system, including model paths, URLs, and SSH credentials.
+The following ports are used in the homelab:
 
-```python
-import os
-from pathlib import Path
-from dotenv import load_dotenv
+- **8002**: RAG pipeline on `agx-orin`
+- **8080**: Qwen2.5-Coder-7B on `maynard-Z170N-Gaming-5`
+- **8085**: Router triage on `ai-master`
+- **8082**: Vision model on `agx-orin`
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+### systemd
 
-LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
-LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
-API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
-MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
+The following systemd services are used in the homelab:
 
-# Actual model identifiers reported by each inference server.
-ORIN_NANO_MODEL = os.getenv(
-    "ORIN_NANO_MODEL",
-    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
-)
-Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
-ORIN_MODEL = os.getenv(
-    "ORIN_MODEL",
-    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-000
+- **qdrant.service**: Runs the Qdrant vector database on `agx-orin`
+- **raphael-rag.service**: Runs the RAG pipeline on `agx-orin`
+- **llama-server.service**: Runs the LLaMA server on `maynard-Z170N-Gaming-5`
+
+### Playbooks
+
+The following Ansible playbooks are used to deploy and manage the homelab:
+
+- **deploy.yml**: Deploys the necessary software and services on each node.
+- **configure.yml**: Configures the necessary environment variables and paths on each node.
+- **orchestrate.yml**: Orchestrates the routing and dispatching of inference requests using `lab-runner`.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+- **VRAM**: Video RAM, a type of RAM used to store images and other graphical data.
+- **Qdrant**: An open-source vector database that allows for efficient similarity search and retrieval of data.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generative models to improve the quality of generated text.
+- **Jetson AGX Orin**: A high-performance AI development kit based on the NVIDIA Jetson Orin SoC.
+- **GTX 1080 Ti**: A high-performance graphics processing unit (GPU) based on the Pascal architecture.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An automation tool that simplifies the deployment and management of infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:54 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:34 PM EST.*
