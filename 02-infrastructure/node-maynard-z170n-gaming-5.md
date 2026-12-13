@@ -31,21 +31,21 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Both installed modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Skylake memory controller on this board without XMP overclocking. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
+Both installed modules are G.Skill sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for Skylake on this board without XMP profile support. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
 
 ## Configuration & Components
 
 ### Role Definitions
 
-The node carries two active roles and one planned role:
+The node carries two active roles and one planned role, all tracked in `profile_infra.yaml`:
 
 | Role | Status | Description |
 |---|---|---|
 | `tier-1-fast-tactician` | Active | Fast, low-latency inference |
-| `bare-metal-inference` | Active | Direct hardware access, no VM |
-| `code-scout` | Future | Automated code review (planned) |
+| `bare-metal-inference` | Active | No containerization layer |
+| `code-scout` | Future | Planned code review/scouting |
 
-Both defined and detected roles match — there is **no configuration drift** on this node.
+Both defined and detected roles are in agreement — **drift is `none`**. The node's status is `active` across defined, detected, and future states.
 
 ### Service: llama-server
 
@@ -55,68 +55,64 @@ The node runs a single defined service:
 |---|---|
 | Service name | `llama-server` |
 | Port | `8080` |
-| State | enabled / running |
+| Systemd unit | Referenced via `${INVENTORY...services.llm.unit}` |
+| State | Enabled & running |
 | Loaded model | `qwen2.5-coder-7b` |
 
-The `llama-server` process is the sole inference endpoint. It exposes an OpenAI-compatible API on port 8080, serving the `qwen2.5-coder-7b` model — a 7-billion-parameter model fine-tuned for code generation. The detected state confirms the model is loaded and actively serving on `:8080`.
-
-Unlike `agx-orin`, which runs multiple services (Qdrant vector DB on 6333, Raphael-RAG on 8002, and llama-server on 8080), `maynard` is intentionally lean — a single-purpose inference box.
-
-### Status & Drift
-
-The node's status is `active` across all dimensions (defined, detected, and future). Drift is reported as **none**, meaning the operator's intent in `profile_infra.yaml` matches the machine's observed reality exactly. The loaded model mapping is:
-
-```
-:8080 -> qwen2.5-coder-7b
-```
-
-## Deployment & Wiring
-
-### Network & Endpoint
-
-| Property | Value |
-|---|---|
-| IP address | `192.168.1.103` |
-| SSH port | Defined in inventory |
-| FQDN | Defined in inventory |
-| Inference port | `8080` |
-
-The node is registered in the homelab inventory (`~/homelab-iac/inventory.json`) and referenced via variable interpolation in `profile_infra.yaml`. Endpoint details (SSH port, FQDN) are pulled from the inventory rather than hardcoded.
-
-### Infrastructure as Code
-
-The node is managed through the `homelab-iac` repository:
-
-- **Hardware spec file**: `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml` — captures low-level hardware discovery data (DMI info, memory slot details, BIOS version).
-- **Infrastructure profile**: `~/homelab-iac/profile_infra.yaml` — defines roles, services, and expected state under the `maynard-Z170N-Gaming-5` key.
-
-The profile uses a `schema_version: 1.0` format with a clear separation between **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work). Drift calculations compare defined vs. detected states.
-
-### Service Management
-
-The `llama-server` service is configured as a systemd unit (referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`) with state `enabled`, meaning it starts on boot. The service runs directly on bare metal — no Docker containerization is indicated for inference workloads on this node.
+The `llama-server` process is confirmed running on port 8080, serving the `qwen2.5-coder-7b` model. This is the node's sole inference endpoint. The model is loaded and mapped as `:8080 -> qwen2.5-coder-7b` in the status block.
 
 ### Comparison with Tier-2 Node
 
-| Aspect | maynard (Tier-1) | agx-orin (Tier-2) |
-|---|---|---|
-| Arch | x86_64 | aarch64 |
-| GPU | GTX 1080 Ti | Orin (nvgpu) |
-| Model | qwen2.5-coder-7b | Qwen4-35B-A3B |
-| Services | 1 (llama-server) | 3 (llama, qdrant, rag) |
-| Role | Fast inference | Deep reasoning |
+For context, `agx-orin` runs a significantly larger model (`Qwen4-35B-A3B-UD-IQ4_XS`) and hosts additional services including `qdrant` (port 6333) and `raphael-rag` (port 8002). The maynard node is intentionally lean — one model, one service, one job done fast.
 
-The tiered architecture means `maynard` handles quick code completions and tactical queries, while heavier strategic analysis is offloaded to `agx-orin`.
+## Deployment & Wiring
+
+### Network Endpoint
+
+The node is registered in the IaC inventory with the following endpoint configuration:
+
+- **IP Address:** `192.168.1.103`
+- **SSH Port:** Referenced via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
+- **FQDN:** Referenced via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+
+### Systemd Service Management
+
+The `llama-server` service is managed as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit name is templated in the inventory but resolves to the actual systemd unit file on the host. The service is confirmed in `running` state by discovery.
+
+### Infrastructure-as-Code Integration
+
+The node is fully registered in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Its hardware specs, roles, services, and status are all tracked with the standard three-state model:
+
+- **Defined** — operator-authored intent (authoritative)
+- **Detected** — machine-observed reality (read-only, refreshed by discovery)
+- **Future** — planned work (excluded from drift calculations)
+
+Currently, defined and detected states are fully aligned with zero drift. The only future item is the `code-scout` role, which has no associated services yet (`future: []`).
+
+### Hardware Inventory File
+
+Detailed hardware specs are maintained in `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`, which captures the full DIMM slot inventory, BIOS version, and board identification data. This file serves as the source of truth for physical hardware state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
-| **Skylake** | Intel's 6th-generation Core processor architecture (2015–2016), the microarchitecture behind the i7-6700K. |
-| **DDR4** | Double Data Rate 4 SDRAM — the current mainstream memory standard for desktops. |
-| **MT/s** | Mega Transfers per second — measures memory data rate. 2133 MT/s is the base speed for DDR4-2133. |
-| **XMP** | Extreme Memory Profile — Intel's overclocking profile for RAM to
+| **Mini-ITX** | A compact motherboard form factor (17×17 cm), ideal for small builds |
+| **DDR4** | Fourth-generation double data rate synchronous dynamic RAM |
+| **MT/s** | Mega Transfers per second — measures memory data rate |
+| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference |
+| **GDDR5X** | A high-speed GPU memory standard used on the GTX 1080 Ti |
+| **LLM** | Large Language Model — AI models that generate and process text |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files |
+| **FQDN** | Fully Qualified Domain Name — a complete domain address (e.g., `host.lan`) |
+| **Drift** | Mismatch between defined (intended) state and detected (actual) state |
+| **Systemd unit** | A service managed by the Linux systemd init system |
+| **Skylake** | Intel's 6th-generation Core CPU microarchitecture (2015–2016) |
+| **XMP** | Extreme Memory Profile — an Intel BIOS feature for RAM overclocking |
+| **Tier-1** | First-tier role: fast, lightweight inference for quick tasks |
+| **Tier-2** | Second-tier role: deeper, slower reasoning with larger models |
+| **Bare-metal** | Running directly on hardware without a hypervisor or container layer |
+| **7B**
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:02 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:42 AM EST.*
