@@ -53,20 +53,14 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs)
 
-- **TLA**: Three-Letter Acronym
-- **DNS**: Domain Name System
-- **DHCP**: Dynamic Host Configuration Protocol
-- **iptables**: IPv4 Table
-- **OpenRC**: Open Run Control
-- **SSH**: Secure Shell
-- **SeaweedFS**: A distributed file system
+- **OpenRC**: Open-RC is a service management system for Unix-like operating systems, similar to systemd but with a different approach and design philosophy.
+- **dnsmasq**: dnsmasq is a lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **iptables**: iptables is a packet filtering system for the Linux kernel, used to configure network traffic rules.
 
 ## RAG Knowledge Hits
 
-- **RAG**: Retrieval-Augmented Generation
-- **Inventory**: List of assets
-- **IAC**: Infrastructure as Code
-- **Drift**: Differences between defined and detected states
+- **RAG**: RAG stands for Retrieval-Augmented Generation, a technique used in natural language processing to improve the quality of generated text by incorporating information from a retrieval system.
+- **Inventory**: An inventory is a list or record of items, often used in homelab management to keep track of hardware and software assets.
 
 ## Canonical Git Files
 
@@ -207,4 +201,4 @@ appliance:
     loaded_models: []
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:44 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:24 PM EST.*
