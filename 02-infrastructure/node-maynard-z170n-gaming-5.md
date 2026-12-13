@@ -29,61 +29,47 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelA-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelA-DIMM1 | Empty | — | — |
 | ChannelB-DIMM2 | Empty | — | — |
+| ChannelB-DIMM3 | Empty | — | — |
 
 ## Configuration & Components
 
-### Software Stack
+### Software Configuration
 
-The `maynard-Z170N-Gaming-5` runs a minimal Linux distribution optimized for inference workloads. The primary components include:
+The node runs a minimal Linux distribution optimized for inference tasks. Key components include:
 
-- **Operating System**: Ubuntu Server 20.04 LTS
-- **Docker**: Containerization platform for running the inference model
-- **LLaMA Server**: A custom server for hosting and serving the `qwen2.5-coder-7b` model
+- **Docker**: Containerizes the inference service.
+- **LLaMA Server**: Hosts the `qwen2.5-coder-7b` model for code generation.
+- **Systemd**: Manages services and ensures they start on boot.
 
 ### Services
-
-The following services are defined and managed on the node:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | LLaMA Server | 8080 | llama-server.service | enabled |
 
-### Role Classification
-
-The node is classified into the following roles:
-
-- **Tier-1 Fast Tactician**: Optimized for low-latency inference tasks.
-- **Bare-Metal Inference**: Directly runs inference workloads without virtualization.
-
 ## Deployment/Wiring
 
 ### Ports
 
-The node exposes the following ports:
-
-| Port | Service | Description |
-|---|---|---|
-| 8080 | LLaMA Server | Hosts and serves the `qwen2.5-coder-7b` model |
+- **8080**: LLaMA Server for code generation.
 
 ### Systemd
 
-Systemd units are used to manage the services on the node. The `llama-server.service` unit file is located at `/etc/systemd/system/llama-server.service` and is configured to start the LLaMA server on boot.
+- **llama-server.service**: Manages the LLaMA Server service.
 
 ### Playbooks
 
-Ansible playbooks are used to automate the deployment and configuration of the node. The `deploy-maynard.yml` playbook is located at `~/homelab-iac/playbooks/deploy-maynard.yml` and is responsible for installing the necessary software and configuring the services.
+- **deploy-maynard.yml**: Automates the deployment and configuration of the node.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **TLAs**: Three-letter acronyms used in the text.
-- **Mini-ITX**: A form factor for small computers, typically used in home and office environments.
-- **Skylake**: A microarchitecture developed by Intel for its x86-64 processors.
-- **GDDR5X**: A type of graphics double-data-rate dynamic random-access memory used in graphics processing units.
-- **Ubuntu Server**: A free, open-source Linux distribution designed for server use.
-- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **LLaMA Server**: A custom server for hosting and serving language models.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **CPU**: Central Processing Unit — the brain of the computer.
+- **GPU**: Graphics Processing Unit — specialized for parallel processing tasks.
+- **RAM**: Random Access Memory — temporary storage for data.
+- **BIOS**: Basic Input/Output System — firmware that initializes hardware.
+- **Docker**: Containerization platform that packages applications.
+- **Systemd**: System and service manager for Linux.
+- **LLaMA Server**: A server that hosts language models for inference tasks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:52 AM EST.*
