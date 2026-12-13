@@ -25,41 +25,153 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
+- **config.py**: Contains configuration settings for the Kokoro TTS engine, including model paths, API URLs, and other parameters.
 
-### Deployment & Wiring
+### Deployment
 
-#### Ports
+#### Deploying on Orin Nano
+
+1. **Install Dependencies**: Ensure the necessary dependencies are installed on the Orin Nano.
+   ```bash
+   sudo apt update
+   sudo apt install ffmpeg yt-dlp python3 python3-venv python3-pip espeak-ng curl bash
+   ```
+
+2. **Create Directory Structure**:
+   ```bash
+   mkdir -p /opt/raphael-tts/models /opt/raphael-tts/refs /opt/raphael-tts/output /opt/raphael-tts/scripts
+   ```
+
+3. **Install Python Dependencies**:
+   ```bash
+   python3 -m venv /opt/raphael-tts/venv
+   source /opt/raphael-tts/venv/bin/activate
+   pip install numpy onnxruntime-gpu
+   ```
+
+4. **Clone and Configure Kokoro Repository**:
+   ```bash
+   git clone https://github.com/raphael-multimodal/kokoro.git /opt/raphael-tts/kokoro
+   cd /opt/raphael-tts/kokoro
+   cp config.py.example config.py
+   # Edit config.py to set the correct paths and parameters
+   ```
+
+5. **Start the Kokoro Service**:
+   ```bash
+   python3 kokoro.py
+   ```
+
+#### Deploying on AGX Orin
+
+1. **Install Dependencies**: Ensure the necessary dependencies are installed on the AGX Orin.
+   ```bash
+   sudo apt update
+   sudo apt install ffmpeg yt-dlp python3 python3-venv python3-pip espeak-ng curl bash
+   ```
+
+2. **Create Directory Structure**:
+   ```bash
+   mkdir -p /opt/piper/voices /opt/piper/models
+   ```
+
+3. **Install Python Dependencies**:
+   ```bash
+   python3 -m venv /opt/piper/venv
+   source /opt/piper/venv/bin/activate
+   pip install numpy onnxruntime-gpu
+   ```
+
+4. **Clone and Configure Piper Repository**:
+   ```bash
+   git clone https://github.com/raphael-multimodal/piper.git /opt/piper
+   cd /opt/piper
+   cp config.py.example config.py
+   # Edit config.py to set the correct paths and parameters
+   ```
+
+5. **Start the Piper Service**:
+   ```bash
+   python3 piper.py
+   ```
+
+## Deployment/wiring (ports, systemd, playbooks)
+
+### Ports
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX on `agx-orin`)
+- **TTS (legacy)**: `8880` (Piper ONNX)
 
-#### Systemd Services
+### Systemd Services
 
-- **Kokoro TTS**: Managed by `raphael-tts.service`
-- **GPT-SoVITS Training**: Managed by `raphael-tts-nightly-train.service`
+#### Kokoro TTS Service
 
-#### Playbooks
+Create a systemd service file `/etc/systemd/system/raphael-tts.service`:
+```ini
+[Unit]
+Description=Raphael TTS Service
+After=network.target
 
-- **Deploy Kokoro TTS**: `deploy_raphael_tts_alpine.yml` (for Alpine) and `deploy_raphael_tts_ubuntu.yml` (for Ubuntu)
-- **Migrate Voice Model**: `migrate-raphael-voice.yml`
-- **Nightly TTS Training**: `nightly-tts-train.yml`
+[Service]
+Type=simple
+User=maynard
+WorkingDirectory=/opt/raphael-tts/kokoro
+ExecStart=/opt/raphael-tts/venv/bin/python3 kokoro.py
+Restart=on-failure
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+[Install]
+WantedBy=multi-user.target
+```
 
-- **STT**: Speech-to-Text
-- **TTS**: Text-to-Speech
-- **ONNX**: Open Neural Network Exchange
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
-- **GPT-SoVITS**: A voice optimization tool using GPT models.
-- **Piper**: A text-to-speech engine based on ONNX.
-- **Faster-Whisper**: A speech recognition engine based on Whisper, optimized for speed.
-- **DSP**: Digital Signal Processing
-- **FFmpeg**: A multimedia framework that can record, convert, and stream audio and video.
-- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training deep learning models.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+Enable and start the service:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable raphael-tts
+sudo systemctl start raphael-tts
+```
+
+#### GPT-SoVITS Training Service
+
+Create a systemd service file `/etc/systemd/system/raphael-tts-nightly-train.service`:
+```ini
+[Unit]
+Description=Autonomous Voice & Delivery Optimizer (Orin Nano)
+After=network.target
+
+[Service]
+Type=oneshot
+User=maynard
+WorkingDirectory=/opt/raphael-tts-dataset/train_sage
+ExecStart=/opt/gpt-sovits/venv/bin/python3 autonomous_voice_optimizer.py
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start the service:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable raphael-tts-nightly-train
+sudo systemctl start raphael-tts-nightly-train
+```
+
+### Playbooks
+
+#### Deploying on Orin Nano
+
+```yaml
+---
+- name: Deploy Native Alpine ONNX Raphael TTS & Audio Extractor on Worker Nodes
+  hosts: "{{ target_worker | default('worker-01') }}"
+  become: true
+  vars:
+    raphael_user: "{{ ansible_user | default('maynard') }}"
+    raphael_dir: "/opt/raphael-tts"
+    voice_model: "en_US-amy-medium"
+    onnx_url_b64: "aHR0cHM6Ly9odWdnaW5nZmFjZS5jby9yaGFzc3B5L3BpcGVyLXZvaWNlcy9yZXNvbHZlL3YxLjAuMC9lbi9lbl9VUy9hbXkvbWVkaXVtL2VuX1VTLWFteS1tZWRpdW0ub25ueA=="
+    json_url_b64: "aHR0cHM6Ly9odWdnaW5nZmFjZS5jby9yaGFzc3B5L3BpcGVyLXZvaWNlcy9yZXNvbHZlL3YxLjAuMC9lbi9lbl9VUy9hbXkvbWVkaXVtL2VuX1VTLWFteS1tZWRpdW0ub2
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:48 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:29 PM EST.*
