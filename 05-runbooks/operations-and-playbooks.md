@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab utilizes **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+The homelab leverages **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
 
 Two deployment tiers are defined:
 
@@ -24,64 +24,88 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 
 The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+### Playbook Structure
+
+Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
+
+- `setup.yml`: Initializes new hosts.
+- `nginx.yml`: Installs and configures Nginx.
+- `docker.yml`: Installs and configures Docker.
+- `otterwiki.yml`: Deploys and configures OtterWiki.
+
+### Role Structure
+
+Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
+
+- `nginx`: Manages Nginx configuration.
+- `docker`: Manages Docker installation and configuration.
+- `otterwiki`: Manages OtterWiki installation and configuration.
+
+## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22
-- **HTTP/HTTPS:** 80, 443
-- **Ansible Control:** 2222
+- **SSH**: 22
+- **HTTP**: 80
+- **HTTPS**: 443
+- **Docker Registry**: 5000
+- **Nginx Admin**: 8080
 
-### systemd
+### Systemd Services
 
-- **Production Services:** `nginx.service`, `docker.service`
-- **Sandbox Services:** `nginx.service`, `docker.service`, `openrc.service`
+- `nginx.service`
+- `docker.service`
+- `otterwiki.service`
 
-### Playbooks
+### Playbook Deployment
 
-- **Production Playbooks:** `~/homelab-iac/playbooks/production.yml`
-- **Sandbox Playbooks:** `~/homelab-iac/playbooks/sandbox.yml`
+To deploy a playbook, use the following command:
 
-### Deployment Steps
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml
+```
 
-1. **Prepare Inventory:**
-   - Ensure `ansible_connection` is set to `ssh` in the inventory files.
-   - Verify SSH keys are correctly configured for passwordless authentication.
+To deploy to sandbox nodes, use:
 
-2. **Run Playbooks:**
-   - For production:
-     ```bash
-     ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/production.yml
-     ```
-   - For sandbox:
-     ```bash
-     ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/sandbox.yml
-     ```
+```bash
+ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/nginx.yml
+```
 
-3. **Verify Deployment:**
-   - Check service status:
-     ```bash
-     ansible -i ~/homelab-iac/inventory.ini all -m service -a "name=nginx state=started"
-     ```
-   - Access web services:
-     ```bash
-     curl http://192.168.1.102
-     ```
+### Example Playbook
+
+Here is an example playbook for deploying Nginx:
+
+```yaml
+---
+- name: Install and configure Nginx
+  hosts: all
+  become: yes
+  tasks:
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+
+    - name: Ensure Nginx is running
+      service:
+        name: nginx
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that defines the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that contains a series of tasks to be executed on one or more hosts.
-- **SSH:** A network protocol that provides secure, encrypted communication between two computers.
-- **systemd:** A system and service manager for Linux operating systems.
-- **Docker:** An open-source platform for developing, shipping, and running applications in containers.
-- **OpenRC:** A service management system for Unix-like operating systems.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **Qwen2.5-Coder-14B:** A language model used for code editing and generation.
-- **Qwen2.5-32B:** A language model used for code editing and generation.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory**: A file that defines the hosts and groups that Ansible will manage.
+- **Playbook**: A YAML file that defines a series of tasks to be executed on one or more hosts.
+- **Role**: A reusable set of tasks, variables, and files that can be included in a playbook.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **SSH**: A network protocol for secure remote login and command-line access to computer systems.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **Nginx**: An open-source web server and reverse proxy server.
+- **OtterWiki**: A simple, self-hosted wiki system.
 
-These terms and concepts are essential for understanding and managing the homelab's infrastructure and deployments.
+By following these guidelines, homelab owners can efficiently manage and deploy their infrastructure using Ansible.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:51 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:32 PM EST.*
