@@ -33,75 +33,63 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory (GB) | `${INVENTORY.worker-01.ram_gb}` |
+| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
 ### Network Configuration
 
-`worker-01` is configured to boot over the network using PXE. It will receive its network configuration (IP address, gateway, DNS) from the DHCP server.
+The node is configured to boot over the network using PXE. It has a static IP address and a hostname.
 
-### Storage
-
-Since `worker-01` is diskless, it relies on remote storage for any persistent data. This can be achieved using NFS, iSCSI, or any other network-attached storage solution.
-
-### Services
-
-Currently, `worker-01` does not have any defined or detected services. It is a bare compute resource.
-
-### Roles
-
-| Role | Description |
+| Property | Value |
 |---|---|
-| diskless-alpine-worker | A minimal-footprint, stateless machine designed to execute workloads without persistent local storage. |
-| seaweedfs-volume | A planned expansion into distributed object storage, providing a horizontally-scalable S3-compatible layer. |
+| IP Address | `${INVENTORY.worker-01.ip}` |
+| Hostname | `worker-01` |
+| FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+### Role Configuration
+
+The node has a defined role of `diskless-alpine-worker` and a future role of `seaweedfs-volume`.
+
+| Role | Status |
+|---|---|
+| Defined | diskless-alpine-worker |
+| Future | seaweedfs-volume |
+
+### Service Configuration
+
+The node currently has no defined or detected services. It is a bare compute resource.
+
+| Service | Status |
+|---|---|
+| Defined | [] |
+| Detected | [] |
+| Future | [] |
+
+## Deployment & Wiring
 
 ### Ports
 
-`worker-01` does not have any defined services, so it does not require any specific ports.
+The node does not have any defined ports. It is a bare compute resource.
 
-### systemd
+### Systemd
 
-Since `worker-01` is a diskless node, it does not have any systemd services defined. However, if you were to add a service, you would create a systemd unit file and enable it using `systemctl enable <service-name>.service`.
+The node uses `systemd` for service management. It has no defined services, so there are no systemd units to manage.
 
 ### Playbooks
 
-To deploy `worker-01`, you would use a playbook that configures the hardware, network, and storage. The playbook would also register the node in the homelab cluster.
-
-Here is an example playbook:
-
-```yaml
----
-- name: Deploy worker-01
-  hosts: worker-01
-  become: yes
-  tasks:
-    - name: Install Alpine Linux
-      ansible.builtin.package:
-        name: alpine-base
-        state: present
-
-    - name: Configure network
-      ansible.builtin.lineinfile:
-        path: /etc/network/interfaces
-        line: "auto eth0\niface eth0 inet dhcp"
-
-    - name: Register node in homelab cluster
-      ansible.builtin.shell:
-        cmd: "homelab-register worker-01"
-```
+The node is managed using Ansible playbooks. The `profile_infra.yaml` file is used to define the node's configuration.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot from a network instead of a local disk.
-- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to in any order.
-- **NFS (Network File System)**: A distributed file system protocol that allows a client to access files on a remote server as if they were on the local machine.
-- **iSCSI (Internet Small Computer System Interface)**: A network-attached storage protocol that allows a storage device to be accessed over a network.
+- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot its operating system from a network server.
+- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the operation of a computer.
+- **FQDN (Fully Qualified Domain Name)**: A unique name for a computer on a network, consisting of a hostname and a domain name.
+- **Drift**: The difference between the defined state of a system and its actual state, which can indicate issues with configuration or maintenance.
+- **Alpine Linux**: A lightweight Linux distribution that is designed for resource-constrained systems.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool that automates configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:30 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:11 PM EST.*
