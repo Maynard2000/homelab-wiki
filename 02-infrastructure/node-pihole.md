@@ -48,21 +48,18 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 **`02-pxe.conf`** — PXE boot server configuration:
 - Matches BIOS (arch 0) and EFI x86_64 (arch 7, 9) clients.
 - Configures DHCP options for PXE boot.
-- Sets TFTP root directory to `/opt/infra/pxe`.
-- Specifies boot files for different clients.
+- Sets TFTP root directory to `/opt/infra/pxe`
 
-**`05-raphael-dns.conf`** — Custom DNS records for the Raphael web runner:
-- Maps `raphael.home` to the pihole node's IP address.
+**`05-raphael-dns.conf`** — Custom DNS records for `raphael.home`:
+- Maps `raphael.home` to the node's IP address.
 
 ### Caddy Configuration
 
-Caddy is configured to handle HTTP traffic on port 80. It routes requests to the appropriate backend services.
+Caddy is configured to handle HTTP traffic on port 80. The configuration file is located at `/etc/caddy/Caddyfile` and includes routes for various services running on the node.
 
-### Autossh Tunnel
+### Autossh Configuration
 
-An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090.
-
----
+An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is configured to start automatically at boot.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -70,36 +67,36 @@ An autossh tunnel is set up to provide secure access to the Raphael web runner o
 
 - **53** — Pi-hole FTL (DNS)
 - **80** — Caddy (HTTP)
-- **8090** — Autossh tunnel to Raphael web runner
+- **8090** — Autossh tunnel to `ai-master`
 
 ### systemd Services
 
-- **pihole-FTL.service** — Pi-hole FTL service
-- **caddy.service** — Caddy service
-- **autossh.service** — Autossh tunnel service
+- `pihole-FTL.service` — Runs Pi-hole FTL
+- `caddy.service` — Runs Caddy
+- `autossh.service` — Manages the autossh tunnel
 
 ### Playbooks
 
-The `pihole.yml` playbook configures the pihole node:
+The deployment is managed using Ansible playbooks. The main playbook is `pihole.yml`, which includes tasks for:
 
-- Installs required packages.
-- Configures Pi-hole, Caddy, dnsmasq, and autossh.
-- Deploys custom dnsmasq drop-in files.
-- Sets up the autossh tunnel.
+- Installing required packages
+- Configuring Pi-hole
+- Configuring dnsmasq
+- Configuring Caddy
+- Configuring autossh
 
----
+The playbook is executed on the `pihole` node and ensures that all services are running and configured correctly.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Pi-hole FTL**: Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests.
-- **Caddy**: A modern, open-source web server that automates HTTPS and simplifies web server configuration.
+- **Caddy**: A modern, open-source web server and reverse proxy.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **autossh**: A utility that automatically restarts SSH sessions and tunnels, ensuring they remain active.
-- **FQDN**: Fully Qualified Domain Name, the complete domain name of a host, including the domain and top-level domain.
-- **TFTP**: Trivial File Transfer Protocol, a simple file transfer protocol used for booting and configuration purposes.
-- **DHCP**: Dynamic Host Configuration Protocol, a network protocol used to assign IP addresses and other network configuration parameters to devices on a network.
-- **MAC Address**: Media Access Control address, a unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
-- **SSH Tunnel**: A secure tunnel created using the SSH protocol, allowing encrypted communication between two points over an insecure network.
+- **autossh**: A utility that automatically restarts SSH sessions and tunnels.
+- **FQDN**: Fully Qualified Domain Name, a unique name for a domain or host on the internet.
+- **TFTP**: Trivial File Transfer Protocol, a simple protocol used for transferring files between a client and a server.
+- **DHCP**: Dynamic Host Configuration Protocol, a network protocol used to assign IP addresses to devices on a network.
+- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access to computer systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:42 AM EST.*
