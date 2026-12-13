@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, DSP settings, and API URLs.
+- **config.py**: Contains configuration settings for the TTS and STT services, including model paths, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -33,7 +33,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX on AGX Orin)
+- **TTS (legacy)**: `8880` (Piper ONNX on `agx-orin`)
 
 #### Systemd Services
 
@@ -43,8 +43,8 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 #### Playbooks
 
-- **deploy_raphael_tts_alpine.yml**: Deploys Kokoro-82M ONNX and Faster-Whisper on Alpine Linux.
-- **deploy_raphael_tts_ubuntu.yml**: Deploys Kokoro-82M ONNX and Faster-Whisper on Ubuntu.
+- **deploy_raphael_tts_alpine.yml**: Deploys the TTS server on Alpine Linux.
+- **deploy_raphael_tts_ubuntu.yml**: Deploys the TTS server on Ubuntu.
 - **migrate-raphael-voice.yml**: Exports a fine-tuned ONNX model from the ThinkPad P53.
 - **nightly-tts-train.yml**: Configures and runs nightly training for GPT-SoVITS.
 
@@ -53,12 +53,12 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
+- **CUDA**: Compute Unified Device Architecture
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
-- **GPU**: Graphics Processing Unit, a specialized electronic circuit designed to rapidly process all kinds of graphical data, making it a vital component in modern computing.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of training neural networks.
+- **GPT-SoVITS**: A voice optimization tool based on GPT models.
+- **systemd**: A system and service manager for Linux operating systems.
+- **ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:43 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:23 PM EST.*
