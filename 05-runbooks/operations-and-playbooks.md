@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab leverages **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+The homelab utilizes **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
 
 Two deployment tiers are defined:
 
@@ -24,59 +24,64 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 
 The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-### Playbooks
-
-Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
-
-- `nginx.yml` — Configures Nginx on production nodes.
-- `docker.yml` — Manages Docker containers on all nodes.
-- `otterwiki.yml` — Deploys and configures OtterWiki on sandbox nodes.
-
-### Roles
-
-Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
-
-- `nginx` — Installs and configures Nginx.
-- `docker` — Installs and configures Docker.
-- `otterwiki` — Installs and configures OtterWiki.
-
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
 - **SSH:** 22
-- **HTTP:** 80
-- **HTTPS:** 443
-- **Nginx:** 8080
+- **HTTP/HTTPS:** 80, 443
+- **Ansible Control:** 2222
 
 ### systemd
 
-Systemd services are managed by Ansible playbooks. Key services include:
-
-- `nginx.service` — Nginx web server.
-- `docker.service` — Docker container runtime.
-- `otterwiki.service` — OtterWiki web application.
+- **Production Services:** `nginx.service`, `docker.service`
+- **Sandbox Services:** `nginx.service`, `docker.service`, `openrc.service`
 
 ### Playbooks
 
-Playbooks are executed using the `ansible-playbook` command. Key commands include:
+- **Production Playbooks:** `~/homelab-iac/playbooks/production.yml`
+- **Sandbox Playbooks:** `~/homelab-iac/playbooks/sandbox.yml`
 
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml` — Deploys Nginx on all production nodes.
-- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki on sandbox nodes.
+### Deployment Steps
+
+1. **Prepare Inventory:**
+   - Ensure `ansible_connection` is set to `ssh` in the inventory files.
+   - Verify SSH keys are correctly configured for passwordless authentication.
+
+2. **Run Playbooks:**
+   - For production:
+     ```bash
+     ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/production.yml
+     ```
+   - For sandbox:
+     ```bash
+     ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/sandbox.yml
+     ```
+
+3. **Verify Deployment:**
+   - Check service status:
+     ```bash
+     ansible -i ~/homelab-iac/inventory.ini all -m service -a "name=nginx state=started"
+     ```
+   - Access web services:
+     ```bash
+     curl http://192.168.1.102
+     ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
-- **Playbook:** A YAML file that defines a set of tasks to be executed on one or more hosts.
-- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol that provides secure encrypted communication between two computers.
-- **HTTP:** A protocol for transmitting data over the internet.
-- **HTTPS:** A secure version of HTTP that encrypts the data being transmitted.
-- **Nginx:** An open-source web server and reverse proxy server.
+- **Inventory:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook:** A YAML file that contains a series of tasks to be executed on one or more hosts.
+- **SSH:** A network protocol that provides secure, encrypted communication between two computers.
+- **systemd:** A system and service manager for Linux operating systems.
 - **Docker:** An open-source platform for developing, shipping, and running applications in containers.
-- **OtterWiki:** A simple, lightweight wiki system written in Python.
+- **OpenRC:** A service management system for Unix-like operating systems.
+- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
+- **Qwen2.5-Coder-14B:** A language model used for code editing and generation.
+- **Qwen2.5-32B:** A language model used for code editing and generation.
+
+These terms and concepts are essential for understanding and managing the homelab's infrastructure and deployments.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:51 PM EST.*
