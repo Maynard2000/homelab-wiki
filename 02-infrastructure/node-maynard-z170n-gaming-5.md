@@ -31,86 +31,92 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelA-DIMM1 | Empty | — | — |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Total installed RAM is **16 GB** in dual-channel configuration (one DIMM per channel). The modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — likely due to the Z170 chipset's native memory support without XMP enabled. Two slots remain free for future expansion up to 32 GB if needed.
+Total installed RAM is **16 GB** in dual-channel configuration. The DIMMs are G.Skill modules (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum supported by the Skylake memory controller on this Z170 board without XMP profile adjustments. Two slots remain free, leaving room for expansion up to 64 GB if needed.
 
 ## Configuration & Components
 
-### Roles
+### Role Definitions
 
-The node's roles are tracked across three states in `profile_infra.yaml`:
+The node carries two active roles, both defined and detected with no drift:
 
-- **Defined (intent):** `tier-1-fast-tactician`, `bare-metal-inference`
-- **Detected (reality):** `tier-1-fast-tactician`, `bare-metal-inference`
-- **Future (planned):** `code-scout`
+- **`tier-1-fast-tactician`** — Prioritizes speed and responsiveness over depth. This node handles quick-turnaround inference tasks where latency matters more than model size.
+- **`bare-metal-inference`** — Runs inference workloads directly on hardware without containerization overhead, maximizing GPU utilization and minimizing latency.
 
-Defined and detected roles are in full alignment — no drift. The `bare-metal-inference` designation confirms this node runs inference workloads directly on hardware rather than through containerization or orchestration layers.
+One future role is registered:
 
-### Services
+- **`code-scout`** — Planned but not yet active. Excluded from drift calculations per the `state_semantics` policy.
+
+### Service: llama-server
 
 The node runs a single defined service:
 
-| Service | Port | Unit | State |
-|---|---|---|---|
-| llama-server | 8080 | (from inventory) | enabled |
+| Property | Value |
+|---|---|
+| Service name | `llama-server` |
+| Port | `8080` |
+| Unit | `llama-server.service` |
+| State | enabled / running |
+| Loaded model | `qwen2.5-coder-7b` |
 
-The `llama-server` service is detected as **running** on port `8080`, serving the `qwen2.5-coder-7b` model. This is a llama.cpp-based inference server exposing an OpenAI-compatible API, making it straightforward to integrate with downstream tools and the broader homelab AI stack.
+The `llama-server` service is the sole inference endpoint. It exposes an OpenAI-compatible API on port 8080, serving the `qwen2.5-coder-7b` model. The detected state confirms the model is actively loaded and the service is running — no drift between defined intent and observed reality.
 
-The loaded model registry confirms:
+### Drift Status
 
-```
-:8080 -> qwen2.5-coder-7b
-```
+| Field | Value |
+|---|---|
+| Defined status | active |
+| Detected status | active |
+| Drift | none |
 
-### Status & Drift
-
-The node's status is **active** across all states (defined, detected, future) with **zero drift**. This means the operator's intent in `profile_infra.yaml` matches the machine's observed reality perfectly. No unplanned services are running, and no defined services are missing.
+The node is fully aligned with its declared configuration. All defined roles match detected roles, and the service state is consistent.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Endpoint
 
-The node is reachable at `192.168.1.103` on the homelab LAN. SSH access and FQDN are managed through the inventory system (`${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` and `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`). The node is registered (`registered: true`) in the infrastructure profile.
+The node is registered in the homelab inventory with the following endpoint details:
 
-### Port Map
+- **IP Address:** `192.168.1.103`
+- **SSH Port:** Configured via inventory variable (`${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`)
+- **FQDN:** Configured via inventory variable (`${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`)
 
-| Port | Service | Protocol |
+### Service Port Map
+
+| Service | Port | Protocol |
 |---|---|---|
-| 8080 | llama-server | HTTP |
+| `llama-server` | 8080 | HTTP (API) |
+| SSH | Per inventory | TCP |
 
-Port 8080 is the sole service port. Any API calls for code inference route here. The inventory variable `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}` resolves to `8080` based on the detected state.
+Port 8080 is the primary inference API endpoint. Any client or orchestrator needing code-focused completions should target `192.168.1.103:8080`.
 
-### Systemd & Init
+### Systemd Unit
 
-The node uses systemd as its init system (referenced via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The `llama-server` service is managed as a systemd unit (`${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`) with `state: enabled`, meaning it starts automatically on boot.
+The `llama-server` service runs as a systemd unit (`llama-server.service`) with state `enabled`, meaning it starts automatically on boot. The unit is managed outside of Docker — consistent with the `bare-metal-inference` role designation.
 
-### Infrastructure Management
+### Infrastructure-as-Code Integration
 
-The node is managed through the `homelab-iac` repository. Its hardware details are captured in `hardware/maynard-z170n-gaming-5.yaml`, and its service/role definitions live in `profile_infra.yaml`. The inventory snapshot date is `2026-12-03T13:50:21Z`. Docker support is tracked (`${INVENTORY.maynard-Z170N-Gaming-5.docker}`), though the current `bare-metal-inference` role suggests the primary workload runs natively rather than in containers.
+The node is fully declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Its configuration references inventory variables for OS, init system, Docker status, and service details, keeping the profile declarative while sourcing runtime specifics from `~/homelab-iac/inventory.json`. The hardware YAML at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml` provides the low-level hardware inventory (DIMM details, BIOS version, board vendor) that feeds into the profile.
 
-### Position in the Cluster
+### Comparison with Tier-2 Node
 
-Within the homelab's AI architecture, `maynard` serves as the fast-response tier. For comparison:
-
-| Node | Role | Model |
+| Aspect | maynard (Tier-1) | agx-orin (Tier-2) |
 |---|---|---|
-| `maynard` (`192.168.1.103`) | Tier-1 Fast Tactician | qwen2.5-coder-7b |
-| `agx-orin` | Tier-2 Deep Strategist | Qwen4-35B-A3B |
+| Model | qwen2.5-coder-7b | Qwen4-35B-A3B |
+| Focus | Code generation | Deep reasoning |
+| Arch | x86_64 | aarch64 |
+| GPU | GTX 1080 Ti | Orin (nvgpu) |
 
-The Tier-1/Tier-2 split allows the system to route quick coding tasks to `maynard` for speed, while reserving `agx-orin` for deeper reasoning with larger models.
+The two nodes complement each other: maynard handles fast, tactical code tasks while agx-orin handles larger-model strategic analysis.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small builds. |
-| **DDR4** | Double Data Rate 4 SDRAM — the current-generation (pre-DDR5) memory standard. |
-| **MT/s** | Mega Transfers per second — measures memory data rate. |
-| **VRAM** | Video RAM — memory on a GPU, critical for loading large models. |
-| **GDDR5X** | A high-speed GPU memory type used on the GTX 1080 Ti. |
-| **LLM** | Large Language Model — AI models trained on text to generate/complete language. |
-| **B (in model names)** | Billions — e.g., 7B = 7 billion parameters. |
-| **Drift** | Mismatch between defined intent and detected reality in IaC. |
-| **IaC
+- **Mini-ITX** — A compact motherboard form factor (170mm × 170mm) designed for small-form-factor builds. Trades expansion slots for size.
+- **XMP** — eXtreme Memory Profile. An Intel-defined BIOS feature that lets RAM run at its rated speed (e.g., 3200 MT/s) rather than the JEDEC default (2133 MT/s on this platform).
+- **DDR4** — Fourth-generation Double Data Rate Synchronous Dynamic Random-Access Memory. The current standard for desktop RAM.
+- **MT/s** — Mega Transfers per second. Measures how many data transfers memory performs per second. Often colloquially called "MHz" but technically distinct.
+- **VRAM** — Video Random-Access Memory. Dedicated memory on a GPU, critical for loading large model weights.
+- **GDDR5X** — An enhanced version of GDDR5 SDRAM used on high-performance GPUs. Provides higher bandwidth than standard GDDR5.
+- **LLM** — Large Language Model. A neural network trained on vast text data to
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 08:08 PM EST.*
