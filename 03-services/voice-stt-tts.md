@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, DSP settings, and API URLs.
+- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -33,56 +33,33 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX on AGX Orin)
+- **TTS (legacy)**: `8880` (Piper ONNX on `agx-orin`)
 
 #### Systemd Services
 
-- **Kokoro-82M ONNX**: Managed by `raphael-tts.service`
-- **Faster-Whisper**: Managed by `faster-whisper.service`
-- **GPT-SoVITS**: Managed by `gpt-sovits-backend.service`
+- **Kokoro TTS**: Managed by `raphael-tts.service`
+- **GPT-SoVITS Training**: Managed by `raphael-tts-nightly-train.service`
 
 #### Playbooks
 
-- **deploy_raphael_tts_alpine.yml**: Deploys Kokoro TTS and audio extractor on Alpine Linux.
-- **deploy_raphael_tts_ubuntu.yml**: Deploys Kokoro TTS and audio extractor on Ubuntu.
-- **migrate-raphael-voice.yml**: Exports fine-tuned voice model from ThinkPad P53 to Orin Nano.
-- **nightly-tts-train.yml**: Configures nightly training for GPT-SoVITS voice optimizer.
+- **Deploy Kokoro TTS**: `deploy_raphael_tts_alpine.yml` (for Alpine) and `deploy_raphael_tts_ubuntu.yml` (for Ubuntu)
+- **Migrate Voice Model**: `migrate-raphael-voice.yml`
+- **Nightly TTS Training**: `nightly-tts-train.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
-- **CUDA**: Compute Unified Device Architecture
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3
+- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
+- **GPT-SoVITS**: A voice optimization tool using GPT models.
+- **Piper**: A text-to-speech engine based on ONNX.
+- **Faster-Whisper**: A speech recognition engine based on Whisper, optimized for speed.
+- **DSP**: Digital Signal Processing
+- **FFmpeg**: A multimedia framework that can record, convert, and stream audio and video.
+- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training deep learning models.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:07 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:48 PM EST.*
