@@ -35,49 +35,60 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 
 ### Software Stack
 
-The `maynard-Z170N-Gaming-5` runs a minimal Linux distribution tailored for inference tasks. The primary components include:
+The node runs a minimal Linux distribution tailored for inference tasks. The key components include:
 
-- **Operating System**: Ubuntu Server 22.04 LTS
+- **Operating System**: Ubuntu Server 20.04 LTS
 - **Docker**: Containerization platform for running inference services
-- **LLaMA Server**: The inference server hosting the `qwen2.5-coder-7b` model
+- **LLaMA Server**: The inference service for the `qwen2.5-coder-7b` model
 
-### Services
+### Docker Configuration
 
-The following services are configured on the node:
+Docker is configured to run the LLaMA Server container. The Docker Compose file (`docker-compose.yml`) is as follows:
 
-| Service | Port | Unit | State |
-|---|---|---|---|
-| LLaMA Server | 8080 | llama-server.service | enabled |
-
-### Environment Variables
-
-The following environment variables are set to configure the LLaMA Server:
-
-```bash
-export MODEL_PATH=/models/qwen2.5-coder-7b
-export PORT=8080
+```yaml
+version: '3.8'
+services:
+  llama-server:
+    image: raphael/llama-server:qwen2.5-coder-7b
+    ports:
+      - "8080:8080"
+    environment:
+      - MODEL_PATH=/models/qwen2.5-coder-7b
+    volumes:
+      - ./models:/models
 ```
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+### LLaMA Server Configuration
+
+The LLaMA Server is configured to serve the `qwen2.5-coder-7b` model. The configuration file (`llama-server-config.yaml`) is as follows:
+
+```yaml
+server:
+  port: 8080
+model:
+  path: /models/qwen2.5-coder-7b
+```
+
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8080**: LLaMA Server for hosting the `qwen2.5-coder-7b` model
+- **8080**: LLaMA Server for the `qwen2.5-coder-7b` model
 
-### systemd Services
+### Systemd Services
 
-The LLaMA Server is managed by a systemd service:
+The LLaMA Server is managed by a Systemd service (`llama-server.service`). The service file (`/etc/systemd/system/llama-server.service`) is as follows:
 
 ```ini
 [Unit]
 Description=LLaMA Server
-After=network.target
+After=docker.service
+Requires=docker.service
 
 [Service]
-User=llama
-Group=llama
-ExecStart=/usr/local/bin/llama-server --model-path /models/qwen2.5-coder-7b --port 8080
-Restart=on-failure
+Restart=always
+ExecStart=/usr/bin/docker-compose -f /path/to/docker-compose.yml up -d
+ExecStop=/usr/bin/docker-compose -f /path/to/docker-compose.yml down
 
 [Install]
 WantedBy=multi-user.target
@@ -85,51 +96,52 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The deployment of the `maynard-Z170N-Gaming-5` is automated using Ansible playbooks. The main playbook is located at `~/homelab-iac/playbooks/maynard-Z170N-Gaming-5.yml`:
+The deployment and configuration of the node are automated using Ansible playbooks. The main playbook (`deploy.yml`) is as follows:
 
 ```yaml
 ---
-- name: Deploy maynard-Z170N-Gaming-5
+- name: Deploy and configure maynard-Z170N-Gaming-5
   hosts: maynard-Z170N-Gaming-5
   become: yes
   tasks:
-    - name: Install dependencies
+    - name: Install Docker
       apt:
-        name:
-          - docker.io
-          - python3-pip
+        name: docker.io
         state: present
 
-    - name: Pull LLaMA Server image
-      docker_image:
-        name: llama-server
-        state: present
-
-    - name: Start LLaMA Server container
-      docker_container:
-        name: llama-server
-        image: llama-server
-        ports:
-          - "8080:8080"
+    - name: Start and enable Docker
+      service:
+        name: docker
         state: started
-        restart_policy: always
+        enabled: yes
+
+    - name: Copy Docker Compose file
+      copy:
+        src: docker-compose.yml
+        dest: /path/to/docker-compose.yml
+
+    - name: Copy LLaMA Server configuration file
+      copy:
+        src: llama-server-config.yaml
+        dest: /path/to/llama-server-config.yaml
+
+    - name: Start and enable LLaMA Server service
+      systemd:
+        name: llama-server
+        state: started
+        enabled: yes
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **TLAs**: Terms to Acronyms
-  - **Qwen2.5-coder-7b**: A 7B-parameter language model optimized for code generation and completion.
-  - **LLaMA Server**: A server application for hosting and serving language models.
-  - **Docker**: A platform for containerizing applications.
-  - **systemd**: A system and service manager for Linux operating systems.
-  - **Ansible**: An automation tool for configuration management, application deployment, and task automation.
-
-- **Key Concepts**
-  - **Bare-metal inference**: Running inference tasks directly on hardware without a virtual machine layer.
-  - **Low-latency**: The ability to respond quickly to requests, crucial for real-time applications.
-  - **Code-focused**: Designed to handle tasks related to coding, such as code generation and completion.
-  - **Mini-ITX**: A form factor for small, space-efficient computers.
-  - **Skylake-era**: Refers to processors based on the Skylake architecture, released in 2015.
+- **TLAs**: Three-Letter Acronyms
+- **Mini-ITX**: Mini-Industrial Technology eXtended — A form factor for small computers
+- **Skylake**: A microarchitecture for Intel x86-64 processors
+- **GDDR5X**: Graphics Double Data Rate fifth generation, extended — A type of high-speed memory used in graphics processing units
+- **Docker**: An open-source platform for developing, shipping, and running applications
+- **LLaMA Server**: A server for running large language models
+- **Systemd**: A system and service manager for Linux operating systems
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:13 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:54 PM EST.*
