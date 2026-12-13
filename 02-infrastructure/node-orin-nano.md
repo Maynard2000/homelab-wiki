@@ -43,22 +43,22 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System Server |
-| Qdrant | 6333 | Vector Database |
-| Raphael STT | 8001 | Speech-to-Text Service |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation Service |
-| Raphael Mapper | 8003 | Data Mapping Service |
-| Otterwiki | 8080 | Wiki Service |
-| Raphael Router | 8085 | Request Router Service |
-| Raphael TTS | 8880 | Text-to-Speech Service |
+| NFS Server | 2049 | Network File System (NFS) service for file sharing. |
+| Qdrant | 6333 | Vector database for efficient similarity search. |
+| Raphael STT | 8001 | Speech-to-Text (STT) service for voice input. |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
+| Raphael Mapper | 8003 | Mapper service for data mapping and transformation. |
+| Otterwiki | 8080 | Wiki service for documentation and knowledge management. |
+| Raphael Router | 8085 | Router service for request routing and triage. |
+| Raphael TTS | 8880 | Text-to-Speech (TTS) service for voice output. |
 
-### Systemd
+### systemd
 
 All services are managed via systemd units. Here are some key units:
 
@@ -73,21 +73,21 @@ All services are managed via systemd units. Here are some key units:
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of services on the orin-nano. Here are some key playbooks:
+Ansible playbooks are used for deployment and configuration. Here are some key playbooks:
 
 - `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on the orin-nano.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
-- **Qdrant**: An open-source vector database that allows efficient storage and retrieval of high-dimensional data.
+- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
+- **Qdrant**: An open-source vector database designed for efficient similarity search.
 - **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to improve the quality of generated text.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generative models to improve the quality of generated text.
 - **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **Systemd**: A system and service manager for Linux operating systems.
+- **systemd**: A system and service manager for Linux operating systems.
 - **Docker**: A platform for developing, shipping, and running applications in containers.
 
-These components and concepts are essential for understanding the architecture and operation of the orin-nano compute node in the homelab.
+These components and configurations ensure that the orin-nano efficiently handles the initial stages of the homelab pipeline, providing low-latency processing and serving as a robust foundation for further expansion and integration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:54 AM EST.*
