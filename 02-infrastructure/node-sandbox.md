@@ -31,136 +31,41 @@ After configuration, `update-initramfs -u` rebuilds the initramfs so the overlay
 
 ### USB SSD Storage
 
-A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles the formatting and mounting:
+A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook formats and mounts the SSD, ensuring it persists across reboots.
 
-```yaml
-- name: Format & Persist USB SSD on Immutable Sandbox Pi
-  hosts: sandbox
-  become: true
-  vars:
-    ssd_part: /dev/sda1
-    mount_point: /mnt/ssd
+### Services
 
-  tasks:
-    - name: Format /dev/sda1 as ext4 (ee-ssd, nodiscard)
-      community.general.filesystem:
-        fstype: ext4
-        dev: "{{ ssd_part }}"
-        opts: -L ee-ssd -E nodiscard
-        force: true
-
-    - name: Create /mnt/ssd mount directory in active overlay
-      ansible.builtin.file:
-        path: "{{ mount_point }}"
-        state: directory
-        mode: "0755"
-
-    - name: Mount /dev/sda1 to /mnt/ssd immediately
-      ansible.posix.mount:
-        path: "{{ mount_point }}"
-        src: LABEL=ee-ssd
-        fstype: ext4
-        opts: defaults,noatime,nofail
-        state: mounted
-
-    - name: Persist mount point & fstab entry inside read-only rootfs
-      ansible.builtin.shell: |
-        overlayroot-chroot /bin/bash -c '
-          mkdir -p {{ mount_point }}
-          grep -q "LABEL=ee-ssd" /etc/fstab || echo "LABEL=ee-ssd {{ mount_point }} ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
-        '
-      args:
-        executable: /bin/bash
-```
-
-### Nginx Deployment
-
-The `sandbox_nginx.yml` playbook deploys and verifies Nginx on the sandbox:
-
-```yaml
-- name: Deploy and Verify Nginx on sandbox-pi
-  hosts: sandbox
-  become: true
-  gather_facts: false
-  vars:
-    container_name: nginx_sandbox
-    container_image: nginx:alpine
-    host_port: 8088
-    container_port: 80
-
-  tasks:
-    - name: Ensure Docker is installed
-      ansible.builtin.package:
-        name: docker.io
-        state: present
-        update_cache: true
-
-    - name: Add user to docker group
-      ansible.builtin.user:
-        name: maynard
-        groups: docker
-        append: true
-
-    - name: Start Docker service
-      ansible.builtin.service:
-        name: docker
-        state: started
-        enabled: true
-
-    - name: Run Nginx container on sandbox-pi
-      community.docker.docker_container:
-        name: "{{ container_name }}"
-        image: "{{ container_image }}"
-        pull: true
-        state: started
-        restart_policy: unless-stopped
-        ports:
-          - "{{ host_port }}:{{ container_port }}"
-
-    - name: Wait for Nginx to respond on port 8088
-      ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:{{ host_port }}"
-        status_code: 200
-        timeout: 5
-      delegate_to: localhost
-      become: false
-      register: nginx_status
-      until: nginx_status.status == 200
-      retries: 10
-      delay: 2
-
-    - name: Report Nginx verification status
-      ansible.builtin.debug:
-        msg: "Nginx verified on {{ ansible_host }}:{{ host_port }} (HTTP {{ nginx_status.status }})"
-```
+The `enable_sandbox_services.yml` playbook configures and starts Docker and Samba services, ensuring they are enabled and running. It also starts an ee-kanban-web container using Docker Compose.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Nginx**: 8088
-- **Samba**: 445
+| Service | Port | Description |
+|---------|------|-------------|
+| Nginx   | 8088 | Web server  |
+| Samba   | 445  | File sharing  |
+| ee-kanban-web | 8088 | Static web server |
 
-### systemd Services
+### systemd
 
-- `overlayroot.service`: Manages the overlayroot filesystem.
-- `docker.service`: Manages Docker containers.
-- `smbd.service`: Manages Samba file sharing.
+The `enable_sandbox_services.yml` playbook ensures that Docker and Samba services are enabled and running. It also starts the ee-kanban-web container using Docker Compose.
 
 ### Playbooks
 
-- `sandbox-immutable.yml`: Configures the immutable root filesystem.
+- `sandbox-immutable.yml`: Configures the immutable root filesystem using `overlayroot`.
 - `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
-- `sandbox_nginx.yml`: Deploys and verifies Nginx.
+- `enable_sandbox_services.yml`: Configures and starts Docker, Samba, and the ee-kanban-web container.
+- `fix_sandbox_usb_quirk.yml`: Enables a USB storage quirk for the ASMedia SSD and reboots the node.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows the root filesystem to be a writable overlay on top of a read-only base image, providing an immutable root filesystem.
-- **tmpfs**: A temporary filesystem that resides in RAM, providing fast access to data but losing all data on reboot.
-- **USB SSD**: A solid-state drive connected via USB, used for persistent storage on the sandbox node.
+- **overlayroot**: A tool that allows the root filesystem to be made immutable by overlaying a writable layer on top of a read-only base image.
+- **tmpfs**: A temporary file system that stores data in volatile memory (RAM). It is useful for creating temporary storage or for caching data.
+- **USB SSD**: A solid-state drive connected to a computer via a USB interface.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
 - **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
-- **systemd**: A system and service manager for Linux operating systems.
+- **systemd**: A system and service manager for Linux operating systems. It is designed to be lightweight and fast, and it is used by many modern Linux distributions.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:44 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:23 AM EST.*
