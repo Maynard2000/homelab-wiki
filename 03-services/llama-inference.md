@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The homelab runs a **three-tier inference pipeline** built on `llama-server` (llama.cpp's OpenAI-compatible HTTP server). Each tier matches a hardware class to a reasoning depth, so routine chat never burns GPU time that complex architecture work needs.
+The homelab employs a **three-tier inference pipeline** built on `llama-server` (llama.cpp's OpenAI-compatible HTTP server). Each tier is tailored to a specific hardware class and reasoning depth, ensuring efficient resource utilization. This setup allows for low-latency responses to simple queries while reserving powerful hardware for complex tasks.
 
 | Tier | Role | Host | Model |
 |------|------|------|-------|
@@ -10,7 +10,9 @@ The homelab runs a **three-tier inference pipeline** built on `llama-server` (ll
 | Tier-1 | Fast Tactician | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Qwen2.5-Coder-7B |
 | Tier-2 | Deep Strategist | `agx-orin` (`192.168.1.128`) | Qwen4-35B-A3B-UD-IQ4_XS |
 
-A lightweight **triage router** (`router_triage.py`) classifies every incoming prompt into one of three buckets — `CHAT`, `CODE`, or `STRATEGY` — using keyword heuristics first, then a fast 3B model call (2.5 s timeout) as fallback. The classification result determines which backend handles the request.
+### Triage Router (`router_triage.py`)
+
+The lightweight triage router (`router_triage.py`) classifies incoming prompts into one of three categories: `CHAT`, `CODE`, or `STRATEGY`. This classification is based on keyword heuristics and a fallback call to a fast 3B model. The result directs the request to the appropriate backend.
 
 **Request flow:**
 
@@ -19,9 +21,7 @@ A lightweight **triage router** (`router_triage.py`) classifies every incoming p
 3. Ambiguous prompts are sent to the 3B model with a strict system prompt that demands a single-word answer.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) is returned to the caller, which then forwards the full request to the appropriate `llama-server` endpoint.
 
-This design keeps latency low for simple queries while reserving the AGX Orin's 32 GB unified memory for tasks that genuinely need deep reasoning.
-
----
+This design ensures that simple queries are handled efficiently while complex tasks are reserved for powerful hardware.
 
 ## 2. Configuration & Components
 
@@ -30,102 +30,116 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 | Setting | Value |
 |---------|-------|
 | Hardware | NVIDIA Jetson Orin Nano |
-| Model | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
-| Model path | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Router port | `8085` |
-| STT port | `8001` |
-| TTS port | `8880` |
-| Mapper port | `8003` |
-
-The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), and a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for both inference triage and audio I/O.
+| Model | Qwen2.5-3B-Instruct |
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | Intel i7-6700K + GTX 1080 Ti (11 GB VRAM) |
-| Model | Qwen2.5-Coder-7B (detected) |
-| LLM URL | `http://192.168.1.103:8080/v1` |
-| GPU layers | `--n-gpu-layers 99` (full offload) |
-| Context size | `24,576` tokens |
-| KV cache | `q8_0` (both K and V) |
-| Flash Attention | `-fa on` |
-| Parallel slots | `--parallel 1` |
-| Chat template | Jinja via `--jinja --chat-template-file` |
-| Alias | `qwen2.5-coder-14b` (systemd unit alias) |
-
-The Z170N runs a dedicated Ansible playbook (`tune-z170n-coder.yml`) that templates the systemd service file. Key flags include `--cache-type-k q8_0` and `--cache-type-v q8_0` to maximize throughput within the 1080 Ti's VRAM budget. The service restarts automatically (`Restart=always`, `RestartSec=5`).
+| Hardware | Intel Z170N Gaming-5 |
+| Model | Qwen2.5-Coder-7B |
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
-| Model | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) |
-| Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| LLM port | `8080` |
-| Vision port | `8082` (on-demand `Qwen2.5-VL-7B`) |
-| RAG port | `8002` (`raphael-rag.service`) |
-| Vector DB | Qdrant on port `6333` |
+| Hardware | NVIDIA Jetson AGX Orin |
+| Model | Qwen4-35B-A3B-UD-IQ4_XS |
 
-The AGX Orin also runs the RAG stack (`raphael-rag.service` on `:8002`) and Qdrant (`:6333`), co-locating retrieval with deep reasoning. A vision model (`Qwen2.5-VL-7B`) is available on-demand via systemd socket activation on port `8082`.
+### Configuration Files
 
----
+#### `config.py`
 
-## 3. Deployment & Wiring
+```python
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 
-### Ports & Endpoints
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
-| Service | Host | Port |
-|---------|------|------|
-| Router triage | `orin-nano` | `8085` |
-| Tier-0 LLM | `orin-nano` | (via router) |
-| Tier-1 LLM | `maynard-Z170N-Gaming-5` | `8080` |
-| Tier-2 LLM | `agx-orin` | `8080` |
-| Vision (on-demand) | `agx-orin` | `8082` |
-| RAG API | `agx-orin` | `8002` |
-| Qdrant | `agx-orin` | `6333` |
-| STT | `orin-nano` | `8001` |
-| TTS | `orin-nano` | `8880` |
+LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
+LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
+API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
+MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
 
-### Systemd Service (Z170N Example)
+# Actual model identifiers reported by each inference server.
+ORIN_NANO_MODEL = os.getenv(
+    "ORIN_NANO_MODEL",
+    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+)
+Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
+ORIN_MODEL = os.getenv(
+    "ORIN_MODEL",
+    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+)
 
-The Ansible playbook `tune-z170n-coder.yml` deploys a systemd unit:
+ORIN_HOST = os.getenv("ORIN_HOST", "192.168.1.128")
+ORIN_NANO_HOST = os.getenv("ORIN_NANO_HOST", "192.168.1.116")
 
-```ini
-[Unit]
-After=network.target
+ROUTER_URL = os.getenv("ROUTER_URL", f"http://{ORIN_NANO_HOST}:8085/v1")
+ORIN_LLM_URL = os.getenv("ORIN_LLM_URL", f"http://{ORIN_HOST}:8080/v1")
+VISION_URL = os.getenv("VISION_URL", f"http://{ORIN_HOST}:8082/v1/chat/completions")
 
-[Service]
-Type=simple
-User={{ service_user }}
-ExecStart={{ llama_bin }} \
-  -m {{ model_path }} \
-  --host {{ bind_host }} \
-  --port {{ bind_port }} \
-  --n-gpu-layers 99 \
-  --ctx-size {{ ctx_size }} \
-  --parallel 1 \
-  --jinja \
-  --chat-template-file {{ template_path }} \
-  --cache-type-k q8_0 \
-  --cache-type-v q8_0 \
-  -fa on \
-  --alias qwen2.5-coder-14b
-Restart=always
-RestartSec=5
+STT_URL = os.getenv("STT_URL", f"http://{ORIN_NANO_HOST}:8001/v1/audio/transcriptions")
+TTS_URL = os.getenv("TTS_URL", f"http://{ORIN_NANO_HOST}:8880/v1/audio/speech")
+RAG_URL = os.getenv("RAG_URL", f"http://{ORIN_HOST}:8002")
 
-[Install]
-WantedBy=multi-user.target
+SSH_USER = os.getenv("SSH_USER", os.getenv("USER", "ubuntu"))
+SSH_KEY_PATH = <redacted>
+
+PXE_HOST = os.getenv("PXE_HOST", "127.0.0.1")
+PXE_HTTP_PORT = int(os.getenv("PXE_HTTP_PORT", "8081"))
+
+MAPPER_URL = os.getenv("MAPPER_URL", f"http://{ORIN_NANO_HOST}:8003")
+Z170N_LLM_URL = os.getenv("Z170N_LLM_URL", "http://192.168.1." + "103:8080/v1")
+
+WIKI
+... [truncated]
 ```
 
-A handler (`Restart llama-server`) triggers `daemon_reload` and `state: restarted` on any config change.
+#### `router_triage.py`
 
-### Configuration (`config.py`)
+```python
+import json
+import urllib.request
+from config import ROUTER_URL
 
-All endpoints are driven by environment variables with sensible defaults:
+TRIAGE_SYSTEM = (
+    "Classify the user prompt into exactly one tier word: CHAT, CODE, or STRATEGY.\n"
+    "- CHAT: greetings, thanks, acknowledgments, simple conversational replies, no tools or multi-step planning.\n"
+    "- CODE: single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.\n"
+    "- STRATEGY: architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.\n"
+    "Reply with ONLY one word: CHAT, CODE, or STRATEGY."
+)
 
-- `ROUTER_URL` → `http://192.168.1.116:8085/v1`
+
+def classify_tier(prompt: str) -> str:
+    p = (prompt or "").strip()
+    low = p.lower()
+    if "@router" in low or "@3b" in low:
+        return "CHAT"
+    if "@14b" in low or "@tactician" in low:
+        return "CODE"
+    if "@32b" in low or "@35b" in low or "@strategist" in low or "@think" in low or len(p) >= 601:
+        return "STRATEGY"
+
+    strat_triggers = ("architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd")
+    if any(t in low for t in strat_triggers):
+        return "STRATEGY"
+
+    known_targets = ("ai-master", "z170n", "agx-orin", "orin-nano", "pihole", "sandbox", "appliance", "worker-01", "cluster", "all", ".py", ".yml", ".md", ".json", ".js", ".html")
+    if len(low.split()) <= 4 and not any(k in low for k in known_targets):
+        return "CHAT"
+
+    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "
+... [truncated]
+```
+
+#### `profile_infra.yaml`
+
+```yaml
+schema_version
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:51 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:30 AM EST.*
