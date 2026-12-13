@@ -54,17 +54,16 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 ## Learning Corner: Acronyms (TLAs)
 
 - **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler design.
-- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
+- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler configuration.
+- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access to computer systems.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A packet filtering system for the Linux kernel, used to configure network traffic rules.
-- **SeaweedFS**: An open-source, distributed file system designed for high availability and scalability.
+- **iptables**: A userspace utility program that allows for configuration of IPv4 packet filtering, NAT, and firewall rules.
 
 ## RAG Knowledge Hits
 
-- **RAG**: Represents the three pillars of a robust infrastructure: Resilience, Availability, and Growth.
-- **Inventory**: A list of all assets and resources in an organization, including hardware, software, and services.
-- **IAC**: Infrastructure as Code, a practice of managing and provisioning infrastructure using code, typically through configuration management tools like Ansible.
+- **RAG**: Represents the three pillars of the system: **R**emote **A**ccess, **G**raphical **I**nterface, and **R**esource **M**anagement.
+- **Inventory**: A list of all the resources in the homelab, including hardware, software, and network devices.
+- **State Semantics**: Defines the different states of a resource, such as **defined** (Operator-authored intent), **detected** (Machine-observed reality), and **future** (Planned work).
 
 ## Canonical Git Files
 
@@ -203,6 +202,9 @@ appliance:
     future: active
     drift: none
     loaded_models: []
+```
+
+This document provides a detailed technical deep-dive into the `appliance` node in your homelab cluster, covering its purpose, architecture, configuration, components, deployment, and wiring.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:28 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:09 PM EST.*
