@@ -45,77 +45,80 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
-### Loaded Models
+The **Raphael Router** on port 8085 runs `Qwen2.5-3B-Instruct-Q4_K_M.gguf`, serving as the fast-triage model that classifies incoming requests before forwarding them to tier-1 or tier-2 nodes.
 
-| Port | Model |
+### Key Models & Directories
+
+| Component | Model / Path |
 |---|---|
-| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| STT (Speech-to-Text) | `small.en` (faster-whisper, int8) |
+| TTS (Text-to-Speech) | Kokoro-82M ONNX |
+| Router LLM | Qwen2.5-3B-Instruct-Q4_K_M |
+| Multimodal root | `/opt/raphael-multimodal` |
+| RAG root | `/opt/raphael-rag` |
+| Qdrant storage | `/opt/raphael-rag/qdrant_storage` |
 
-### Key Software Stack
-
-The STT sidecar runs **faster-whisper** (`small.en`, int8 quantised) inside a dedicated Python venv at `/opt/raphael-multimodal/venv`. The TTS sidecar uses **kokoro-onnx** with the Kokoro-82M ONNX model and a custom DSP parameter set (`raphael_dsp.json`) tuned for the "Great Sage" voice character. Both are served via **FastAPI/Uvicorn**.
+The STT server includes a **homelab vocabulary prompt** to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.). The TTS sidecar uses a custom DSP profile (`raphael_dsp.json`) with tuned pitch, pre-emphasis, and reverb tap parameters for the "Great Sage" voice character.
 
 ---
 
 ## Deployment & Wiring
 
-### Directory Layout
-
-All Tier-0 workloads live under two root trees on NVMe:
-
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/` | STT + TTS sidecars |
-| `/opt/raphael-rag/` | RAG API + Qdrant storage |
-
-Subdirectories include `stt/`, `tts/kokoro/`, `rag/qdrant_storage/`, and `rag/cache/`.
-
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, builds the Python venv, installs pip packages (`faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`), copies the Kokoro ONNX model bundle from ai-master, writes DSP parameters, and deploys the STT server script with a homelab vocabulary prompt.
+| Playbook | Purpose |
+|---|---|
+| `migrate-tier0-to-orin-nano.yml` | Full Tier-0 stack: STT, TTS, RAG, Qdrant |
+| `deploy_mapper.yml` | AST Repo & Web Contract Mapper service |
 
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service (`raphael-mapper`, port 8003) to orin-nano.
+Both target `hosts: orin-nano` with `become: true` (root privileges).
 
-Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
+### Deployment Flow (migrate-tier0-to-orin-nano.yml)
 
-### Port Map Summary
+1. **System dependencies** — installs `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory structure** — creates `/opt/raphael-multimodal` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag` (with `qdrant_storage/`, `cache/`), owned by user `maynard`.
+3. **Python venv** — isolated virtualenv at `/opt/raphael-multimodal/venv`.
+4. **Python packages** — installs `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+5. **Model staging** — copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master.
+6. **DSP config** — writes tuned `raphael_dsp.json` with pitch lift, reverb taps, and stereo delay parameters.
+7. **Service scripts** — deploys FastAPI server scripts for STT and TTS endpoints.
+
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
 | 6333 | Qdrant | HTTP |
-| 8001 | Raphael STT | HTTP |
-| 8002 | Raphael RAG | HTTP |
+| 8001 | Raphael STT | HTTP (FastAPI) |
+| 8002 | Raphael RAG | HTTP (FastAPI) |
 | 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router | HTTP |
-| 8880 | Raphael TTS | HTTP |
+| 8085 | Raphael Router | HTTP (llama-server) |
+| 8880 | Raphael TTS | HTTP (FastAPI) |
 
-### Drift Status
+### Systemd Units
 
-The node reports **zero drift** — all defined services are detected as running, and no future services are pending beyond the planned `tier-0-fast-triage-router` role promotion.
+All eight services run as systemd units with `state: enabled`, ensuring they start on boot. The drift status is **none** — defined intent matches detected reality across all services.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, emphasis, reverb). |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
-| **GGUF** | A quantised model file format used by llama.cpp for efficient local LLM inference. |
-| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup. |
-| **NFS** | Network File System — a protocol for sharing directories over the network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for machine learning models enabling cross-platform inference. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector DB before answering. |
-| **SSH** | Secure Shell — encrypted remote terminal access to a machine. |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output (here, via Kokoro). |
-| **Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system-wide conflicts. |
-| **Vector DB** | A database optimised for storing and searching high-dimensional embeddings (here, Qdrant). |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, improving factual accuracy. |
+| **STT** | Speech-to-Text — converting audio (voice input) into written text. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
+| **NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can read/write them as if local. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained machine learning models, enabling cross-platform inference. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) to shape sound quality. |
+| **AST** | Abstract Syntax Tree — a structured tree representation of source code, used by linters and mappers to understand code structure. |
+| **LLM** | Large Language Model — a neural network trained on text that can generate, classify, and reason about language. |
+| **Drift** | The difference between what is *defined* (intended configuration) and what is *detected* (actual running state). Zero drift means perfect alignment. |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory tasks before escalating to heavier compute. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.home.local`). |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:45 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:25 AM EST.*
