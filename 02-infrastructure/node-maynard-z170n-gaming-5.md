@@ -27,13 +27,11 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | Slot | Size | Type | Speed |
 |---|---|---|---|
 | ChannelA-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
-| ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelA-DIMM1 | Empty | — | — |
+| ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Total installed RAM is **16 GB** (2 × 8 GB G.Skill F4-3200C16-8GTZ sticks running at 2133 MT/s). Two slots remain free, leaving room for expansion up to 64 GB if future workloads demand it.
-
----
+Total installed RAM is **16 GB** (2 × 8 GB G.Skill F4-3200C16-8GTZ sticks running at 2133 MT/s). Two slots remain free for future expansion up to 64 GB. The DIMMs are rated for 3200 MT/s but are clocked down to 2133 MT/s, likely due to the Z170 chipset's native DDR4 support without XMP enabled in BIOS.
 
 ## Configuration & Components
 
@@ -47,86 +45,80 @@ The node carries two active roles and one planned role, all tracked in `profile_
 | `bare-metal-inference` | Active | Runs directly on hardware |
 | `code-scout` | Future | Planned code review/scouting |
 
-Both defined and detected roles match — there is **no configuration drift** on this node. The `status.drift` field is `none`, meaning the operator's intent and the machine's observed reality are fully aligned.
+Both defined and detected roles match — there is **no configuration drift** on this node. The status block confirms `drift: none` across defined, detected, and future states.
 
-### Service: llama-server
+### Services
 
-The node runs a single defined service:
+The node runs a single service:
 
-| Property | Value |
-|---|---|
-| Service name | `llama-server` |
-| Port | `8080` |
-| State | enabled / running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Service | Port | Unit | State |
+|---|---|---|---|
+| `llama-server` | 8080 | (per inventory) | Running |
 
-The `llama-server` process listens on port **8080** and serves the `qwen2.5-coder-7b` model. This is confirmed in both the `defined` (operator intent) and `detected` (machine-observed) service lists, with the model identifier matching exactly. The systemd unit name is referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` in the profile, resolving from the central inventory.
+The `llama-server` service is defined as `enabled` in the IaC profile and detected as `running` on port 8080. It currently serves the `qwen2.5-coder-7b` model, as confirmed by the loaded models registry:
 
-### Status & Drift Tracking
+```
+:8080 -> qwen2.5-coder-7b
+```
 
-The node's status is tracked across three dimensions in `profile_infra.yaml`:
+This is the node's sole inference endpoint. Unlike `agx-orin`, which runs multiple services (qdrant, raphael-rag, llama-server), `maynard` is purpose-built for a single workload — keeping the stack lean and latency minimal.
 
-- **Defined**: `active` — operator expects it running
-- **Detected**: `active` — discovery confirms it is running
-- **Future**: `active` — planned state remains active
+### Endpoint Configuration
 
-The loaded model mapping is explicit: `:8080 -> qwen2.5-coder-7b`. This means any request to port 8080 on this node routes to the Qwen 2.5 Coder 7B model.
+The node's network identity is managed through the inventory system:
 
----
+- **IP Address:** `192.168.1.103`
+- **SSH Port:** Defined via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
+- **FQDN:** Defined via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+
+The node is registered (`registered: true`) in the homelab inventory and participates in automated discovery.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Systemd Service
 
-The node is registered in the homelab inventory with the following endpoint details:
+The `llama-server` runs as a systemd unit (referenced via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` in the profile). The service is set to `enabled`, meaning it starts automatically on boot. The unit name follows the homelab convention of `<service-name>.service`.
 
-| Property | Value |
-|---|---|
-| IP Address | `192.168.1.103` |
-| SSH Port | From inventory (`ssh_port`) |
-| FQDN | From inventory (`fqdn`) |
-| Registered | `true` |
+### Port Map
 
-The node is fully registered and discoverable. Its IP address places it on the main homelab subnet (`192.168.1.0/24`), making it reachable by other nodes and the orchestrator.
-
-### Systemd Service Management
-
-The `llama-server` service is managed as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit file name is resolved from the inventory variable `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`. The service is in `running` state as confirmed by discovery.
-
-### Infrastructure-as-Code Integration
-
-This node is fully integrated into the homelab's IaC stack:
-
-- **Inventory source**: `~/homelab-iac/inventory.json`
-- **IaC repo**: `~/homelab-iac`
-- **Hardware spec file**: `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`
-- **Profile definition**: `homelab-iac/profile_infra.yaml`
-
-The hardware YAML captures low-level details (DMI data, DIMM slot population, BIOS version), while the profile YAML defines the node's logical role, services, and status. The `schema_version` is `1.0`, and the inventory snapshot date is `2026-12-03T13:50:21Z`.
-
-### Comparison with Tier-2 Node
-
-| Aspect | maynard (Tier-1) | agx-orin (Tier-2) |
+| Port | Service | Protocol |
 |---|---|---|
-| Model | qwen2.5-coder-7b | Qwen4-35B-A3B |
-| Focus | Code generation | Deep reasoning |
-| Arch | x86_64 | aarch64 |
+| 8080 | llama-server | HTTP |
+| 22 (default) | SSH | TCP |
+
+Port 8080 is the LLM inference API endpoint. Any client on the homelab network can reach the model at `http://192.168.1.103:8080`. This mirrors the same port used on `agx-orin`, providing a consistent API surface across inference nodes — clients can swap between Tier-1 and Tier-2 backends without changing port configuration.
+
+### IaC Integration
+
+The node is fully declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Hardware specs, roles, services, and status are all tracked. The `inventory_source` points to `~/homelab-iac/inventory.json`, and the `iac_repo` is `~/homelab-iac`. Variable interpolation (e.g., `${INVENTORY.maynard-Z170N-Gaming-5.ram_gb}`) means actual values are resolved at runtime from the inventory, keeping the profile portable across environments.
+
+### Drift Monitoring
+
+The profile tracks three state dimensions:
+
+- **Defined:** Operator-authored intent (authoritative)
+- **Detected:** Machine-observed reality (read-only, refreshed by discovery)
+- **Future:** Planned work (excluded from drift calculations)
+
+Currently, all three dimensions are aligned with `drift: none`. The `future` array for services is empty (`[]`), meaning no new services are planned beyond the `code-scout` role.
+
+### Comparison with agx-orin
+
+| Aspect | maynard | agx-orin |
+|---|---|---|
+| Tier | Tier-1 (fast) | Tier-2 (deep) |
+| Model | qwen2.5-coder-7b | Qwen4-35B |
 | GPU | GTX 1080 Ti | Orin (nvgpu) |
-| Extra services | — | qdrant, raphael-rag |
+| Arch | x86_64 | aarch64 |
+| Services | 1 (llama-server) | 3 (qdrant, rag, llama) |
 
-The Tier-1 node is purpose-built for speed and code tasks, while the Tier-2 node handles larger models and additional services like vector search (Qdrant) and RAG (raphael-rag).
-
----
+The architectural split is intentional: `maynard` handles quick code tasks with a small, fast model, while `agx-orin` handles heavier strategic reasoning with a larger model and additional services like vector search (qdrant) and RAG (raphael-rag).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small builds. |
-| **DDR4** | Double Data Rate 4 — the current-generation RAM standard for desktops. |
-| **MT/s** | Mega Transfers per second — measures memory data rate. |
-| **VRAM** | Video RAM — memory on a GPU, critical for loading large AI models. |
-| **GDDR5X** | A high-speed GPU memory type
+| **Mini-ITX** | A compact motherboard form factor (17×17 cm),
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:23 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:03 AM EST.*
