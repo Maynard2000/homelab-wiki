@@ -34,108 +34,56 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 
 ### Software Stack
 
-The node runs a minimal Linux distribution tailored for inference tasks. The primary components include:
+The `maynard-Z170N-Gaming-5` runs a minimal Linux distribution optimized for inference workloads. The primary components include:
 
-- **Operating System**: Ubuntu Server 22.04 LTS
-- **Docker**: Containerization platform for running inference services
-- **NVIDIA Drivers**: For GPU acceleration
-- **Inference Services**: `llama-server` for hosting the `qwen2.5-coder-7b` model
+- **Operating System**: Ubuntu Server 20.04 LTS
+- **Docker**: Containerization platform for running the inference model
+- **LLaMA Server**: A custom server for hosting and serving the `qwen2.5-coder-7b` model
 
-### Docker Containers
+### Services
 
-The `llama-server` is a Docker container that serves the language model. It is configured to run on port 8080 and uses the `qwen2.5-coder-7b` model.
+The following services are defined and managed on the node:
 
-### Systemd Services
+| Service | Port | Unit | State |
+|---|---|---|---|
+| LLaMA Server | 8080 | llama-server.service | enabled |
 
-To manage the `llama-server` container, a systemd service is defined:
+### Role Classification
 
-```ini
-[Unit]
-Description=LLaMA Server
-After=docker.service
-Requires=docker.service
+The node is classified into the following roles:
 
-[Service]
-Restart=always
-ExecStart=/usr/bin/docker start -a llama-server
-ExecStop=/usr/bin/docker stop -t 2 llama-server
+- **Tier-1 Fast Tactician**: Optimized for low-latency inference tasks.
+- **Bare-Metal Inference**: Directly runs inference workloads without virtualization.
 
-[Install]
-WantedBy=default.target
-```
-
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
-- **8080**: Used by the `llama-server` container for serving the `qwen2.5-coder-7b` model.
+The node exposes the following ports:
+
+| Port | Service | Description |
+|---|---|---|
+| 8080 | LLaMA Server | Hosts and serves the `qwen2.5-coder-7b` model |
 
 ### Systemd
 
-The systemd service for `llama-server` is defined in `/etc/systemd/system/llama-server.service`. This service ensures that the container starts automatically on boot and restarts if it stops.
+Systemd units are used to manage the services on the node. The `llama-server.service` unit file is located at `/etc/systemd/system/llama-server.service` and is configured to start the LLaMA server on boot.
 
 ### Playbooks
 
-Ansible playbooks are used to automate the deployment and configuration of the node. The main playbook is located at `~/homelab-iac/playbooks/maynard-Z170N-Gaming-5.yml`.
-
-```yaml
----
-- name: Deploy and configure maynard-Z170N-Gaming-5
-  hosts: maynard-Z170N-Gaming-5
-  become: yes
-  tasks:
-    - name: Install Docker
-      apt:
-        name: docker.io
-        state: present
-
-    - name: Start and enable Docker service
-      service:
-        name: docker
-        state: started
-        enabled: yes
-
-    - name: Pull LLaMA Server Docker image
-      docker_image:
-        name: llama-server
-        source: pull
-
-    - name: Run LLaMA Server container
-      docker_container:
-        name: llama-server
-        image: llama-server
-        ports:
-          - "8080:8080"
-        state: started
-        restart_policy: always
-```
+Ansible playbooks are used to automate the deployment and configuration of the node. The `deploy-maynard.yml` playbook is located at `~/homelab-iac/playbooks/deploy-maynard.yml` and is responsible for installing the necessary software and configuring the services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **TLAs**: Terms to Acronyms
-  - **Z170N-Gaming 5**: Gigabyte Z170N-Gaming 5 Mini-ITX motherboard.
-  - **i7-6700K**: Intel Core i7-6700K CPU.
-  - **GTX 1080 Ti**: NVIDIA GeForce GTX 1080 Ti GPU.
-  - **DDR4**: Double Data Rate Synchronous Dynamic Random Access Memory.
-  - **x86_64**: 64-bit x86 architecture.
-  - **BIOS**: Basic Input/Output System.
-  - **Ubuntu Server**: A Linux distribution for servers.
-  - **Docker**: A platform for containerizing applications.
-  - **NVIDIA Drivers**: Software that enables the GPU to work with the operating system.
-  - **LLaMA Server**: A Docker container for hosting language models.
-  - **systemd**: A system and service manager for Linux operating systems.
-  - **Ansible**: A configuration management and automation tool.
-
-- **Key Concepts**
-  - **Bare-metal inference**: Running inference tasks directly on hardware without a virtual machine layer.
-  - **Low-latency**: A system that responds quickly to inputs or requests.
-  - **Code-focused**: Designed to handle tasks related to coding and software development.
-  - **Mini-ITX**: A form factor for small computers, suitable for desktops and servers.
-  - **Skylake**: A microarchitecture developed by Intel for its x86-64 processor line.
-  - **GDDR5X**: A type of graphics double data rate memory used in GPUs.
-  - **Docker container**: A lightweight, standalone, executable package of software that includes everything needed to run a piece of software, including the code, a runtime, system tools, system libraries, and settings.
-  - **systemd service**: A unit file in systemd that defines how a service should be managed.
-  - **Ansible playbook**: A set of instructions that Ansible uses to automate tasks on one or more machines.
+- **TLAs**: Three-letter acronyms used in the text.
+- **Mini-ITX**: A form factor for small computers, typically used in home and office environments.
+- **Skylake**: A microarchitecture developed by Intel for its x86-64 processors.
+- **GDDR5X**: A type of graphics double-data-rate dynamic random-access memory used in graphics processing units.
+- **Ubuntu Server**: A free, open-source Linux distribution designed for server use.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **LLaMA Server**: A custom server for hosting and serving language models.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:09 AM EST.*
