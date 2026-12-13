@@ -16,13 +16,13 @@ The node currently runs **no defined services** (`services.defined: []`, `servic
 | Field | Value |
 |---|---|
 | Status (defined) | active |
-| Status (detected) | active |
-| Drift | none |
+| Status (detected) | unreachable |
+| Drift | present |
 | Loaded models | *(none)* |
 | Role (defined) | diskless-alpine-worker |
 | Role (detected) | diskless-alpine-worker |
 
-Defined and detected states are in full alignment — no drift.
+Defined and detected states are out of alignment — drift is present.
 
 ## Configuration & Components
 
@@ -49,50 +49,48 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Gateway | `${INVENTORY.worker-01.gateway}` |
 | DNS Servers | `${INVENTORY.worker-01.dns_servers}` |
 
-### Storage
+### Role Configuration
 
-`worker-01` uses remote storage or ephemeral scratch space for any transient data. It does not have a local disk.
+The node is currently configured with the following roles:
 
-### Services
-
-`worker-01` currently runs no defined services (`services.defined: []`, `services.detected: []`). It is a bare compute resource.
-
-### Roles
-
-| Role | Status |
+| Role | State |
 |---|---|
-| diskless-alpine-worker | Defined & Detected |
-| seaweedfs-volume | Future |
+| diskless-alpine-worker | defined |
+| seaweedfs-volume | future |
 
-## Deployment & Wiring
+### Service Configuration
+
+The node is currently configured with the following services:
+
+| Service | Port | Unit | State |
+|---|---|---|---|
+| *(none)* | *(none)* | *(none)* | *(none)* |
+
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-`worker-01` does not expose any ports as it is a stateless compute node.
+The node does not have any defined services, so it does not require any specific ports.
 
-### Systemd
+### systemd
 
-`worker-01` uses `systemd` for service management. No services are currently defined or detected.
+The node does not have any defined services, so it does not require any specific systemd units.
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of `worker-01`. The following playbooks are relevant:
+The node is managed using Ansible playbooks located in the `~/homelab-iac/playbooks` directory. The following playbooks are relevant to `worker-01`:
 
-1. **PXE Boot Configuration** — Configures the PXE boot environment.
-2. **Alpine Linux Installation** — Installs Alpine Linux on the node.
-3. **Network Configuration** — Configures the network settings.
-4. **Role Assignment** — Assigns the `diskless-alpine-worker` role to the node.
-5. **Future Role Assignment** — Assigns the `seaweedfs-volume` role to the node.
+| Playbook | Description |
+|---|---|
+| `deploy_worker.yml` | Deploys the `diskless-alpine-worker` role to the node. |
+| `scale_out_seaweedfs.yml` | Scales out the `seaweedfs-volume` role to the node. |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot from a network instead of a local disk.
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **systemd**: A system and service manager for Linux operating systems.
-- **Drift**: The difference between the defined state and the detected state of a system, indicating potential issues or misconfigurations.
-- **Future Role**: A planned role for a node that is not yet defined but will be in the future.
-
-These concepts are essential for understanding the architecture, configuration, and deployment of `worker-01` in the homelab cluster.
+- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot an operating system from a network server.
+- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the execution of a program.
+- **Drift**: The difference between the defined state of a system and its detected state. Drift indicates that the system has changed in a way that is not aligned with the operator's intent.
+- **Elastic Capacity**: The ability of a system to scale up or down to meet changing demand, without requiring significant changes to the underlying infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:26 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:04 AM EST.*
