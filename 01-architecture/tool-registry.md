@@ -25,60 +25,138 @@ The architecture is intentionally minimal on the routing side—no external depe
 
 The `classify_tier()` function in `router_triage.py` evaluates prompts through a waterfall of checks:
 
-1. **Explicit Mentions**: If the prompt contains `@router` or `@3b`, it is classified as **CHAT**.
-2. **Keyword Triggers**: If the prompt contains `@14b` or `@tactician`, it is classified as **CODE**.
-3. **Fallback Model**: For other prompts, it uses a small local model (`qwen2.5-3b-instruct`) to classify the prompt into **CHAT**, **CODE**, or **STRATEGY**.
-4. **Strategic Triggers**: Keywords related to architecture, multi-file operations, Ansible, and system planning trigger the **STRATEGY** tier.
-5. **Tool Lookups**: Prompts related to hardware, RAM, and other tools trigger the **CODE** tier.
-6. **Simple Queries**: Short, non-tool-related queries trigger the **CHAT** tier.
+```python
+import json
+import urllib.request
+from config import ROUTER_URL
+
+TRIAGE_SYSTEM = (
+    "Classify the user prompt into exactly one tier word: CHAT, CODE, or STRATEGY.\n"
+    "- CHAT: greetings, thanks, acknowledgments, simple conversational replies, no tools or multi-step planning.\n"
+    "- CODE: single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.\n"
+    "- STRATEGY: architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.\n"
+    "Reply with ONLY one word: CHAT, CODE, or STRATEGY."
+)
+
+def classify_tier(prompt: str) -> str:
+    p = (prompt or "").strip()
+    low = p.lower()
+    if "@router" in low or "@3b" in low:
+        return "CHAT"
+    if "@14b" in low or "@tactician" in low:
+        return "CODE"
+    if "@32b" in low or "@35b" in low or "@strategist" in low or "@think" in low or len(p) >= 601:
+        return "STRATEGY"
+
+    strat_triggers = ("architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd")
+    if any(t in low for t in strat_triggers):
+        return "STRATEGY"
+
+    known_targets = ("ai-master", "z170n", "agx-orin", "orin-nano", "pihole", "sandbox", "appliance", "worker-01", "cluster", "all", ".py", ".yml", ".md", ".json", ".js", ".html")
+    if len(low.split()) <= 4 and not any(k in low for k in known_targets):
+        return "CHAT"
+
+    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool")
+    if any(t in low for t in tool_triggers):
+        return "CODE"
+
+    return "CHAT"
+```
 
 ### Wiki & RAG Toolchain
 
-The Wiki & RAG Toolchain (`lab-runner/tools/`) includes the following components:
+The Wiki & RAG Toolchain is responsible for generating wiki pages, indexing RAG data, and discovering tools. Key components include:
 
-1. **Wiki Page Generation**: Generates dynamic wiki pages based on user queries.
-2. **RAG Indexing**: Indexes and retrieves relevant information from a large corpus of text.
-3. **Tool Discovery**: Discovers and lists available tools within the homelab.
+- **Wiki Generator (`wiki_generator.py`)**: Generates wiki pages based on user queries.
+- **RAG Indexer (`rag_indexer.py`)**: Indexes RAG data for efficient retrieval.
+- **Tool Discovery (`tool_discovery.py`)**: Discovers and lists available tools in the homelab.
 
-These components ensure that the registry has access to the necessary context and tools to execute user requests effectively.
+These components interact with the Router Triage to provide context and ensure that the appropriate knowledge is available for execution.
 
-## Deployment & Wiring
+## Deployment/Wiring
 
 ### Ports
 
-- **Router Triage**: Listens on port `8080` for incoming prompts.
-- **Wiki & RAG Toolchain**: Listens on port `8081` for requests related to wiki page generation and RAG indexing.
+- **Router Triage**: Listens on `localhost:8080` for incoming prompts.
+- **Wiki Generator**: Listens on `localhost:8081` for page generation requests.
+- **RAG Indexer**: Listens on `localhost:8082` for indexing requests.
+- **Tool Discovery**: Listens on `localhost:8083` for tool discovery requests.
 
 ### Systemd Services
 
-To ensure the registry runs continuously, you can create a systemd service file (`/etc/systemd/system/raphael-tool-registry.service`):
+To ensure the components run continuously, you can use systemd services. Here are examples for each component:
+
+#### Router Triage Service
 
 ```ini
 [Unit]
-Description=Raphael Tool Registry
+Description=Router Triage Service
 After=network.target
 
 [Service]
 User=raphael
 Group=raphael
-WorkingDirectory=/home/raphael/raphael-tool-registry
-ExecStart=/usr/bin/python3 router_triage.py
+ExecStart=/usr/bin/python3 /path/to/router_triage.py
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-Enable and start the service:
+#### Wiki Generator Service
 
-```sh
-sudo systemctl enable raphael-tool-registry
-sudo systemctl start raphael-tool-registry
+```ini
+[Unit]
+Description=Wiki Generator Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/bin/python3 /path/to/wiki_generator.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### RAG Indexer Service
+
+```ini
+[Unit]
+Description=RAG Indexer Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/bin/python3 /path/to/rag_indexer.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### Tool Discovery Service
+
+```ini
+[Unit]
+Description=Tool Discovery Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/bin/python3 /path/to/tool_discovery.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
 ```
 
 ### Playbooks
 
-To automate the deployment and configuration of the registry, you can use Ansible playbooks. Here is an example playbook (`deploy-raphael-tool-registry.yml`):
+To deploy and manage the components, you can use Ansible playbooks. Here is an example playbook:
 
 ```yaml
 ---
@@ -93,55 +171,51 @@ To automate the deployment and configuration of the registry, you can use Ansibl
           - python3-pip
         state: present
 
-    - name: Clone repository
-      git:
-        repo: https://github.com/raphael/raphael-tool-registry.git
-        dest: /home/raphael/raphael-tool-registry
-
-    - name: Install Python dependencies
-      pip:
-        requirements: /home/raphael/raphael-tool-registry/requirements.txt
-
-    - name: Create systemd service
+    - name: Copy router_triage.py
       copy:
-        content: |
-          [Unit]
-          Description=Raphael Tool Registry
-          After=network.target
+        src: /path/to/router_triage.py
+        dest: /usr/bin/router_triage.py
+        mode: '0755'
 
-          [Service]
-          User=raphael
-          Group=raphael
-          WorkingDirectory=/home/raphael/raphael-tool-registry
-          ExecStart=/usr/bin/python3 router_triage.py
-          Restart=always
+    - name: Copy wiki_generator.py
+      copy:
+        src: /path/to/wiki_generator.py
+        dest: /usr/bin/wiki_generator.py
+        mode: '0755'
 
-          [Install]
-          WantedBy=multi-user.target
-        dest: /etc/systemd/system/raphael-tool-registry.service
+    - name: Copy rag_indexer.py
+      copy:
+        src: /path/to/rag_indexer.py
+        dest: /usr/bin/rag_indexer.py
+        mode: '0755'
 
-    - name: Enable and start service
+    - name: Copy tool_discovery.py
+      copy:
+        src: /path/to/tool_discovery.py
+        dest: /usr/bin/tool_discovery.py
+        mode: '0755'
+
+    - name: Enable and start router_triage service
       systemd:
-        name: raphael-tool-registry
+        name: router_triage
         enabled: yes
         state: started
-```
 
-Run the playbook:
+    - name: Enable and start wiki_generator service
+      systemd:
+        name: wiki_generator
+        enabled: yes
+        state: started
 
-```sh
-ansible-playbook deploy-raphael-tool-registry.yml
-```
+    - name: Enable and start rag_indexer service
+      systemd:
+        name: rag_indexer
+        enabled: yes
+        state: started
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-- **CHAT**: Chat-based interactions, typically involving simple conversational replies.
-- **CODE**: Code-based interactions, involving single-file scripts, shell commands, tool lookups, and git operations.
-- **STRATEGY**: Strategy-based interactions, involving architecture, multi-file operations, Ansible playbooks, and system planning.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generative models to improve performance.
-- **Qwen2.5-3b-Instruct**: A small local model used for fallback classification in the router triage system.
-- **14B-Class Model**: A high-capacity model capable of handling complex code-related tasks.
-- **32B/35B-Class Model**: A high-capacity model suitable for strategic and architectural planning tasks.
+    - name: Enable and start tool_discovery service
+      systemd:
+        name: tool
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:58 AM EST.*
