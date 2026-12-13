@@ -37,58 +37,58 @@ This script classifies user prompts into one of three tiers:
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent Matching** — Uses the 3B router model to classify the intent of the user prompt.
-- **Tool Selection** — Selects the appropriate tools from the `REGISTRY` based on the intent.
-- **Context History** — Determines if the prompt requires context history for accurate execution.
+- **Intent Matching** — Determines if the prompt requires reasoning or action.
+- **Tool Selection** — Selects the appropriate tool from the `REGISTRY` based on the intent and prompt content.
+- **Context History** — Decides whether to include context history in the prompt.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size to ensure that the model does not exceed the available VRAM:
+This script manages the context window size, ensuring that the prompt does not exceed the VRAM capacity of the model:
 
-- **Window Size** — Sets the maximum number of tokens allowed in the context window.
+- **Window Size** — Sets the maximum number of tokens in the context window.
 - **Token Count** — Counts the number of tokens in the current context.
-- **Adjustment** — Adjusts the context window size if necessary to fit within the VRAM limit.
+- **Trimming** — Trims the context window if it exceeds the maximum size.
 
 ### runner.py — Prompt Dispatch
 
-This script dispatches the user prompt to the appropriate model or tool:
+This script dispatches the prompt to the appropriate model or tool:
 
 - **Model Selection** — Selects the appropriate model based on the prompt tier.
-- **Tool Execution** — Executes the selected tools if required.
-- **Response Generation** — Generates the response based on the model output.
+- **Tool Execution** — Executes the selected tool and returns the result.
+- **Error Handling** — Handles errors and retries if necessary.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for querying the 3B router model. Default: `http://localhost:8080`.
-- **RAG_URL** — The endpoint for accessing the Qdrant RAG index. Default: `http://localhost:6333`.
+- **ROUTER_URL** — The URL of the router model, typically `http://localhost:8080`.
+- **RAG_URL** — The URL of the Qdrant vector index, typically `http://localhost:6333`.
 
 ### systemd
 
 The following systemd services are used to manage the components:
 
-- **router_triage.service** — Runs the `router_triage.py` script.
-- **capability_gate.service** — Runs the `capability_gate.py` script.
-- **history_budget.service** — Runs the `history_budget.py` script.
-- **runner.service** — Runs the `runner.py` script.
-- **sync_rag.service** — Runs the `sync_rag.py` script.
+- **router.service** — Manages the `router_triage.py` script.
+- **capability.service** — Manages the `capability_gate.py` script.
+- **history.service** — Manages the `history_budget.py` script.
+- **runner.service** — Manages the `runner.py` script.
+- **rag.service** — Manages the `sync_rag.py` script.
 
 ### Playbooks
 
-The following Ansible playbooks are used to deploy and configure the components:
+The following Ansible playbooks are used to deploy and manage the components:
 
-- **deploy.yml** — Deploys the lab-runner components.
-- **configure.yml** — Configures the lab-runner components.
-- **update.yml** — Updates the lab-runner components.
+- **deploy.yml** — Deploys the components to the target host.
+- **update.yml** — Updates the components to the latest version.
+- **restart.yml** — Restarts the components to apply changes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store data for rendering.
-- **Qdrant** — An open-source vector similarity search engine.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models.
+- **VRAM** — Video RAM, a type of memory used to store graphics data in a computer's video card.
+- **Qdrant** — A vector database that allows efficient similarity search and retrieval of data.
+- **Ansible** — An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 - **systemd** — A system and service manager for Linux operating systems.
-- **Ansible** — An automation tool for configuration management, application deployment, and task automation.
+- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:56 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:36 PM EST.*
