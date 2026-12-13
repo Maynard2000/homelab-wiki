@@ -33,15 +33,15 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed in Docker and uses a basic authentication gate before forwarding requests to the appropriate backend.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It forwards requests to the appropriate backend service. The configuration is managed through an Ansible playbook.
 
 ### Tailscale
 
-Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master (`192.168.1.102`).
+Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master. This allows secure access to the web runner from anywhere.
 
 ### dnsmasq
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that Raspberry Pi clients do not receive the netboot.xyz images.
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that only non-Raspberry Pi devices can boot from the PXE server.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -60,18 +60,19 @@ dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excl
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `autossh.yml` playbook sets up the SSH tunnel for remote access.
+The deployment is managed through Ansible playbooks. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `tailscale.yml` playbook sets up Tailscale and the `autossh.yml` playbook configures the SSH tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
-- **Caddy**: A modern, open-source web server and reverse proxy.
-- **Tailscale**: A network tool that provides encrypted mesh networking.
-- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
-- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used for booting.
-- **SSH**: Secure Shell — A network protocol providing secure encrypted communication.
-- **PXE**: Preboot Execution Environment — A standard for booting computers over a network.
-- **MAC**: Media Access Control — A unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
+- **Pi-hole**: A DNS sinkhole that blocks ads and trackers.
+- **Caddy**: A modern, open-source web server with automatic HTTPS.
+- **Tailscale**: A network that provides encrypted mesh networking.
+- **dnsmasq**: A lightweight DNS forwarder and DHCP server.
+- **autossh**: A utility for maintaining SSH connections over unreliable networks.
+- **DHCP**: Dynamic Host Configuration Protocol for automatic IP address assignment.
+- **TFTP**: Trivial File Transfer Protocol for booting network devices.
+- **MAC**: Media Access Control address uniquely identifying network devices.
+- **PXE**: Preboot Execution Environment for booting network devices over the network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:18 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:58 PM EST.*
