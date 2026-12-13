@@ -33,48 +33,44 @@ This script classifies user prompts into one of three tiers:
 - **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
 - **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
-### capability_gate.py — Tool Matching
+### capability_gate.py — Intent & Tool Matching
 
-This script determines the appropriate tools and whether the prompt requires context history. It uses the `ROUTER_URL` endpoint to query the 3B router model for intent and tool matching.
+This script determines the appropriate tools and whether the prompt requires context history:
 
-### history_budget.py — Context Management
+- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
+- **Tool Matching** — Selects the appropriate tool from the `REGISTRY` based on the prompt's intent.
+
+### history_budget.py — Context Window Management
 
 This script manages the context window size, ensuring that the model does not exceed the available VRAM.
 
-### runner.py — Dispatch
+### runner.py — Prompt Dispatch
 
-This script dispatches the prompt to the appropriate model or tool based on the classification and tool matching results.
+This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection.
 
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+## 3. Deployment & Wiring
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, typically running on port 8080.
-- **RAG_URL** — The endpoint for the Qdrant vector index, typically running on port 6333.
+- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via a web server.
+- **RAG_URL** — The endpoint for the Qdrant vector index, used by the RAG pipeline.
 
 ### systemd
 
-The following systemd services are used to manage the components:
-
-- **router_triage.service** — Runs `router_triage.py` to classify user prompts.
-- **capability_gate.service** — Runs `capability_gate.py` to determine appropriate tools.
-- **history_budget.service** — Runs `history_budget.py` to manage context window size.
-- **runner.service** — Runs `runner.py` to dispatch prompts to appropriate models or tools.
-- **sync_rag.service** — Runs `sync_rag.py` to maintain the Qdrant vector index.
+- **lab-runner.service** — Manages the main lab-runner service, which includes the Capability Gate and RAG pipeline.
+- **rag-sync.service** — Manages the RAG pipeline synchronization service, which updates the Qdrant index.
 
 ### Playbooks
 
-Ansible playbooks are used to deploy and configure the components:
-
-- **deploy.yml** — Deploys the components to the target servers.
-- **configure.yml** — Configures the components with the appropriate settings.
+- **lab-runner.yml** — Ansible playbook for deploying and configuring the lab-runner service.
+- **rag-sync.yml** — Ansible playbook for deploying and configuring the RAG pipeline synchronization service.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used to store graphics data in a computer's video card.
-- **Qdrant** — An open-source vector database that allows efficient similarity search and retrieval of data.
-- **Ansible** — An open-source automation tool that simplifies IT infrastructure management.
-- **systemd** — A system and service manager for Linux operating systems.
+- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store data for rendering.
+- **Qdrant** — A vector database used for efficient similarity search and retrieval.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **JSON** — JavaScript Object Notation, a lightweight data-interchange format that is easy for humans to read and write and easy for machines to parse and generate.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:14 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:54 PM EST.*
