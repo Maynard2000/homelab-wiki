@@ -22,90 +22,61 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 | Production | `~/homelab-iac/inventory.ini` | All homelab hosts |
 | Sandbox | `~/.hermes/inventories/sandbox/hosts.yml` | `.99`, `.167` |
 
-The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
-
-### Playbook Structure
-
-Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
-
-- `setup.yml`: Initializes new hosts.
-- `nginx.yml`: Installs and configures Nginx.
-- `docker.yml`: Installs and configures Docker.
-- `otterwiki.yml`: Deploys and configures OtterWiki.
-
-### Role Structure
-
-Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
-
-- `nginx`: Manages Nginx configuration.
-- `docker`: Manages Docker installation and configuration.
-- `otterwiki`: Manages OtterWiki installation and configuration.
+The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
 ## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **SSH**: 22
-- **HTTP**: 80
-- **HTTPS**: 443
-- **Docker Registry**: 5000
-- **Nginx Admin**: 8080
+- **SSH:** 22 (default)
+- **HTTP/HTTPS:** 80, 443 (if applicable)
+- **Ansible Control:** 22 (for SSH connections)
 
 ### Systemd Services
 
-- `nginx.service`
-- `docker.service`
-- `otterwiki.service`
+- **Production:** All services are managed by systemd.
+- **Sandbox:** `appliance-pi` uses OpenRC instead of systemd.
 
-### Playbook Deployment
+### Playbooks
 
-To deploy a playbook, use the following command:
+Playbooks are located in `~/homelab-iac/playbooks/`. Example playbooks include:
 
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml
-```
+- `setup.yml`: Installs base system packages.
+- `services.yml`: Manages systemd services.
+- `docker.yml`: Deploys and manages Docker containers.
 
-To deploy to sandbox nodes, use:
+### Deployment Steps
 
-```bash
-ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/nginx.yml
-```
+1. **Prepare Inventory:**
+   - Ensure the inventory files are correctly configured for the target nodes.
 
-### Example Playbook
+2. **Run Playbooks:**
+   - Use the following command to run a playbook:
+     ```bash
+     ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/setup.yml
+     ```
 
-Here is an example playbook for deploying Nginx:
-
-```yaml
----
-- name: Install and configure Nginx
-  hosts: all
-  become: yes
-  tasks:
-    - name: Install Nginx
-      apt:
-        name: nginx
-        state: present
-
-    - name: Ensure Nginx is running
-      service:
-        name: nginx
-        state: started
-        enabled: yes
-```
+3. **Verify Deployment:**
+   - Check the status of services and containers using:
+     ```bash
+     ansible -i ~/homelab-iac/inventory.ini all -m service --list
+     ansible -i ~/homelab-iac/inventory.ini all -m docker_container --list
+     ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory**: A file that defines the hosts and groups that Ansible will manage.
-- **Playbook**: A YAML file that defines a series of tasks to be executed on one or more hosts.
-- **Role**: A reusable set of tasks, variables, and files that can be included in a playbook.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **SSH**: A network protocol for secure remote login and command-line access to computer systems.
-- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **Nginx**: An open-source web server and reverse proxy server.
-- **OtterWiki**: A simple, self-hosted wiki system.
+- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook:** A YAML file that contains a series of tasks to be executed on one or more hosts.
+- **SSH:** A network protocol for secure remote login and command-line access to computer systems.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **OpenRC:** A lightweight init system for Unix-like operating systems.
+- **Docker:** A platform for developing, shipping, and running applications in containers.
+- **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
+- **Qwen2.5-Coder-14B:** A language model used for code editing and analysis.
+- **Qwen2.5-32B:** A language model used for code editing and analysis.
 
-By following these guidelines, homelab owners can efficiently manage and deploy their infrastructure using Ansible.
+These terms and concepts are essential for understanding and managing the homelab's infrastructure and deployments.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:32 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:14 PM EST.*
