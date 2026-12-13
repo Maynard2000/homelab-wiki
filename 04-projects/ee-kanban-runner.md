@@ -31,95 +31,51 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ## Configuration & Components
 
-### Configuration Files
-
-1. **`inventory.example.yml`** — Example inventory file to configure Ansible.
-2. **`deploy.yml`** — Ansible playbook to deploy the platform.
-3. **`kanban-board.js`** — JavaScript file for the Kanban board UI.
-4. **`api-server.js`** — Node.js server handling API requests.
-5. **`llm-integration.js`** — JavaScript file for integrating with the LLM endpoint.
-6. **`unit-tests.js`** — JavaScript file for running per-function unit tests.
-7. **`sandbox-qa.js`** — JavaScript file for rendering behavioral sandbox QA.
-
 ### Components
 
-1. **Kanban Board UI** — A web-based Kanban board accessible via HTTP on port 8088.
-2. **API Server** — A Node.js server handling HTTP/REST requests for linting, Git initialization, project archiving, and LLM integration.
-3. **LLM Integration** — A module for integrating with the user-configured OpenAI-compatible LLM endpoint.
-4. **Unit Tests** — A module for running per-function unit tests.
-5. **Sandbox QA** — A module for rendering behavioral sandbox QA using `<iframe>`.
+- **Kanban UI**: A web-based interface for managing tasks and workflows.
+- **LLM Endpoint**: An AI language model used for automated task execution and validation.
+- **Git Repositories**: Stores project-specific code and metadata.
+- **Server-Side Linter**: Ensures code quality before promotion.
+- **Archiving**: Manages the lifecycle of project data.
+
+### Configuration Files
+
+- **`inventory.yml`**: Ansible inventory file specifying the target host and configuration.
+- **`deploy.yml`**: Ansible playbook for deploying the platform.
+- **`README.md`**: Project documentation and quickstart guide.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088** — HTTP port for the Kanban board UI.
+- **8088**: HTTP port for the Kanban UI.
+- **22**: SSH port for Ansible deployment.
 
-### Systemd Service
+### Systemd Services
 
-Create a systemd service file to manage the API server:
+- **`ee-kanban.service`**: Manages the Kanban UI service.
+- **`ee-lint.service`**: Manages the server-side HTML/JS linter service.
+- **`ee-git.service`**: Manages the Git repository service.
+- **`ee-archive.service`**: Manages the project archiving service.
 
-```ini
-[Unit]
-Description=EE Kanban + Agnostic AI Runner API Server
-After=network.target
+### Playbooks
 
-[Service]
-User=youruser
-Group=yourgroup
-ExecStart=/usr/bin/node /path/to/api-server.js
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### Ansible Playbook
-
-The `deploy.yml` playbook automates the deployment process:
-
-```yaml
----
-- name: Deploy EE Kanban + Agnostic AI Runner
-  hosts: all
-  become: yes
-  vars_files:
-    - inventory.yml
-  tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - nodejs
-          - npm
-        state: present
-
-    - name: Copy files to deploy target
-      copy:
-        src: "{{ item }}"
-        dest: /path/to/deploy/target/{{ item }}
-      loop:
-        - kanban-board.js
-        - api-server.js
-        - llm-integration.js
-        - unit-tests.js
-        - sandbox-qa.js
-
-    - name: Start API server
-      systemd:
-        name: ee-kanban-api
-        state: started
-        enabled: yes
-```
+- **`deploy.yml`**: Deploys the platform on the target host.
+- **`lint.yml`**: Runs server-side HTML/JS linting.
+- **`git_init.yml`**: Initializes per-project Git repositories.
+- **`archive.yml`**: Manages project archiving.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM** — Large Language Model: A type of deep learning model designed to understand and generate human-like text.
-- **EVT** — Engineering Validation Test: The phase of hardware development where the design is validated through testing.
-- **DVT** — Design Validation Test: The phase of hardware development where the design is validated through testing.
-- **PVT** — Production Validation Test: The phase of hardware development where the design is validated through testing in a production-like environment.
-- **Kanban** — A visual management system that helps teams manage work items and improve productivity.
-- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
-- **Git** — A distributed version control system for tracking changes in source code during software development.
+- **LLM**: Large Language Model, an AI system that can understand and generate human-like text.
+- **EVT**: Engineering Validation Test, the initial phase of hardware development.
+- **DVT**: Design Validation Test, the phase where the design is validated.
+- **PVT**: Production Validation Test, the final phase where the hardware is validated for production.
+- **Kanban**: A project management method that uses a visual board to track tasks and workflows.
+- **Ansible**: An automation tool for IT infrastructure management.
+- **Git**: A distributed version control system.
+- **HTML/JS**: Hypertext Markup Language and JavaScript, used for web development.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:06 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:44 AM EST.*
