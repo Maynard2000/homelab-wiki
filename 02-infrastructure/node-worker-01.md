@@ -38,9 +38,9 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-Because the node is diskless, the OS field resolves to an Alpine Linux netboot image. The init system and Docker availability are inventory-driven, allowing the same profile to describe physical or virtual worker nodes interchangeably.
+Because the node is diskless, the OS field will reference a minimal Alpine image loaded via network boot. The init system is typically OpenRC (Alpine's default), though this is templated and resolved from inventory at render time.
 
-### Endpoint & Networking
+### Endpoint
 
 | Field | Value |
 |---|---|
@@ -48,80 +48,76 @@ Because the node is diskless, the OS field resolves to an Alpine Linux netboot i
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-All three endpoint values are templated. The node is registered (`registered: true`) and reachable via SSH on the configured port.
+All three endpoint values are inventory-templated, so the actual IP, port, and fully-qualified domain name are resolved from `inventory.json` rather than hardcoded.
 
 ### Services
 
-The services block is intentionally empty across all three states:
+The node has **no services defined, detected, or planned** at this time:
 
-- **Defined:** `[]` — no operator-authored service intent.
-- **Detected:** `[]` — discovery confirms nothing is running.
-- **Future:** `[]` — no planned services yet (the `seaweedfs-volume` role is listed under roles, not services).
+```yaml
+services:
+  defined: []
+  detected: []
+  future: []
+```
 
-This is by design. `worker-01` is a raw compute slot, not a service host. When workloads are assigned, they will appear here first as `defined` entries with `name`, `port`, `unit`, and `state` fields, following the same schema used on `agx-orin` and `maynard-Z170N-Gaming-5`.
+This is intentional. `worker-01` is a raw compute slot. When workloads are assigned, they will be declared under `services.defined` in `profile_infra.yaml` with the standard schema: `name`, `port`, `unit`, and `state`. The telemetry pipeline (`lab-runner/telemetry_payload.py`) will then pick up any running units and populate `services.detected` automatically.
 
-### Telemetry Integration
+### Role Roadmap
 
-The `lab-runner/telemetry_payload.py` script collects node metadata and telemetry for the cluster dashboard. For `worker-01`, the default metadata payload assigns:
+| Phase | Role | Purpose |
+|---|---|---|
+| Current | diskless-alpine-worker | Bare compute node |
+| Future | seaweedfs-volume | Distributed S3 storage |
 
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** `[]` (empty, matching the profile)
-
-The telemetry collector iterates over `services.defined` entries, extracts unit names, and appends them to the expected-services list. Since `worker-01` has no defined services, the list remains empty. The topology JSON builder reads `inventory.json` and merges this metadata with live telemetry (if `live=True`) to produce the cluster-wide topology view.
+The `seaweedfs-volume` future role would transform this node into a storage server running SeaweedFS, providing the cluster with an S3-compatible object store. This role is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml` — only `defined` and `detected` are compared.
 
 ## Deployment & Wiring
 
-### Network Boot & Provisioning
+### Network Boot & Registration
 
-As a diskless node, `worker-01` relies on network boot infrastructure (PXE/DHCP/TFTP or equivalent) to load its Alpine Linux kernel and initramfs into RAM. The specific boot server and configuration are managed outside `profile_infra.yaml` — the profile only describes the node's *intended state*, not its boot mechanism.
+As a diskless node, `worker-01` does not have a traditional OS installation. Its deployment lifecycle is:
 
-### Systemd & Service Management
+1. **PXE boot** — the node requests an address and fetches a minimal Alpine Linux image over the network.
+2. **Registration** — the node is declared in `profile_infra.yaml` with `registered: true`, making it visible to the cluster's topology and telemetry systems.
+3. **Inventory resolution** — at render time, all `${INVENTORY.worker-01.*}` placeholders are replaced with concrete values from `inventory.json`.
 
-With no services defined, there are no systemd units to manage on this node. When the `seaweedfs-volume` role is activated, a corresponding systemd unit (e.g., `seaweedfs-volume.service`) will be added to the `services.defined` block with its port and state, and a unit file will be deployed to the node.
+### Telemetry Integration
 
-### Ansible Playbooks & IaC
+The `lab-runner/telemetry_payload.py` script builds a topology JSON from `inventory.json` and merges metadata for each node. For `worker-01`, the default metadata assigns:
 
-The node is described in `~/homelab-iac/profile_infra.yaml` under the `nodes.worker-01` key. Configuration management follows the homelab's standard pattern:
+- **Role badge:** `WORKER`
+- **Purpose:** `Cluster node.`
+- **Expected services:** `[]` (empty)
 
-1. **Inventory resolution** — `inventory.json` provides concrete values for all `${INVENTORY.worker-01.*}` templates.
-2. **Profile rendering** — `profile_infra.yaml` is processed to produce a fully-resolved node description.
-3. **Drift detection** — the telemetry system compares `defined` vs. `detected` states. Currently, drift is `none`.
+Since no services are defined, the telemetry collector will report the node as active but idle. When services are added in the future, the script will automatically include their unit names in the expected-services list.
 
-No Ansible playbooks or port mappings are currently associated with `worker-01` because the node hosts no services. Ports, firewall rules, and systemd wiring will be added when workloads are assigned.
+### Ports & Firewall
+
+No ports are currently declared for `worker-01`. When the `seaweedfs-volume` role is activated, expect standard SeaweedFS ports (e.g., 8333 for the master, 8080 for S3 API, 9333 for volume servers) to be declared in the `services.defined` block and opened on the host firewall accordingly.
+
+### Systemd / Init
+
+Because the node runs Alpine Linux, service management will use **OpenRC** rather than systemd. Any future service units will follow the pattern `name.service` with `state: enabled`, consistent with the schema used across the cluster. The `init` field in inventory will confirm the init system at render time.
 
 ### Drift Monitoring
 
-The cluster's drift detection compares operator-defined intent against machine-observed reality. For `worker-01`:
-
-- **Defined status:** `active`
-- **Detected status:** `active`
-- **Drift:** `none`
-
-This means the node is up, reachable, and its observed role matches the declared role. Any deviation (e.g., the node going offline, a role mismatch, or unexpected services appearing) would be flagged as drift.
-
-### Future: SeaweedFS Volume Role
-
-The `future` role of `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`. When activated, this role will require:
-
-- A SeaweedFS volume server binary or container
-- A systemd unit file
-- Network port configuration for volume access
-- Integration with the cluster's S3-compatible API layer
-
-Until then, `worker-01` remains a clean, empty compute slot — ready to be assigned work without any legacy state to clean up.
+The node's drift status is `none`, meaning the operator's declared intent (`defined`) matches the machine's observed reality (`detected`). The telemetry pipeline continuously checks this alignment. Any divergence — a service that should be running but isn't, or a role badge mismatch — would surface as a drift flag in the topology dashboard.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over the network at startup. |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard. An "S3-compatible" service speaks the same API, allowing tools written for AWS S3 to work against local storage. |
-| **IaC** | Infrastructure as Code — the practice of describing server configurations, networks, and services in version-controlled files (like YAML or JSON) rather than configuring machines by hand. |
-| **Drift** | The difference between what you *intended* a system to look like (defined state) and what it *actually* looks like (detected state). Zero drift means intent and reality match. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a machine, including its hostname and domain suffix (e.g., `worker-01.lab.local`). |
-| **RAM disk** | A portion of a computer's RAM treated as if it were a disk drive. Data stored there is fast but lost on reboot — ideal for diskless, stateless nodes. |
-| **
+| **PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from the network instead of a local disk. The node downloads its OS image over the network during startup. |
+| **S3** | Simple Storage Service — Amazon's object storage API, now an industry standard. A "S3-compatible" store like SeaweedFS speaks the same API, so tools written for AWS S3 work unchanged. |
+| **SeaweedFS** | An open-source distributed file system designed for storing large amounts of small files. It provides an S3-compatible API and is commonly used in homelabs for object storage. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. It manages services (start/stop/enable) similarly to systemd but with a smaller footprint. |
+| **Drift** | The difference between what the operator has declared (`defined`) and what the machine is actually doing (`detected`). Zero drift means perfect alignment. |
+| **IaC** | Infrastructure as Code — the practice of managing servers, networks, and services through declarative config files (like `profile_infra.yaml`) rather than manual setup. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word (e.g., PXE, S3, IaC). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host, including both the hostname and the domain (e.g., `worker-01.homelab.local`). |
+| **RAM disk** | A portion of RAM treated as a block device. Diskless nodes run entirely from RAM, so all data is ephemeral and lost on reboot. |
+| **Telemetry** | Automated collection of metrics and state from machines. In this homelab, `telemetry_payload.py` gathers service status,
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:20 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:58 AM EST.*
