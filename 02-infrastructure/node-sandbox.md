@@ -132,34 +132,39 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
       changed_when: false
 ```
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Overlayroot**: No specific port, but uses `/etc/overlayroot.conf` for configuration.
-- **Samba**: Port 445 (TCP) for SMB/CIFS file sharing.
-- **Web Server**: Port 8088 (HTTP) for serving static files.
+- **8088**: Nginx web server
+- **8002**: Raphael-RAG service
+- **6333**: Qdrant service
+- **8080**: Llama-server service
 
-### Systemd
+### systemd
 
-- **overlayroot.service**: Manages the overlayroot configuration.
-- **smbd.service**: Manages the Samba service.
-- **ee-kanban-web.service**: Manages the static web server for Kanban.
+- `overlayroot.service`: Manages the overlayroot setup.
+- `docker.service`: Manages Docker service.
+- `smbd.service`: Manages Samba service.
+- `ee-kanban-web.service`: Manages the static web server for Kanban.
 
 ### Playbooks
 
-- **sandbox-immutable.yml**: Configures the immutable root filesystem.
-- **setup_sandbox_ssd.yml**: Formats and mounts the USB SSD.
-- **enable_sandbox_services.yml**: Enables and starts necessary services.
+- `sandbox-immutable.yml`: Configures the immutable root filesystem.
+- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
+- `enable_sandbox_services.yml`: Enables and starts necessary services.
+- `deploy_ee_kanban_sandbox.yml`: Configures authenticated Samba and web server.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling changes without affecting the base image.
-- **tmpfs**: Temporary file storage in memory, which is lost on reboot.
-- **ext4**: A widely used file system for Linux, known for its reliability and performance.
-- **Samba**: A software suite that provides file and print services for various operating systems, using the SMB/CIFS networking protocols.
-- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **systemd**: A system and service manager for Linux operating systems, which is responsible for starting and managing services.
+- **overlayroot**: A tool that allows a read-only root filesystem to be made writable by overlaying a temporary writable layer on top.
+- **tmpfs**: Temporary file storage in memory, often used for caching and temporary data.
+- **USB SSD**: A solid-state drive connected via USB, providing fast read/write speeds.
+- **ext4**: A fourth extended file system, a widely used file system for Linux.
+- **samba**: A software suite that implements the SMB networking protocol, allowing file and printer sharing between different operating systems.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:41 PM EST.*
