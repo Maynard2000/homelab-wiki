@@ -41,27 +41,65 @@ The single service on this node:
 
 ### Ports
 
-- **8090**: Used by the `raphael-web` service for the web interface layer.
+- **8090**: Used by the `raphael-web` service for the web UI.
 
 ### systemd
 
-- **raphael-web.service**: Manages the `raphael-web` service, ensuring it is enabled and running.
+The `raphael-web` service is managed by systemd. The service file is located at `/etc/systemd/system/raphael-web.service` and is configured as follows:
+
+```ini
+[Unit]
+Description=Raphael Web UI
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/raphael-web
+Restart=always
+User=raphael
+Group=raphael
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-- **Orchestration Playbooks**: `ai-master` uses Ansible playbooks to manage the configuration and deployment of services across the homelab. These playbooks are stored in the `~/homelab-iac` repository and are executed from the `ai-master` node.
+Ansible playbooks are used to manage the configuration and deployment of services on the homelab. The main playbook for `ai-master` is located at `~/homelab-iac/playbooks/ai-master.yml`. The playbook includes tasks to install dependencies, configure services, and start the `raphael-web` service.
+
+```yaml
+---
+- name: Configure ai-master
+  hosts: ai-master
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - python3
+          - python3-pip
+        state: present
+
+    - name: Install raphael-web
+      pip:
+        name: raphael-web
+        state: present
+
+    - name: Start raphael-web service
+      systemd:
+        name: raphael-web
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **x86_64**: A 64-bit microprocessor architecture.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and instructions.
-- **OS**: Operating System, the software that manages computer hardware and software resources.
-- **Init system**: A process that initializes and manages other processes on a computer.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Inventory**: A list of all the resources that are managed by a configuration management tool, such as Ansible.
-- **Playbook**: A set of instructions that Ansible uses to automate a task or a series of tasks.
-- **Drift**: The difference between the intended state and the actual state of a system.
+- **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
+- **GPU**: Graphics Processing Unit, a specialized processor designed to accelerate the rendering of 3D graphics and other parallel computing tasks.
+- **Ansible**: An open-source automation tool that simplifies IT infrastructure management by automating configuration management, application deployment, and task automation.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs as a background process and starts, stops, and manages services.
+- **playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
+- **service**: A process or program that runs in the background and provides a specific function or set of functions to other programs or users.
+- **drift**: The difference between the intended state and the actual state of a system or configuration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:57 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:35 AM EST.*
