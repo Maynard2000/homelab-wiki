@@ -40,56 +40,53 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Network Configuration
 
-The node is configured to boot over the network using PXE. It has a static IP address and a hostname.
+The node is configured to boot over the network using PXE. It has the following network settings:
 
 | Property | Value |
 |---|---|
 | IP Address | `${INVENTORY.worker-01.ip}` |
-| Hostname | `worker-01` |
-| FQDN | `${INVENTORY.worker-01.fqdn}` |
+| Subnet Mask | `${INVENTORY.worker-01.subnet_mask}` |
+| Gateway | `${INVENTORY.worker-01.gateway}` |
+| DNS Servers | `${INVENTORY.worker-01.dns_servers}` |
 
 ### Role Configuration
 
-The node has a defined role of `diskless-alpine-worker` and a future role of `seaweedfs-volume`.
+The node is currently configured with the following roles:
 
-| Role | Status |
+| Role | State |
 |---|---|
-| Defined | diskless-alpine-worker |
-| Future | seaweedfs-volume |
+| diskless-alpine-worker | defined |
+| seaweedfs-volume | future |
 
 ### Service Configuration
 
-The node currently has no defined or detected services. It is a bare compute resource.
+The node is currently configured with the following services:
 
-| Service | Status |
+| Service | State |
 |---|---|
-| Defined | [] |
-| Detected | [] |
-| Future | [] |
+| None | defined |
 
-## Deployment & Wiring
+## Deployment/Wiring
 
 ### Ports
 
-The node does not have any defined ports. It is a bare compute resource.
+The node does not expose any ports as it is a stateless compute node. It relies on remote storage or ephemeral scratch space for any transient data.
 
 ### Systemd
 
-The node uses `systemd` for service management. It has no defined services, so there are no systemd units to manage.
+The node uses `systemd` to manage services. However, since there are no defined services, there is no systemd configuration.
 
 ### Playbooks
 
-The node is managed using Ansible playbooks. The `profile_infra.yaml` file is used to define the node's configuration.
+The node is managed using Ansible playbooks. The main playbook for the node is `worker-01.yml`. The playbook is located in the `~/homelab-iac/playbooks` directory.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot its operating system from a network server.
+- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot an operating system from a network server.
 - **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the operation of a computer.
-- **FQDN (Fully Qualified Domain Name)**: A unique name for a computer on a network, consisting of a hostname and a domain name.
-- **Drift**: The difference between the defined state of a system and its actual state, which can indicate issues with configuration or maintenance.
-- **Alpine Linux**: A lightweight Linux distribution that is designed for resource-constrained systems.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
-- **systemd**: A system and service manager for Linux operating systems.
+- **Drift**: The difference between the defined state of a system and its detected state. Drift indicates that the system has changed in a way that is not aligned with the operator's intent.
+- **Stateless**: A system that does not store any data locally. Any data required by the system is retrieved from a remote source.
+- **Ephemeral**: Data that exists for a short period of time and is not preserved between reboots or restarts.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:11 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:52 PM EST.*
