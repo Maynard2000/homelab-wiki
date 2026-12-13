@@ -43,57 +43,28 @@ The single service on this node:
 
 - **8090**: Used by the `raphael-web` service for the web UI.
 
-### systemd
+### systemd Services
 
-The `raphael-web` service is managed by systemd. The service file is located at `/etc/systemd/system/raphael-web.service` and is defined as follows:
-
-```ini
-[Unit]
-Description=Raphael Web UI Service
-After=network.target
-
-[Service]
-User=raphael
-Group=raphael
-ExecStart=/usr/local/bin/raphael-web
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+- **raphael-web.service**: Manages the Raphael web UI service.
 
 ### Playbooks
 
-Ansible playbooks are used to manage the configuration and deployment of services on the `ai-master` node. The main playbook is located at `/home/raphael/homelab-iac/playbooks/ai-master.yml` and is defined as follows:
-
-```yaml
----
-- name: Configure ai-master
-  hosts: ai-master
-  become: yes
-  tasks:
-    - name: Ensure raphael-web service is installed
-      apt:
-        name: raphael-web
-        state: present
-
-    - name: Ensure raphael-web service is running
-      service:
-        name: raphael-web
-        state: started
-        enabled: yes
-```
+- **main.yml**: The main playbook that orchestrates the configuration and deployment of the homelab.
+- **roles/ansible-orchestrator/tasks/main.yml**: Tasks specific to the Ansible orchestrator role.
+- **roles/control-plane/tasks/main.yml**: Tasks specific to the control plane role.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **TLA**: Three-Letter Acronym
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
-- **Inventory**: A list of all the hosts and their properties in a homelab environment.
-- **Playbook**: A set of instructions that Ansible uses to automate tasks on a set of hosts.
+- **x86_64**: A 64-bit microprocessor architecture.
+- **GPU**: Graphics Processing Unit, used for parallel computing.
+- **RAM**: Random Access Memory, used for temporary data storage.
+- **OS**: Operating System, the software that manages computer hardware and software resources.
+- **Init system**: The process that starts other processes when the system boots up.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **Playbook**: A set of instructions that Ansible uses to configure and manage systems.
 - **Service**: A process that runs in the background and provides a specific function.
 - **Drift**: The difference between the intended state and the actual state of a system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:38 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:18 PM EST.*
