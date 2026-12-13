@@ -33,66 +33,24 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and is managed by systemd.
-
-#### Caddyfile
-
-```caddyfile
-:80 {
-    reverse_proxy / {
-        header_up Host {http.request.host}
-        header_up X-Real-IP {http.request.remote.host}
-        header_up X-Forwarded-For {http.request.remote.host}
-        header_up X-Forwarded-Proto {http.request.scheme}
-        to http://localhost:8090
-    }
-}
-```
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed in Docker and uses a basic authentication gate before forwarding requests to the appropriate backend.
 
 ### Tailscale
 
-Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
-
-#### autossh Configuration
-
-```sh
-autossh -M 0 -f -N -R 8090:localhost:8090 maynard@ai-master.home
-```
+Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master (`192.168.1.102`).
 
 ### dnsmasq
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs.
-
-#### dnsmasq Configuration File
-
-```sh
-dhcp-match=set:bios,option:client-arch,0
-dhcp-match=set:efi-x86_64,option:client-arch,7
-dhcp-match=set:efi-x86_64,option:client-arch,9
-
-dhcp-mac=set:rpi,dc:a6:32:*:*:*
-dhcp-mac=set:rpi,e4:5f:01:*:*:*
-dhcp-mac=set:rpi,d8:3a:dd:*:*:*
-dhcp-mac=set:rpi,2c:cf:67:*:*:*
-
-log-dhcp
-enable-tftp
-tftp-root=/opt/infra/pxe
-pxe-prompt="Raspberry Pi Boot",0
-pxe-service=0,"Raspberry Pi Boot"
-
-dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,192.168.1.2
-dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,192.168.1.2
-```
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that Raspberry Pi clients do not receive the netboot.xyz images.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
-- **Caddy**: 80 (HTTP)
-- **Tailscale**: 4164 (Tailscale control plane), 8090 (SSH tunnel)
-- **dnsmasq**: 53 (DNS), 67 (DHCP), 68 (DHCP), 69 (TFTP)
+- **Pi-hole**: DNS on `53`, DHCP on `67`, TFTP on `69`
+- **Caddy**: HTTP on `80`
+- **Tailscale**: SSH tunnel on `8090`
+- **dnsmasq**: DHCP on `67`, TFTP on `69`
 
 ### systemd
 
@@ -102,64 +60,18 @@ dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,192.168.1.2
 
 ### Playbooks
 
-#### pihole.yml
+The deployment is managed using Ansible playbooks. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `autossh.yml` playbook sets up the SSH tunnel for remote access.
 
-```yaml
-- name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
-  hosts: pihole
-  become: true
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-  vars_files:
-    - ../vars/secrets.yml
-
-  vars:
-    pihole_ip: "192.168.1.2"
-    family_apps_ip: "192.168.1.10"
-    ai_master_ip: "192.168.1.102"
-    tunnel_user: "maynard"
-
-    pihole_upstreams:
-      - "1.1.1.1"
-      - "1.0.0.1"
-
-    pihole_hosts:
-      - "192.168.1.2 pihole.home"
-      - "192.168.1.2 jellyfin.home"
-      - "192.168.1.2 immich.home"
-      - "192.168.1.2 raphael.home"
-      - "192.168.1.2 wiki.home"
-
-    dnsmasq_configs:
-      - name: "02-pxe.conf"
-        content: |
-          dhcp-match=set:bios,option:client-arch,0
-          dhcp-match=set:efi-x86_64,option:client-arch,7
-          dhcp-match=set:efi-x86_64,option:client-arch,9
-
-          dhcp-mac=set:rpi,dc:a6:32:*:*:*
-          dhcp-mac=set:rpi,e4:5f:01:*:*:*
-          dhcp-mac=set:rpi,d8:3a:dd:*:*:*
-          dhcp-mac=set:rpi,2c:cf:67:*:*:*
-
-          log-dhcp
-          enable-tftp
-          tftp-root=/opt/infra/pxe
-          pxe-prompt="Raspberry Pi Boot",0
-          pxe-service=0,"Raspberry Pi Boot"
-
-          dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,{{ pihole_ip }}
-          dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,{{ pihole_ip }}
-      - name: "05-raphael-dns.conf"
-        content: |
-          address=/raphael.home/{{ pihole_ip }}
-
-    autossh_tunnels:
-      - name: "raphael-tunnel"
-        description: "SSH Tunnel to Raphael Web Runner on ai-master"
-        port: 8090
-
-  tasks:
-    - name: Install required packages
+- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
+- **Caddy**: A modern, open-source web server and reverse proxy.
+- **Tailscale**: A network tool that provides encrypted mesh networking.
+- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
+- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used for booting.
+- **SSH**: Secure Shell — A network protocol providing secure encrypted communication.
+- **PXE**: Preboot Execution Environment — A standard for booting computers over a network.
+- **MAC**: Media Access Control — A unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:18 PM EST.*
