@@ -50,16 +50,16 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Configures DHCP options for PXE boot.
 - Sets TFTP root directory to `/opt/infra/pxe`.
 
-**`05-raphael-dns.conf`** — Custom DNS records for `raphael.home`:
-- Maps `raphael.home` to `192.168.1.2`.
+**`05-raphael-dns.conf`** — Custom DNS records for specific hosts:
+- Maps `raphael.home` to the node's IP address.
 
 ### Caddy Configuration
 
-Caddy is configured to handle HTTP traffic on port 80. The configuration file is located at `/etc/caddy/Caddyfile` and includes routes for various services running on the homelab.
+Caddy is configured to handle HTTP traffic on port 80. The configuration file is located at `/etc/caddy/Caddyfile` and includes routes for various services running on the node.
 
 ### Autossh Tunnel
 
-An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is configured to start automatically at boot.
+An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is configured to automatically restart if it drops.
 
 ---
 
@@ -67,119 +67,38 @@ An autossh tunnel is set up to provide secure access to the Raphael web runner o
 
 ### Ports
 
-- **53:** Pi-hole FTL (DNS)
-- **80:** Caddy (HTTP)
-- **8090:** Autossh tunnel to Raphael web runner on `ai-master`
+- **53** — Pi-hole FTL for DNS
+- **80** — Caddy for HTTP
+- **8090** — Autossh tunnel to Raphael web runner on `ai-master`
 
 ### systemd Services
 
-- **pihole-FTL.service:** Manages the Pi-hole FTL service.
-- **caddy.service:** Manages the Caddy service.
-- **autossh.service:** Manages the autossh tunnel service.
+- **pihole-FTL.service** — Pi-hole FTL service
+- **caddy.service** — Caddy service
+- **autossh.service** — Autossh tunnel service
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The main playbook is `pihole.yml`, which includes tasks for installing required packages, configuring DNS, setting up Caddy, and managing the autossh tunnel.
+The deployment is managed using Ansible playbooks. The main playbook `pihole.yml` includes tasks for:
 
-```yaml
-- name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
-  hosts: pihole
-  become: true
+- Installing required packages
+- Configuring Pi-hole, Caddy, dnsmasq, and autossh
+- Starting and enabling services
 
-  vars_files:
-    - ../vars/secrets.yml
-
-  vars:
-    pihole_ip: "192.168.1.2"
-    family_apps_ip: "192.168.1.10"
-    ai_master_ip: "192.168.1.102"
-    tunnel_user: "maynard"
-
-    pihole_upstreams:
-      - "1.1.1.1"
-      - "1.0.0.1"
-
-    pihole_hosts:
-      - "192.168.1.2 pihole.home"
-      - "192.168.1.2 jellyfin.home"
-      - "192.168.1.2 immich.home"
-      - "192.168.1.2 raphael.home"
-      - "192.168.1.2 wiki.home"
-
-    dnsmasq_configs:
-      - name: "02-pxe.conf"
-        content: |
-          dhcp-match=set:bios,option:client-arch,0
-          dhcp-match=set:efi-x86_64,option:client-arch,7
-          dhcp-match=set:efi-x86_64,option:client-arch,9
-
-          dhcp-mac=set:rpi,dc:a6:32:*:*:*
-          dhcp-mac=set:rpi,e4:5f:01:*:*:*
-          dhcp-mac=set:rpi,d8:3a:dd:*:*:*
-          dhcp-mac=set:rpi,2c:cf:67:*:*:*
-
-          log-dhcp
-          enable-tftp
-          tftp-root=/opt/infra/pxe
-          pxe-prompt="Raspberry Pi Boot",0
-          pxe-service=0,"Raspberry Pi Boot"
-
-          dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,{{ pihole_ip }}
-          dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,{{ pihole_ip }}
-      - name: "05-raphael-dns.conf"
-        content: |
-          address=/raphael.home/{{ pihole_ip }}
-
-    autossh_tunnels:
-      - name: "raphael-tunnel"
-        description: "SSH Tunnel to Raphael Web Runner on ai-master"
-        port: 8090
-
-  tasks:
-    - name: Install required packages
-      ansible.builtin.apt:
-        name:
-          - autossh
-          - caddy
-          - dnsmasq
-          - pihole-FTL
-        state: present
-
-    - name: Configure dnsmasq
-      ansible.builtin.lineinfile:
-        path: /etc/dnsmasq.d/{{ item.name }}
-        line: "{{ item.content }}"
-        state: present
-      loop: "{{ dnsmasq_configs }}"
-
-    - name: Configure Caddy
-      ansible.builtin.copy:
-        src: /path/to/Caddyfile
-        dest: /etc/caddy/Caddyfile
-        state: present
-
-    - name: Start and enable services
-      ansible.builtin.systemd:
-        name: "{{ item.name }}"
-        state: started
-        enabled: true
-      loop:
-        - { name: pihole-FTL.service }
-        - { name: caddy.service }
-        - { name: autossh.service }
-```
+The playbook uses variables defined in `pihole.yml` and `vars/secrets.yml` to customize the configuration for the `pihole` node.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL:** Fast Lightweight DNS sinkhole, a component of Pi-hole used for blocking DNS requests.
-- **Caddy:** A modern, open-source web server that automates HTTPS and simplifies web server configuration.
-- **dnsmasq:** A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **autossh:** A utility for automatically restarting SSH sessions and tunnels.
-- **FQDN:** Fully Qualified Domain Name, the complete domain name for a specific resource.
-- **TFTP:** Trivial File Transfer Protocol, a simple file transfer protocol used for booting computers over a network.
-- **SSH Tunnel:** A secure tunnel over SSH, allowing encrypted communication
+- **Pi-hole FTL**: Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests.
+- **Caddy**: A modern, open-source web server that simplifies HTTP services.
+- **dnsmasq**: A lightweight DNS forwarder and DHCP server.
+- **Autossh**: A utility for automatically restarting SSH sessions and tunnels.
+- **FQDN**: Fully Qualified Domain Name, a unique name for a host on the internet.
+- **TFTP**: Trivial File Transfer Protocol, used for transferring files between hosts on a network.
+- **DHCP**: Dynamic Host Configuration Protocol, used to automatically assign IP addresses to devices on a network.
+- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access to computers.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:58 AM EST.*
