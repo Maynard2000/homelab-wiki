@@ -22,141 +22,121 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 ### OtterWiki Components
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
-- **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`), c
+- **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
+- **Curate Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
-## RAG Knowledge Hits
+### Raphael Mapper Components
 
-## Canonical Git Files
+- **FastAPI Service:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
+- **Code Inspection:** Reduces context-window consumption during code analysis tasks
 
-### wiki_write.py
-```python
-import base64
-import shlex
-from ._wiki_guard import WIKI_REPO, lint_markdown, lint_wiki_path, normalize_args, run_wiki_ssh, tool_err
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
-TOOL_NAME = "wiki_write"
-TOOL_DESC = 'Create or update a Markdown page in http://wiki.home and commit it to Git. Args: {"page": "<relative_path.md>", "content": "<markdown_text>"}.'
+### Ports
 
-def run(page: str = "", content: str = "", **kwargs) -> str:
-    parsed = normalize_args(
-        {"page": page, "content": content, **kwargs},
-        {"page": ("page", "path", "slug", "file"), "content": ("content", "body", "markdown", "text")},
-    )
-    clean_page = lint_wiki_path(parsed["page"], allow_spaces=False)
-    if not clean_page:
-        return tool_err(TOOL_NAME, f"Valid 'page' path is required (extra keys received: {parsed['_extra_keys']}).")
+- **OtterWiki:** Port `8080` for web interface
+- **Raphael Mapper:** Port `8003` for API access
 
-    clean_body, md_err = lint_markdown(parsed["content"], min_chars=10)
-    if md_err:
-        return tool_err(TOOL_NAME, f"{md_err} Fix 'content' and retry.")
+### systemd Units
 
-    b64 = base64.b64encode(clean_body.encode("utf-8") + b"\n").decode("ascii")
-    q_page = shlex.quote(clean_page)
-    remote_cmd = (
-        f"mkdir -p {WIKI_REPO}/$(dirname {q_page}) && "
-        f"echo {shlex.quote(b64)} | base64 -d > {WIKI_REPO}/{q_page} && "
-        f"cd {WIKI_REPO} && "
-        f"git config user.name 'Raphael' && git config user.email 'raphael@homelab.local' && "
-        f"git add {q_page} && "
-        f"(git diff --cached --quiet || git commit -m {shlex.quote(f'Raphael: update {clean_page}')})"
-    )
+#### OtterWiki
 
-    ok, out = run_wiki_ssh(TOOL_NAME, remote_cmd, timeout=15)
-    if not ok:
-        return out
-    return f"Published {clean_page}"
+```ini
+[Unit]
+Description=OtterWiki Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/local/bin/otterwiki --host 0.0.0.0 --port 8080
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-### curate_wiki.py
-```python
-import json
-import subprocess
-import sys
-import threading
-import time
-from datetime import datetime
-from zoneinfo import ZoneInfo
-from pathlib import Path
-from config import SSH_KEY_PATH, SSH_USER, WIKI_HOST
-from ._wiki_architect import load_manifest, optimize_taxonomy
-from ._wiki_planner import IAC_DIR, RUNNER_DIR, git_changed_files, git_head, synthesize_subject
-from .wiki_manage import WIKI_REPO, run as wiki_manage_run
-from .wiki_read import run as wiki_read_run
-from .wiki_write import run as wiki_write_run
+#### Raphael Mapper
 
-TOOL_NAME = "curate_wiki"
-TOOL_DESC = (
-    "Discover new wiki subjects from Git/RAG, curate pages with TLA/concept learning sections, or inspect/reorganize wiki topology. "
-    'Args: {"action": "curate|status|step|reorganize|pause|resume|prune", "subject": "<optional slug>"}.'
-)
+```ini
+[Unit]
+Description=Raphael Mapper Service
+After=network.target
 
-STATE_FILE = Path.home() / ".cache" / "raphael_wiki_state.json"
-_WORK_LOCK = threading.Lock()
-_LAST_USER_ACTIVE = 0.0
-_DAEMON_STARTED = False
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/local/bin/raphael-mapper --host 0.0.0.0 --port 8003
+Restart=on-failure
 
-def _load_state() -> dict:
-    if STATE_FILE.exists():
-        try:
-            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except Exception as exc:
-            s_err = {"paused": False, "iac_sha": "", "runner_sha": "", "pending_files": [], "last_curated": {}, "cursor": 0, "tracks": [], "last_error": f"load_state: {type(exc).__name__}: {exc}"}
-            _save_state(s_err)
-            return s_err
-    return {"paused": False, "iac_sha": "", "runner_sha": "", "pending_files": [], "last_curated": {}, "cursor": 0, "tracks": []}
-
-def _save_state(st: dict) -> None:
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(st, indent=2), encoding="utf-8")
-
-def run(action: str = "curate", subject: str = "") -> str:
-    with _WORK_LOCK:
-        state = _load_state()
-        if action == "curate":
-            if state["paused"]:
-                return "Curator is paused. Use 'resume' to continue."
-            files = git_changed_files(WIKI_REPO, state["last_curated"].get(subject, ""))
-            for file in files:
-                synthesize_subject(file, state)
-            state["last_curated"][subject] = git_head(WIKI_REPO)
-            _save_state(state)
-            return f"Curated {len(files)} files."
-        elif action == "status":
-            return json.dumps(state, indent=2)
-        # Add more actions as needed
-        else:
-            return f"Unknown action: {action}"
+[Install]
+WantedBy=multi-user.target
 ```
 
-### _wiki_planner.py
-```python
-import re
-import ast
-import json
-import subprocess
-import urllib.request
-from pathlib import Path
-import yaml
-from config import ORIN_LLM_URL, RAG_URL, Z170N_LLM_URL
+### Ansible Playbooks
 
-IAC_DIR = Path.home() / "homelab-iac"
-RUNNER_DIR = Path.home() / "lab-runner"
-SCAN_ROOTS = [Path.home(), Path.home() / "projects"]
+#### `otterwiki.yml`
 
-def _pick_llm_url() -> tuple[str, str]:
-    for url, label in ((ORIN_LLM_URL, "agx-orin"), (Z170N_LLM_URL, "z170n")):
-        try:
-            urllib.request.urlopen(url.replace("/v1", "/health"), timeout=0.6)
-            return url, label
-        except Exception:
-            continue
-    return ORIN_LLM_URL, "agx-orin"
+```yaml
+---
+- name: Deploy OtterWiki
+  hosts: orin-nano
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - python3-pip
+        state: present
 
-def read_safe(path: Path, max_chars: int = 4500) -> str:
-    if not path.exists() or not path.is_file():
-        return ""
-    from ._exec import redact_text
-    text
+    - name: Install OtterWiki
+      pip:
+        name: otterwiki
+        state: present
+
+    - name: Start and enable OtterWiki service
+      systemd:
+        name: otterwiki.service
+        enabled: yes
+        state: started
+```
+
+#### `raphael-mapper.yml`
+
+```yaml
+---
+- name: Deploy Raphael Mapper
+  hosts: orin-nano
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - python3-pip
+        state: present
+
+    - name: Install Raphael Mapper
+      pip:
+        name: raphael-mapper
+        state: present
+
+    - name: Start and enable Raphael Mapper service
+      systemd:
+        name: raphael-mapper.service
+        enabled: yes
+        state: started
+```
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+- **OtterWiki:** A human-readable documentation hub.
+- **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
+- **LLM:** Large Language Model, a type of deep learning model that has been trained on a diverse dataset to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **Scout & Surgeon:** A code-editing pipeline designed to reduce context-window consumption during code analysis tasks.
+- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
+- **Git:** A distributed version control system that tracks changes in source code during software development and enables multiple developers to work together on a project.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:44 AM EST.*
