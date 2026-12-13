@@ -29,66 +29,63 @@ The 3B router model is queried via the `ROUTER_URL` endpoint, which is compatibl
 
 This script classifies user prompts into one of three tiers:
 
-- **CHAT** — Greetings, thanks, simple conversational replies
-- **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations
-- **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning
+- **CHAT** — Greetings, thanks, simple conversational replies, no tools or multi-step planning.
+- **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
+- **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
-### capability_gate.py — Tool Matching
+### capability_gate.py — Intent & Tool Matching
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent** — Classifies the user's intent as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
-- **Tool Matching** — Selects the appropriate tools from the `REGISTRY` based on the user's intent.
-- **Context History** — Decides whether the prompt requires access to the context history.
+- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
+- **Tool Matching** — Selects the appropriate tool from the `REGISTRY` based on the intent and prompt content.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size to ensure that the model does not exceed its VRAM capacity:
-
-- **Window Size** — Adjusts the context window size based on the complexity of the prompt.
-- **Token Count** — Counts the number of tokens in the context window to prevent overflow.
+This script manages the context window size, ensuring that the model does not exceed the VRAM limit by trimming the context history as needed.
 
 ### runner.py — Prompt Dispatch
 
-This script dispatches the prompt to the appropriate model or tool:
-
-- **Model Selection** — Routes the prompt to the appropriate model based on the tier classification.
-- **Tool Execution** — Executes the selected tools and returns the results.
+This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via `http://<router-host>:<port>/chat/completions`.
-- **RAG_URL** — The endpoint for the Qdrant vector index, typically accessible via `http://<rag-host>:<port>/index`.
+- **ROUTER_URL** — Exposed on port 8080 for HTTP requests.
+- **RAG_URL** — Exposed on port 6333 for Qdrant vector database.
 
 ### systemd
 
-To deploy the subsystem, you can use the following systemd service files:
-
-- **router.service** — Manages the `router_triage.py` script.
-- **capability.service** — Manages the `capability_gate.py` script.
-- **history.service** — Manages the `history_budget.py` script.
-- **runner.service** — Manages the `runner.py` script.
-- **rag.service** — Manages the `sync_rag.py` script.
+- **lab-runner.service** — Manages the main lab-runner service.
+- **rag-sync.service** — Manages the RAG index synchronization service.
 
 ### Playbooks
 
-To deploy the subsystem using Ansible, you can use the following playbooks:
-
-- **deploy_router.yml** — Deploys the `router_triage.py` script.
-- **deploy_capability.yml** — Deploys the `capability_gate.py` script.
-- **deploy_history.yml** — Deploys the `history_budget.py` script.
-- **deploy_runner.yml** — Deploys the `runner.py` script.
-- **deploy_rag.yml** — Deploys the `sync_rag.py` script.
+- **deploy_lab_runner.yml** — Deploys the lab-runner service and its dependencies.
+- **sync_rag_index.yml** — Synchronizes the RAG index with the homelab documentation.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store images and other data.
-- **Qdrant** — An open-source vector search engine designed for efficient similarity search and clustering of large datasets.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models, including GPT-3 and GPT-4.
-- **systemd** — A system and service manager for Linux operating systems, designed to start, stop, and manage system services.
-- **Ansible** — An automation tool for configuration management, application deployment, and task automation.
+- **Qdrant** — An open-source vector database designed for efficient similarity search and clustering of large datasets.
+- **CHAT** — Short for "chatbot," a type of artificial intelligence designed to simulate human conversation.
+- **CODE** — Short for "coding," the process of writing computer programs.
+- **STRATEGY** — A plan or approach to achieve a specific goal or set of goals.
+- **REASONING** — The process of using logic and facts to arrive at a conclusion or decision.
+- **ACTION_AVAILABLE** — A prompt that requires the execution of a specific action or task.
+- **ACTION_MISSING** — A prompt that explicitly commands an external action or hardware control that cannot be performed by the available tools.
+- **REGISTRY** — A collection of tools and resources that can be used to execute tasks.
+- **CONTEXT_HISTORY** — A record of previous interactions or tasks that can be used to provide context for current tasks.
+- **TOOL_NAME** — The name of a specific tool or resource.
+- **TOOL_DESC** — A description of a specific tool or resource.
+- **RAG_INDEX_URL** — The URL for the Qdrant vector database index.
+- **HASH_CACHE** — A cache of file hashes to determine if a file has changed.
+- **SKIP_PARTS** — A list of file or directory names to skip during the RAG index synchronization.
+- **ALLOWED_EXTS** — A list of file extensions that are allowed during the RAG index synchronization.
+- **WIKI_REPO** — The path to the OtterWiki repository.
+
+By understanding the purpose, architecture, configuration, and deployment of the Capability Gate, Context Budget, and RAG Pipeline, homelab owners can effectively manage and optimize their AI-driven infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:50 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:33 AM EST.*
