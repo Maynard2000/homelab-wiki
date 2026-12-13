@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Contains configuration settings for the TTS and STT services, including model paths, URLs, and environment variables.
+- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -43,22 +43,21 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 #### Playbooks
 
-- **deploy_raphael_tts_alpine.yml**: Deploys the TTS server on Alpine Linux.
-- **deploy_raphael_tts_ubuntu.yml**: Deploys the TTS server on Ubuntu.
-- **migrate-raphael-voice.yml**: Exports a fine-tuned ONNX model from the ThinkPad P53.
-- **nightly-tts-train.yml**: Configures and runs nightly training for GPT-SoVITS.
+- **Deploy TTS on Orin Nano**: `deploy_raphael_tts_alpine.yml`
+- **Deploy TTS on Ubuntu Node**: `deploy_raphael_tts_ubuntu.yml`
+- **Migrate Fine-Tuned Voice Model**: `migrate-raphael-voice.yml`
+- **Nightly TTS Training**: `nightly-tts-train.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
-- **CUDA**: Compute Unified Device Architecture
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of training neural networks.
-- **GPT-SoVITS**: A voice optimization tool based on GPT models.
-- **systemd**: A system and service manager for Linux operating systems.
-- **ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:04 PM EST.*
