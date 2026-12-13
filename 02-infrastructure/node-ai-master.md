@@ -43,25 +43,57 @@ The single service on this node:
 
 - **8090**: Used by the `raphael-web` service for the web UI.
 
-### systemd Services
+### systemd
 
-- **raphael-web.service**: Manages the Raphael web UI service.
+The `raphael-web` service is managed by systemd. The service file is located at `/etc/systemd/system/raphael-web.service` and is defined as follows:
+
+```ini
+[Unit]
+Description=Raphael Web UI Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/local/bin/raphael-web
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-- **control-plane.yml**: Configures and manages the control plane roles.
-- **ansible-orchestrator.yml**: Sets up and manages the Ansible orchestrator role.
+Ansible playbooks are used to manage the configuration and deployment of services on the `ai-master` node. The main playbook is located at `/home/raphael/homelab-iac/playbooks/ai-master.yml` and is defined as follows:
+
+```yaml
+---
+- name: Configure ai-master
+  hosts: ai-master
+  become: yes
+  tasks:
+    - name: Ensure raphael-web service is installed
+      apt:
+        name: raphael-web
+        state: present
+
+    - name: Ensure raphael-web service is running
+      service:
+        name: raphael-web
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **x86_64**: A 64-bit microprocessor architecture.
-- **RAM**: Random Access Memory, a type of computer memory that can be read and written to.
-- **OS**: Operating System, the software that manages computer hardware and software resources.
-- **Init system**: A process that initializes the system and starts other processes.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications.
-- **Ansible**: An automation tool that automates application deployment, configuration management, and application orchestration.
-- **Control plane**: The part of a system that manages and coordinates the other parts.
-- **Orchestrator**: A system or tool that controls and coordinates the activities of other systems or components.
+- **TLA**: Three-Letter Acronym
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
+- **Inventory**: A list of all the hosts and their properties in a homelab environment.
+- **Playbook**: A set of instructions that Ansible uses to automate tasks on a set of hosts.
+- **Service**: A process that runs in the background and provides a specific function.
+- **Drift**: The difference between the intended state and the actual state of a system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:58 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:38 PM EST.*
