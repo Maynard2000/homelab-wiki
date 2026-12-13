@@ -132,15 +132,15 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
       changed_when: false
 ```
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
 - **8088**: Nginx web server
-- **8002**: Raphael-RAG service
+- **8002**: Raphael RAG service
 - **6333**: Qdrant vector database
 
-### systemd
+### Systemd
 
 - `overlayroot.service`: Manages the overlayroot setup.
 - `docker.service`: Manages Docker service.
@@ -156,14 +156,12 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling changes without affecting the base image.
-- **tmpfs**: Temporary file storage in memory, which is lost on reboot.
-- **ext4**: A widely used file system for Linux, known for its reliability and performance.
-- **USB SSD**: A solid-state drive connected via USB, providing fast read/write speeds.
+- **overlayroot**: A tool that creates a writable overlay on top of a read-only root filesystem, allowing for changes without affecting the base image.
+- **tmpfs**: A temporary filesystem that stores data in volatile memory (RAM), making it faster but not persistent across reboots.
+- **USB SSD**: A solid-state drive connected via USB, providing fast storage and durability.
 - **Docker**: A platform for developing, shipping, and running applications in containers.
 - **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
-- **systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager for Linux operating systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:02 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:42 PM EST.*
