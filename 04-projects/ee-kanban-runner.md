@@ -33,42 +33,64 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Configuration Files
 
-- **`inventory.example.yml`**: Example inventory file for Ansible. Copy and modify this file to `inventory.yml` and set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
+- **`inventory.example.yml`**: Example inventory file for Ansible. Copy this to `inventory.yml` and set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
 - **`deploy.yml`**: Ansible playbook to deploy the platform.
 
 ### Components
 
-- **Kanban UI**: A web-based Kanban board accessible via `http://<ansible_host>:8088`.
-- **Server-side HTML/JS Linter**: Endpoint `/api/lint` for linting HTML and JavaScript files.
-- **Per-Project Git Repositories**: Managed via `/api/git/init` to initialize and manage project-specific Git repositories.
-- **Archiving**: Endpoint `/api/project/archive` for archiving project data.
-- **LLM Endpoint**: User-configurable endpoint for AI task execution.
+- **Kanban UI**: A web-based Kanban board accessible via HTTP on port `:8088`.
+- **API Endpoints**:
+  - `/api/lint`: Server-side HTML/JS linter.
+  - `/api/git/init`: Initializes per-project Git repositories.
+  - `/api/project/archive`: Archives projects.
+- **LLM Endpoint**: User-configurable OpenAI-compatible language model endpoint.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: Port for the Kanban UI.
+- **8088**: HTTP port for the Kanban UI.
 
-### Systemd
+### Systemd Service
 
-- **Service File**: `ee-kanban.service` to manage the platform as a systemd service.
+A systemd service is provided to manage the deployment and operation of the platform.
+
+- **`ee-kanban.service`**: Manages the deployment and operation of the platform.
 
 ### Playbooks
 
-- **`deploy.yml`**: Main playbook to deploy the platform.
-- **`roles/`**: Directory containing roles for various components like `web`, `api`, and `llm`.
+- **`deploy.yml`**: Ansible playbook to deploy the platform.
+- **`inventory.example.yml`**: Example inventory file for Ansible.
+
+### Example Deployment
+
+1. **Copy Inventory File**:
+   ```bash
+   cp inventory.example.yml inventory.yml
+   ```
+
+2. **Edit Inventory File**:
+   Set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
+
+3. **Run Deployment Playbook**:
+   ```bash
+   ansible-playbook -i inventory.yml deploy.yml
+   ```
+
+4. **Access Kanban UI**:
+   Open `http://<ansible_host>:8088` in your browser.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model, a type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
-- **Kanban**: A visual management tool that helps teams manage work items and visualize the workflow.
-- **EVT**: Engineering Validation Test, the initial phase of hardware development where the design is validated.
-- **DVT**: Design Validation Test, the phase where the design is validated before implementation.
-- **PVT**: Production Validation Test, the final phase where the hardware is validated before production.
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
-- **Git**: A distributed version control system for tracking changes in source code during software development.
-- **LLM-agnostic**: Capable of working with any Large Language Model, making it versatile across different platforms and backends.
+- **LLM**: Large Language Model
+- **EVT**: Engineering Validation Test
+- **DVT**: Design Validation Test
+- **PVT**: Production Validation Test
+- **Kanban**: Visual workflow management system
+- **Ansible**: Automation tool for IT infrastructure
+- **Git**: Distributed version control system
+- **HTML/JS**: Hypertext Markup Language and JavaScript for web development
+- **LLM-agnostic**: Not dependent on a specific LLM, allowing flexibility across different backends
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:07 PM EST.*
