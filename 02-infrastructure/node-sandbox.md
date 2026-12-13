@@ -39,14 +39,20 @@ The `sandbox-immutable.yml` playbook configures the immutable root filesystem us
         group: root
         mode: "0644"
         content: |
+          # Managed by ~/homelab-iac/playbooks/sandbox-immutable.yml
+          # Reboot resets all root filesystem changes back to clean base image.
+          # To update base OS: run with -e overlay_mode=disabled, reboot, patch, and re-enable.
           overlayroot_cfgdisk="disabled"
           overlayroot="{{ overlay_mode }}"
+      register: overlay_cfg
 
     - name: Rebuild initramfs so overlayroot hook is active at boot
       ansible.builtin.command: update-initramfs -u
+      when: overlay_cfg.changed and not ansible_check_mode
+      changed_when: true
 ```
 
-### USB SSD Storage
+### Persistent Storage
 
 The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
 
@@ -86,11 +92,13 @@ The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
           mkdir -p {{ mount_point }}
           grep -q "LABEL=ee-ssd" /etc/fstab || echo "LABEL=ee-ssd {{ mount_point }} ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
         '
+      args:
+        executable: /bin/bash
 ```
 
-### Services & Containers
+### Services
 
-The `enable_sandbox_services.yml` playbook configures and starts services and containers:
+The `enable_sandbox_services.yml` playbook enables and starts necessary services:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -128,32 +136,36 @@ The `enable_sandbox_services.yml` playbook configures and starts services and co
 
 ### Ports
 
-- **Nginx**: Port 8088
-- **Samba**: Port 445
-- **Kanban Web Service**: Port 8088
+- **8088**: Nginx web server
+- **8080**: EE Kanban web service
+- **6333**: Qdrant vector database
+- **8002**: Raphael-RAG service
 
 ### systemd
 
-- **overlayroot**: Ensures the root filesystem is writable in tmpfs mode.
-- **docker.service**: Manages Docker containers.
-- **smbd.service**: Manages Samba file sharing.
+- `overlayroot.service`: Manages the `overlayroot` configuration.
+- `docker.service`: Manages Docker containers.
+- `smbd.service`: Manages Samba file sharing.
+- `ee-kanban-web.service`: Manages the EE Kanban web service.
 
 ### Playbooks
 
-- **sandbox-immutable.yml**: Configures the immutable root filesystem.
-- **setup_sandbox_ssd.yml**: Formats and mounts the USB SSD.
-- **enable_sandbox_services.yml**: Configures and starts services and containers.
+- `sandbox-immutable.yml`: Configures the immutable root filesystem.
+- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
+- `enable_sandbox_services.yml`: Enables and starts necessary services.
+- `deploy_ee_kanban_sandbox.yml`: Configures authenticated Samba and web server.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A package that allows for an immutable root filesystem by creating a writable overlay on top of a read-only base image.
-- **tmpfs**: Temporary file storage in memory, which is faster than disk storage but loses data on reboot.
-- **USB SSD**: A solid-state drive connected via USB, providing fast storage and durability.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
-- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
-- **systemd**: A system and service manager for Linux operating systems.
-
-These components and configurations ensure that the sandbox node is a robust and isolated environment for testing and development in the homelab.
+- **overlayroot**: A tool that creates a writable overlay on top of a read-only root filesystem, allowing for changes that are discarded on reboot.
+- **tmpfs**: Temporary file storage in memory, which is faster but loses data on reboot.
+- **ext4**: A widely used file system for Linux, known for its reliability and performance.
+- **UUID**: A unique identifier for storage devices, used to ensure correct mounting.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager for Linux operating systems.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS networking protocol.
+- **Nginx**: A high-performance web server and reverse proxy server.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:39 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:18 AM EST.*
