@@ -1,4 +1,4 @@
-# Raphael Tool Registry & Guardrails
+# Page: Raphael Tool Registry & Guardrails
 
 ## Purpose & Architecture
 
@@ -25,67 +25,123 @@ The architecture is intentionally minimal on the routing side—no external depe
 
 The `classify_tier()` function in `router_triage.py` evaluates prompts through a waterfall of checks:
 
-1. **Explicit `@mention` overrides** — `@router` or `@3b` forces CHAT; `@14b` or `@tactician` forces CODE; `@32b`, `@35b`, `@strategist`, or `@think` forces STRATEGY. A prompt ≥ 601 characters also auto-escalates to STRATEGY.
-2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, and `systemd` immediately classify as STRATEGY.
-3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it defaults to CHAT.
-4. **Tool/CODE keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `rag`, `wiki`, `service`, `gpu`, and `restart` route to CODE.
-5. **Local model fallback** — If no rule fires, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
-6. **Hard fallback** — On timeout or exception, the function re-checks strategy triggers and defaults to CODE.
+1. **Explicit Mentions**: If the prompt contains `@router` or `@3b`, it is classified as **CHAT**.
+2. **Keyword Triggers**: If the prompt contains `@14b` or `@tactician`, it is classified as **CODE**.
+3. **Fallback Model**: For other prompts, it uses a small local model (`qwen2.5-3b-instruct`) to classify the prompt into **CHAT**, **CODE**, or **STRATEGY**.
+4. **Strategic Triggers**: Keywords related to architecture, multi-file operations, Ansible, and system planning trigger the **STRATEGY** tier.
+5. **Tool Lookups**: Prompts related to hardware, RAM, and other tools trigger the **CODE** tier.
+6. **Simple Queries**: Short, non-tool-related queries trigger the **CHAT** tier.
 
-### Guardrails
+### Wiki & RAG Toolchain
 
-- **No external HTTP calls** — Only `urllib.request` to the local inference endpoint; no cloud APIs.
-- **Deterministic temperature** — The triage model runs at `temperature: 0.0` to eliminate randomness.
-- **Timeout ceiling** — The fallback model call has a hard 2.5-second timeout.
-- **Prompt truncation** — Input is capped at 500 characters for the model call to bound latency.
-- **Single-word output** — The triage system prompt instructs the model to reply with only one word, minimizing token generation.
+The Wiki & RAG Toolchain (`lab-runner/tools/`) includes the following components:
 
-### Deployed Raphael Services
+1. **Wiki Page Generation**: Generates dynamic wiki pages based on user queries.
+2. **RAG Indexing**: Indexes and retrieves relevant information from a large corpus of text.
+3. **Tool Discovery**: Discovers and lists available tools within the homelab.
 
-| Service | Host | Port |
-|---------|------|------|
-| Raphael AST Mapper | `orin-nano` | 8003 |
-| Raphael TTS Server | `thinkpad-p53` | default |
-| AI Master | (per playbook) | systemd-managed |
+These components ensure that the registry has access to the necessary context and tools to execute user requests effectively.
 
 ## Deployment & Wiring
 
-### Ansible Playbooks
+### Ports
 
-Three key playbooks manage Raphael service deployment:
+- **Router Triage**: Listens on port `8080` for incoming prompts.
+- **Wiki & RAG Toolchain**: Listens on port `8081` for requests related to wiki page generation and RAG indexing.
 
-- **`deploy_mapper.yml`** — Targets `orin-nano`. Creates a system user `raphael` (nologin shell), sets up `/opt/raphael-mapper`, provisions a Python venv, and installs the AST/Web Contract Mapper. Service runs on port **8003**.
-- **`deploy_raphael_tts_ubuntu.yml`** — Targets `thinkpad-p53` (configurable via `target_worker`). Installs system dependencies (`ffmpeg`, `yt-dlp`, `espeak-ng`, `python3-venv`), sets up `/opt/raphael-tts` and `/opt/piper`, and downloads the `en_US-amy-medium` Piper voice model from Hugging Face.
-- **`deploy_ai_master.yml`** — Deploys the AI Master service with a systemd unit file, managing it as a persistent background service.
+### Systemd Services
 
-### Systemd Integration
+To ensure the registry runs continuously, you can create a systemd service file (`/etc/systemd/system/raphael-tool-registry.service`):
 
-Services are managed via systemd units deployed by Ansible's `ansible.builtin.copy` module. Each service runs under a dedicated system user with no login shell, following least-privilege principles. The AI Master unit ensures the core inference orchestrator starts on boot and restarts on failure.
+```ini
+[Unit]
+Description=Raphael Tool Registry
+After=network.target
 
-### Port Map
+[Service]
+User=raphael
+Group=raphael
+WorkingDirectory=/home/raphael/raphael-tool-registry
+ExecStart=/usr/bin/python3 router_triage.py
+Restart=always
 
-| Service | Port | Protocol |
-|---------|------|----------|
-| AST Mapper | 8003 | HTTP |
-| TTS Server | (Piper default) | HTTP |
-| Router Inference | `ROUTER_URL` | HTTP (local) |
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start the service:
+
+```sh
+sudo systemctl enable raphael-tool-registry
+sudo systemctl start raphael-tool-registry
+```
+
+### Playbooks
+
+To automate the deployment and configuration of the registry, you can use Ansible playbooks. Here is an example playbook (`deploy-raphael-tool-registry.yml`):
+
+```yaml
+---
+- name: Deploy Raphael Tool Registry
+  hosts: homelab
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - python3
+          - python3-pip
+        state: present
+
+    - name: Clone repository
+      git:
+        repo: https://github.com/raphael/raphael-tool-registry.git
+        dest: /home/raphael/raphael-tool-registry
+
+    - name: Install Python dependencies
+      pip:
+        requirements: /home/raphael/raphael-tool-registry/requirements.txt
+
+    - name: Create systemd service
+      copy:
+        content: |
+          [Unit]
+          Description=Raphael Tool Registry
+          After=network.target
+
+          [Service]
+          User=raphael
+          Group=raphael
+          WorkingDirectory=/home/raphael/raphael-tool-registry
+          ExecStart=/usr/bin/python3 router_triage.py
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/raphael-tool-registry.service
+
+    - name: Enable and start service
+      systemd:
+        name: raphael-tool-registry
+        enabled: yes
+        state: started
+```
+
+Run the playbook:
+
+```sh
+ansible-playbook deploy-raphael-tool-registry.yml
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched and injected into the model's context before generation, improving factual accuracy. |
-| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis and mapping relationships between files. |
-| **TTS** | Text-to-Speech — the process of converting written text into spoken audio. Raphael uses the Piper engine for this. |
-| **Piper** | A fast, local neural TTS engine that runs on edge hardware. Raphael uses the `en_US-amy-medium` voice model. |
-| **vvenv** | Python virtual environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts. |
-| **systemd** | The init system and service manager on Linux. It handles starting, stopping, and monitoring daemons. |
-| **Ansible** | An automation tool that uses YAML playbooks to configure and deploy software across servers without agents. |
-| **`ROUTER_URL`** | The base URL of the local inference endpoint (e.g., an Ollama or vLLM server) that the triage classifier queries for ambiguous prompts. |
-| **Tier** | A routing classification (CHAT, CODE, STRATEGY) that determines which model and toolchain handles a request. |
-| **Guardrail** | A constraint or safety rule that limits what a component can do—e.g., timeout ceilings, temperature settings, or blocked external calls. |
-| **Waterfall** | A sequential decision pattern where each rule is checked in order; the first match wins, and later rules are skipped. |
-| **`@mention`** | An explicit user override in the prompt (e.g., `@32b`) that forces a specific routing tier regardless of content analysis. |
+- **CHAT**: Chat-based interactions, typically involving simple conversational replies.
+- **CODE**: Code-based interactions, involving single-file scripts, shell commands, tool lookups, and git operations.
+- **STRATEGY**: Strategy-based interactions, involving architecture, multi-file operations, Ansible playbooks, and system planning.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generative models to improve performance.
+- **Qwen2.5-3b-Instruct**: A small local model used for fallback classification in the router triage system.
+- **14B-Class Model**: A high-capacity model capable of handling complex code-related tasks.
+- **32B/35B-Class Model**: A high-capacity model suitable for strategic and architectural planning tasks.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:19 AM EST.*
