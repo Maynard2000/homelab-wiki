@@ -38,40 +38,49 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Network Configuration
+### Software & Services
 
-`worker-01` is configured to boot over the network using PXE. The network settings are managed via DHCP and the hostname is set to `worker-01`.
+The node is currently configured with the following software and services:
 
-### Storage
+| Component | Description |
+|---|---|
+| Alpine Linux | Minimal Linux distribution designed for resource-constrained environments. |
+| PXE Boot | Network-based boot process that allows the node to boot over the network. |
+| RAM Disk | Entirely runs in RAM, providing fast access to resources. |
+| Remote Storage | Relies on remote storage or ephemeral scratch space for data. |
 
-Since `worker-01` is diskless, it relies on remote storage or ephemeral scratch space for any transient data. This is managed through the homelab's storage management system.
+### Role & Future Expansion
+
+The node's current role is `diskless-alpine-worker`, indicating it is a bare compute resource. Its `future` role is `seaweedfs-volume`, suggesting plans to expand its functionality into distributed object storage.
 
 ## Deployment & Wiring
 
 ### Ports
 
-| Service | Port | Unit |
-|---|---|---|
-| Qdrant | 6333 | qdrant.service |
-| Raphael-RAG | 8002 | raphael-rag.service |
-| Llama-Server | 8080 | llama-server.service |
+The node does not expose any ports as it is designed to run entirely in RAM and rely on remote storage.
 
 ### Systemd
 
-Systemd services are managed through the `profile_infra.yaml` file. Each service is defined with its port, unit file, and state.
+Systemd is used to manage services on the node. Since no services are defined, there are no systemd units to manage.
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of `worker-01`. The primary playbook is `deploy_worker.yml`, which handles the installation of Alpine Linux, configuration of network settings, and the installation of necessary services.
+Playbooks are used to automate the deployment and configuration of the node. The following playbooks are relevant:
+
+| Playbook | Description |
+|---|---|
+| `deploy_worker.yml` | Deploys the worker node and configures its hardware and software. |
+| `configure_worker.yml` | Configures the worker node's role and services. |
+| `scale_worker.yml` | Scales the worker node's capacity and functionality. |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot from a network instead of a local hard drive.
-- **RAM (Random Access Memory)**: Temporary storage used by a computer to hold data and programs that are currently being used.
-- **Diskless**: A system that does not have a permanent storage device, such as a hard drive, and relies on network storage or other means for data persistence.
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Playbook**: A script used in configuration management to automate the deployment and configuration of systems.
+- **PXE (Preboot Execution Environment)**: A network-based boot process that allows a computer to boot from a network instead of a local hard drive.
+- **RAM Disk**: A storage device that uses RAM (Random Access Memory) to store data, providing fast access to resources.
+- **Diskless**: A system that does not use a local disk for storage, relying instead on network-based storage or ephemeral storage.
+- **Stateless**: A system that does not store persistent state, allowing for easy reconfiguration and maintenance.
+- **Ephemeral**: Data that is temporary and is not preserved between reboots or restarts.
+- **Future Role**: A planned role or function that a system will have in the future, as opposed to its current role or function.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:09 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:48 AM EST.*
