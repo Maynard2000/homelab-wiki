@@ -32,10 +32,12 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 | Hardware | NVIDIA Jetson Orin Nano |
 | Model | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
 | Model path | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| API port | `8085` |
-| Router URL | `http://192.168.1.116:8085/v1` |
+| Router port | `8085` |
+| STT port | `8001` |
+| TTS port | `8880` |
+| Mapper port | `8003` |
 
-The router also hosts adjacent services: STT on port `8001`, TTS on port `8880`, and a mapper service on port `8003`.
+The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), and a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for voice and routing.
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
@@ -43,11 +45,15 @@ The router also hosts adjacent services: STT on port `8001`, TTS on port `8880`,
 |---------|-------|
 | Hardware | Intel i7-6700K + GTX 1080 Ti (11 GB VRAM) |
 | Model | Qwen2.5-Coder-7B |
-| API port | `8080` |
-| LLM URL | `http://192.168.1.103:8080/v1` |
-| GPU layers | `--n-gpu-layers 99` (full offload) |
+| LLM port | `8080` |
+| Context size | `24,576` tokens |
+| KV cache | `q8_0` (K and V) |
+| GPU layers | `99` (full offload) |
+| Parallel slots | `1` |
+| Flash Attention | `on` |
+| Chat template | Jinja (`--jinja`) |
 
-The Ansible playbook `tune-z170n-coder.yml` manages this service. Key `llama-server` flags include `--ctx-size` (templated), `--parallel 1`, `--jinja`, `--chat-template-file`, `--cache-type-k q8_0`, `--cache-type-v q8_0`, and `-fa on` (Flash Attention). The service alias is `qwen2.5-coder-14b` in the template, though the detected running model is `qwen2.5-coder-7b`.
+The Ansible playbook (`tune-z170n-coder.yml`) deploys a systemd unit with `Restart=always` and `RestartSec=5`, ensuring the server recovers from crashes automatically.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
@@ -56,21 +62,16 @@ The Ansible playbook `tune-z170n-coder.yml` manages this service. Key `llama-ser
 | Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
 | Model | Qwen4-35B-A3B-UD-IQ4_XS |
 | Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| API port | `8080` |
-| LLM URL | `http://192.168.1.128:8080/v1` |
+| LLM port | `8080` |
+| Vision port | `8082` (on-demand `Qwen2.5-VL-7B`) |
+| RAG port | `8002` |
+| Qdrant port | `6333` |
+| Context size | `24,576` tokens |
+| KV cache | `q8_0` |
+| Flash Attention | `on` |
+| Parallel slots | `1` |
 
-The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`). A vision model (`Qwen2.5-VL-7B`) is available on-demand via systemd socket activation on port `8082`.
-
-### Triage Classification Logic
-
-`classify_tier()` uses a layered decision cascade:
-
-1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
-2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "ansible", "playbook", "systemd".
-3. **Short-prompt heuristic** — ≤ 4 words with no known target names → CHAT.
-4. **Tool keywords** — "hardware", "status", "health", "restart", "deploy", "git", "rag", "wiki", etc. → CODE.
-5. **3B model fallback** — sends first 500 chars to the Tier-0 model with `max_tokens: 6`, `temperature: 0.0`, 2.5 s timeout.
-6. **Default** — falls back to STRATEGY if strategy keywords match, otherwise CODE.
+The AGX Orin also runs **Qdrant** (vector database) and **Raphael-RAG** (retrieval-augmented generation service), making it the knowledge backbone alongside inference.
 
 ---
 
@@ -78,27 +79,35 @@ The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (
 
 ### Ports & Endpoints
 
-| Service | Host | Port |
-|---------|------|------|
-| Router (Tier-0) | `orin-nano` | `8085` |
-| LLM (Tier-1) | `maynard-Z170N-Gaming-5` | `8080` |
-| LLM (Tier-2) | `agx-orin` | `8080` |
-| Vision (on-demand) | `agx-orin` | `8082` |
-| STT | `orin-nano` | `8001` |
-| TTS | `orin-nano` | `8880` |
-| RAG | `agx-orin` | `8002` |
-| Qdrant | `agx-orin` | `6333` |
-| Mapper | `orin-nano` | `8003` |
+| Service | Host | Port | URL pattern |
+|---------|------|------|-------------|
+| Router triage | `orin-nano` | `8085` | `http://192.168.1.116:8085/v1` |
+| Tier-1 LLM | `maynard-Z170N` | `8080` | `http://192.168.1.103:8080/v1` |
+| Tier-2 LLM | `agx-orin` | `8080` | `http://192.168.1.128:8080/v1` |
+| Vision (on-demand) | `agx-orin` | `8082` | `http://192.168.1.128:8082/v1/chat/completions` |
+| RAG | `agx-orin` | `8002` | `http://192.168.1.128:8002` |
+| STT | `orin-nano` | `8001` | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS | `orin-nano` | `8880` | `http://192.168.1.116:8880/v1/audio/speech` |
+| Qdrant | `agx-orin` | `6333` | `http://192.168.1.128:6333` |
 
-### Systemd & Ansible
+All endpoints expose OpenAI-compatible `/v1/chat/completions` routes, so any client (PWA, CLI, automation) can swap backends by changing the base URL.
 
-Each `llama-server` instance runs as a systemd service (`llama-server.service`) with `Restart=always` and `RestartSec=5`. The Z170N playbook (`tune-z170n-coder.yml`) templates the unit file with variables for `service_user`, `llama_bin`, `model_path`, `bind_host`, `bind_port`, `ctx_size`, and `template_path`. A handler triggers `daemon_reload` and service restart on config changes.
+### Configuration (`config.py`)
 
-### Environment Configuration
+All URLs and model paths are driven by environment variables with sensible defaults. Key variables:
 
-All endpoints are defined in `config.py` with `.env` overrides. Key variables:
+- `ROUTER_URL` — triage endpoint (defaults to `orin-nano:8085`)
+- `Z170N_LLM_URL` — Tier-1 endpoint
+- `ORIN_LLM_URL` — Tier-2 endpoint
+- `VISION_URL` — on-demand vision model
+- `RAG_URL` — retrieval service
+- `EXTRA_LLM_NODES` — JSON array for adding additional inference nodes dynamically
 
-- `ROUTER_URL` — defaults to
+### Triage Logic (`router_triage.py`)
+
+The `classify_tier()` function uses a layered decision cascade:
+
+1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician`
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:16 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:56 AM EST.*
