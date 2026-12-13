@@ -31,9 +31,9 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
 
 ### Components
 
-- **Qdrant**: A vector similarity search engine that stores document embeddings.
-- **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **sync_rag.py**: A Python script that runs on the **lab-runner** node to collect documents, hash them, and push only changed or new content to raphael-rag.
+- **Qdrant**: A vector similarity search engine.
+- **raphael-rag**: A FastAPI application for document ingestion, embedding generation, and semantic search.
+- **sync_rag.py**: A Python script that collects documents from specified sources, hashes them, and updates the Qdrant index.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -44,7 +44,7 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
   - **6333**: Qdrant DB
 
 - **lab-runner**:
-  - **(varies)**: sync_rag.py runs on the lab-runner node and communicates with raphael-rag over localhost.
+  - **N/A**: Runs `sync_rag.py` to update the Qdrant index.
 
 ### systemd
 
@@ -56,28 +56,28 @@ Description=raphael-rag Service
 After=network.target
 
 [Service]
-User=ubuntu
-Group=ubuntu
+User=raphael
+Group=raphael
 WorkingDirectory=/opt/raphael-rag
-ExecStart=/usr/bin/python3 -m uvicorn raphael_rag:app --host 0.0.0.0 --port 8002
+ExecStart=/usr/bin/python3 /opt/raphael-rag/raphael-rag.py
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-#### qdrant.service
+#### sync_rag.service
 
 ```ini
 [Unit]
-Description=Qdrant Service
+Description=sync_rag Service
 After=network.target
 
 [Service]
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/opt/qdrant
-ExecStart=/usr/bin/qdrant --port 6333
+User=raphael
+Group=raphael
+WorkingDirectory=/opt/raphael-rag
+ExecStart=/usr/bin/python3 /opt/raphael-rag/sync_rag.py
 Restart=always
 
 [Install]
@@ -86,28 +86,80 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-#### sync_rag.yml
+#### Deploy Playbook
 
 ```yaml
 ---
-- name: Sync documents to raphael-rag
-  hosts: lab-runner
+- name: Deploy raphael-rag and sync_rag
+  hosts: orin
+  become: yes
   tasks:
-    - name: Collect documents from repositories
-      command: python3 /opt/raphael-rag/sync_rag.py
-      args:
-        chdir: /opt/raphael-rag
+    - name: Install dependencies
+      apt:
+        name:
+          - python3
+          - python3-pip
+        state: present
+
+    - name: Clone raphael-rag repository
+      git:
+        repo: https://github.com/raphael-rag/raphael-rag.git
+        dest: /opt/raphael-rag
+        version: main
+
+    - name: Install Python dependencies
+      pip:
+        requirements: /opt/raphael-rag/requirements.txt
+
+    - name: Enable and start raphael-rag service
+      systemd:
+        name: raphael-rag
+        enabled: yes
+        state: started
+
+    - name: Enable and start sync_rag service
+      systemd:
+        name: sync_rag
+        enabled: yes
+        state: started
+```
+
+#### Update Playbook
+
+```yaml
+---
+- name: Update raphael-rag and sync_rag
+  hosts: orin
+  become: yes
+  tasks:
+    - name: Pull latest changes from repository
+      git:
+        repo: https://github.com/raphael-rag/raphael-rag.git
+        dest: /opt/raphael-rag
+        version: main
+        update: yes
+
+    - name: Restart raphael-rag service
+      systemd:
+        name: raphael-rag
+        state: restarted
+
+    - name: Restart sync_rag service
+      systemd:
+        name: sync_rag
+        state: restarted
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Qdrant**: A vector similarity search engine used for efficient document retrieval.
+- **Qdrant**: A vector similarity search engine used for efficient retrieval of documents based on their embeddings.
 - **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **BAAI/bge-small-en-v1.5**: A pre-trained embedding model used by raphael-rag.
+- **sync_rag.py**: A Python script that collects documents from specified sources, hashes them, and updates the Qdrant index.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **uvicorn**: An ASGI server implementation for Python, used to run FastAPI applications.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Playbook**: A configuration management script used by Ansible to automate tasks on remote hosts.
+- **Git**: A distributed version control system used for tracking changes in source code during software development.
+
+These components work together to create a robust and efficient system for managing and searching a knowledge base within a homelab environment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:05 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:46 PM EST.*
