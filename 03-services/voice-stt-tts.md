@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, DSP settings, and API URLs.
+- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -33,13 +33,14 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX)
+- **TTS (legacy)**: `8880` (Piper ONNX, on AGX Orin)
+- **TTS (training)**: Not exposed, runs on Orin Nano
 
 #### Systemd Services
 
-- **Kokoro-82M ONNX**: Managed by `raphael-tts.service`
-- **Faster-Whisper**: Managed by `faster-whisper.service`
-- **GPT-SoVITS**: Managed by `gpt-sovits-backend.service`
+- **Kokoro TTS**: Managed by `raphael-tts.service`
+- **Faster-Whisper STT**: Managed by `faster-whisper-stt.service`
+- **GPT-SoVITS Training**: Managed by `gpt-sovits-backend.service`
 
 #### Playbooks
 
@@ -82,8 +83,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **Fast
+- **FastAPI**: A modern, fast (high-performance
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:03 PM EST.*
