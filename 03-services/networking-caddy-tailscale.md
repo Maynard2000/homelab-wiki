@@ -31,34 +31,32 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `raphael.home` | `192.168.1.2` |
 | `wiki.home` | `192.168.1.2` |
 
-All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy. Upstream DNS is set to Cloudflare via `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
+All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy. Upstream DNS is set to Cloudflare resolvers via `pihole-FTL --config dns.upstreams`.
 
 ### Caddy Reverse Proxy
 
-The Caddyfile is deployed by Ansible to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`). It defines six routing rules:
+The Caddyfile is deployed by the playbook to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`). It defines six routing rules:
 
-| Hostname | Backend Target | Auth |
+| Hostname | Backend | Notes |
 |---|---|---|
-| `:80` (default) | `host.docker.internal:8080` | None |
-| `pihole.home` | `host.docker.internal:8080` | None |
-| `jellyfin.home` | `192.168.1.10:8096` | None |
-| `immich.home` | `192.168.1.10:2283` | None |
+| `:80` (default) | `host.docker.internal:8080` | Catch-all |
+| `pihole.home` | `host.docker.internal:8080` | Pi-hole admin |
+| `jellyfin.home` | `192.168.1.10:8096` | Media server |
+| `immich.home` | `192.168.1.10:2283` | Photo library |
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
-| `wiki.home` | `192.168.1.116:8080` | None |
+| `wiki.home` | `192.168.1.116:8080` | Wiki service |
 
-Caddy runs in Docker with persistent data and config directories at `/opt/infra/caddy/data` and `/opt/infra/caddy/config`. The `host.docker.internal` references allow Caddy to reach services running directly on the Pi-hole host (Pi-hole's own web UI on `:8080` and the autossh tunnel on `:8090`).
-
-The `raphael.home` route is the only one protected by **basic auth**, using credentials (`raphael_auth_user` / `raphael_auth_hash`) stored in `secrets.yml`.
+The `raphael.home` route is the only one protected by **basic auth**, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
 
 ### Autossh Tunnel
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` through SSH to the Raphael web runner on ai-master (`192.168.1.102`). This means Caddy never needs direct network access to ai-master — the tunnel handles connectivity, and Caddy just proxies to `localhost:8090` via `host.docker.internal`.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` through SSH to the Raphael web runner on ai-master (`192.168.1.102`). This allows Caddy — running in Docker on the Pi-hole host — to reach the runner via `host.docker.internal:8090` without exposing the runner directly on the LAN.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `tag:!rpi`.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`), and serves `netboot.xyz.kpxe` / `netboot.xyz.efi`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac=set:rpi`.
 - **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
 
 Pi-hole v6's `/etc/dnsmasq.d` loading is enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`.
@@ -67,9 +65,25 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is enabled via `pihole-FTL --config misc.e
 
 ## 3. Deployment & Wiring
 
-### Ansible Playbook
+### Packages & Services
 
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Key variables:
+The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-compose`, and `tailscale`. Caddy runs as a Docker container with persistent data and config directories under `/opt/infra/caddy/`.
+
+### Directory Structure
+
+| Path | Purpose |
+|---|---|
+| `/opt/infra/` | Root infra directory |
+| `/opt/infra/caddy/` | Caddyfile + Docker dirs |
+| `/opt/infra/caddy/data` | Caddy TLS/data persistence |
+| `/opt/infra/caddy/config` | Caddy config persistence |
+| `/opt/infra/pxe` | TFTP root for netboot.xyz |
+
+All directories are owned by user `maynard` with mode `0755`.
+
+### Playbook Execution
+
+The playbook `pihole.yml` targets the `pihole` host group with `become: true`. It loads secrets from `../vars/secrets.yml` and defines key variables:
 
 | Variable | Value |
 |---|---|
@@ -78,41 +92,28 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `ai_master_ip` | `192.168.1.102` |
 | `tunnel_user` | `maynard` |
 
-### Package Installation
+Tasks run in order: install packages → configure Pi-hole FTL (upstreams, hosts, dnsmasq.d loading) → deploy dnsmasq drop-ins → create directory structure → deploy Caddyfile. Drop-in changes trigger a `Restart pihole-FTL` handler.
 
-The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
-
-### Directory Structure
-
-Ansible creates the following layout under `/opt/infra/`, all owned by `maynard`:
-
-```
-/opt/infra/
-├── caddy/
-│   ├── Caddyfile
-│   ├── data/
-│   └── config/
-└── pxe/
-```
-
-### Task Flow
-
-1. **Install packages** — `apt` with cache refresh.
-2. **Enable dnsmasq.d** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — Cloudflare resolvers via `pihole-FTL --config`.
-4. **Set local DNS hosts** — All `.home` entries via `pihole-FTL --config`.
-5. **Deploy dnsmasq drop-ins** — Copy `02-pxe.conf` and `05-raphael-dns.conf`; notify handler restarts `pihole-FTL`.
-6. **Create directory structure** — `/opt/infra/` tree with correct ownership.
-7. **Deploy Caddyfile** — Written to `/opt/infra/caddy/Caddyfile`.
-
-### Ports Summary
+### Port Map
 
 | Service | Port | Protocol |
 |---|---|---|
-| Caddy (reverse proxy) | `80` | HTTP |
-| Pi-hole web UI | `8080` | HTTP |
-| Autossh → Raphael | `8090` | HTTP |
-| Jellyfin (
+| Caddy (HTTP) | `80` | TCP |
+| Pi-hole admin | `8080` | TCP |
+| Raphael tunnel | `8090` | TCP/SSH |
+| Jellyfin | `8096` | TCP |
+| Immich | `2283` | TCP |
+| TFTP (PXE) | `69` | UDP |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:08 AM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Plain-English Definition |
+|---|---|
+| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple, low-overhead file transfer used by PXE to download
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:47 AM EST.*
