@@ -43,77 +43,80 @@ Three services run persistently on `agx-orin`, all enabled and confirmed running
 | raphael-rag | 8002 | raphael-rag.service | running |
 | llama-server | 8080 | llama-server.service | running |
 
-The **llama-server** instance is loaded with model `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, a quantized GGUF variant of the Qwen4 35B architecture. It binds to `0.0.0.0:8080` with a context window of **65 536 tokens**, making it suitable for long-document reasoning and multi-step strategic analysis.
+The **llama-server** instance is loaded with model `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, served from `/opt/models/UD-IQ4_XS/`. It binds to `0.0.0.0:8080` with a context window of **65 536 tokens**, making it the homelab's primary deep-reasoning endpoint.
 
-**Qdrant** on port 6333 provides the vector database for the RAG pipeline, while **raphael-rag** on port 8002 serves as the retrieval-augmented generation API layer that feeds context into the inference pipeline.
-
-### Inference Model Detail
-
-The served model is a two-part GGUF split (`00001-of-00002`), quantized using the **UD-IQ4_XS** method. This quantization balances memory footprint against quality, allowing the 35B-parameter model to fit within the Jetson's unified memory while maintaining strong reasoning capability.
-
-### Future Services
-
-A **vision-model** service is planned (state: on-demand) but not yet deployed. It will leverage the Jetson's camera interfaces for edge vision tasks.
-
----
-
-## Deployment & Wiring
+A future **vision-model** service is planned (state: on-demand) but not yet deployed.
 
 ### Network Configuration
 
-The node is configured with a static IP via the `setup-agx-orin.yml` Ansible playbook:
+The node uses a static IP assignment managed via NetworkManager:
 
 | Setting | Value |
 |---|---|
 | Static IP | 192.168.1.128/24 |
 | Gateway | 192.168.1.1 |
 | DNS servers | 192.168.1.2, 1.1.1.1 |
-| Interface | eno1 (Wired connection 1) |
+| Interface | eno1 ("Wired connection 1") |
 
-Network configuration uses `community.general.nmcli` to set the static address on the `eno1` interface, with a conditional reload if settings change.
+### Power & Performance Tuning
 
-### Baseline Setup Playbook
+The Jetson is locked to **MAXN power mode** (mode 0) via `nvpmodel -m 0` and clocks are pinned to maximum with `jetson_clocks`. A dedicated `jetson-clocks.service` ensures clocks are re-applied on every boot. The `tune-agx-architect.yml` playbook also enforces this at the start of each tuning run.
 
-The `setup-agx-orin.yml` playbook performs initial provisioning:
+### User & Access
 
-1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
-2. **Static IP** assignment on `eno1`
-3. **Package installation**: curl, git, htop, tmux, cmake, build-essential, python3-venv
-4. **CUDA environment**: `/etc/profile.d/cuda.sh` sets `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`
-5. **Power mode**: `nvpmodel -m 0` sets MAXN (maximum performance)
-6. **Clock locking**: A dedicated `jetson-clocks.service` runs `jetson_clocks` at boot to lock CPU/GPU clocks at maximum frequency
-7. **Docker**: Ensured started and enabled
+The service user is `maynard`, configured with passwordless sudo via `/etc/sudoers.d/maynard`.
 
-### Performance Tuning Playbook
+---
 
-The `tune-agx-architect.yml` playbook configures the node specifically for its Architect role:
+## Deployment & Wiring
 
-- **Power**: Runs `nvpmodel -m 0` and `jetson_clocks` to ensure MAXN mode with locked clocks
-- **llama-server systemd unit**: Deploys a custom unit file to `/etc/systemd/system/llama-server.service` with:
-  - Binary: `/opt/llama.cpp/build/bin/llama-server`
-  - Model path: `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
-  - Bind: `0.0.0.0:8080`
-  - Context size: 65536
-  - Service user: `maynard`
+### Ansible Playbooks
 
-### systemd Units
+Two playbooks manage `agx-orin`:
 
-| Unit | Purpose | Type |
-|---|---|---|
-| jetson-clocks.service | Lock clocks at boot | oneshot |
-| llama-server.service | CUDA inference server | long-running |
-| qdrant.service | Vector database | long-running |
-| raphael-rag.service | RAG API layer | long-running |
+**1. `setup-agx-orin.yml` — Baseline Provisioning**
 
-The `jetson-clocks.service` is a `Type=oneshot` unit with `RemainAfterExit=yes`, ensuring clocks are locked once at boot and the unit stays in an "active/exited" state.
+This playbook performs initial node setup:
+
+- Configures passwordless sudo for `maynard`
+- Sets static IPv4 on `eno1` via `community.general.nmcli`
+- Updates apt cache and applies safe upgrades
+- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+- Configures CUDA environment variables in `/etc/profile.d/cuda.sh` (PATH + LD_LIBRARY_PATH)
+- Sets Jetson power mode to MAXN
+- Creates and enables `jetson-clocks.service` for boot-time clock locking
+- Ensures Docker is started and enabled
+
+**2. `tune-agx-architect.yml` — Architect Role Tuning**
+
+This playbook configures the llama-server for its deep-strategist role:
+
+- Enforces MAXN power mode and locked clocks
+- Deploys the `llama-server.service` systemd unit with the Architect model configuration
+- Sets binary path: `/opt/llama.cpp/build/bin/llama-server`
+- Sets model path: `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- Binds to `0.0.0.0:8080` with 65536 context size
+
+### Systemd Units
+
+| Unit | Purpose |
+|---|---|
+| jetson-clocks.service | Oneshot; locks clocks at boot |
+| llama-server.service | CUDA inference server (Architect) |
+| qdrant.service | Vector database |
+| raphael-rag.service | RAG API layer |
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | qdrant | HTTP/gRPC |
-| 8002 | raphael-rag | HTTP |
-| 8080 | llama-server | HTTP |
+| 6333 | qdrant | HTTP (vector store) |
+| 8002 | raphael-rag | HTTP (RAG API) |
+| 8080 | llama-server | HTTP (LLM inference) |
+
+### Drift Status
+
+The node reports **zero drift** — defined roles, detected roles, and running services all align. The loaded model on `:8080` matches the expected Qwen4-35B-A3B GGUF file.
 
 ---
 
@@ -121,13 +124,19 @@ The `jetson-clocks.service` is a `Type=oneshot` unit with `RemainAfterExit=yes`,
 
 | Term | Definition |
 |---|---|
-| **ARM64 / aarch64** | A 64-bit processor architecture used in mobile devices, embedded systems, and servers like the Jetson. Contrasts with x86_64 used in typical desktops. |
-| **CUDA** | NVIDIA's parallel computing platform and API. Allows general-purpose GPU computing for tasks like ML inference. |
-| **GGUF** | A file format for storing large language models, designed for use with llama.cpp. Supports quantization and efficient loading. |
-| **MAXN** | NVIDIA Jetson's maximum performance power mode (mode 0). Disables power-saving throttling for sustained peak throughput. |
-| **nvpmodel** | NVIDIA's command-line tool for switching power modes on Jetson devices. |
-| **jetson_clocks** | A Jetson utility that locks CPU, GPU, and memory clocks to their maximum supported frequencies for consistent performance. |
-| **RAG
+| **AGX Orin** | NVIDIA's high-performance Jetson module targeting edge AI workloads with unified memory architecture |
+| **aarch64** | 64-bit ARM processor architecture; the instruction set used by the Jetson's CPU |
+| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
+| **GGUF** | A model file format optimized for llama.cpp inference; supports quantized weights |
+| **IQ4_XS** | A quantization scheme (importance-matrix 4-bit extra-small) reducing model size while preserving quality |
+| **MAXN** | Maximum Performance mode on Jetson devices; unlocks all CPU/GPU cores at highest clocks |
+| **nvpmodel** | NVIDIA command-line tool to switch Jetson power modes |
+| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to maximum for consistent performance |
+| **RAG** | Retrieval-Augmented Generation; a technique combining LLM inference with external knowledge retrieval |
+| **Qdrant** | An open-source vector database used for storing and querying embeddings |
+| **llama-server** | The HTTP server binary from llama.cpp that serves GGUF models via an OpenAI-compatible API |
+| **nvgpu** | NVIDIA GPU driver/kernel module for Jetson platforms |
+| **systemd** | The init system and service manager on Linux; manages unit files for
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:26 AM EST.*
