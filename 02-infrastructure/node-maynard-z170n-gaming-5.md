@@ -31,98 +31,84 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelA-DIMM1 | Empty | — | — |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Both installed modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Skylake memory controller on this board without XMP profile support. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 32 GB (or 64 GB with full population).
+Both modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — likely the JEDEC default negotiated by the Z170 chipset without XMP profile activation. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
 
 ## Configuration & Components
 
 ### Role Definitions
 
-The node carries two active roles, both defined and detected with no drift:
+The node carries two active roles, both defined and detected (no drift):
 
 - **`tier-1-fast-tactician`** — Low-latency inference for rapid code generation and tactical queries.
-- **`bare-metal-inference`** — Runs directly on hardware without containerization overhead, maximizing GPU utilization.
+- **`bare-metal-inference`** — Runs directly on hardware without containerization overhead, maximizing GPU throughput.
 
-One future role is declared:
+One future role is registered but not yet active:
 
-- **`code-scout`** — Planned but not yet active. Excluded from drift calculations per the `state_semantics` policy.
+- **`code-scout`** — Planned automated code review/scouting capability.
 
-### Service: llama-server
+### Service Inventory
 
 The node runs a single defined service:
 
-| Property | Value |
-|---|---|
-| Service name | `llama-server` |
-| Port | `8080` |
-| State | enabled / running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Service | Port | Unit | State |
+|---|---|---|---|
+| llama-server | 8080 | (per inventory) | enabled, running |
 
-The `llama-server` process is detected as running on port 8080, serving the `qwen2.5-coder-7b` model. This matches the defined intent exactly — **drift is `none`**, meaning the node's observed state aligns with its declared configuration.
+The detected model on port 8080 is `qwen2.5-coder-7b`. This is a 7-billion-parameter Qwen model fine-tuned for code tasks, a good fit for the GTX 1080 Ti's 11 GB VRAM budget.
 
-### Status Summary
+### Drift Status
 
-| Field | Value |
-|---|---|
-| Defined status | active |
-| Detected status | active |
-| Drift | none |
-| Loaded models | `:8080` → `qwen2.5-coder-7b` |
-
-The node is fully operational with no configuration drift. The `profile_infra.yaml` inventory snapshot (dated 2026-12-03) confirms all states are consistent.
+The node reports **zero drift** — defined state matches detected state across all roles, services, and status fields. The node is `active` in both defined and detected status.
 
 ## Deployment & Wiring
 
 ### Network & Endpoint
 
-The node is registered in the homelab inventory with the following endpoint configuration:
+The node is reachable at `192.168.1.103` on the homelab LAN. SSH port and FQDN are managed via the inventory variable system (`${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`, `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`).
 
-- **IP Address:** `192.168.1.103`
-- **SSH Port:** Defined via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` (resolved from `inventory.json`)
-- **FQDN:** Defined via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+### Inference Service
 
-### Service Port Map
+The `llama-server` service listens on **port 8080**, serving the `qwen2.5-coder-7b` model. This follows the same port convention used across the homelab — `agx-orin` also runs `llama-server` on 8080 — enabling consistent client configuration regardless of which node handles a request.
 
-| Service | Port | Protocol |
-|---|---|---|
-| `llama-server` | 8080 | HTTP |
-| SSH | (inventory-defined) | TCP |
-
-The `llama-server` exposes an OpenAI-compatible API on port 8080. Clients on the local network can reach it at `192.168.1.103:8080`.
+The service unit name and port are templated in `profile_infra.yaml` via inventory variables, meaning the actual systemd unit file and port binding are managed through the central inventory rather than hardcoded.
 
 ### Infrastructure-as-Code Integration
 
-The node is managed through the `homelab-iac` repository:
+The node is fully registered in `profile_infra.yaml` with:
 
-- **Hardware profile:** `homelab-iac/hardware/maynard-z170n-gaming-5.yaml` — captures full hardware inventory including memory slot details, BIOS version, and board information.
-- **Infrastructure profile:** `homelab-iac/profile_infra.yaml` — defines roles, services, and status tracking with the three-state model (`defined` / `detected` / `future`).
-- **Inventory source:** `~/homelab-iac/inventory.json` — resolves variable references for IP, SSH port, RAM, OS, init system, and Docker availability.
+- **Hardware specs** declared (CPU, GPU, architecture, memory).
+- **Roles** defined and detected, with future roles tracked separately.
+- **Services** defined with expected state, and detected state confirmed matching.
+- **Status** tracked with drift calculation (currently `none`).
 
-The `state_semantics` in `profile_infra.yaml` govern how the node's configuration is tracked:
-
-- **`defined`** — Operator-authored intent; authoritative.
-- **`detected`** — Machine-observed reality; read-only, refreshed by discovery.
-- **`future`** — Planned work; excluded from drift calculations.
+The node's hardware details are also captured in a dedicated file at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`, which stores low-level system information including vendor strings, BIOS version, and per-slot memory details.
 
 ### Comparison with Tier-2 Node
 
-| Node | Model | Port |
+| Attribute | maynard (Tier-1) | agx-orin (Tier-2) |
 |---|---|---|
-| `maynard` (`192.168.1.103`) | `qwen2.5-coder-7b` | 8080 |
-| `agx-orin` | `Qwen4-35B-A3B` | 8080 |
+| CPU | i7-6700K (x86_64) | Jetson AGX Orin (aarch64) |
+| GPU | GTX 1080 Ti (11 GB) | Orin nvgpu |
+| Model | qwen2.5-coder-7b | Qwen4-35B-A3B (GGUF) |
+| Services | llama-server only | llama-server, qdrant, raphael-rag |
 
-Both nodes serve `llama-server` on port 8080 but with different models. The maynard node focuses on fast code completion (7B parameters), while `agx-orin` handles larger strategic reasoning (35B parameters).
+The Tier-1 node trades model size for speed — a 7B coder model on a discrete GPU versus a 35B MoE model on an embedded SoC. This split lets the homelab route code-completion requests to the fast node while reserving the Orin for heavier strategic reasoning and RAG-backed queries.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
-| **VRAM** | Video Random-Access Memory — dedicated memory on a GPU, critical for loading large model weights. |
-| **DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM, the current standard for desktop memory. |
-| **MT/s** | Mega Transfers per second — measures memory bandwidth; 2133 MT/s is DDR4-2133. |
-| **XMP** | Extreme Memory Profile — an Intel BIOS feature that allows RAM to run above its JEDEC-rated speed. |
-| **LLM** | Large Language Model — a neural network trained on text data for generation and reasoning tasks. |
-| **
+| **Skylake** | Intel's 6th-generation Core microarchitecture (2015–2016), the generation of the i7-6700K. |
+| **VRAM** | Video RAM — memory on a GPU, used to hold model weights during inference. |
+| **GDDR5X** | A high-bandwidth GPU memory standard used on the GTX 1080 Ti. |
+| **DDR4** | Fourth-generation double data rate synchronous dynamic RAM, the system memory type here. |
+| **MT/s** | Mega Transfers per second — a measure of memory bandwidth/speed. |
+| **XMP** | Extreme Memory Profile — an Intel BIOS feature that enables rated (over-clocked) RAM speeds. |
+| **JEDEC** | The standards body that defines default memory timings; 2133 MT/s is the DDR4 JEDEC default. |
+| **LLM** | Large Language Model — AI models trained on vast text to generate and reason about language and code. |
+| **GGUF** | A model file format optimized for CPU/GPU inference with llama.cpp-based runtimes. |
+| **MoE
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:08 PM EST.*
