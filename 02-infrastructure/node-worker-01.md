@@ -55,34 +55,32 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 - **Detected**: None
 - **Future**: None
 
-## Deployment/Wiring
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **PXE Boot**: Typically uses port 67 (DHCP) and 68 (TFTP)
-- **SSH**: Port 22 (default)
+- **SSH**: 22
+- **PXE Boot**: 67/68 (DHCP and TFTP)
 
-### Systemd
+### systemd
 
 - **Service Units**: None defined
-- **Future**: None defined
 
 ### Playbooks
 
 - **Inventory**: `~/homelab-iac/inventory.json`
-- **Profile**: `~/homelab-iac/profile_infra.yaml`
+- **Profile**: `profile_infra.yaml`
+- **Playbook**: `deploy_worker.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE**: Preboot Execution Environment — A network boot protocol that allows a computer to boot from a network.
+- **PXE**: Preboot Execution Environment — A standard for booting a computer over a network.
 - **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to assign IP addresses to devices on a network.
-- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used for booting computers.
-- **SSH**: Secure Shell — A network protocol providing secure encrypted communication between two networked computers.
-- **RAM**: Random Access Memory — A type of computer memory that can be read and written to.
-- **FQDN**: Fully Qualified Domain Name — A unique name for a computer on a network.
-- **Drift**: The difference between the defined state (what is intended) and the detected state (what is observed).
-- **Diskless**: A system that does not have a local hard disk or other persistent storage device.
-- **Stateless**: A system that does not store state information between requests or sessions.
+- **TFTP**: Trivial File Transfer Protocol — A simple protocol used for transferring files between a client and a server over a network.
+- **FQDN**: Fully Qualified Domain Name — A unique name for a device on a network, including the domain name.
+- **Drift**: The difference between the defined state (what the operator intends) and the detected state (what the machine is actually doing).
+- **Diskless**: A system that does not use local storage, relying instead on remote storage or ephemeral storage.
+- **Stateless**: A system that does not store state between operations, ensuring that each operation is independent of previous ones.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:44 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:25 PM EST.*
