@@ -33,30 +33,19 @@ After configuration, `update-initramfs -u` rebuilds the initramfs so the overlay
 
 ### USB SSD Storage
 
-A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles formatting, mounting, and persisting the fstab entry inside the read-only rootfs via `overlayroot-chroot`. Mount options are `defaults,noatime,nofail`.
+A USB-attached SSD (ASMedia `174c:55aa`) is formatted as ext4 with label `ee-ssd` and mounted at `/mnt/ssd`. The `setup_sandbox_ssd.yml` playbook handles formatting, mounting, and persisting the fstab entry inside the read-only rootfs via `overlayroot-chroot`. A companion playbook `fix_sandbox_usb_quirk.yml` adds `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` to resolve a USB enumeration issue with this specific bridge chipset.
 
-A USB quirk fix (`fix_sandbox_usb_quirk.yml`) adds `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` to ensure reliable device enumeration after reboot.
+### Docker & Samba Services
 
-### Services & Containers
+Because the root filesystem is read-only, services that need to persist their enabled state must be configured inside the overlay's chroot. The `enable_sandbox_services.yml` playbook uses `overlayroot-chroot` to run `systemctl enable docker.service smbd.service`, then starts both services in the live session.
 
-Because the root filesystem is read-only, services that need to persist across reboots are enabled inside the overlay using `overlayroot-chroot`:
+### Kanban Workspace
 
-```bash
-overlayroot-chroot /bin/bash -c 'systemctl enable docker.service smbd.service'
-```
-
-The `enable_sandbox_services.yml` playbook enables Docker and Samba, then starts an `ee-kanban` container via `docker compose up -d` from `/mnt/ssd/ee-kanban`.
-
-### Samba & Kanban Web
-
-The `deploy_ee_kanban_sandbox.yml` playbook configures:
-
-- **Samba share** `[ee-workspace]` at `/srv/ee-workspace`, authenticated as user `maynard`, writable with `0664`/`0775` masks.
-- **Static web server** via systemd unit `ee-kanban-web.service`, running `python3 -m http.server` on port **8088** from `/srv/ee-workspace/web`.
+The `deploy_ee_kanban_sandbox.yml` playbook provisions an authenticated Samba share at `/srv/ee-workspace` (user: `maynard`, no guest access) and deploys a static web server via a systemd unit `ee-kanban-web.service` serving Kanban HTML on port **8088**. The `enable_sandbox_services.yml` playbook also launches an `ee-kanban` Docker Compose stack from `/mnt/ssd/ee-kanban`.
 
 ### Nginx Container
 
-The `sandbox_nginx.yml` playbook deploys an `nginx:alpine` container named `nginx_sandbox`, mapping host port **8088** to container port **80**. It verifies HTTP 200 response with retries before reporting success.
+The `sandbox_nginx.yml` playbook deploys an `nginx:alpine` container named `nginx_sandbox`, mapping host port **8088** to container port 80. It verifies HTTP 200 response with retries before reporting success.
 
 ---
 
@@ -71,7 +60,7 @@ The `sandbox_nginx.yml` playbook deploys an `nginx:alpine` container named `ngin
 | 3 | `sandbox-immutable.yml` | Enable overlayroot |
 | 4 | `enable_sandbox_services.yml` | Docker, Samba, Kanban |
 | 5 | `deploy_ee_kanban_sandbox.yml` | Samba share + web service |
-| 6 | `sandbox_nginx.yml` | Nginx container (alt. test) |
+| 6 | `sandbox_nginx.yml` | Nginx container (optional) |
 
 ### Port Map
 
@@ -79,23 +68,20 @@ The `sandbox_nginx.yml` playbook deploys an `nginx:alpine` container named `ngin
 |---------|------|----------|
 | `ee-kanban-web` | 8088 | HTTP |
 | `nginx_sandbox` | 8088 | HTTP |
-| Samba (smbd) | 445 | SMB |
+| Samba (`smbd`) | 445 | SMB |
 
 ### Systemd Units
 
-| Unit | Type | Trigger |
-|------|------|---------|
-| `ee-kanban-web.service` | `simple` | `network.target` |
-| `docker.service` | system | enabled via overlay |
-| `smbd.service` | system | enabled via overlay |
-
-The `ee-kanban-web` unit runs as user `maynard`, uses `Restart=always`, and is wired to `multi-user.target`. Handlers reload systemd and restart the service on change.
+- **`ee-kanban-web.service`** — Python 3 HTTP server on port 8088, runs as user `maynard`, working directory `/srv/ee-workspace/web`, restart policy `always`.
+- **`docker.service`** — Standard Docker daemon, enabled via `overlayroot-chroot`.
+- **`smbd.service`** — Samba daemon, enabled via `overlayroot-chroot`.
 
 ### Key Operational Notes
 
-- **Reboot resets everything** on the root filesystem. Persistent state must live on `/mnt/ssd`.
-- **overlayroot-chroot** is the escape hatch for modifying base-image files (fstab, systemd enables) without disabling the overlay at runtime.
-- **No drift** is reported — defined roles match detected roles exactly.
+- All rootfs changes vanish on reboot. Persistent state must live on `/mnt/ssd`.
+- Use `overlayroot-chroot /bin/bash -c '...'` to modify base-image files (fstab, systemd enables).
+- The USB quirk in `cmdline.txt` is on the boot partition (not the overlay), so it survives reboots.
+- Port 8088 is shared between the Kanban web server and Nginx container — only one should run at a time.
 
 ---
 
@@ -103,18 +89,17 @@ The `ee-kanban-web` unit runs as user `maynard`, uses `Restart=always`, and is w
 
 | Term | Definition |
 |------|------------|
-| **overlayroot** | A Linux mechanism that mounts a read-only root filesystem with a writable RAM-backed overlay on top; changes vanish on reboot. |
+| **overlayroot** | A Debian/Ubuntu mechanism that mounts a read-only root filesystem with a writable RAM (tmpfs) or disk overlay on top. Changes to the overlay are lost on reboot. |
 | **tmpfs** | A temporary filesystem stored in volatile memory (RAM). Data is lost on power-off or reboot. |
-| **initramfs** | Initial RAM filesystem — a minimal root loaded by the kernel at boot to prepare the real root filesystem (e.g., activating overlayroot). |
-| **ext4** | Fourth Extended filesystem — a standard Linux journaling filesystem used here for the USB SSD. |
-| **SMB / Samba** | Server Message Block protocol; Samba is the open-source implementation allowing Linux to share files over the network. |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and deploying code. |
-| **drift** | The difference between declared (defined) configuration and actual (detected) system state. Zero drift means perfect alignment. |
-| **systemd unit** | A service file managed by systemd, the init system on modern Linux. Units define how daemons start, stop, and restart. |
-| **USB quirk** | A kernel flag that overrides default USB device behavior — here forcing the ASMedia bridge to use the `usb-storage` driver instead of UAS. |
-| **fstab** | `/etc/fstab` — the file listing filesystems to mount at boot, specifying device, mount point, type, and options. |
-| **nofail** | An fstab mount option meaning "don't panic if this device is missing" — critical for removable USB storage. |
-| **noatime** | An fstab option that skips updating file access timestamps, reducing write overhead on SSDs. |
+| **initramfs** | Initial RAM filesystem — a minimal root loaded by the kernel at boot to prepare the real root filesystem (e.g., mounting drivers, hooks). |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. |
+| **SMB / smbd** | Server Message Block — a network file-sharing protocol. `smbd` is the Samba daemon that serves SMB shares. |
+| **fstab** | `/etc/fstab` — the system file listing filesystems to mount at boot. |
+| **USB quirk** | A kernel parameter that forces specific behavior (e.g., ignoring UAS, using `u` flag for USB storage) for a device matching a vendor:product ID. |
+| **ASMedia 174c:55aa** | A USB-to-SATA bridge chipset commonly found in external SSD enclosures; requires a quirk on some Raspberry Pi kernels. |
+| **Docker Compose** | A tool for defining and running multi-container Docker applications via a YAML manifest. |
+| **Drift** | The difference between *defined* state (what IaC says should be) and *detected* state (what the machine actually reports). Zero drift = perfect alignment. |
+| **IaC** | Infrastructure as Code — managing servers and services through declarative, version-controlled configuration files rather than manual setup. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:57 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:37 PM EST.*
