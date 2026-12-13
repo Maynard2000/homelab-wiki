@@ -53,15 +53,18 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs)
 
-- **OpenRC**: Open-RC is a service management system for Unix-like operating systems, similar to systemd but with a different approach and configuration style.
-- **dnsmasq**: dnsmasq is a lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: iptables is a packet filtering system for the Linux kernel, used to configure network traffic rules.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler design.
+- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
+- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **iptables**: A packet filtering system for the Linux kernel, used to configure network traffic rules.
+- **SeaweedFS**: An open-source, distributed file system designed for high availability and scalability.
 
 ## RAG Knowledge Hits
 
-- **RAG**: RAG stands for Remote Agent Gateway, which is a component used for remote management and automation in the homelab.
-- **Inventory**: Inventory refers to the list of all nodes and their properties in the homelab cluster.
-- **Playbook**: A playbook is a script written in YAML that defines a series of tasks to be executed on one or more nodes.
+- **RAG**: Represents the three pillars of a robust infrastructure: Resilience, Availability, and Growth.
+- **Inventory**: A list of all assets and resources in an organization, including hardware, software, and services.
+- **IAC**: Infrastructure as Code, a practice of managing and provisioning infrastructure using code, typically through configuration management tools like Ansible.
 
 ## Canonical Git Files
 
@@ -200,9 +203,6 @@ appliance:
     future: active
     drift: none
     loaded_models: []
-```
-
-This comprehensive guide provides a detailed overview of the `appliance` node, its architecture, configuration, and deployment process. By following these steps, homelab owners can effectively manage and utilize this lightweight, diskless node for essential services and future storage needs.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:28 PM EST.*
