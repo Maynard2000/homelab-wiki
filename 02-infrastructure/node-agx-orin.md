@@ -35,50 +35,51 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and running:
 
-1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
-2. **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
-3. **Llama-Server**: A server for hosting and serving language models. It runs on port `8080`.
+1. **Qdrant**: A vector database service running on port `6333`.
+2. **Raphaël-RAG**: An API service for knowledge retrieval, running on port `8002`.
+3. **Llama-Server**: A model server for the Qwen4-35B-A3B model, running on port `8080`.
 
 ### Components
 
 - **Qwen4-35B-A3B**: A large language model used for deep reasoning tasks.
-- **RAG Pipeline**: Combines Qdrant and raphaël-rag to provide a knowledge-retrieval backend.
-- **Vision Inference**: Future planned role for handling vision-related inference tasks.
-- **ML Offload**: Future planned role for offloading machine learning tasks to the Jetson.
+- **Qdrant**: A vector database used for efficient retrieval of knowledge.
+- **Raphaël-RAG**: An API service that integrates Qdrant for knowledge retrieval.
+- **Llama-Server**: A model server for hosting and serving the Qwen4-35B-A3B model.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-| Service | Port | Description |
-|---|---|---|
-| Qdrant | 6333 | Vector database service |
-| Raphaël-RAG | 8002 | Knowledge retrieval API |
-| Llama-Server | 8080 | Language model server |
+- **Qdrant**: Port `6333`
+- **Raphaël-RAG**: Port `8002`
+- **Llama-Server**: Port `8080`
 
 ### systemd Services
 
-- **qdrant.service**: Manages the Qdrant service.
-- **raphaël-rag.service**: Manages the raphaël-rag service.
-- **llama-server.service**: Manages the Llama-Server service.
+Each service is managed by a systemd service unit file:
+
+- **qdrant.service**
+- **raphael-rag.service**
+- **llama-server.service**
 
 ### Playbooks
 
-- **setup-agx-orin.yml**: Ansible playbook for setting up the `agx-orin` node, including static IP configuration, package installation, and service setup.
+The deployment and configuration of `agx-orin` are managed using Ansible playbooks:
+
+- **setup-agx-orin.yml**: Configures the base system, sets up networking, installs necessary packages, and configures the environment.
+- **profile_infra.yaml**: Defines the inventory and configuration for the node, including roles and services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful AI development platform based on the NVIDIA Jetson AGX Orin SoC.
-- **ARM64 (aarch64)**: A 64-bit ARM architecture used in many modern devices, including the Jetson AGX Orin.
-- **NVIDIA Jetson AGX Orin**: The specific SoC (System on Chip) used in the Jetson AGX Orin Developer Kit.
-- **Orin (nvgpu)**: The GPU accelerator integrated into the Jetson AGX Orin SoC.
+- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based development kit for edge AI and machine learning.
+- **aarch64**: ARM64 architecture, used by the Jetson AGX Orin.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
-- **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors.
-- **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant.
-- **Llama-Server**: A server for hosting and serving language models.
-- **Vision Inference**: The process of using machine learning models to interpret and understand visual data.
-- **ML Offload**: The process of transferring machine learning tasks from a high-performance computing system to a lower-power device.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **Qwen4-35B-A3B**: A large language model for deep reasoning tasks.
+- **Qdrant**: A vector database for efficient knowledge retrieval.
+- **Raphaël-RAG**: An API service that integrates Qdrant for knowledge retrieval.
+- **Llama-Server**: A model server for hosting and serving machine learning models.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:12 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:53 PM EST.*
