@@ -34,9 +34,9 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
 | Memory | `${INVENTORY.worker-01.ram_gb} GB` |
-| OS | ${INVENTORY.worker-01.os} |
-| Init System | ${INVENTORY.worker-01.init} |
-| Docker | ${INVENTORY.worker-01.docker} |
+| OS | `${INVENTORY.worker-01.os}` |
+| Init System | `${INVENTORY.worker-01.init}` |
+| Docker | `${INVENTORY.worker-01.docker}` |
 
 ### Networking
 
@@ -47,40 +47,51 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Storage
 
-- **Remote Storage**: Utilizes NFS or iSCSI for persistent data.
-- **Ephemeral Storage**: `/dev/shm` for transient data.
+- **Remote Storage**: Ephemeral or remote storage for transient data.
 
 ### Services
 
-- **Defined Services**: None
-- **Detected Services**: None
-- **Future Services**: `vision-model` (on-demand)
+- **Defined Services**: None (`services.defined: []`)
+- **Detected Services**: None (`services.detected: []`)
+- **Future Services**: None (`services.future: []`)
+
+### Roles
+
+- **Defined Role**: `diskless-alpine-worker`
+- **Detected Role**: `diskless-alpine-worker`
+- **Future Role**: `seaweedfs-volume`
 
 ## Deployment & Wiring
 
 ### Ports
 
-| Service | Port | Unit |
-|---|---|---|
-| vision-model | ${INVENTORY.worker-01.services.vision.port} | ${INVENTORY.worker-01.services.vision.unit} |
+- **PXE Boot**: Typically uses port 67 (DHCP) and 68 (TFTP)
+- **SSH**: Port 22
+- **HTTP/HTTPS**: Port 80/443 (if services are deployed)
 
 ### Systemd
 
-- **Unit Files**: Managed via Ansible playbooks.
-- **Service Management**: `systemctl start/stop/restart <service-unit>`
+- **Service Units**: None defined (`services.defined: []`)
+- **Future Service Units**: None (`services.future: []`)
 
-### Ansible Playbooks
+### Playbooks
 
-- **Inventory**: `~/homelab-iac/inventory.json`
-- **Playbook**: `~/homelab-iac/playbooks/deploy-worker.yml`
+- **Inventory Playbook**: `~/homelab-iac/inventory.yml`
+- **Profile Playbook**: `~/homelab-iac/profile_infra.yaml`
+- **Deployment Playbook**: `~/homelab-iac/deploy_worker.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE**: Preboot Execution Environment — A network protocol that allows a computer to boot from a network.
-- **NFS**: Network File System — A distributed file system protocol that allows a user on a client computer to access files over a network as if they were on the local file system.
-- **iSCSI**: Internet Small Computer System Interface — A network-attached storage protocol that provides block-level access to storage devices over a network.
-- **RAM**: Random Access Memory — A type of volatile memory that stores data temporarily while a computer is running.
-- **Drift**: The difference between the defined state (what the system should be) and the detected state (what the system actually is).
+- **PXE (Preboot Execution Environment)**: A network boot method that allows a computer to boot from a network server instead of a local hard drive.
+- **DHCP (Dynamic Host Configuration Protocol)**: A network protocol used to automatically assign IP addresses and other network configuration parameters to devices on a network.
+- **TFTP (Trivial File Transfer Protocol)**: A simple file transfer protocol used for booting computers over a network.
+- **SSH (Secure Shell)**: A network protocol that provides secure, encrypted communication between two computers.
+- **HTTP/HTTPS (Hypertext Transfer Protocol/HTTP Secure)**: Protocols used for transmitting data over the internet.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **Diskless**: A system that does not have a local hard drive, relying on networked storage for all data.
+- **Stateless**: A system that does not store persistent data locally, ensuring that it can be easily replaced or re-imaged without data loss.
+- **Drift**: The difference between the defined state (what the system is supposed to be) and the detected state (what the system is actually like).
+- **Future Role**: A planned role or function that the system is expected to have in the future, but is not currently defined or detected.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:46 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:26 PM EST.*
