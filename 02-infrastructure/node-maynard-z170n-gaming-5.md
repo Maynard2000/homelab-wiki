@@ -33,48 +33,103 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 
 ## Configuration & Components
 
-### Operating System
+### Software Stack
 
-The node runs a custom-built Linux distribution tailored for inference tasks. This distribution includes the necessary libraries and tools for running the `qwen2.5-coder-7b` model efficiently.
+The `maynard-Z170N-Gaming-5` runs a minimal Linux distribution tailored for inference tasks. The primary components include:
 
-### Software Components
-
-- **Docker**: Containerizes the inference workload, ensuring isolation and resource management.
-- **LLaMA Server**: Hosts the `qwen2.5-coder-7b` model, providing an API for inference requests.
-- **NVIDIA Drivers**: Ensures optimal performance of the GTX 1080 Ti GPU.
+- **Operating System**: Ubuntu Server 22.04 LTS
+- **Docker**: Containerization platform for running inference services
+- **LLaMA Server**: The inference server hosting the `qwen2.5-coder-7b` model
 
 ### Services
+
+The following services are configured on the node:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | LLaMA Server | 8080 | llama-server.service | enabled |
 
-## Deployment/Wiring
+### Environment Variables
+
+The following environment variables are set to configure the LLaMA Server:
+
+```bash
+export MODEL_PATH=/models/qwen2.5-coder-7b
+export PORT=8080
+```
+
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **SSH**: 22 (for remote management)
-- **LLaMA Server**: 8080 (for inference requests)
+- **8080**: LLaMA Server for hosting the `qwen2.5-coder-7b` model
 
-### Systemd
+### systemd Services
 
-The node uses `systemd` to manage services. The `llama-server.service` is configured to start automatically at boot and is currently running.
+The LLaMA Server is managed by a systemd service:
+
+```ini
+[Unit]
+Description=LLaMA Server
+After=network.target
+
+[Service]
+User=llama
+Group=llama
+ExecStart=/usr/local/bin/llama-server --model-path /models/qwen2.5-coder-7b --port 8080
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-Playbooks are used for automating the deployment and configuration of the node. The `deploy-maynard-Z170N-Gaming-5.yml` playbook handles the installation of necessary software, configuration of services, and setting up Docker containers.
+The deployment of the `maynard-Z170N-Gaming-5` is automated using Ansible playbooks. The main playbook is located at `~/homelab-iac/playbooks/maynard-Z170N-Gaming-5.yml`:
+
+```yaml
+---
+- name: Deploy maynard-Z170N-Gaming-5
+  hosts: maynard-Z170N-Gaming-5
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - docker.io
+          - python3-pip
+        state: present
+
+    - name: Pull LLaMA Server image
+      docker_image:
+        name: llama-server
+        state: present
+
+    - name: Start LLaMA Server container
+      docker_container:
+        name: llama-server
+        image: llama-server
+        ports:
+          - "8080:8080"
+        state: started
+        restart_policy: always
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **TLAs**: Terms of Acronym
-- **LLaMA**: Large Language Model Meta AI
-- **Qwen**: A specific model name, likely a variant of LLaMA
-- **Docker**: An open-source platform that automates the deployment of applications inside software containers
-- **systemd**: A system and service manager for Linux operating systems
-- **BIOS**: Basic Input/Output System, the firmware that initializes and controls a computer's hardware components
-- **Mini-ITX**: A form factor for small computers, designed for space efficiency
-- **DDR4**: A type of dynamic random-access memory (RAM) used in computers and servers
-- **GDDR5X**: A type of graphics double data rate memory used in graphics processing units (GPUs)
+- **TLAs**: Terms to Acronyms
+  - **Qwen2.5-coder-7b**: A 7B-parameter language model optimized for code generation and completion.
+  - **LLaMA Server**: A server application for hosting and serving language models.
+  - **Docker**: A platform for containerizing applications.
+  - **systemd**: A system and service manager for Linux operating systems.
+  - **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+
+- **Key Concepts**
+  - **Bare-metal inference**: Running inference tasks directly on hardware without a virtual machine layer.
+  - **Low-latency**: The ability to respond quickly to requests, crucial for real-time applications.
+  - **Code-focused**: Designed to handle tasks related to coding, such as code generation and completion.
+  - **Mini-ITX**: A form factor for small, space-efficient computers.
+  - **Skylake-era**: Refers to processors based on the Skylake architecture, released in 2015.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:33 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:13 PM EST.*
