@@ -43,27 +43,60 @@ The single service on this node:
 
 - **8090**: Used by the `raphael-web` service for the web UI.
 
-### systemd Services
+### systemd
 
-- **raphael-web.service**: Manages the Raphael web UI service.
+The `raphael-web` service is managed by systemd. The service file is located at `/etc/systemd/system/raphael-web.service` and is defined as follows:
+
+```ini
+[Unit]
+Description=Raphael Web UI
+After=network.target
+
+[Service]
+Type=simple
+User=raphael
+Group=raphael
+ExecStart=/usr/local/bin/raphael-web
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-- **main.yml**: The main playbook that orchestrates the configuration and deployment of the homelab.
-- **inventory.yml**: Manages the inventory state and updates the node roles and services.
+Ansible playbooks are used to manage the configuration and deployment of services on the `ai-master`. The main playbook is located at `~/homelab-iac/playbooks/ai-master.yml` and is defined as follows:
+
+```yaml
+---
+- name: Configure ai-master
+  hosts: ai-master
+  become: yes
+  tasks:
+    - name: Ensure raphael-web is installed
+      apt:
+        name: raphael-web
+        state: present
+
+    - name: Ensure raphael-web service is running
+      service:
+        name: raphael-web
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for rendering graphics and performing complex calculations.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
+- **GPU**: Graphics Processing Unit, a specialized processor designed to accelerate the rendering of 3D graphics and other complex calculations.
+- **RAM**: Random Access Memory, a type of volatile memory used to store data that the CPU needs quick access to.
 - **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init system**: The process that starts up and manages other processes on a computer.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
+- **Init system**: A process that manages the startup and shutdown of a computer, starting and stopping services and processes.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
 - **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Inventory**: A list of all the nodes and their properties in the homelab.
 - **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
-- **Drift**: The difference between the intended state and the actual state of the system.
+- **Service**: A process that runs in the background and provides a specific function or set of functions to other processes or users.
+- **Drift**: The difference between the intended state and the actual state of a system, which can lead to inconsistencies and errors if not addressed.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:13 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:56 AM EST.*
