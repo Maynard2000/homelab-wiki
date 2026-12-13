@@ -23,7 +23,7 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### Inventory Management
 
-The inventory is managed using a JSON file (`inventory.json`) and a YAML file (`profile_infra.yaml`). These files define the hardware specifications, roles, and services for each node in the homelab.
+The inventory is managed using `inventory.json` and `profile_infra.yaml`. These files define the nodes, their roles, and services.
 
 #### inventory.json
 
@@ -69,6 +69,19 @@ The inventory is managed using a JSON file (`inventory.json`) and a YAML file (`
       "docker": true,
       "status": "online",
       "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "ai-master",
+      "ip": "192.168.1.102",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
+      "ram_gb": 15.0,
+      "gpu": "none",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
     }
   ]
 }
@@ -86,24 +99,24 @@ state_semantics:
   detected: Machine-observed reality; read-only, refreshed by discovery.
   future: Planned work; excluded from drift calculations.
 nodes:
-  agx-orin:
+  orin-nano:
     registered: false
     endpoint:
-      address: ${INVENTORY.agx-orin.ip}
-      ssh_port: ${INVENTORY.agx-orin.ssh_port}
-      fqdn: ${INVENTORY.agx-orin.fqdn}
+      address: ${INVENTORY.orin-nano.ip}
+      ssh_port: ${INVENTORY.orin-nano.ssh_port}
+      fqdn: ${INVENTORY.orin-nano.fqdn}
     hardware_specs:
       model: NVIDIA Jetson AGX Orin Developer Kit
       arch: aarch64
       soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.agx-orin.ram_gb}
+      memory_gb: ${INVENTORY.orin-nano.ram_gb}
       accelerator: Orin (nvgpu)
-      os: ${INVENTORY.agx-orin.os}
-      init: ${INVENTORY.agx-orin.init}
-      docker: ${INVENTORY.agx-orin.docker}
+      os: ${INVENTORY.orin-nano.os}
+      init: ${INVENTORY.orin-nano.init}
+      docker: ${INVENTORY.orin-nano.docker}
     roles:
       defined:
-      - tier-2-deep-strategist
+      - tier-0-fast-triage
       - edge-ai-worker
       detected: []
       future:
@@ -111,23 +124,15 @@ nodes:
       - ml-offload
     services:
       defined:
-      - name: qdrant
-        port: '6333'
-        unit: qdrant.service
-        state: enabled
-      - name: raphael-rag
-        port: '8002'
-        unit: raphael-rag.service
-        state: enabled
-      - name: llama-server
+      - name: qwen2.5-3b-instruct
         port: '8080'
-        unit: llama-server.service
+        unit: qwen2.5-3b-instruct.service
         state: enabled
       detected: []
       future:
       - name: vision-model
-        port: ${INVENTORY.agx-orin.services.vision.port}
-        unit: ${INVENTORY.agx-orin.services.vision.unit}
+        port: ${INVENTORY.orin-nano.services.vision.port}
+        unit: ${INVENTORY.orin-nano.services.vision.unit}
         state: on-demand
     status:
       defined: active
@@ -137,7 +142,7 @@ nodes:
 
 ### Configuration Files
 
-The configuration for the inference services is managed using a Python script (`config.py`). This script loads environment variables and sets up the necessary URLs and paths for each model and service.
+The configuration is managed using `config.py`, which sets environment variables and defines URLs for various services.
 
 #### config.py
 
@@ -157,12 +162,7 @@ MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
 # Actual model identifiers reported by each inference server.
 ORIN_NANO_MODEL = os.getenv(
     "ORIN_NANO_MODEL",
-    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
-)
-Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
-ORIN_MODEL = os.getenv(
-    "ORIN_MODEL",
-    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4
+    "/opt/models/Qwen2.5-3B-In
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:57 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:38 PM EST.*
