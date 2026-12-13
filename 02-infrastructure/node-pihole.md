@@ -48,8 +48,16 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Configures DHCP options for PXE boot.
 - Sets TFTP root directory to `/opt/infra/pxe`
 
-**`05-raphael-dns.conf`** — Custom DNS records for `raphael.home`:
-- Maps `raphael.home` to the node's IP (`192.168.1.2`)
+**`05-raphael-dns.conf`** — Custom DNS records for the Raphael web runner:
+- Maps `raphael.home` to the node's IP address.
+
+### Caddy Configuration
+
+Caddy is configured to handle HTTP traffic on port 80. It routes requests to the appropriate backend services based on the domain name.
+
+### Autossh Tunnel
+
+An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -57,33 +65,29 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 
 - **53**: Pi-hole FTL (DNS)
 - **80**: Caddy (HTTP)
-- **8090**: Autossh tunnel to Raphael web runner on `ai-master`
+- **8090**: Autossh tunnel to Raphael web runner
 
 ### systemd Services
 
-- **pihole-FTL.service**: Manages Pi-hole FTL service
-- **caddy.service**: Manages Caddy service
+- **pihole-FTL.service**: Manages the Pi-hole FTL service.
+- **caddy.service**: Manages the Caddy service.
+- **autossh.service**: Manages the autossh tunnel.
 
 ### Playbooks
 
-The `pihole.yml` playbook configures the node:
-
-- Installs required packages (`autossh`)
-- Configures Pi-hole upstream DNS
-- Sets up local DNS hosts
-- Configures dnsmasq drop-in files
-- Sets up autossh tunnel
+The `pihole.yml` playbook is used to configure the `pihole` node. It installs required packages, sets up DNS configurations, configures Caddy, and sets up the autossh tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL**: Fast Lightweight DNS sinkhole, handles DNS requests and ad-blocking.
-- **Caddy**: A reverse proxy and web server, designed to be simple and secure.
+- **DNS**: Domain Name System - Translates human-readable domain names into IP addresses.
+- **FTL**: Fast Lightweight Tunneling - A protocol for establishing secure tunnels.
+- **Caddy**: A web server and reverse proxy that automates HTTPS.
 - **dnsmasq**: A lightweight DNS forwarder and DHCP server.
-- **Autossh**: A utility for maintaining SSH connections over unreliable networks.
-- **FQDN**: Fully Qualified Domain Name, the complete domain name for a host.
-- **TFTP**: Trivial File Transfer Protocol, used for booting network devices.
-- **DHCP**: Dynamic Host Configuration Protocol, assigns IP addresses to devices.
-- **PXE Boot**: Preboot Execution Environment, allows devices to boot over the network.
+- **PXE**: Preboot Execution Environment - A standard for booting computers over a network.
+- **TFTP**: Trivial File Transfer Protocol - A simple file transfer protocol used for booting.
+- **autossh**: A utility for automatically restarting SSH sessions and tunnels.
+- **FQDN**: Fully Qualified Domain Name - A domain name that includes the domain and subdomains.
+- **Tunnel**: A secure connection between two points over an insecure network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:42 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:24 PM EST.*
