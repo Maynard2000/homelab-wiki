@@ -29,57 +29,62 @@ The 3B router model is queried via the `ROUTER_URL` endpoint, which is compatibl
 
 This script classifies user prompts into one of three tiers:
 
-- **CHAT** — Greetings, thanks, simple conversational replies. No tools needed.
-- **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
-- **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
+- **CHAT** — Greetings, thanks, simple conversational replies
+- **CODE** — Single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations
+- **STRATEGY** — Architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning
 
-### capability_gate.py — Intent & Tool Matching
+### capability_gate.py — Tool Matching
 
-This script determines the appropriate tools and whether the prompt requires context history. It uses a JSON prompt to classify the user intent and match it with available tools.
+This script determines the appropriate tools and whether the prompt requires context history:
+
+- **Intent + Tool Matching**: Analyzes the user prompt to identify the required tools and whether context history is needed.
 
 ### history_budget.py — Context Window Management
 
-This script manages the size of the context window, ensuring that the model does not carry unnecessary historical context.
+This script manages the context window size to ensure that the model does not exceed its VRAM limits:
 
-### runner.py — Dispatch
+- **Context Window Size**: Adjusts the size of the context window based on the complexity of the prompt.
 
-This script dispatches the user prompt to the appropriate model or tool based on the classification and tool matching results.
+### runner.py — Prompt Dispatch
 
-### sync_rag.py — RAG Pipeline
+This script dispatches the prompt to the appropriate model or tool:
 
-This script maintains a vector index of homelab documentation, wiki pages, and repo files, enabling efficient retrieval of grounded answers through tool calls like `rag_search`.
+- **Model/Tool Dispatch**: Routes the prompt to the correct model or tool based on the classification and tool matching results.
 
-## 3. Deployment & Wiring
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — OpenAI-compatible `/chat/completions` and `/models` API endpoint.
-- **RAG_URL** — Qdrant vector index endpoint.
+- **Router Model**: Listens on `ROUTER_URL` (e.g., `http://localhost:8000`)
+- **RAG Pipeline**: Listens on `RAG_URL` (e.g., `http://localhost:8001`)
 
-### systemd Services
+### systemd
 
-- **router_triage.service** — Manages the `router_triage.py` script.
-- **capability_gate.service** — Manages the `capability_gate.py` script.
-- **history_budget.service** — Manages the `history_budget.py` script.
-- **runner.service** — Manages the `runner.py` script.
-- **sync_rag.service** — Manages the `sync_rag.py` script.
+- **router_triage.service**: Manages the `router_triage.py` script
+- **capability_gate.service**: Manages the `capability_gate.py` script
+- **history_budget.service**: Manages the `history_budget.py` script
+- **runner.service**: Manages the `runner.py` script
+- **sync_rag.service**: Manages the `sync_rag.py` script
 
 ### Playbooks
 
-- **deploy.yml** — Deploys all necessary components and services.
-- **update.yml** — Updates the RAG index and other components.
+- **deploy.yml**: Deploys the subsystem to the homelab
+- **update.yml**: Updates the subsystem to the latest version
+- **rollback.yml**: Rolls back the subsystem to a previous version
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used in graphics processing units to store images and other data.
-- **QDRANT** — A vector database that allows efficient similarity search and retrieval of data.
-- **CHAT** — Short for chatbot, a type of artificial intelligence designed to simulate human conversation.
-- **CODE** — Short for coding, the process of writing computer programs.
-- **STRATEGY** — A plan or approach to achieve a specific goal.
-- **TOOL** — A software application or program used to perform a specific task.
-- **CONTEXT** — The information or data that provides background and helps understand a particular situation or task.
-- **HISTORY** — A record of past events or actions.
-- **RAG** — Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **VRAM**: Video RAM, a type of memory used to store images and other data for display on a computer screen.
+- **Qdrant**: An open-source vector search engine that allows for efficient similarity search and retrieval of data.
+- **CHAT**: Chat, a type of communication where messages are exchanged in a back-and-forth manner.
+- **CODE**: Code, a set of instructions written in a programming language that are executed by a computer.
+- **STRATEGY**: Strategy, a plan or approach for achieving a specific goal or set of goals.
+- **Triage**: Triage, the process of sorting and prioritizing tasks or patients based on their urgency and severity.
+- **Router Model**: A model used for routing and classifying user prompts.
+- **Capability Gate**: A model used for determining the appropriate tools and whether the prompt requires context history.
+- **History Budget**: A model used for managing the context window size to ensure that the model does not exceed its VRAM limits.
+- **Runner**: A script used for dispatching prompts to the appropriate model or tool.
+- **RAG Pipeline**: A pipeline used for maintaining a vector index of homelab documentation, wiki pages, and repo files, enabling tool calls like `rag_search` to retrieve grounded answers efficiently.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:34 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:11 AM EST.*
