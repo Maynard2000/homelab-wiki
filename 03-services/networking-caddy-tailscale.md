@@ -31,11 +31,17 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `raphael.home` | `192.168.1.2` |
 | `wiki.home` | `192.168.1.2` |
 
-All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy. Upstream DNS is set to Cloudflare resolvers via `pihole-FTL --config dns.upstreams`.
+All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy. Upstream DNS is set to Cloudflare resolvers via:
+
+```bash
+pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'
+```
+
+The playbook also enables Pi-hole v6's legacy `/etc/dnsmasq.d` drop-in loading (`misc.etc_dnsmasq_d true`) so custom dnsmasq configs are honoured.
 
 ### Caddy Reverse Proxy
 
-The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`) and defines routing rules:
+Caddy runs inside Docker with its config deployed to `/opt/infra/caddy/Caddyfile`. The routing table:
 
 | Hostname | Backend | Auth |
 |---|---|---|
@@ -45,20 +51,22 @@ The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynar
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `:80` catch-all block also proxies to `host.docker.internal:8080`. The `raphael.home` route is the only one gated by HTTP basic auth, using credentials from `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
+The `:80` catch-all block also proxies to `host.docker.internal:8080`. Only `raphael.home` is gated behind HTTP basic auth, with credentials stored in `secrets.yml` as `raphael_auth_user` and `raphael_auth_hash`.
 
 ### Autossh Tunnels
 
-A single tunnel is defined: **raphael-tunnel**, forwarding local port `8090` to the Raphael web runner on ai-master (`192.168.1.102`). This runs as an autossh service under user `maynard`, ensuring the tunnel reconnects automatically if dropped.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on ai-master (`192.168.1.102`). The tunnel runs under the `maynard` user account and is managed as a systemd service. This allows Caddy — running in Docker on the Pi-hole host — to reach the Raphael runner via `host.docker.internal:8090` without exposing the runner directly on the LAN.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (arch 0) and EFI x86_64 (arch 7/9) clients, and serves `netboot.xyz.kpxe` or `netboot.xyz.efi` from `192.168.1.2`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac` rules.
+- **`02-pxe.conf`** — Configures TFTP boot for netboot.xyz. It matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients, excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`), and serves `netboot.xyz.kpxe` / `netboot.xyz.efi` from `/opt/infra/pxe`.
 - **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
 
-Pi-hole v6 is configured to load `/etc/dnsmasq.d` via `pihole-FTL --config misc.etc_dnsmasq_d true`.
+### Tailscale
+
+Tailscale is installed via `apt` and provides encrypted WireGuard-based mesh networking across all homelab nodes. It enables access to services from outside the LAN without port forwarding.
 
 ---
 
@@ -75,8 +83,6 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `ai_master_ip` | `192.168.1.102` |
 | `tunnel_user` | `maynard` |
 
-Secrets are loaded from `../vars/secrets.yml`.
-
 ### Installed Packages
 
 The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
@@ -86,15 +92,15 @@ The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`
 All infrastructure files live under `/opt/infra/`, owned by `maynard`:
 
 - `/opt/infra/caddy/` — Caddyfile, data, and config directories
-- `/opt/infra/pxe/` — PXE boot images (netboot.xyz)
+- `/opt/infra/pxe/` — netboot.xyz boot images
 
 ### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
 | Caddy (reverse proxy) | `80` | HTTP |
-| Pi-hole web UI | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP |
+| Pi-hole admin | `8080` | HTTP |
+| Autossh tunnel | `8090` | SSH |
 | Jellyfin (remote) | `8096` | HTTP |
 | Immich (remote) | `2283` | HTTP |
 | Wiki (remote) | `8080` | HTTP |
@@ -102,21 +108,18 @@ All infrastructure files live under `/opt/infra/`, owned by `maynard`:
 
 ### Handlers
 
-Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler, ensuring DNS configuration takes effect immediately after playbook runs.
+Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler to apply DNS and PXE configuration immediately.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **DNS** | Domain Name System — translates human-readable hostnames (e.g., `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — a protocol that allows a machine to boot from the network instead of a local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a lightweight protocol used by PXE clients to download boot images. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used for booting on UEFI systems. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC booting. |
-| **MAC** | Media Access Control — a unique hardware address assigned to a network interface (e.g., `dc:a6:32:*:*:*`). |
-| **SSH** | Secure
+| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE clients to download boot images. |
+| **SSH** | Secure Shell — an encrypted protocol for remote terminal access and tunneling
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:28 AM EST.*
