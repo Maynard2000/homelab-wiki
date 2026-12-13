@@ -38,60 +38,49 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Networking
+### Network Configuration
 
 - **IP Address**: `${INVENTORY.worker-01.ip}`
-- **Subnet**: `${INVENTORY.worker-01.subnet}`
-- **Gateway**: `${INVENTORY.worker-01.gateway}`
-- **DNS**: `${INVENTORY.worker-01.dns}`
-
-### Storage
-
-- **Remote Storage**: Ephemeral or remote storage for transient data.
-
-### Services
-
-- **Defined Services**: None (`services.defined: []`)
-- **Detected Services**: None (`services.detected: []`)
-- **Future Services**: None (`services.future: []`)
+- **SSH Port**: `${INVENTORY.worker-01.ssh_port}`
+- **FQDN**: `${INVENTORY.worker-01.fqdn}`
 
 ### Roles
 
 - **Defined Role**: `diskless-alpine-worker`
-- **Detected Role**: `diskless-alpine-worker`
 - **Future Role**: `seaweedfs-volume`
 
-## Deployment & Wiring
+### Services
+
+- **Defined Services**: None
+- **Detected Services**: None
+- **Future Services**: None
+
+## Deployment/Wiring
 
 ### Ports
 
-- **PXE Boot**: Typically uses port 67 (DHCP) and 68 (TFTP)
-- **SSH**: Port 22
-- **HTTP/HTTPS**: Port 80/443 (if services are deployed)
+- **PXE Boot**: Typically uses port 67 (DHCP) and 69 (TFTP)
+- **SSH**: Port 22 (default)
 
-### Systemd
+### systemd
 
-- **Service Units**: None defined (`services.defined: []`)
-- **Future Service Units**: None (`services.future: []`)
+- **Service Units**: None defined
+- **Future Service Units**: None
 
 ### Playbooks
 
 - **Inventory Playbook**: `~/homelab-iac/inventory.yml`
 - **Profile Playbook**: `~/homelab-iac/profile_infra.yaml`
-- **Deployment Playbook**: `~/homelab-iac/deploy_worker.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network boot method that allows a computer to boot from a network server instead of a local hard drive.
-- **DHCP (Dynamic Host Configuration Protocol)**: A network protocol used to automatically assign IP addresses and other network configuration parameters to devices on a network.
-- **TFTP (Trivial File Transfer Protocol)**: A simple file transfer protocol used for booting computers over a network.
-- **SSH (Secure Shell)**: A network protocol that provides secure, encrypted communication between two computers.
-- **HTTP/HTTPS (Hypertext Transfer Protocol/HTTP Secure)**: Protocols used for transmitting data over the internet.
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **Diskless**: A system that does not have a local hard drive, relying on networked storage for all data.
-- **Stateless**: A system that does not store persistent data locally, ensuring that it can be easily replaced or re-imaged without data loss.
-- **Drift**: The difference between the defined state (what the system is supposed to be) and the detected state (what the system is actually like).
-- **Future Role**: A planned role or function that the system is expected to have in the future, but is not currently defined or detected.
+- **PXE**: Preboot Execution Environment — A protocol that allows a computer to boot from a network.
+- **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to automatically assign IP addresses and other network configuration parameters to devices on a network.
+- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used to transfer files between a client and a server over a network.
+- **SSH**: Secure Shell — A network protocol that provides secure encrypted communication between two networked computers.
+- **RAM**: Random Access Memory — A type of computer memory that can be read and written to in any order, making it very fast.
+- **FQDN**: Fully Qualified Domain Name — A unique name for a computer on a network, consisting of a hostname and a domain name.
+- **Drift**: The difference between the defined state (what the operator wants) and the detected state (what the machine is actually doing).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:08 PM EST.*
