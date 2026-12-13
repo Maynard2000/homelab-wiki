@@ -45,7 +45,7 @@
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor for rendering graphics and performing complex calculations.
+- **GPU**: Graphics Processing Unit - A specialized processor for rendering graphics and handling heavy computations.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
 - **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two networked computers.
 - **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols used for transmitting data over the internet.
@@ -111,7 +111,7 @@ nodes:
       - :8080 -> qwen2.5-coder-7b
 ```
 
-### maynard-Z170N-Gaming-5.yaml
+## Node YAML (maynard-Z170N-Gaming-5)
 ```yaml
 maynard-Z170N-Gaming-5:
   registered: true
@@ -156,21 +156,6 @@ maynard-Z170N-Gaming-5:
     drift: none
     loaded_models:
     - :8080 -> qwen2.5-coder-7b
-```
-
-## Node YAML (maynard-Z170N-Gaming-5)
-```yaml
-maynard-Z170N-Gaming-5:
-  registered: true
-  endpoint:
-    address: ${INVENTORY.maynard-Z170N-Gaming-5.ip}
-    ssh_port: ${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}
-    fqdn: ${INVENTORY.maynard-Z170N-Gaming-5.fqdn}
-  hardware_specs:
-    model: maynard-Z170N-Gaming-5
-    arch: x86_64
-    cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-    memory_gb: ${INVENTORY.maynard
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:40 PM EST.*
