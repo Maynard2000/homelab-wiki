@@ -38,81 +38,80 @@ Classifies every prompt into exactly one of three tiers:
 - **CODE** — single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
 - **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
 
-Classification uses a **fast-path heuristic layer** before falling back to the 3B model:
+Classification uses a **three-layer cascade**:
 
-1. **Explicit overrides** — `@router`/`@3b` forces CHAT; `@14b`/`@tactician` forces CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompts ≥601 chars force STRATEGY.
-2. **Keyword triggers** — strategy keywords (`architect`, `refactor`, `ansible`, `playbook`, `systemd`) → STRATEGY; tool keywords (`hardware`, `status`, `scan`, `deploy`, `git`, `gpu`) → CODE.
-3. **LLM fallback** — sends the prompt (truncated to 500 chars) to `ROUTER_URL` with `max_tokens: 6`, `temperature: 0.0`, expecting a single-word response.
+1. **Explicit overrides** — `@router`, `@3b` → CHAT; `@14b`, `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think` → STRATEGY. Prompts ≥ 601 characters auto-escalate to STRATEGY.
+2. **Keyword heuristics** — strat triggers (`architect`, `refactor`, `ansible`, `systemd`, etc.) force STRATEGY; tool triggers (`hardware`, `status`, `deploy`, `git`, `rag`, etc.) force CODE. Short prompts (≤ 4 words) with no known targets default to CHAT.
+3. **LLM fallback** — if heuristics are ambiguous, the prompt is sent to `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0` for a single-word classification.
 
 ### capability_gate.py — Intent & Tool Matching
 
-After triage, the capability gate determines *what the model is allowed to do*. It evaluates the prompt against the full `REGISTRY` of available tools and returns a structured JSON verdict:
+After triage, the capability gate determines *what the model is allowed to do*. It evaluates the prompt against the **tool registry** (`REGISTRY` from `tools/`) and returns a structured JSON verdict:
 
 | Field | Values | Meaning |
 |-------|--------|---------|
 | `intent` | `REASONING` | No live data needed |
-| `intent` | `ACTION_AVAILABLE` | Tool exists for this task |
-| `intent` | `ACTION_MISSING` | No tool can fulfill request |
-| `mutating` | `true`/`false` | Will write/edit/deploy? |
+| | `ACTION_AVAILABLE` | Tool exists for this task |
+| | `ACTION_MISSING` | No tool can fulfill request |
+| `matched_tools` | list of tool names | Which tools to invoke |
+| `mutating` | bool | Will this write/change state? |
 
-The gate uses **stem-based keyword scoring** (`_top_candidates`) to pre-filter the top 8 tool candidates from the registry before asking the 3B model for final classification. It also includes **hard-coded fast paths** — e.g., prompts mentioning `lesson`, `oom`, `incident`, or `root cause` immediately route to `rag_search`, `read_file`, and `grep_repo` without LLM consultation.
+The gate uses **stem-based keyword scoring** (`_top_candidates`) to pre-filter the top 8 candidate tools from the registry before asking the 3B model for a final classification. It also includes **hard-coded fast paths** — e.g., prompts mentioning `lesson`, `oom`, `incident`, or `root cause` immediately route to `rag_search`, `read_file`, and `grep_repo` without an LLM call.
 
-A special **create-tool flow** detects when the user asks to build a new tool (`"make a tool"`, `"scaffold a tool"`) or confirms a previously offered tool creation (`"yes"`, `"go ahead"`, `"stage it"`), enabling safe two-phase tool staging.
+A **confirmation flow** is built in: if the previous assistant message offered to create a tool (`"via create_tool if you confirm"`), the gate recognizes affirmative replies (`yes`, `confirm`, `go ahead`, `stage it`) and proceeds accordingly.
 
 ### sync_rag.py — Vector Index Pipeline
 
-Rebuilds or incrementally updates the **Qdrant** vector store from three sources:
+Keeps a **Qdrant** vector store current by ingesting three sources:
 
-| Source | Path | Method |
-|--------|------|--------|
-| `homelab-iac` | `~/homelab-iac` | Local filesystem scan |
-| `lab-runner` | `~/lab-runner` | Local filesystem scan |
-| `otterwiki` | `WIKI_HOST` remote | SSH + Python script |
+| Source | Path / Method |
+|--------|--------------|
+| `homelab-iac` repo | `~/homelab-iac` (local) |
+| `lab-runner` repo | `~/lab-runner` (local) |
+| OtterWiki (`wiki.home`) | SSH to `WIKI_HOST`, reads `/opt/otterwiki/app-data/repository` |
 
-Only `.md`, `.yaml`, `.yml`, and `.py` files are indexed. Directories like `.git`, `.venv`, `node_modules`, and `qdrant_storage` are skipped. Incremental updates use **SHA-256 hash caching** (`~/.cache/raphael_rag_hashes.json`) — only files whose content digest changed are re-embedded. Deleted files are detected by comparing previous hashes against the current document set and removed from the index.
+Key behaviors:
 
-All document text passes through `redact_text()` before indexing, ensuring secrets never enter the vector store.
+- **Incremental hashing** — SHA-256 digests (first 16 chars) are cached in `~/.cache/raphael_rag_hashes.json`. Only changed or new files are re-indexed.
+- **Allowed extensions** — `.md`, `.yaml`, `.yml`, `.py` only.
+- **Skip directories** — `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`.
+- **Redaction** — all text passes through `redact_text()` before indexing, preventing secrets from entering the vector store.
+- **Stale deletion** — files removed from repos are detected and deleted from the index.
+- **Reset mode** — `run(reset=True)` forces a full rebuild.
+
+The RAG endpoint is configured via `RAG_URL` in `config.py`, with the index API at `{RAG_URL}/index`.
 
 ### history_budget.py — Context Window Management
 
-Referenced in the wiki planner's watch list alongside the other pipeline components. Manages how much conversation history is carried forward to prevent context overflow on smaller models.
+Referenced in the pipeline and watched by `_wiki_planner.py`, this module manages how much conversation history is carried forward to the reasoning model, ensuring context stays within the target model's window limits.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### File Locations & Watch Paths
+### File Watch & Wiki Sync
 
-The wiki planner (`_wiki_planner.py`) tracks these files for change detection and auto-regenerates documentation:
+The `_wiki_planner.py` module watches the core pipeline files for changes and triggers wiki regeneration:
 
 ```
-capability_gate.py
-router_triage.py
-history_budget.py
-web.py
-runner.py
-tools/sync_rag.py
+Watched files:
+  capability_gate.py, router_triage.py, history_budget.py,
+  web.py, runner.py, sync_rag.py
 ```
+
+When any of these change, the corresponding wiki page (`architecture/02-rag-and-triage.md`) is flagged for rebuild with the RAG query `"capability_gate router_triage history_budget tool loop sync_rag Qdrant embeddings"`.
 
 ### Configuration Dependencies
 
 | Config Key | Used By | Purpose |
 |-----------|---------|---------|
 | `ROUTER_URL` | `router_triage.py`, `capability_gate.py` | 3B model endpoint |
-| `RAG_URL` | `sync_rag.py` | Qdrant vector DB endpoint |
-| `WIKI_HOST` | `sync_rag.py` | Remote OtterWiki server |
+| `RAG_URL` | `sync_rag.py` | Qdrant vector store |
+| `WIKI_HOST` | `sync_rag.py` | OtterWiki SSH target |
 
-### RAG Index Endpoint
+### Telemetry
 
-The sync tool posts to `{RAG_URL}/index` for document upsertion. The hash cache lives at `~/.cache/raphael_rag_hashes.json` and persists across runs for incremental efficiency.
-
-### Wiki Source Collection
-
-OtterWiki documents are collected via SSH to `WIKI_HOST`, reading from `/opt/otterwiki/app-data/repository`. The remote script walks all `.md` files, outputs JSON, and the local process parses and redacts before indexing.
-
-### Telemetry Integration
-
-The telemetry payload (`telemetry_payload.py`) tags nodes with `role_badge` — `CONTROL PLANE` for the master node, `WORKER` otherwise — providing operational context that the routing layer can reference.
+The telemetry payload (`telemetry_payload.py`) tags the node's `role_badge` as `CONTROL PLANE` or `WORKER` based on whether it is the master node, providing visibility into which machine is running the Tier-0 pipeline.
 
 ---
 
@@ -120,13 +119,10 @@ The telemetry payload (`telemetry_payload.py`) tags nodes with `role_badge` — 
 
 | Term | Plain-English Definition |
 |------|--------------------------|
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store to ground LLM answers in real data |
-| **VRAM** | Video RAM — GPU memory; the scarce resource this architecture isolates by keeping small models on it |
-| **3B / 14B / 32B** | Parameter count (billions) of a language model; smaller = faster/cheaper but less capable |
-| **Tier-0** | The first processing layer; lightweight routing/triage before expensive reasoning |
-| **Qdrant** | An open-source vector database used to store and search document embeddings |
-| **SHA-256** | A cryptographic hash function; here used to detect file changes efficiently |
-| **OpenAI-compatible API** | An HTTP endpoint following the `/chat/completions` and `/models` spec, allowing any model server to be used interchangeably |
+| **VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping small models in GPU memory so large models can load when needed. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt so the model answers from real data, not just training memory. |
+| **Qdrant** | An open-source vector database used to store and search document embeddings for the RAG pipeline. |
+| **Tier-0** | The first processing layer — lightweight routing/triage that runs before any heavy model is invoked. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:49 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:44 AM EST.*
