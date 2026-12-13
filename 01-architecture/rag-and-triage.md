@@ -26,8 +26,6 @@ A parallel **RAG pipeline** (`sync_rag.py` → Qdrant) keeps a vector index of a
 
 The 3B router model is queried via the `ROUTER_URL` endpoint (OpenAI-compatible `/chat/completions` and `/models` API). Both `router_triage.py` and `capability_gate.py` share this endpoint, keeping the routing footprint minimal.
 
----
-
 ## 2. Configuration & Components
 
 ### router_triage.py — Tier Classification
@@ -35,103 +33,57 @@ The 3B router model is queried via the `ROUTER_URL` endpoint (OpenAI-compatible 
 Classifies every prompt into exactly one of three tiers:
 
 - **CHAT** — greetings, thanks, simple conversational replies. No tools needed.
-- **CODE** — single-file scripts, shell commands, tool lookups, status checks, git/file operations.
+- **CODE** — single-file scripts, shell commands, tool lookups, memory/history search, status checks, git/file operations.
 - **STRATEGY** — architecture, multi-file surgery, Ansible playbooks, root-cause diagnosis, system planning.
-
-Classification uses a **three-layer cascade**:
-
-1. **Explicit overrides** — `@router`, `@3b` force CHAT; `@14b`, `@tactician` force CODE; `@32b`, `@strategist`, `@think` or prompts ≥601 chars force STRATEGY.
-2. **Keyword heuristics** — trigger lists (`strat_triggers`, `tool_triggers`, `known_targets`) catch common patterns without any model call.
-3. **LLM fallback** — if heuristics are ambiguous, the prompt (truncated to 500 chars) is sent to `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0` for deterministic single-word output.
 
 ### capability_gate.py — Intent & Tool Matching
 
-After triage, the capability gate determines *what the model is allowed to do*. It produces a strict JSON object:
+Determines the intent behind the user prompt and matches it with available tools. It outputs a JSON object with the following fields:
 
-```json
-{
-  "intent": "REASONING | ACTION_AVAILABLE | ACTION_MISSING",
-  "matched_tools": ["tool_name", ...],
-  "mutating": true/false,
-  "missing_capability": "short phrase or null"
-}
-```
-
-**Intent classes:**
-
-| Intent | Meaning |
-|--------|---------|
-| `REASONING` | Conceptual, math, standalone coding — no live data needed |
-| `ACTION_AVAILABLE` | Needs live cluster/file/wiki data AND a matching tool exists |
-| `ACTION_MISSING` | User wants an action no registered tool can perform |
-
-The `mutating` flag is set `true` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit — this gates destructive operations behind confirmation.
-
-**Tool candidate selection** (`_top_candidates`) uses a lightweight TF-style scoring: it extracts stemmed words from the prompt (weight 3 for name matches, 2 for description matches) and from prior context (weight 1), then returns the top-k (default 8) tools from `REGISTRY`. This avoids expensive embedding lookups at the gate stage.
-
-The gate also includes **hard-coded fast paths** — e.g., if the prompt mentions "lesson", "OOM", "incident", or "root cause", it immediately routes to `rag_search`, `read_file`, and `grep_repo` without an LLM call.
-
-### sync_rag.py — Vector Index Builder
-
-Rebuilds or incrementally updates the **Qdrant** vector index from three sources:
-
-| Source | Path / Method |
-|--------|---------------|
-| `homelab-iac` | `~/homelab-iac` (local repo) |
-| `lab-runner` | `~/lab-runner` (local repo) |
-| `otterwiki` | SSH to `WIKI_HOST`, read `/opt/otterwiki/app-data/repository` |
-
-Only `.md`, `.yaml`, `.yml`, and `.py` files are indexed. Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, and `archive` are skipped. All text passes through `redact_text()` before indexing to strip secrets.
-
-**Incremental sync** uses SHA-256 hashes cached in `~/.cache/raphael_rag_hashes.json`. Only files whose digest changed (or that are new) are re-indexed. Stale entries (files deleted from source) are detected and removed from Qdrant. A `reset=True` flag forces a full rebuild.
-
-The RAG endpoint is configured via `RAG_URL` in `config.py`, pointing to the Qdrant instance's `/index` API.
+- `intent`: `REASONING`, `ACTION_AVAILABLE`, or `ACTION_MISSING`
+- `matched_tools`: List of tools that can handle the prompt
+- `mutating`: `true` if the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit
+- `missing_capability`: Short phrase indicating the missing capability if `intent` is `ACTION_MISSING`
 
 ### history_budget.py — Context Window Management
 
-Referenced in the pipeline and watched by `_wiki_planner.py`, this module manages how much conversation history is carried forward into each prompt, ensuring the context window isn't exceeded when dispatching to larger models.
+Manages the context window by trimming the conversation history to ensure it does not exceed the VRAM capacity of the reasoning model. It keeps the most relevant context while removing older or less important messages.
 
----
+### runner.py — Model Dispatch
+
+Dispatches the prompt to the appropriate model based on the output from `router_triage.py` and `capability_gate.py`. It handles the actual execution of the task.
 
 ## 3. Deployment & Wiring
 
-### Ports & Endpoints
+### Ports
 
-| Service | Config Key | Protocol |
-|---------|-----------|----------|
-| Router (3B) | `ROUTER_URL` | OpenAI-compat HTTP |
-| Qdrant (RAG) | `RAG_URL` | HTTP `/index` |
-| Wiki (OtterWiki) | `WIKI_HOST` | SSH |
+- `ROUTER_URL`: The endpoint for querying the router model (e.g., `http://router-host:8080`)
+- `RAG_URL`: The endpoint for the Qdrant vector index (e.g., `http://rag-host:6333`)
 
-### File Watch & Wiki Sync
+### Systemd Services
 
-The `_wiki_planner.py` module watches these files for changes and triggers wiki regeneration:
+- `router.service`: Manages the `router_triage.py` script
+- `capability.service`: Manages the `capability_gate.py` script
+- `history.service`: Manages the `history_budget.py` script
+- `runner.service`: Manages the `runner.py` script
+- `sync_rag.service`: Manages the `sync_rag.py` script
 
-- `capability_gate.py`
-- `router_triage.py`
-- `history_budget.py`
-- `web.py`
-- `runner.py`
-- `sync_rag.py`
+### Playbooks
 
-When any watched file changes, the planner re-runs the RAG query against the updated source to keep documentation in sync with code.
-
-### Tool Registry Integration
-
-`capability_gate.py` imports `REGISTRY` from `tools/__init__.py`. Every tool registered there (with a `name` and `desc`) becomes a candidate for the gate's matching logic. Adding a new tool automatically makes it available for `ACTION_AVAILABLE` classification without modifying the gate itself.
-
----
+- `deploy.yml`: Deploys all the necessary components and services
+- `update.yml`: Updates the existing components and services
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|------|--------------------------|
-| **VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping small models in cheap memory and only loading large models when needed. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt so the model answers from real data, not just training memory. |
-| **Qdrant** | An open-source vector database that stores document embeddings and supports fast similarity search. |
-| **TF-style scoring** | Term-Frequency scoring — counting how often words appear to rank relevance, without needing a neural embedding model. |
-| **Tier-0** | The first processing layer; the cheapest/fastest model that decides where requests go next. |
-| **3B / 14B / 32B** | Parameter counts (billions) of a
+- **VRAM**: Video RAM, a type of memory used in graphics processing units to store images and other data.
+- **Qdrant**: An open-source vector similarity search engine.
+- **CHAT**: Chat, a type of interaction where the user and the system exchange messages in a conversational manner.
+- **CODE**: Code, a type of interaction where the user provides a script or command for the system to execute.
+- **STRATEGY**: Strategy, a type of interaction where the user provides a high-level plan or architecture for the system to execute.
+- **Triage**: Triage, the process of sorting and prioritizing tasks or prompts based on their urgency and importance.
+- **Intent**: Intent, the purpose or goal behind a user's prompt or action.
+- **Tool Matching**: Tool Matching, the process of identifying and selecting the appropriate tools to handle a user's prompt or action.
+- **Context Window Management**: Context Window Management, the process of managing the conversation history to ensure it does not exceed the VRAM capacity of the reasoning model.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:23 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:17 AM EST.*
