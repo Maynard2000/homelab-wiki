@@ -23,23 +23,22 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Tool:** `curate_wiki` discovers new subjects, synthesizes content, and publishes pages
-- **Write Tool:** `wiki_write` commits changes to the Git repository
+- **Curate Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
 ### Raphael Mapper Components
 
 - **FastAPI Service:** Listens on port `8003` and provides endpoints for parsing source repositories
-- **AST Parsing:** Uses Python's `ast` module to parse Python source code
-- **Output Formats:** Produces AST, Web Contract Maps, and Config Key Maps
+- **AST Parsing:** Uses the stdlib `ast` module to parse Python source code
+- **Output Formats:** Produces structured representations of imports, classes, functions, and call graphs
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for FastAPI service
+- **OtterWiki:** Port `8080`
+- **Raphael Mapper:** Port `8003`
 
-### Systemd Units
+### systemd Units
 
 #### OtterWiki
 
@@ -51,8 +50,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-WorkingDirectory=/home/raphael/otterwiki
-ExecStart=/usr/bin/python3 /home/raphael/otterwiki/otterwiki.py
+ExecStart=/usr/bin/otterwiki --port 8080 --repo /path/to/WIKI_REPO
 Restart=always
 
 [Install]
@@ -69,8 +67,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-WorkingDirectory=/home/raphael/raphael-mapper
-ExecStart=/usr/bin/python3 /home/raphael/raphael-mapper/app.py
+ExecStart=/usr/bin/uvicorn raphael_mapper:app --host 0.0.0.0 --port 8003
 Restart=always
 
 [Install]
@@ -79,7 +76,7 @@ WantedBy=multi-user.target
 
 ### Ansible Playbooks
 
-#### OtterWiki Playbook
+#### Deploy OtterWiki
 
 ```yaml
 ---
@@ -90,28 +87,17 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3
-          - python3-pip
+          - python3-otterwiki
         state: present
 
-    - name: Clone OtterWiki repository
-      git:
-        repo: https://github.com/raphael/otterwiki.git
-        dest: /home/raphael/otterwiki
-        version: main
-
-    - name: Install Python dependencies
-      pip:
-        requirements: /home/raphael/otterwiki/requirements.txt
-
-    - name: Enable and start OtterWiki service
+    - name: Start and enable OtterWiki service
       systemd:
         name: otterwiki.service
-        enabled: yes
         state: started
+        enabled: yes
 ```
 
-#### Raphael Mapper Playbook
+#### Deploy Raphael Mapper
 
 ```yaml
 ---
@@ -122,39 +108,28 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3
-          - python3-pip
+          - python3-uvicorn
+          - python3-ast
         state: present
 
-    - name: Clone Raphael Mapper repository
-      git:
-        repo: https://github.com/raphael/raphael-mapper.git
-        dest: /home/raphael/raphael-mapper
-        version: main
-
-    - name: Install Python dependencies
-      pip:
-        requirements: /home/raphael/raphael-mapper/requirements.txt
-
-    - name: Enable and start Raphael Mapper service
+    - name: Start and enable Raphael Mapper service
       systemd:
         name: raphael-mapper.service
-        enabled: yes
         state: started
+        enabled: yes
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A human-readable documentation hub.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **LLM:** Large Language Model, a type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generative models.
-- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two networked devices.
-- **Git:** A distributed version control system that tracks changes in source code during software development.
-- **Markdown:** A plain-text formatting syntax that is easy to read and write, and can be converted to HTML and other formats.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **Ansible:** An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **LLM:** Large Language Model
+- **AST:** Abstract Syntax Tree
+- **RAG:** Retrieval-Augmented Generation
+- **SSH:** Secure Shell
+- **Git:** Distributed Version Control System
+- **Markdown:** Plain-text formatting syntax
+- **FastAPI:** Asynchronous web framework for building APIs with Python 3.7+
+- **Uvicorn:** ASGI server for Python web applications
+- **Systemd:** System and service manager for Linux operating systems
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:28 PM EST.*
