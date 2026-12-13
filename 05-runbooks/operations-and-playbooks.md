@@ -22,90 +22,79 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 | Production | `~/homelab-iac/inventory.ini` | All homelab hosts |
 | Sandbox | `~/.hermes/inventories/sandbox/hosts.yml` | `.99`, `.167` |
 
-The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned: **`host_vars` files override inventory settings**. A stale `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently redirected playbooks to run on `ai-master` instead of the intended remote node. Always verify connection mode before executing playbooks.
+The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned: **always verify `ansible_connection` is SSH (never `local`)** before running playbooks against sandbox nodes. A stale `host_vars/sandbox-pi.yml` override once caused playbooks to execute locally on `ai-master` instead of remotely.
 
 ### Node-Specific Constraints
 
 | Node | OS / Init | Key Constraint |
 |---|---|---|
-| `sandbox-pi` (`192.168.1.99`) | ARM64 Linux | Port `8080` reserved; use `8088` |
-| `appliance-pi` (`192.168.1.167`) | Alpine / OpenRC | No `systemd`; use `community.general.apk` |
+| `sandbox-pi` (`192.168.1.99`) | ARM64 Linux | Verify `linux/arm64` images |
+| `appliance-pi` (`192.168.1.167`) | Alpine / OpenRC | `apk` + `community.general.apk` |
 
 ### Flux-Resilient Playbook Standard
 
-Playbooks and `profile_infra.yaml` must **never hardcode mutable hardware state** — RAM size, DIMM counts, GPU model, `/dev/sd*`/`/dev/nvme*` paths, or NIC names like `enp9s0`/`eth0`. Keep `profile_infra.yaml` declarative for roles and intended services only.
+Never hardcode mutable hardware state (RAM size, DIMMs, GPU model, `/dev/sd*` paths, or NIC names like `enp9s0`/`eth0`) in `profile_infra.yaml`, Ansible playbooks, or systemd units. Keep `profile_infra.yaml` declarative for roles and intended services only.
 
 ### Scout & Surgeon Pipeline
 
-The code-editing pipeline operates across three inference nodes:
-
-| Stage | Node | Role |
+| Stage | Host | Role |
 |---|---|---|
-| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract mapping |
-| Scout | `z170n` (`192.168.1.103:8080`) | Minimal slice identification |
-| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunk generation |
+| Map | `orin-nano` (`192.168.1.116`) | AST/contract mapping |
+| Scout | `z170n` (`192.168.1.103`) | Minimal slice ID |
+| Surgeon | `agx-orin` (`192.168.1.128`) | Edit generation |
 
 Verified diffs are staged to `~/lab-runner/.pending_tools/` and require explicit human approval via the web UI before any file is modified.
 
 ## 3. Deployment & Wiring
 
-### SSH & Connectivity
+### Ports & Services
 
-All Ansible connections use SSH with the key `/home/maynard/.ssh/id_ed25519_homelab`. If a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
+- **Port `8080`** is reserved on `sandbox-pi` (`192.168.1.99`) by an existing `python3` service. Use `8088` or higher for sandbox container mappings.
+- Docker port mappings follow `HOST:CONTAINER` syntax. Always check `ss -tulpn` before assigning sandbox ports.
+- HTTP endpoint verification is delegated to `localhost` (`ai-master`) via `delegate_to: localhost` to confirm end-to-end LAN reachability.
 
-### Pre-Flight Checks
+### SSH & Key Management
 
-Before running any playbook against sandbox nodes:
-
-```bash
-ansible -i ~/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
-```
-
-This confirms SSH reachability and correct connection mode. On `sandbox-pi`, always run `ss -tulpn` before assigning container ports to avoid conflicts.
+All sandbox nodes connect via passwordless SSH using `/home/maynard/.ssh/id_ed25519_homelab`. If a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
 ### Playbook Execution Patterns
 
-For production nodes, dry-run with check mode and diff output:
-
 ```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini \
-  ~/homelab-iac/playbooks/<playbook>.yml --check --diff
-```
+# Verify connectivity before any playbook run
+ansible -i ~/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
-For container deployments on sandbox nodes, use `community.docker.docker_container` (not `ansible.builtin.docker_container`) and map ports as `HOST:CONTAINER`. Delegate HTTP verification to `localhost` (`ai-master`) via `delegate_to: localhost` to confirm end-to-end LAN reachability.
+# Dry-run production playbooks
+ansible-playbook -i ~/homelab-iac/inventory.ini \
+  ~/homelab-iac/playbooks/otterwiki.yml --check --diff
+```
 
 ### Migration Runbook (OtterWiki Example)
 
-Service migrations follow a four-step pattern:
+1. Stop container: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. Update `hosts:` in playbooks and upstream IP in `pihole.yml`
+4. Verify with `--check --diff`, then apply and confirm `http://wiki.home` loads
 
-1. **Stop** the container on the source node (`docker-compose down`).
-2. **Sync** data with `rsync -aHAX --numeric-ids` preserving UIDs/GIDs.
-3. **Update** Ansible playbooks — change `hosts:` in the service playbook and upstream IP in dependent playbooks (e.g., `pihole.yml`). Verify with `--check --diff`.
-4. **Verify** the service loads correctly, then clean up the old host.
+### Module Gotchas
 
-### Ticket Management
-
-Resolved tickets must be marked `"closed"` in `tickets.json` to maintain accurate status tracking. Large tool outputs are spooled to disk with secret redaction to prevent credential leakage in logs.
+- Use `community.docker.docker_container` (not `ansible.builtin.docker_container`)
+- On Alpine/OpenRC nodes, use `community.general.apk` and `ansible.builtin.service`
+- Always mark resolved tickets as `"closed"` in `tickets.json`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and targeted editing. |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup. |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer. |
-| **YAML** | YAML Ain't Markup Language — human-readable data format used for Ansible inventories and configs. |
-| **ARM64** | 64-bit ARM processor architecture used by Raspberry Pi and Jetson devices. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux as a lightweight alternative to systemd. |
-| **systemd** | The default init system and service manager on most modern Linux distributions. |
-| **hub-and-spoke** | Architecture where one central node (hub) manages and pushes config to all others (spokes). |
-| **host_vars** | Ansible variable files scoped to a specific host; they override inventory-level settings. |
-| **delegate_to** | Ansible directive that runs a task on a different host than the current play target. |
-| **check mode** | Ansible `--check` flag that simulates a run without making changes (dry run). |
-| **rsync** | A file synchronization tool that efficiently transfers only changed data between hosts. |
-| **APK** | Alpine Package Keeper — the package manager for Alpine Linux. |
-| **Scout & Surgeon** | A multi-stage AI pipeline that maps, scouts, and generates code edits with human approval. |
-| **hot-reload** | Reloading a running service or registry without restarting the entire process. |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and targeted editing |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
+| **YAML** | YAML Ain't Markup Language — human-readable data format used for Ansible inventories and configs |
+| **OpenRC** | A dependency-based init system used by Alpine Linux (alternative to systemd) |
+| **APK** | Alpine Package Keeper — the package manager for Alpine Linux |
+| **Hub-and-spoke** | Architecture where one central node (hub) controls and pushes configuration to all others (spokes) |
+| **`delegate_to`** | Ansible directive to run a task on a different host than the current play target |
+| **`--check --diff`** | Ansible flags for dry-run mode that show what changes would occur without applying them |
+| **Flux-resilient** | Design principle: avoid hardcoding hardware-specific values that change between deployments |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:53 AM EST.*
