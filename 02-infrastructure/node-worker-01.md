@@ -38,49 +38,61 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Software & Services
+### Network Configuration
 
-The node is currently configured with the following software and services:
+`worker-01` is configured to boot over the network using PXE. It has the following network settings:
 
-| Component | Description |
+| Property | Value |
 |---|---|
-| Alpine Linux | Minimal Linux distribution designed for resource-constrained environments. |
-| PXE Boot | Network-based boot process that allows the node to boot over the network. |
-| RAM Disk | Entirely runs in RAM, providing fast access to resources. |
-| Remote Storage | Relies on remote storage or ephemeral scratch space for data. |
+| IP Address | `${INVENTORY.worker-01.ip}` |
+| Subnet Mask | `${INVENTORY.worker-01.subnet_mask}` |
+| Gateway | `${INVENTORY.worker-01.gateway}` |
+| DNS Servers | `${INVENTORY.worker-01.dns_servers}` |
 
-### Role & Future Expansion
+### Storage
 
-The node's current role is `diskless-alpine-worker`, indicating it is a bare compute resource. Its `future` role is `seaweedfs-volume`, suggesting plans to expand its functionality into distributed object storage.
+`worker-01` uses remote storage or ephemeral scratch space for any transient data. It does not have a local disk.
+
+### Services
+
+`worker-01` currently runs no defined services (`services.defined: []`, `services.detected: []`). It is a bare compute resource.
+
+### Roles
+
+| Role | Status |
+|---|---|
+| diskless-alpine-worker | Defined & Detected |
+| seaweedfs-volume | Future |
 
 ## Deployment & Wiring
 
 ### Ports
 
-The node does not expose any ports as it is designed to run entirely in RAM and rely on remote storage.
+`worker-01` does not expose any ports as it is a stateless compute node.
 
 ### Systemd
 
-Systemd is used to manage services on the node. Since no services are defined, there are no systemd units to manage.
+`worker-01` uses `systemd` for service management. No services are currently defined or detected.
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of the node. The following playbooks are relevant:
+Playbooks are used to automate the deployment and configuration of `worker-01`. The following playbooks are relevant:
 
-| Playbook | Description |
-|---|---|
-| `deploy_worker.yml` | Deploys the worker node and configures its hardware and software. |
-| `configure_worker.yml` | Configures the worker node's role and services. |
-| `scale_worker.yml` | Scales the worker node's capacity and functionality. |
+1. **PXE Boot Configuration** — Configures the PXE boot environment.
+2. **Alpine Linux Installation** — Installs Alpine Linux on the node.
+3. **Network Configuration** — Configures the network settings.
+4. **Role Assignment** — Assigns the `diskless-alpine-worker` role to the node.
+5. **Future Role Assignment** — Assigns the `seaweedfs-volume` role to the node.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network-based boot process that allows a computer to boot from a network instead of a local hard drive.
-- **RAM Disk**: A storage device that uses RAM (Random Access Memory) to store data, providing fast access to resources.
-- **Diskless**: A system that does not use a local disk for storage, relying instead on network-based storage or ephemeral storage.
-- **Stateless**: A system that does not store persistent state, allowing for easy reconfiguration and maintenance.
-- **Ephemeral**: Data that is temporary and is not preserved between reboots or restarts.
-- **Future Role**: A planned role or function that a system will have in the future, as opposed to its current role or function.
+- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot from a network instead of a local disk.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Drift**: The difference between the defined state and the detected state of a system, indicating potential issues or misconfigurations.
+- **Future Role**: A planned role for a node that is not yet defined but will be in the future.
+
+These concepts are essential for understanding the architecture, configuration, and deployment of `worker-01` in the homelab cluster.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:26 AM EST.*
