@@ -23,19 +23,18 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Wiki Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
 ### Raphael Mapper Components
 
-- **FastAPI Service:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
-- **Code-Editing Pipeline:** Enables efficient code analysis by reducing context-window consumption
+- **FastAPI Service:** Listens on port `8003` and provides endpoints for parsing source repositories
+- **AST Parsing:** Uses Python's `ast` module to generate structured representations of code
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for API access
+- **OtterWiki:** Port `8080`
+- **Raphael Mapper:** Port `8003`
 
 ### systemd Units
 
@@ -49,7 +48,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/local/bin/otterwiki --port 8080 --repo /path/to/wikirepo
+ExecStart=/usr/bin/otterwiki --port 8080 --repo /path/to/WIKI_REPO
 Restart=always
 
 [Install]
@@ -66,7 +65,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/local/bin/raphael-mapper --port 8003 --repo /path/to/wikirepo
+ExecStart=/usr/bin/uvicorn raphael_mapper.main:app --host 0.0.0.0 --port 8003
 Restart=always
 
 [Install]
@@ -91,14 +90,16 @@ WantedBy=multi-user.target
 
     - name: Configure OtterWiki
       template:
-        src: otterwiki.conf.j2
-        dest: /etc/otterwiki/otterwiki.conf
+        src: otterwiki.service.j2
+        dest: /etc/systemd/system/otterwiki.service
+      notify:
+        - Restart OtterWiki
 
-    - name: Start and enable OtterWiki service
+  handlers:
+    - name: Restart OtterWiki
       systemd:
-        name: otterwiki.service
-        state: started
-        enabled: yes
+        name: otterwiki
+        state: restarted
 ```
 
 #### Deploy Raphael Mapper
@@ -112,31 +113,33 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3-raphael-mapper
+          - python3-uvicorn
+          - python3-ast
         state: present
 
     - name: Configure Raphael Mapper
       template:
-        src: raphael-mapper.conf.j2
-        dest: /etc/raphael-mapper/raphael-mapper.conf
+        src: raphael-mapper.service.j2
+        dest: /etc/systemd/system/raphael-mapper.service
+      notify:
+        - Restart Raphael Mapper
 
-    - name: Start and enable Raphael Mapper service
+  handlers:
+    - name: Restart Raphael Mapper
       systemd:
-        name: raphael-mapper.service
-        state: started
-        enabled: yes
+        name: raphael-mapper
+        state: restarted
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A human-readable documentation hub accessible via a web interface.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **LLM:** Large Language Model, a type of deep learning model designed to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **OtterWiki:** A human-readable documentation hub.
+- **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
+- **LLM:** Large Language Model, a type of deep learning model that has been trained on a diverse range of text data to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generative models to improve the quality and relevance of generated text.
 - **Scout & Surgeon:** A code-editing pipeline designed to efficiently analyze and manipulate code.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **systemd:** A system and service manager for Linux operating systems.
-- **Ansible:** An automation tool for configuration management, application deployment, and task automation.
+- **uvicorn:** An ASGI server implementation for Python, designed to be fast and easy to use.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:25 PM EST.*
