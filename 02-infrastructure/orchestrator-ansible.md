@@ -24,85 +24,36 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here’s an example snippet:
-
-```json
-{
-  "ai-master": {
-    "ansible_host": "192.168.1.100",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private/key"
-  },
-  "orin-nano": {
-    "ansible_host": "192.168.1.101",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private/key"
-  }
-}
-```
-
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here’s an example snippet:
-
-```yaml
-role_slots:
-  control_plane: ai-master
-  sensory_rag_hub: orin-nano
-  tier1_fast_tactician: maynard-Z170N-Gaming-5
-  tier2_deep_strategist: agx-orin
-
-services:
-  raphael_web: ai-master
-  raphael_router: orin-nano
-  llama_server: maynard-Z170N-Gaming-5
-  qdrant: orin-nano
-  nfs: orin-nano
-```
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the desired state of the homelab.
 
 ### Playbooks & Roles
 
-Playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role might look like this:
-
-```yaml
----
-- name: Deploy Llama Server
-  hosts: tier1_fast_tactician
-  roles:
-    - role: llama-server
-```
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for deploying and configuring the GPU inference service on the `maynard-Z170N-Gaming-5` node. Playbooks are executed on the control plane node `ai-master`, and changes are reviewed and approved before deployment.
 
 ## Deployment & Wiring
 
-### Ports
+### Ports & Networking
 
-- **22** — SSH for remote access.
-- **80** — HTTP for web services.
-- **443** — HTTPS for secure web services.
-- **8080** — Additional web service ports.
+The homelab uses a combination of wired and wireless networking to ensure high availability and redundancy. The `ai-master` node is connected to the network via a wired connection, while the other nodes are connected via wireless connections. The `orin-nano` node acts as a router, forwarding traffic between the wired and wireless networks.
 
-### Systemd Services
+### Systemd & Playbooks
 
-- **ansible.service** — Manages the Ansible controller.
-- **raphael-web.service** — Manages the Raphael control plane.
+Ansible playbooks are executed using the `ansible-playbook` command, which is run on the control plane node `ai-master`. The playbooks are designed to be idempotent, meaning that they can be run multiple times without causing any changes to the system. The `ansible-playbook` command is run using the `systemd` service manager, ensuring that the playbooks are executed at the appropriate time.
 
-### Playbook Execution
+### Playbook Playbook
 
-To execute a playbook, use the following command:
-
-```bash
-ansible-playbook -i inventory.json -e @profile_infra.yaml path/to/playbook.yml
-```
+The `homelab-iac` repository contains a playbook playbook, which is responsible for deploying and managing the Ansible playbooks. The playbook playbook is executed using the `ansible-playbook` command, and it is designed to be idempotent. The playbook playbook is run using the `systemd` service manager, ensuring that the playbooks are executed at the appropriate time.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — A configuration management and automation tool.
-- **Cluster 3-State Model** — A model where each node is evaluated for defined, detected, and future roles.
-- **DRIFT** — A state where the defined and detected roles diverge.
-- **SYNCED** — A state where the defined and detected roles match.
-- **Inventory** — A file that maps hostnames to IP addresses and connection details.
-- **Profile** — A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role** — A reusable set of tasks and variables that encapsulate a specific aspect of the infrastructure.
-- **Playbook** — A script that defines a series of tasks to be executed on one or more hosts.
-- **Systemd** — A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **Cluster 3-State Model**: A model that evaluates every node for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` when defined and detected states diverge, or `SYNCED` when they match.
+- **Inventory File**: A file that maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured.
+- **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the desired state of the homelab.
+- **Role**: A component of an Ansible playbook that is responsible for a specific aspect of the infrastructure.
+- **Playbook**: A set of instructions that tell Ansible how to configure and manage the infrastructure.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Idempotent**: A property of a function or operation that produces the same result every time it is called with the same input.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:30 AM EST.*
