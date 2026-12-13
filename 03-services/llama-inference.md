@@ -90,29 +90,37 @@ This design ensures that simple queries are handled efficiently while complex ta
 ### Ports
 
 - **orin-nano (Tier-0)**: 8085 (Router), 8080 (llama-server)
-- **maynard-Z170N-Gaming-5 (Tier-1)**: 8085 (Router), 8080 (llama-server)
-- **agx-orin (Tier-2)**: 8085 (Router), 8080 (llama-server)
+- **maynard-Z170N-Gaming-5 (Tier-1)**: 8080 (llama-server)
+- **agx-orin (Tier-2)**: 8080 (llama-server)
 
 ### systemd Services
 
-- **orin-nano (Tier-0)**:
-  - `llama-server.service`
-  - `router_triage.service`
+#### orin-nano (Tier-0)
 
-- **maynard-Z170N-Gaming-5 (Tier-1)**:
-  - `llama-server.service`
-  - `router_triage.service`
+```ini
+[Unit]
+Description=llama-server for Tier-0
+After=network.target
 
-- **agx-orin (Tier-2)**:
-  - `llama-server.service`
-  - `router_triage.service`
+[Service]
+User=ubuntu
+ExecStart=/usr/local/bin/llama-server --model /opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf --port 8080
+Restart=always
 
-### Playbooks
+[Install]
+WantedBy=multi-user.target
+```
 
-- **Deploy Playbook (`deploy.yml`)**:
-  ```yaml
-  ---
-  - name: Deploy llama-server and router_triage
+#### maynard-Z170N-Gaming-5 (Tier-1)
+
+```ini
+[Unit]
+Description=llama-server for Tier-1
+After=network.target
+
+[Service]
+User=ubuntu
+ExecStart
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:24 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:03 AM EST.*
