@@ -40,55 +40,60 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
 | Raphael Router | 8085 | `raphael-router.service` |
-| OtterWiki | 8080 | `otterwiki.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
+| OtterWiki | 8080 | `otterwiki.service` |
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | File sharing for configuration and data storage. |
-| Qdrant | 6333 | Vector database for efficient similarity search. |
-| Raphael STT | 8001 | Speech-to-text conversion. |
-| Raphael RAG | 8002 | Retrieval-augmented generation for context-aware responses. |
-| Raphael Mapper | 8003 | Data mapping and transformation. |
-| Raphael Router | 8085 | Fast routing and triage of incoming requests. |
-| OtterWiki | 8080 | Web-based knowledge management system. |
-| Raphael TTS | 8880 | Text-to-speech conversion. |
+| NFS Server | 2049 | Network File System for shared storage |
+| Qdrant | 6333 | Vector database for RAG |
+| Raphael STT | 8001 | Speech-to-Text service |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation service |
+| Raphael Mapper | 8003 | Mapping service for data integration |
+| Raphael Router | 8085 | Fast triage router for incoming requests |
+| Raphael TTS | 8880 | Text-to-Speech service |
+| OtterWiki | 8080 | Knowledge management platform |
 
-### systemd
+### Systemd
 
 All services are managed via systemd units:
 
-- `nfs-kernel-server.service`
-- `qdrant.service`
-- `raphael-stt.service`
-- `raphael-rag.service`
-- `raphael-mapper.service`
-- `raphael-router.service`
-- `otterwiki.service`
-- `raphael-tts.service`
+```bash
+systemctl status nfs-kernel-server.service
+systemctl status qdrant.service
+systemctl status raphael-stt.service
+systemctl status raphael-rag.service
+systemctl status raphael-mapper.service
+systemctl status raphael-router.service
+systemctl status raphael-tts.service
+systemctl status otterwiki.service
+```
 
 ### Playbooks
 
-The deployment and configuration of orin-nano are automated using Ansible playbooks:
+The deployment is automated using Ansible playbooks:
 
 - `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, TTS, RAG) on orin-nano.
-- `profile_infra.yaml`: Defines the inventory and configuration of all nodes in the homelab.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A distributed file system protocol that allows a user on a client computer to access files over a network as if they were on the local file system.
-- **Qdrant**: An open-source vector database designed for efficient similarity search and retrieval.
-- **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to produce more contextually relevant responses.
-- **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **NVIDIA Jetson Orin Nano**: A small, powerful edge computing platform designed for AI and machine learning applications.
-- **Docker**: A containerization platform that allows developers to package and run applications in lightweight, portable containers.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager for starting, stopping, and managing system services.
-- **Ansible**: An automation tool that simplifies IT infrastructure management by automating repetitive tasks and managing configurations across multiple systems.
+- **NFS**: Network File System, a distributed file system protocol.
+- **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors.
+- **STT**: Speech-to-Text, the process of converting spoken language into text.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve the quality of generated text.
+- **TTS**: Text-to-Speech, the process of converting text into spoken language.
+- **OTTERWIKI**: A knowledge management platform that allows users to create, organize, and share information.
+- **Qwen2.5-3B**: A large language model used for various natural language processing tasks.
+- **Whisper-small**: A smaller version of the Whisper model used for speech recognition.
+- **Kokoro-82M**: A text-to-speech model used for generating spoken language from text.
+- **NVIDIA Jetson Orin Nano**: A small, powerful edge computing platform based on the NVIDIA Jetson Orin SoC.
+- **ARM aarch64**: A 64-bit ARM architecture used in many modern devices.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:17 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:55 AM EST.*
