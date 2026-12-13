@@ -25,88 +25,84 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 
 ## 2. Configuration & Components
 
+### Tier-0: Router / Triage (`orin-nano`)
+
+| Setting | Value |
+|---------|-------|
+| Hardware | NVIDIA Jetson Orin Nano |
+| Model | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
+| API Port | `8085` |
+| Role | Prompt classification + lightweight chat |
+
+The router also hosts STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`) per `config.py`.
+
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
 | Hardware | Intel i7-6700K, GTX 1080 Ti (11 GB VRAM) |
-| Model | `qwen2.5-coder-7b` |
-| Port | `8080` |
-| GPU layers | `--n-gpu-layers 99` (full offload) |
-| Context | `24,576` tokens |
-| KV cache | `q8_0` (both K and V) |
-| Flash Attention | `-fa on` |
-| Parallel slots | `--parallel 1` |
-| Chat template | Jinja via `--jinja --chat-template-file` |
-| Alias | `qwen2.5-coder-14b` (legacy alias) |
+| Model | Qwen2.5-Coder-7B (detected) / 14B (playbook target) |
+| API Port | `8080` |
+| Context | 24,576 tokens |
+| KV Cache | `q8_0` (both K and V) |
+| GPU Layers | 99 (full offload) |
+| Flash Attention | Enabled (`-fa on`) |
+| Parallel | 1 |
+| Template | Jinja chat template via `--chat-template-file` |
+| Alias | `qwen2.5-coder-14b` |
 
-The systemd unit runs as a dedicated service user, restarts on failure after 5 seconds, and is managed by the `tune-z170n-coder.yml` Ansible playbook.
+The Ansible playbook `tune-z170n-coder.yml` manages the systemd unit. Key flags: `--n-gpu-layers 99` forces all layers onto the 1080 Ti, `--parallel 1` prevents VRAM contention, and `--jinja` enables structured tool-calling output.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified) |
-| Model | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) |
-| Port | `8080` |
-| GPU layers | `--n-gpu-layers 99` |
-| Context | `24,576` tokens |
-| KV cache | `q8_0` |
+| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
+| Model | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) |
+| API Port | `8080` |
+| Context | 24,576 tokens |
+| KV Cache | `q8_0` |
 | Flash Attention | Enabled |
-| Parallel slots | `--parallel 1` |
+| Parallel | 1 |
+| Vision (on-demand) | Qwen2.5-VL-7B on `:8082` |
 
-The AGX Orin also hosts **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`) for retrieval-augmented generation, plus an on-demand **Vision** endpoint (`Qwen2.5-VL-7B`, port `8082`) via systemd socket activation.
+The AGX Orin also runs **Qdrant** (`:6333`) for vector storage and **Raphael-RAG** (`:8002`) for retrieval-augmented generation, making it the knowledge hub of the inference stack.
 
-### Tier-0: Router (`orin-nano`)
+### Triage Classification Logic
 
-| Setting | Value |
-|---------|-------|
-| Model | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Router port | `8085` |
-| STT port | `8001` |
-| TTS port | `8880` |
-| Mapper port | `8003` |
+`classify_tier()` uses a layered decision tree:
 
-The Orin Nano handles speech-to-text, text-to-speech, and the triage classification model — all lightweight enough for its edge-class hardware.
-
-### Shared Configuration (`config.py`)
-
-All endpoints are driven by environment variables with sensible defaults. Key URLs:
-
-- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1`
-- `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1`
-- `ROUTER_URL` → `http://192.168.1.116:8085/v1`
-- `VISION_URL` → `http://192.168.1.128:8082/v1/chat/completions`
-
-An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` objects for dynamic scaling.
+1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
+2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "ansible", "playbook", "systemd".
+3. **Short-prompt heuristic** — ≤ 4 words with no known target → CHAT.
+4. **Tool keywords** — "hardware", "status", "health", "deploy", "git", "restart", etc. → CODE.
+5. **3B model fallback** — sends first 500 chars to `orin-nano:8085` with `max_tokens: 6`, `temperature: 0.0`.
+6. **Default** — falls back to STRATEGY if strategy keywords match, otherwise CODE.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Ports Summary
+### Ports & Endpoints
 
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` (`192.168.1.116`) | `8085` | Triage router (3B) |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper |
-| `maynard-Z170N` (`192.168.1.103`) | `8080` | Tier-1 llama-server |
-| `agx-orin` (`192.168.1.128`) | `8080` | Tier-2 llama-server |
-| `agx-orin` | `6333` | Qdrant vector DB |
-| `agx-orin` | `8002` | Raphael-RAG |
-| `agx-orin` | `8082` | Vision (on-demand) |
+| Service | Host | Port |
+|---------|------|------|
+| Tier-0 Router (3B) | `orin-nano` | `8085` |
+| Tier-1 Coder (7B/14B) | `maynard-Z170N-Gaming-5` | `8080` |
+| Tier-2 Strategist (35B) | `agx-orin` | `8080` |
+| Vision (on-demand) | `agx-orin` | `8082` |
+| RAG | `agx-orin` | `8002` |
+| Qdrant | `agx-orin` | `6333` |
+| STT | `orin-nano` | `8001` |
+| TTS | `orin-nano` | `8880` |
 
-### Systemd Service Template
+All URLs are constructed in `config.py` using environment variables with sensible defaults (e.g., `Z170N_LLM_URL`, `ORIN_LLM_URL`, `ROUTER_URL`).
 
-Each `llama-server` instance runs under a systemd unit with this structure:
+### Systemd Service (Tier-1 Example)
+
+The `tune-z170n-coder.yml` Ansible playbook deploys a systemd unit:
 
 ```ini
-[Unit]
-Description=llama-server inference backend
-After=network.target
-
 [Service]
 Type=simple
 User={{ service_user }}
@@ -122,17 +118,7 @@ ExecStart={{ llama_bin }} \
   --cache-type-k q8_0 \
   --cache-type-v q8_0 \
   -fa on \
-  --alias {{ model_alias }}
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Key flags explained:
-
-- **`--n-gpu-layers 99`** — offload all layers to GPU (the number exceeds any
+  --alias qwen2.5-coder-14b
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 07:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 08:01 PM EST.*
