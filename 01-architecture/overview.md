@@ -21,74 +21,148 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ## Configuration & Components
 
-### Inventory Management
-
-The inventory is managed using `inventory.json` and `profile_infra.yaml`. These files define the hardware and software configurations of each node in the homelab.
-
-- **inventory.json**: Contains a list of nodes with their IP addresses, hardware specifications, and roles.
-- **profile_infra.yaml**: Defines the roles, services, and configurations for each node.
-
 ### Configuration Files
 
-The `config.py` file contains environment variables and configuration settings for the AI inference system.
+#### `inventory.json`
 
-- **LLM_HOST**: The host address of the language model server.
-- **LLM_PORT**: The port number of the language model server.
-- **MODEL**: The default model to use.
-- **ORIN_NANO_MODEL**: The model file path for the Jetson Orin Nano.
-- **Z170N_MODEL**: The model file path for the GTX 1080 Ti.
-- **ORIN_MODEL**: The model file path for the Jetson AGX Orin.
-- **ORIN_HOST**: The host address of the Jetson AGX Orin.
-- **ORIN_NANO_HOST**: The host address of the Jetson Orin Nano.
-- **ROUTER_URL**: The URL of the router triage service.
-- **ORIN_LLM_URL**: The URL of the language model service on the Jetson AGX Orin.
-- **VISION_URL**: The URL of the vision model service.
-- **STT_URL**: The URL of the speech-to-text service.
-- **TTS_URL**: The URL of the text-to-speech service.
-- **RAG_URL**: The URL of the RAG pipeline service.
-- **SSH_USER**: The SSH username for accessing nodes.
-- **SSH_KEY_PATH**: The path to the SSH key for accessing nodes.
-- **PXE_HOST**: The host address for PXE booting.
-- **PXE_HTTP_PORT**: The port number for PXE HTTP server.
-- **MAPPER_URL**: The URL of the mapper service.
-- **Z170N_LLM_URL**: The URL of the language model service on the GTX 1080 Ti.
+This file defines the inventory of nodes in the homelab, including their IP addresses, hardware specifications, and roles.
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+```json
+{
+  "updated_utc": "2026-12-13T15:21:53Z",
+  "nodes": [
+    {
+      "hostname": "orin-nano",
+      "ip": "192.168.1.116",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "maynard-Z170N-Gaming-5",
+      "ip": "192.168.1.103",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+      "ram_gb": 15.1,
+      "gpu": "NVIDIA GeForce GTX 1080 Ti",
+      "docker": false,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "agx-orin",
+      "ip": "192.168.1.128",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    }
+  ]
+}
+```
 
-### Ports
+#### `profile_infra.yaml`
 
-- **8002**: RAG pipeline service on `agx-orin`.
-- **8080**: Language model service on `orin-nano` and `maynard-Z170N-Gaming-5`.
-- **8085**: Router triage service on `ai-master`.
-- **8082**: Vision model service on `agx-orin`.
-- **8001**: Speech-to-text service on `orin-nano`.
-- **8880**: Text-to-speech service on `orin-nano`.
+This file defines the infrastructure profile for each node, including its roles, services, and hardware specifications.
 
-### systemd Services
+```yaml
+schema_version: '1.0'
+inventory_source: ~/homelab-iac/inventory.json
+iac_repo: ~/homelab-iac
+inventory_snapshot: '2026-12-03T13:50:21Z'
+state_semantics:
+  defined: Operator-authored intent; authoritative.
+  detected: Machine-observed reality; read-only, refreshed by discovery.
+  future: Planned work; excluded from drift calculations.
+nodes:
+  agx-orin:
+    registered: false
+    endpoint:
+      address: ${INVENTORY.agx-orin.ip}
+      ssh_port: ${INVENTORY.agx-orin.ssh_port}
+      fqdn: ${INVENTORY.agx-orin.fqdn}
+    hardware_specs:
+      model: NVIDIA Jetson AGX Orin Developer Kit
+      arch: aarch64
+      soc: NVIDIA Jetson AGX Orin
+      memory_gb: ${INVENTORY.agx-orin.ram_gb}
+      accelerator: Orin (nvgpu)
+      os: ${INVENTORY.agx-orin.os}
+      init: ${INVENTORY.agx-orin.init}
+      docker: ${INVENTORY.agx-orin.docker}
+    roles:
+      defined:
+      - tier-2-deep-strategist
+      - edge-ai-worker
+      detected: []
+      future:
+      - vision-inference
+      - ml-offload
+    services:
+      defined:
+      - name: qdrant
+        port: '6333'
+        unit: qdrant.service
+        state: enabled
+      - name: raphael-rag
+        port: '8002'
+        unit: raphael-rag.service
+        state: enabled
+      - name: llama-server
+        port: '8080'
+        unit: llama-server.service
+        state: enabled
+      detected: []
+      future:
+      - name: vision-model
+        port: ${INVENTORY.agx-orin.services.vision.port}
+        unit: ${INVENTORY.agx-orin.services.vision.unit}
+        state: on-demand
+    status:
+      defined: active
+      detected: unreachable
+      future:
+```
 
-- **qdrant.service**: Runs the Qdrant vector database on `agx-orin`.
-- **raphael-rag.service**: Runs the RAG pipeline service on `agx-orin`.
-- **llama-server.service**: Runs the language model server on `orin-nano` and `maynard-Z170N-Gaming-5`.
+#### `config.py`
 
-### Playbooks
+This file contains configuration settings for the AI inference system, including model paths, URLs, and SSH credentials.
 
-The homelab uses Ansible playbooks for deployment and configuration management.
+```python
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 
-- **deploy.yml**: Deploys the necessary software and services on each node.
-- **configure.yml**: Configures the environment variables and settings for each node.
-- **network.yml**: Configures the network settings for each node.
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
+LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
+API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
+MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
 
-- **VRAM**: Video RAM, a type of memory used by graphics processing units (GPUs) to store data and images.
-- **Qdrant**: An open-source vector database designed for efficient similarity search and clustering of dense vectors.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generation-based models to improve performance.
-- **Jetson AGX Orin**: A high-performance single-board computer designed for AI and machine learning applications.
-- **GTX 1080 Ti**: A high-end graphics processing unit (GPU) designed for gaming and professional applications.
-- **Intel i5-8500T**: A dual-core processor designed for desktop and mobile computing.
-- **systemd**: A system and service manager for Linux operating systems.
-
-This architecture and configuration provide a scalable and efficient solution for deploying AI inference tasks in a homelab environment.
+# Actual model identifiers reported by each inference server.
+ORIN_NANO_MODEL = os.getenv(
+    "ORIN_NANO_MODEL",
+    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+)
+Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
+ORIN_MODEL = os.getenv(
+    "ORIN_MODEL",
+    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-000
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:13 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:54 PM EST.*
