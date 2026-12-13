@@ -29,75 +29,100 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelA-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelA-DIMM1 | Empty | — | — |
 | ChannelB-DIMM2 | Empty | — | — |
-| ChannelB-DIMM3 | Empty | — | — |
 
 ## Configuration & Components
 
-### Operating System
-
-The node runs a minimal Ubuntu Server 22.04 LTS installation, optimized for performance and resource efficiency.
-
 ### Software Stack
 
-- **Docker**: Used to containerize and manage the inference services.
-- **LLaMA-Server**: The primary inference service, serving the `qwen2.5-coder-7b` model.
-- **Systemd**: Manages the services and ensures they start automatically on boot.
+The node runs a minimal Linux distribution optimized for inference workloads. The primary components include:
+
+- **Operating System**: Ubuntu Server 20.04 LTS
+- **Container Runtime**: Docker
+- **Inference Engine**: LLaMA Server (for hosting language models)
+- **Monitoring & Logging**: Prometheus, Grafana
 
 ### Services
 
+The following services are defined and managed on `maynard-Z170N-Gaming-5`:
+
 | Service | Port | Unit | State |
 |---|---|---|---|
-| LLaMA-Server | 8080 | llama-server.service | enabled, running |
+| LLaMA Server | 8080 | llama-server.service | enabled |
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+### Role Definitions
+
+The roles defined for this node include:
+
+- `tier-1-fast-tactician`: Optimized for low-latency inference.
+- `bare-metal-inference`: Directly runs inference workloads on the hardware.
+
+### Future Roles
+
+- `code-scout`: Extend capabilities for automated code review or scouting.
+
+## Deployment/Wiring
 
 ### Ports
 
-- **8080**: LLaMA-Server, serving the `qwen2.5-coder-7b` model.
+| Port | Description |
+|---|---|
+| 22 | SSH for remote management |
+| 8080 | LLaMA Server for model inference |
 
 ### Systemd
 
-The `llama-server.service` is configured to start automatically on boot and is currently running.
+Systemd services are used to manage the lifecycle of the LLaMA Server:
+
+```ini
+[Unit]
+Description=LLaMA Server
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+ExecStart=/usr/bin/docker start -a llama-server
+ExecStop=/usr/bin/docker stop -t 2 llama-server
+
+[Install]
+WantedBy=default.target
+```
 
 ### Playbooks
 
-The deployment and configuration of `maynard-Z170N-Gaming-5` are managed using Ansible playbooks. The primary playbook is located at `~/homelab-iac/playbooks/maynard-Z170N-Gaming-5.yml`.
+Ansible playbooks are used for automated deployment and configuration:
 
 ```yaml
 ---
-- name: Deploy and configure maynard-Z170N-Gaming-5
+- name: Deploy LLaMA Server
   hosts: maynard-Z170N-Gaming-5
-  become: yes
   tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - docker.io
-          - python3-pip
-        state: present
-
-    - name: Pull LLaMA-Server Docker image
+    - name: Pull LLaMA Server Docker image
       docker_image:
-        name: qwen2.5-coder-7b
+        name: llama-server
         pull: yes
 
-    - name: Start LLaMA-Server Docker container
+    - name: Run LLaMA Server container
       docker_container:
         name: llama-server
-        image: qwen2.5-coder-7b
+        image: llama-server
         ports:
           - "8080:8080"
         state: started
-        restart_policy: always
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model
-- **Qwen**: A family of language models developed by Alibaba Cloud
-- **Docker**: An open-source platform for developing, shipping, and running applications
-- **Systemd**: A system and service manager for Linux operating systems
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation
+- **TLAs**: Three-letter acronyms used throughout the document.
+- **Mini-ITX**: A form factor for small computers, suitable for desktops and servers.
+- **Skylake**: A microarchitecture developed by Intel for x86-64 microprocessors.
+- **GDDR5X**: A type of graphics double data rate memory used in GPUs.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **LLaMA Server**: A software server for hosting and serving language models.
+- **Prometheus**: An open-source monitoring system and time series database.
+- **Grafana**: An open-source platform for monitoring and observability.
+
+This document provides a comprehensive overview of the `maynard-Z170N-Gaming-5` compute node, its architecture, configuration, and deployment details.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:15 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:53 AM EST.*
