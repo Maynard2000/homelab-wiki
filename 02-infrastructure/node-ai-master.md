@@ -45,23 +45,28 @@ The single service on this node:
 
 ### systemd Services
 
-- **raphael-web.service**: Manages the Raphael web UI service.
+The `ai-master` node runs the following systemd service:
+
+| Service Name | Description |
+|---|---|
+| `raphael-web.service` | Hosts the Raphael web UI for the homelab dashboard. |
 
 ### Playbooks
 
-- **orchestration.yml**: The main playbook that orchestrates the deployment and management of services across the homelab.
-- **inventory.yml**: Manages the inventory state and updates the inventory data.
+Ansible playbooks are used to manage the configuration and deployment of services on the `ai-master` node. The primary playbook is `deploy_ai_master.yml`, which ensures that the `raphael-web` service is installed and running.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **x86_64**: A 64-bit microprocessor architecture.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and instructions.
-- **OS**: Operating System, the software that manages computer hardware and software resources.
-- **Init system**: A process that initializes and manages other processes on a computer.
+- **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
+- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets and graphical applications.
+- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
+- **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
+- **Init system**: A process that initializes the system, starts essential services, and manages the startup and shutdown of the system.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
 - **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
-- **Inventory**: A list of all the hosts and their details that Ansible manages.
+- **Playbook**: A set of instructions written in YAML that defines a series of tasks to be executed by Ansible.
+- **Service**: A process or application that runs in the background and provides a specific function or set of functions to other applications or users.
+- **Drift**: The difference between the intended state and the actual state of a system, which can indicate issues with configuration management or system health.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:37 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:17 PM EST.*
