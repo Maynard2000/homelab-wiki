@@ -35,47 +35,62 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and running:
 
-1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense and sparse vectors. It runs on port `6333`.
-2. **Raphaël-RAG API**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
-3. **Llama Server**: A server for running the Qwen4-35B-A3B model. It runs on port `8080`.
+1. **Qdrant**: A vector database for efficient similarity search and clustering.
+   - **Port**: 6333
+   - **Unit**: qdrant.service
+   - **State**: enabled
+
+2. **Raphael-RAG API**: An API for retrieving and managing knowledge.
+   - **Port**: 8002
+   - **Unit**: raphael-rag.service
+   - **State**: enabled
+
+3. **Llama Server**: A server for hosting and serving the Qwen4-35B-A3B model.
+   - **Port**: 8080
+   - **Unit**: llama-server.service
+   - **State**: enabled
 
 ### Components
 
-- **Qwen4-35B-A3B Model**: A large language model capable of handling complex reasoning tasks. It is deployed on the `llama-server` service.
-- **RAG Pipeline**: A combination of Qdrant and raphaël-rag API, providing a knowledge retrieval backend for the model.
-- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces for vision tasks.
-- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson for better performance and efficiency.
+- **Qwen4-35B-A3B Model**: A large language model for deep reasoning tasks.
+- **RAG Pipeline**: A system for integrating vector databases and retrieval APIs.
+- **Docker**: Container runtime for managing and running services.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Qdrant**: Port `6333`
-- **Raphaël-RAG API**: Port `8002`
-- **Llama Server**: Port `8080`
+- **Qdrant**: 6333
+- **Raphael-RAG API**: 8002
+- **Llama Server**: 8080
 
-### systemd Services
+### systemd
 
 - **qdrant.service**: Manages the Qdrant vector database service.
-- **raphaël-rag.service**: Manages the raphaël-rag API service.
-- **llama-server.service**: Manages the Llama Server service for running the Qwen4-35B-A3B model.
+- **raphael-rag.service**: Manages the Raphael-RAG API service.
+- **llama-server.service**: Manages the Llama Server service.
 
 ### Playbooks
 
-- **setup-agx-orin.yml**: A playbook to configure the `agx-orin` node, including setting up static IP, installing necessary packages, and configuring network settings.
+- **setup-agx-orin.yml**: Configures the `agx-orin` node with static IP, updates packages, installs necessary tools, and sets up network interfaces.
+- **profile_infra.yaml**: Defines the inventory and configuration for the `agx-orin` node.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based development kit for AI and machine learning applications.
-- **aarch64**: ARM64 architecture, used in ARM-based systems.
+- **aarch64**: A 64-bit ARM architecture.
 - **NVIDIA Jetson AGX Orin**: The specific model of the Jetson AGX Orin Developer Kit.
-- **Orin (nvgpu)**: The NVIDIA GPU accelerator integrated into the Jetson AGX Orin.
+- **Orin (nvgpu)**: The GPU accelerator integrated into the Jetson AGX Orin.
 - **systemd**: A system and service manager for Linux operating systems.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **Qwen4-35B-A3B**: A large language model designed for deep reasoning tasks.
-- **RAG pipeline**: A combination of Qdrant and raphaël-rag API for efficient knowledge retrieval.
-- **Vision inference**: The process of using AI to interpret and understand visual data.
-- **ML offload**: The transfer of machine learning tasks to a more powerful device for better performance and efficiency.
+- **Qwen4-35B-A3B**: A large language model for deep reasoning tasks.
+- **RAG Pipeline**: A system for integrating vector databases and retrieval APIs.
+- **Qdrant**: A vector database for efficient similarity search and clustering.
+- **Raphael-RAG API**: An API for retrieving and managing knowledge.
+- **Llama Server**: A server for hosting and serving machine learning models.
+- **static IP**: A fixed IP address assigned to a device.
+- **nmcli**: A command-line tool for managing network connections in NetworkManager.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:16 PM EST.*
