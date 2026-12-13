@@ -37,142 +37,50 @@ This script classifies user prompts into one of three tiers:
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent** — Classifies the prompt into `REASONING`, `ACTION_AVAILABLE`, or `ACTION_MISSING`.
-- **Tool Matching** — Selects the appropriate tools from a registry based on the intent and prompt content.
+- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
+- **Tool Matching** — Selects tools from a registry based on the prompt's intent.
+- **Context History** — Decides whether to include context history in the prompt.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size, ensuring that the model does not exceed the available VRAM by limiting the amount of context history it can access.
+This script manages the context window size, ensuring that the prompt does not exceed the model's VRAM capacity:
+
+- **Window Size** — Adjusts the context window based on the prompt's length and complexity.
+- **Token Count** — Counts the number of tokens in the prompt to ensure it stays within the model's VRAM limits.
 
 ### runner.py — Prompt Dispatch
 
-This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection:
+This script dispatches the prompt to the appropriate model or tool:
 
-- **Model Dispatch** — Routes the prompt to the 14B or 32B+ model for reasoning and task execution.
-- **Tool Dispatch** — Invokes the selected tools to perform the requested actions.
+- **Model Selection** — Routes the prompt to the 3B router model for triage or the 14B/32B+ model for reasoning.
+- **Tool Execution** — Executes the selected tools and combines their outputs into a single response.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Router Triage** — `ROUTER_URL` (e.g., `http://localhost:8080`)
-- **RAG Index** — `RAG_URL` (e.g., `http://localhost:6333`)
+- **Router Model** — Exposes a REST API on `ROUTER_URL` for classification and tool matching.
+- **RAG Pipeline** — Exposes a REST API on `RAG_URL` for vector indexing and search.
 
 ### systemd
 
-The following systemd services manage the components:
-
-- **router_triage.service**
-  ```ini
-  [Unit]
-  Description=Router Triage Service
-  After=network.target
-
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/router_triage.py
-  Restart=always
-
-  [Install]
-  WantedBy=multi-user.target
-  ```
-
-- **capability_gate.service**
-  ```ini
-  [Unit]
-  Description=Capability Gate Service
-  After=network.target
-
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/capability_gate.py
-  Restart=always
-
-  [Install]
-  WantedBy=multi-user.target
-  ```
-
-- **history_budget.service**
-  ```ini
-  [Unit]
-  Description=History Budget Service
-  After=network.target
-
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/history_budget.py
-  Restart=always
-
-  [Install]
-  WantedBy=multi-user.target
-  ```
-
-- **runner.service**
-  ```ini
-  [Unit]
-  Description=Runner Service
-  After=network.target
-
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/runner.py
-  Restart=always
-
-  [Install]
-  WantedBy=multi-user.target
-  ```
-
-- **sync_rag.service**
-  ```ini
-  [Unit]
-  Description=Sync RAG Service
-  After=network.target
-
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/sync_rag.py
-  Restart=always
-
-  [Install]
-  WantedBy=multi-user.target
-  ```
+- **Router Service** — Runs `router_triage.py` and `capability_gate.py` as a systemd service.
+- **RAG Service** — Runs `sync_rag.py` as a systemd service.
 
 ### Playbooks
 
-The following Ansible playbooks automate the deployment and configuration:
-
-- **deploy.yml**
-  ```yaml
-  ---
-  - name: Deploy lab-runner components
-    hosts: localhost
-    tasks:
-      - name: Install dependencies
-        apt:
-          name:
-            - python3
-            - python3-pip
-          state: present
-
-      - name: Copy configuration files
-        copy:
-          src: /path/to/config
-          dest: /etc/lab-runner
-
-      - name: Start services
-        systemd:
-          name: "{{ item }}"
-          state: started
-          enabled: yes
-        loop:
-          - router_triage
-          - capability_gate
-          - history_budget
-          - runner
-          - sync_rag
-  ```
+- **Router Playbook** — Deploys and configures the router model and API.
+- **RAG Playbook** — Deploys and configures the RAG pipeline and API.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video Random Access Memory, a type of memory used in graphics processing units (GPUs) to store data for rendering.
-- **Qdrant** — A vector database designed for efficient similarity search and clustering of large datasets.
-- **RAG** — Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generative models to improve the quality of generated text.
-- **Ansible** — An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store data for rendering.
+- **Triage** — The process of sorting and prioritizing tasks or patients based on their urgency and severity.
+- **Intent** — The purpose or goal of a user's request or action.
+- **Tool Matching** — The process of selecting the appropriate tools or resources to fulfill a user's request.
+- **Context History** — The previous interactions or data that are relevant to a user's current request.
+- **Token Count** — The number of discrete units of text (usually words or subwords) in a prompt or response.
+- **REST API** — Representational State Transfer Application Programming Interface, a set of rules for building web services that allows for communication between different software systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:40 PM EST.*
