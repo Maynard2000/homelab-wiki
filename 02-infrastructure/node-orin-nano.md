@@ -39,55 +39,54 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
-| Otterwiki | 8080 | `otterwiki.service` |
+| OtterWiki | 8080 | `otterwiki.service` |
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
 | Service | Port | Description |
 |---|---|---|
 | NFS Server | 2049 | Network File System (NFS) service for file sharing. |
-| Qdrant | 6333 | Vector database for efficient similarity search. |
+| Qdrant | 6333 | Vector database for storing and querying embeddings. |
 | Raphael STT | 8001 | Speech-to-Text (STT) service for voice input. |
 | Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
-| Raphael Mapper | 8003 | Mapper service for data mapping and transformation. |
-| Otterwiki | 8080 | Wiki service for documentation and knowledge management. |
-| Raphael Router | 8085 | Router service for request routing and triage. |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service for voice output. |
+| Raphael Mapper | 8003 | Mapper service for managing and routing requests. |
+| OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
+| Raphael Router | 8085 | Router service for routing requests to appropriate handlers. |
+| Raphael TTS | 8880 | Text-to-Speech (TTS) service for generating audio output. |
 
-### systemd
+### Systemd
 
-All services are managed via systemd units. Here are some key units:
+Systemd services are managed for each component:
 
 - `nfs-kernel-server.service`: Manages the NFS server.
 - `qdrant.service`: Manages the Qdrant vector database.
 - `raphael-stt.service`: Manages the Raphael STT service.
 - `raphael-rag.service`: Manages the Raphael RAG service.
 - `raphael-mapper.service`: Manages the Raphael Mapper service.
-- `otterwiki.service`: Manages the Otterwiki service.
+- `otterwiki.service`: Manages the OtterWiki service.
 - `raphael-router.service`: Manages the Raphael Router service.
 - `raphael-tts.service`: Manages the Raphael TTS service.
 
 ### Playbooks
 
-Ansible playbooks are used for deployment and configuration. Here are some key playbooks:
+Playbooks are used for automation and deployment:
 
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on the orin-nano.
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, RAG, and TTS) on the orin-nano.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **NFS (Network File System)**: A protocol for sharing files between computers on a network.
-- **Qdrant**: An open-source vector database designed for efficient similarity search.
+- **Qdrant**: A vector database designed for efficient similarity search and clustering of dense vectors.
 - **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generative models to improve the quality of generated text.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to produce more accurate and contextually relevant responses.
 - **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **systemd**: A system and service manager for Linux operating systems.
+- **Systemd**: A system and service manager for Linux operating systems.
 - **Docker**: A platform for developing, shipping, and running applications in containers.
-
-These components and configurations ensure that the orin-nano efficiently handles the initial stages of the homelab pipeline, providing low-latency processing and serving as a robust foundation for further expansion and integration.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:54 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:35 PM EST.*
