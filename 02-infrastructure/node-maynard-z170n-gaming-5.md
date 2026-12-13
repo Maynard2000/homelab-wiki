@@ -31,102 +31,97 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelA-DIMM1 | Empty | — | — |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Both modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Skylake memory controller on this board without XMP. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
+Total installed RAM is **16 GB** (2 × 8 GB G.Skill F4-3200C16-8GTZ sticks running at 2133 MT/s). Two slots remain free for future expansion up to 64 GB. The DIMMs are rated for 3200 MT/s but clock down to 2133 MT/s, which is the native maximum supported by the Skylake memory controller on this Z170 platform without XMP profile support on the BIOS.
+
+### Role Classification
+
+The node carries two active roles and one planned:
+
+| Role | Status | Description |
+|---|---|---|
+| `tier-1-fast-tactician` | Active | Low-latency inference |
+| `bare-metal-inference` | Active | No containerization |
+| `code-scout` | Future | Automated code review |
+
+Both defined and detected roles match — **zero drift** — meaning the node's observed state aligns perfectly with operator intent.
+
+---
 
 ## Configuration & Components
 
-### Role Definitions
+### Service: llama-server
 
-The node carries two active roles, both defined and detected (no drift):
+The node runs a single service:
 
-- **`tier-1-fast-tactician`** — Fast, low-latency inference for tactical/coding tasks.
-- **`bare-metal-inference`** — Runs inference directly on hardware without containerization overhead.
+| Property | Value |
+|---|---|
+| Service name | `llama-server` |
+| Port | `8080` |
+| Systemd unit | Defined in inventory |
+| State | Enabled & running |
+| Loaded model | `qwen2.5-coder-7b` |
 
-One future role is registered:
-
-- **`code-scout`** — Planned; not yet active or detected.
-
-### Service Inventory
-
-The node runs a single defined service:
-
-| Service | Port | Unit | State |
-|---|---|---|---|
-| `llama-server` | 8080 | (per inventory) | enabled |
-
-The detected state confirms `llama-server` is **running** on port `8080`, serving the model `qwen2.5-coder-7b`. The loaded model mapping is:
-
-```
-:8080 -> qwen2.5-coder-7b
-```
-
-No future services are planned for this node (`future: []`).
+The `llama-server` process serves the `qwen2.5-coder-7b` model on port 8080. This is the same port convention used across the homelab's inference nodes (`agx-orin` also runs `llama-server` on 8080), providing a consistent API surface for clients.
 
 ### Drift Status
 
-The node's status is fully aligned:
+The node reports **no drift** across all dimensions:
 
-| Dimension | Defined | Detected | Drift |
-|---|---|---|---|
-| Status | active | active | none |
+- **Defined state:** active
+- **Detected state:** active
+- **Future state:** active
+- **Drift:** none
 
-No configuration drift has been detected. The defined intent and observed reality are in agreement.
-
-## Deployment & Wiring
-
-### Network Endpoint
-
-The node is registered in the IaC inventory with the following endpoint configuration:
-
-- **IP Address:** `192.168.1.103`
-- **SSH Port:** Per inventory variable (`${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`)
-- **FQDN:** Per inventory variable (`${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`)
-
-### Inference Service
-
-The `llama-server` service listens on **port 8080**, the same port used by `llama-server` on `agx-orin`. This is consistent across the homelab — each node runs its own LLM server on a standardized port, allowing clients to target different nodes by address while using the same port convention.
-
-The service is defined as `enabled` in the profile, meaning it starts automatically. The unit name is managed via inventory variables, keeping the systemd unit reference centralized.
-
-### IaC Registration
-
-The node is fully registered in `profile_infra.yaml` under the key `maynard-Z170N-Gaming-5`. Its hardware specs, roles, services, and status are all declared. The inventory snapshot date is **2026-12-03T13:50:21Z**, and the node's data is sourced from `~/homelab-iac/inventory.json`.
-
-Key inventory variables referenced for this node:
-
-- `ram_gb` — Total installed memory
-- `os` — Operating system
-- `init` — Init system (systemd)
-- `docker` — Docker availability
-- `services.llm.port` — LLM service port
-- `services.llm.unit` — systemd unit name
+This means every operator-defined role, service, and configuration matches what's actually running on the machine. The discovery pipeline confirms `llama-server` is running on port 8080 with the `qwen2.5-coder-7b` model loaded — exactly as declared.
 
 ### Comparison with Tier-2 Node
 
 | Attribute | maynard (Tier-1) | agx-orin (Tier-2) |
 |---|---|---|
-| Model served | qwen2.5-coder-7b | Qwen4-35B-A3B |
-| GPU | GTX 1080 Ti (11 GB) | Orin (nvgpu) |
-| Arch | x86_64 | aarch64 |
-| Extra services | None | qdrant, raphael-rag |
+| CPU | i7-6700K (x86_64) | Jetson AGX Orin |
+| GPU | GTX 1080 Ti (11 GB) | Orin nvgpu |
+| Model | qwen2.5-coder-7b | Qwen4-35B |
+| Services | llama-server | llama + qdrant + RAG |
+| Role | Fast tactician | Deep strategist |
 
-The Tier-1 node is leaner — a single-purpose inference endpoint — while the Tier-2 node also hosts vector database and RAG services alongside its LLM server.
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| Term | Definition |
-|---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
-| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference buffers. |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM, the current mainstream desktop memory standard. |
-| **MT/s** | Mega Transfers per second — measures memory data rate. |
-| **XMP** | Extreme Memory Profile — Intel's overclocking profile for RAM beyond JEDEC defaults. |
-| **LLM** | Large Language Model — a neural network trained on text for generation/completion tasks. |
-| **IaC** | Infrastructure as Code — managing servers through declarative, version-controlled files. |
-| **Drift** | The difference between defined (intended) configuration and detected (actual) state. |
-| **FQDN** | Fully Qualified Domain Name — a complete domain name identifying a specific host. |
-| **Skylake** | Intel's 6th-generation Core microarchitecture (2015–2016), used in the i7-6700K. |
-| **GDDR5X** | An enhanced variant of GDDR5 S
+The Tier-1 node trades model depth for speed. It runs a smaller, specialized model optimized for code tasks, while the Tier-2 node handles larger models for broader reasoning and also hosts the RAG pipeline (`raphael-rag` on port 8002) and vector database (`qdrant` on port 6333).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:48 AM EST.*
+
+## Deployment & Wiring
+
+### Network Endpoint
+
+| Property | Value |
+|---|---|
+| IP address | `192.168.1.103` |
+| SSH port | Defined in inventory |
+| FQDN | Defined in inventory |
+| Inference port | `8080` |
+
+The node is registered in the homelab inventory (`~/homelab-iac/inventory.json`) and referenced throughout `profile_infra.yaml` using variable interpolation (e.g., `${INVENTORY.maynard-Z170N-Gaming-5.ip}`). This keeps sensitive or mutable values in a single source of truth.
+
+### Systemd & Init
+
+The `llama-server` service is managed as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The node's init system is defined in inventory variables. As a bare-metal node (`bare-metal-inference` role), there is no container runtime layer — the inference server runs directly on the host OS.
+
+### Infrastructure as Code
+
+The node is fully declared in the homelab IaC repository (`~/homelab-iac`):
+
+- **Hardware profile:** `homelab-iac/hardware/maynard-z170n-gaming-5.yaml` — captures full hardware inventory including all 4 DIMM slots, BIOS version, and board details.
+- **Service & role profile:** `homelab-iac/profile_infra.yaml` — defines roles, services, expected state, and drift tracking.
+- **Inventory snapshot:** Last refreshed `2026-12-03T13:50:21Z`.
+
+The state semantics follow a three-tier model: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work excluded from drift calculations). This separation allows the homelab to track what *should* be running versus what *is* running, with planned additions not penalized as drift.
+
+### Client Access
+
+Clients reach the inference API at `192.168.1.103:8080`. The `qwen2.5-coder-7b` model is served via the llama-server HTTP API, compatible with OpenAI-style chat completion endpoints. Any homelab client or orchestrator can route code-generation requests to this node for fast turnaround.
+
+---
+
+## Learning Corner: Acronyms (
+
+---
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:28 AM EST.*
