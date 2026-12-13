@@ -24,117 +24,66 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here is an example snippet:
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the homelab's architecture.
 
-```json
-{
-  "ai-master": {
-    "ansible_host": "192.168.1.100",
-    "ansible_user": "admin"
-  },
-  "orin-nano": {
-    "ansible_host": "192.168.1.101",
-    "ansible_user": "admin"
-  },
-  "maynard-Z170N-Gaming-5": {
-    "ansible_host": "192.168.1.102",
-    "ansible_user": "admin"
-  },
-  "agx-orin": {
-    "ansible_host": "192.168.1.103",
-    "ansible_user": "admin"
-  }
-}
-```
+### Playbooks & Roles
 
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here is an example snippet:
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role handles the deployment and configuration of the GPU inference server, while the `raphael-router` role manages the router service. Playbooks are executed on the control plane node `ai-master` and apply the defined roles to the appropriate nodes.
 
-```yaml
-role_slots:
-  control_plane: ai-master
-  sensory_rag_hub: orin-nano
-  tier1_fast_tactician: maynard-Z170N-Gaming-5
-  tier2_deep_strategist: agx-orin
-
-services:
-  raphael_web: ai-master
-  raphael_router: orin-nano
-  llama_server: maynard-Z170N-Gaming-5
-  qdrant: orin-nano
-  nfs: orin-nano
-  deep_reasoning: agx-orin
-  rag_mirror: agx-orin
-  vision_ml_offload: agx-orin
-```
-
-## Deployment/Wiring (Ports, systemd, Playbooks)
-
-### Ports
-
-- **22** — SSH for remote access
-- **80** — HTTP for web services
-- **443** — HTTPS for secure web services
-- **8080** — Additional web services
-
-### systemd
-
-Systemd services are managed for each role. For example, the `raphael-web` service on `ai-master` is defined in `/etc/systemd/system/raphael-web.service`:
-
-```ini
-[Unit]
-Description=Raphael Web Service
-After=network.target
-
-[Service]
-User=admin
-Group=admin
-ExecStart=/usr/bin/python3 /home/admin/raphael-web/app.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### Playbooks
-
-Ansible playbooks are used to deploy and manage the infrastructure. For example, the `deploy_control_plane.yml` playbook:
+### Example Playbook
 
 ```yaml
 ---
-- name: Deploy Control Plane
-  hosts: ai-master
-  become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name: "{{ item }}"
-        state: present
-      loop:
-        - python3
-        - python3-pip
-        - nginx
+- name: Deploy GPU Inference Server
+  hosts: maynard-Z170N-Gaming-5
+  roles:
+    - llama-server
+```
 
-    - name: Copy application files
-      copy:
-        src: /home/admin/raphael-web/
-        dest: /opt/raphael-web/
+## Deployment & Wiring
 
-    - name: Start and enable raphael-web service
-      systemd:
-        name: raphael-web
-        state: started
-        enabled: yes
+### Ports & Services
+
+The homelab's infrastructure uses a variety of ports and services to communicate between nodes. Key services include:
+
+- **SSH** (22) — Secure shell for remote access.
+- **HTTP/HTTPS** (80/443) — Web traffic.
+- **NFS** (2049) — Network File System for shared storage.
+- **Qdrant** (6333) — Vector similarity search engine.
+
+### Systemd Services
+
+Systemd services are used to manage the homelab's infrastructure components. Key services include:
+
+- **raphael-web** — The control plane web interface.
+- **raphael-router** — The router service.
+- **llama-server** — The GPU inference server.
+
+### Playbooks & Deployment
+
+Playbooks are used to deploy and configure the homelab's infrastructure. Key playbooks include:
+
+- **deploy_infra.yml** — Deploys the entire infrastructure.
+- **update_roles.yml** — Updates the roles on all nodes.
+
+### Example Deployment Command
+
+```bash
+ansible-playbook -i inventory.json deploy_infra.yml
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
-- **Cluster 3-State Model**: A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
-- **Inventory**: A list of managed hosts and their properties.
-- **Profile**: A configuration file that defines the infrastructure and services.
-- **Role Slot**: A predefined role or function that a node can perform.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
+- **Ansible** — A configuration management and automation tool.
+- **Inventory** — A list of managed hosts and their attributes.
+- **Profile** — A configuration file that defines the desired state of the infrastructure.
+- **Role** — A self-contained set of tasks and handlers that can be reused across multiple playbooks.
+- **Playbook** — A script that defines a series of tasks to be executed on one or more hosts.
+- **Systemd** — A system and service manager for Linux operating systems.
+- **NFS** — A distributed file system protocol.
+- **Qdrant** — A vector similarity search engine.
+- **DRIFT** — A state indicating that the defined and detected states of a node diverge.
+- **SYNCED** — A state indicating that the defined and detected states of a node match.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:50 PM EST.*
