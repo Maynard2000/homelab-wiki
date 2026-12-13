@@ -24,88 +24,49 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 
 The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-### Playbooks & Components
+### Playbooks
 
-- **Playbooks Directory:** `~/homelab-iac/playbooks/`
-- **Inventory Files:**
-  - `~/homelab-iac/inventory.ini` for production nodes.
-  - `~/.hermes/inventories/sandbox/hosts.yml` for sandbox nodes.
-- **Playbook Examples:**
-  - `~/homelab-iac/playbooks/nginx.yml` for deploying Nginx.
-  - `~/homelab-iac/playbooks/docker-compose.yml` for managing Docker Compose services.
+Playbooks are stored in `~/homelab-iac/playbooks/` and are designed to handle various tasks such as installing software, configuring services, and deploying applications. Each playbook is associated with a specific inventory file.
 
-### Components
+### Roles
 
-- **Ansible Control Node:** `ai-master` (`192.168.1.102`)
-- **Managed Nodes:** `sandbox-pi` (`192.168.1.99`), `appliance-pi` (`192.168.1.167`), and others.
-- **Inventory Management:** YAML files for defining node groups and variables.
-- **Playbook Execution:** Using `ansible-playbook` command with appropriate inventory files.
+Roles are reusable components that encapsulate configuration and deployment logic. They are stored in `~/homelab-iac/roles/` and can be included in playbooks to simplify the management of complex configurations.
+
+### Handlers
+
+Handlers are tasks that are executed when a change occurs in a playbook. They are stored in `~/homelab-iac/handlers/` and are triggered by the `notify` keyword in playbooks.
 
 ## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22 (default)
-- **HTTP/HTTPS:** 80, 443
-- **Docker Registry:** 5000
-- **Container Registry:** 5001
+- **SSH:** 22
+- **HTTP:** 80
+- **HTTPS:** 443
+- **Nginx:** 8080
+- **Ansible:** 2222
 
-### Systemd Services
+### Systemd
 
-- **Nginx:** `nginx.service`
-- **Docker:** `docker.service`
-- **Docker Compose:** `docker-compose.service`
+Systemd services are managed using the `ansible.builtin.service` module. Playbooks in `~/homelab-iac/playbooks/` use this module to start, stop, and restart services.
 
-### Playbook Deployment
+### Playbooks
 
-1. **Prepare Inventory:**
-   ```bash
-   ansible -i ~/homelab-iac/inventory.ini all -m ping
-   ```
-
-2. **Run Playbook:**
-   ```bash
-   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml
-   ```
-
-3. **Check Playbook Execution:**
-   ```bash
-   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml --check --diff
-   ```
-
-### Deployment Steps
-
-1. **Stop Container:**
-   ```bash
-   docker-compose -f /opt/otterwiki/docker-compose.yml down
-   ```
-
-2. **Sync Data:**
-   ```bash
-   rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target-node:/opt/otterwiki/app-data/
-   ```
-
-3. **Update Playbooks:**
-   ```bash
-   ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
-   ```
-
-4. **Verify & Clean Up:**
-   ```bash
-   # Verify deployment
-   # Clean up old host
-   ```
+Playbooks are written in YAML and are located in `~/homelab-iac/playbooks/`. Each playbook is associated with a specific inventory file and is designed to handle a specific task.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that defines the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that contains a set of instructions for Ansible to execute.
-- **SSH:** A network protocol that provides secure encrypted communication between two computers.
+- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
+- **Playbook:** A YAML file that defines a series of tasks to be executed on one or more hosts.
+- **Role:** A reusable component that encapsulates configuration and deployment logic.
+- **Handler:** A task that is executed when a change occurs in a playbook.
 - **Systemd:** A system and service manager for Linux operating systems.
-- **Docker:** An open-source platform for developing, shipping, and running applications in containers.
-- **Docker Compose:** A tool for defining and running multi-container Docker applications.
-- **Rsync:** A utility for efficiently transferring and synchronizing files between hosts.
+- **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
+- **HTTP:** A protocol for transmitting data over the internet.
+- **HTTPS:** A protocol for transmitting data over the internet using SSL/TLS encryption.
+- **Nginx:** A high-performance web server and reverse proxy server.
+- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:48 AM EST.*
