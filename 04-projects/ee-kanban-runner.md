@@ -33,30 +33,29 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Configuration Files
 
-1. **`inventory.example.yml`** — Example inventory file to be copied and modified.
+1. **`inventory.example.yml`** — Example inventory file for Ansible.
 2. **`deploy.yml`** — Ansible playbook for deploying the platform.
-3. **`kanban-board.html`** — HTML file for the Kanban board user interface.
-4. **`server.js`** — Node.js server handling API requests and Kanban board logic.
-5. **`unit-tests.js`** — JavaScript file for running per-function unit tests.
-6. **`sandbox-qa.js`** — JavaScript file for rendering behavioral sandbox QA in `<iframe>`.
+3. **`kanban.py`** — Python script for the Kanban board backend.
+4. **`llm_runner.py`** — Python script for the AI task runner.
+5. **`static/`** — Directory containing static files for the Kanban UI.
+6. **`templates/`** — Directory containing Jinja2 templates for the Kanban UI.
 
 ### Components
 
-1. **Kanban Board** — Visual interface for managing tasks and workflows.
-2. **API Endpoints** — `/api/lint`, `/api/git/init`, `/api/project/archive` for server-side operations.
-3. **LLM Endpoint** — User-configurable endpoint for AI task execution.
-4. **Unit Tests** — Automated tests for individual functions.
-5. **Sandbox QA** — Behavioral tests rendered in an `<iframe>`.
+1. **Kanban Board UI** — A web-based Kanban board accessible via HTTP on port 8088.
+2. **Server-Side Linter** — A REST API endpoint (`/api/lint`) for linting HTML/JS files.
+3. **Git Repository Management** — REST API endpoints (`/api/git/init`, `/api/project/archive`) for managing per-project Git repositories.
+4. **LLM Task Runner** — A REST API endpoint for running tasks using an LLM endpoint provided by the user.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088** — Port for the Kanban board UI.
+- **8088** — HTTP port for the Kanban board UI.
 
 ### Systemd Service
 
-Create a systemd service file `ee-kanban.service`:
+Create a systemd service file (`/etc/systemd/system/ee-kanban.service`) to manage the platform:
 
 ```ini
 [Unit]
@@ -66,7 +65,8 @@ After=network.target
 [Service]
 User=youruser
 Group=yourgroup
-ExecStart=/usr/bin/node server.js
+WorkingDirectory=/path/to/ee-kanban
+ExecStart=/usr/bin/python3 kanban.py
 Restart=always
 
 [Install]
@@ -75,7 +75,7 @@ WantedBy=multi-user.target
 
 ### Ansible Playbook
 
-**`deploy.yml`**:
+The `deploy.yml` playbook automates the deployment process:
 
 ```yaml
 ---
@@ -83,27 +83,28 @@ WantedBy=multi-user.target
   hosts: all
   become: yes
   tasks:
-    - name: Copy inventory file
-      copy:
-        src: inventory.example.yml
-        dest: inventory.yml
-
     - name: Install dependencies
-      npm:
-        name: express, socket.io, openai
+      apt:
+        name:
+          - python3
+          - python3-pip
         state: present
 
     - name: Copy files to deploy target
       copy:
         src: "{{ item }}"
-        dest: /path/to/deploy
+        dest: "/path/to/ee-kanban/{{ item }}"
       loop:
-        - kanban-board.html
-        - server.js
-        - unit-tests.js
-        - sandbox-qa.js
+        - kanban.py
+        - llm_runner.py
+        - static/
+        - templates/
 
-    - name: Start service
+    - name: Install Python dependencies
+      pip:
+        requirements: requirements.txt
+
+    - name: Start and enable the service
       systemd:
         name: ee-kanban
         state: started
@@ -112,16 +113,14 @@ WantedBy=multi-user.target
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model — A type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
-- **EVT**: Engineering Validation Test — A phase in hardware development where the design is validated through testing.
-- **DVT**: Design Validation Test — A phase in hardware development where the design is validated through testing.
-- **PVT**: Production Validation Test — A phase in hardware development where the final product is validated through testing.
-- **Kanban**: A visual management system that helps teams manage work items and improve productivity.
-- **Ansible**: An automation tool for IT infrastructure management.
-- **Node.js**: A JavaScript runtime built on Chrome's V8 JavaScript engine.
-- **Express**: A web application framework for Node.js.
-- **Socket.IO**: A library that enables real-time, bidirectional and event-based communication between web browsers and servers.
-- **OpenAI**: A research organization focused on developing and advancing artificial intelligence.
+- **LLM** — Large Language Model: A type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
+- **Kanban** — A visual management system that helps teams manage work items and improve productivity.
+- **EVT** — Engineering Validation Test: The phase of hardware development where the design is validated through testing.
+- **DVT** — Design Validation Test: The phase of hardware development where the design is validated through testing.
+- **PVT** — Production Validation Test: The phase of hardware development where the final product is validated through testing.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **REST** — Representational State Transfer: A set of architectural constraints and protocols for building web services.
+- **Git** — A distributed version control system for tracking changes in source code during software development.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:25 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:06 PM EST.*
