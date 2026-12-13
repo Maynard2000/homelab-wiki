@@ -35,27 +35,26 @@ This script classifies user prompts into one of three tiers:
 
 ### capability_gate.py — Intent & Tool Matching
 
-This script determines the appropriate tools and whether the prompt requires context history:
-
-- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
-- **Tool Matching** — Selects the appropriate tool from the `REGISTRY` based on the intent and prompt content.
+This script determines the appropriate tools and whether the prompt requires context history. It uses the 3B router model to classify the intent and then matches the intent with available tools.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size, ensuring that the prompt does not exceed the model's VRAM limits.
+This script manages the context window size, ensuring that the model does not exceed the available VRAM by limiting the amount of context history it can process.
 
 ### runner.py — Prompt Dispatch
 
-This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection.
+This script dispatches the prompt to the appropriate model or tool based on the classification and tool matching results.
 
-## 3. Deployment & Wiring
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via HTTP/HTTPS.
-- **RAG_URL** — The endpoint for the Qdrant vector index, typically accessible via HTTP/HTTPS.
+- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via a web server or API gateway.
+- **RAG_URL** — The endpoint for the Qdrant vector index, used by the RAG pipeline.
 
-### systemd Services
+### systemd
+
+The following systemd services are used to manage the components:
 
 - **router_triage.service** — Manages the `router_triage.py` script.
 - **capability_gate.service** — Manages the `capability_gate.py` script.
@@ -65,17 +64,18 @@ This script dispatches the prompt to the appropriate model or tool based on the 
 
 ### Playbooks
 
-- **deploy.yml** — Deploys the Capability Gate and RAG pipeline components.
-- **update.yml** — Updates the Capability Gate and RAG pipeline components.
-- **rollback.yml** — Rolls back the Capability Gate and RAG pipeline components.
+Ansible playbooks are used to deploy and manage the components. The following playbooks are used:
+
+- **deploy.yml** — Deploys the components to the lab-runner server.
+- **update.yml** — Updates the components to the latest version.
+- **restart.yml** — Restarts the components to apply changes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used in graphics processing units to store images and other data.
-- **Qdrant** — An open-source vector database designed for efficient similarity search and clustering of dense vectors.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models, including chat completions and model management.
-- **systemd** — A system and service manager for Linux operating systems, providing a framework for starting, stopping, and managing system services.
-- **playbook** — A script or set of instructions used in configuration management tools like Ansible to automate the deployment and management of software and infrastructure.
+- **VRAM** — Video RAM, a type of memory used to store images and other data that is displayed on a computer screen.
+- **Qdrant** — A vector search engine that allows for efficient retrieval of grounded answers from a vector index.
+- **Ansible** — An open-source automation tool that simplifies the deployment and management of infrastructure.
+- **systemd** — A system and service manager for Linux operating systems, used to manage the components as services.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:35 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:15 PM EST.*
