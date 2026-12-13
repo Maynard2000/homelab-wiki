@@ -33,13 +33,15 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 
 ## Configuration & Components
 
-### Software Configuration
+### Operating System
 
-The node runs a minimal Linux distribution optimized for inference tasks. Key components include:
+The node runs a custom-built Linux distribution tailored for inference tasks. This distribution includes the necessary libraries and tools for running the `qwen2.5-coder-7b` model efficiently.
 
-- **Docker**: Containerizes the inference service.
-- **LLaMA Server**: Hosts the `qwen2.5-coder-7b` model for code generation.
-- **Systemd**: Manages services and ensures they start on boot.
+### Software Components
+
+- **Docker**: Containerizes the inference workload, ensuring isolation and resource management.
+- **LLaMA Server**: Hosts the `qwen2.5-coder-7b` model, providing an API for inference requests.
+- **NVIDIA Drivers**: Ensures optimal performance of the GTX 1080 Ti GPU.
 
 ### Services
 
@@ -51,25 +53,28 @@ The node runs a minimal Linux distribution optimized for inference tasks. Key co
 
 ### Ports
 
-- **8080**: LLaMA Server for code generation.
+- **SSH**: 22 (for remote management)
+- **LLaMA Server**: 8080 (for inference requests)
 
 ### Systemd
 
-- **llama-server.service**: Manages the LLaMA Server service.
+The node uses `systemd` to manage services. The `llama-server.service` is configured to start automatically at boot and is currently running.
 
 ### Playbooks
 
-- **deploy-maynard.yml**: Automates the deployment and configuration of the node.
+Playbooks are used for automating the deployment and configuration of the node. The `deploy-maynard-Z170N-Gaming-5.yml` playbook handles the installation of necessary software, configuration of services, and setting up Docker containers.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **CPU**: Central Processing Unit — the brain of the computer.
-- **GPU**: Graphics Processing Unit — specialized for parallel processing tasks.
-- **RAM**: Random Access Memory — temporary storage for data.
-- **BIOS**: Basic Input/Output System — firmware that initializes hardware.
-- **Docker**: Containerization platform that packages applications.
-- **Systemd**: System and service manager for Linux.
-- **LLaMA Server**: A server that hosts language models for inference tasks.
+- **TLAs**: Terms of Acronym
+- **LLaMA**: Large Language Model Meta AI
+- **Qwen**: A specific model name, likely a variant of LLaMA
+- **Docker**: An open-source platform that automates the deployment of applications inside software containers
+- **systemd**: A system and service manager for Linux operating systems
+- **BIOS**: Basic Input/Output System, the firmware that initializes and controls a computer's hardware components
+- **Mini-ITX**: A form factor for small computers, designed for space efficiency
+- **DDR4**: A type of dynamic random-access memory (RAM) used in computers and servers
+- **GDDR5X**: A type of graphics double data rate memory used in graphics processing units (GPUs)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:52 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:33 PM EST.*
