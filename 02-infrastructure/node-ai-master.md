@@ -49,22 +49,21 @@ The single service on this node:
 
 ### Playbooks
 
-- **main.yml**: The main playbook that orchestrates the configuration and deployment of the homelab.
-- **roles/ansible-orchestrator/tasks/main.yml**: Tasks specific to the Ansible orchestrator role.
-- **roles/control-plane/tasks/main.yml**: Tasks specific to the control plane role.
+- **orchestration.yml**: Main playbook for orchestrating tasks across the homelab.
+- **inventory.yml**: Manages the inventory state and updates the inventory file.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **x86_64**: A 64-bit microprocessor architecture.
-- **GPU**: Graphics Processing Unit, used for parallel computing.
-- **RAM**: Random Access Memory, used for temporary data storage.
-- **OS**: Operating System, the software that manages computer hardware and software resources.
-- **Init system**: The process that starts other processes when the system boots up.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications.
-- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
-- **Playbook**: A set of instructions that Ansible uses to configure and manage systems.
-- **Service**: A process that runs in the background and provides a specific function.
+- **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
+- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets and rendering graphics.
+- **RAM**: Random Access Memory, the temporary storage used by a computer to store data and programs that are currently being used.
+- **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
+- **Init system**: A process that initializes the system and starts other processes.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
+- **Ansible**: An automation tool that automates application deployment, configuration management, and application orchestration.
+- **Playbook**: A set of instructions that Ansible uses to automate a task.
+- **Inventory**: A list of managed hosts and their associated variables.
 - **Drift**: The difference between the intended state and the actual state of a system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:18 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:59 PM EST.*
