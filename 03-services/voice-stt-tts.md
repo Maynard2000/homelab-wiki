@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
+- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, DSP settings, and API URLs.
 
 ### Deployment & Wiring
 
@@ -33,21 +33,20 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX, on AGX Orin)
-- **TTS (training)**: Not exposed, runs on Orin Nano
+- **TTS (legacy)**: `8880` (Piper ONNX on AGX Orin)
 
 #### Systemd Services
 
-- **Kokoro TTS**: Managed by `raphael-tts.service`
-- **Faster-Whisper STT**: Managed by `faster-whisper-stt.service`
-- **GPT-SoVITS Training**: Managed by `gpt-sovits-backend.service`
+- **Kokoro-82M ONNX**: Managed by `raphael-tts.service`
+- **Faster-Whisper**: Managed by `faster-whisper.service`
+- **GPT-SoVITS**: Managed by `gpt-sovits-backend.service`
 
 #### Playbooks
 
-- **Deploy TTS on Orin Nano**: `deploy_raphael_tts_alpine.yml`
-- **Deploy TTS on Ubuntu Node**: `deploy_raphael_tts_ubuntu.yml`
-- **Migrate Fine-Tuned Voice Model**: `migrate-raphael-voice.yml`
-- **Nightly TTS Training**: `nightly-tts-train.yml`
+- **deploy_raphael_tts_alpine.yml**: Deploys Kokoro-82M ONNX and Faster-Whisper on Alpine Linux.
+- **deploy_raphael_tts_ubuntu.yml**: Deploys Kokoro-82M ONNX and Faster-Whisper on Ubuntu.
+- **migrate-raphael-voice.yml**: Exports a fine-tuned ONNX model from the ThinkPad P53.
+- **nightly-tts-train.yml**: Configures and runs nightly training for GPT-SoVITS.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -56,34 +55,10 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **ONNX**: Open Neural Network Exchange
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
+- **GPU**: Graphics Processing Unit, a specialized electronic circuit designed to rapidly process all kinds of graphical data, making it a vital component in modern computing.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (high-performance
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:43 PM EST.*
