@@ -33,72 +33,94 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Configuration Files
 
-1. **inventory.example.yml** — Copy this file to `inventory.yml` and set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
-2. **deploy.yml** — Ansible playbook for deploying the platform.
-3. **kanban-board.html** — HTML file for the Kanban board UI.
-4. **server.js** — Node.js server handling HTTP requests and interacting with Git repositories.
-5. **lint.js** — Server-side HTML/JS linter.
-6. **git-init.js** — Initializes per-project Git repositories.
-7. **archive.js** — Handles project archiving.
-8. **llm-proxy.js** — Proxies requests to the user-configured LLM endpoint.
+1. **`inventory.example.yml`** — Example inventory file for Ansible. Copy and modify this file to `inventory.yml` with your specific settings.
+   ```yaml
+   all:
+     hosts:
+       ee-runner:
+         ansible_host: 192.168.1.100
+         ansible_user: user
+         kanban_port: 8088
+         workspace_path: /home/user/workspace
+   ```
+
+2. **`deploy.yml`** — Ansible playbook to deploy the platform. Ensure you have the necessary roles and dependencies installed.
 
 ### Components
 
-- **Kanban Board**: Visual interface for managing tasks and workflows.
-- **Server**: Node.js server handling HTTP requests and interacting with Git repositories.
-- **Linting**: Server-side HTML/JS linter to ensure code quality.
-- **Git Management**: Initializes and manages per-project Git repositories.
-- **Archiving**: Handles project archiving and state management.
-- **LLM Proxy**: Proxies requests to the user-configured LLM endpoint for AI-driven task execution.
+- **Kanban UI**: A web-based Kanban board accessible via HTTP on port `8088`.
+- **API Endpoints**:
+  - `/api/lint`: Server-side HTML/JS linter.
+  - `/api/git/init`: Initializes per-project Git repositories.
+  - `/api/project/archive`: Archives projects.
+- **LLM Endpoint**: User-configurable OpenAI-compatible language model endpoint.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: HTTP port for the Kanban board UI.
-- **22**: SSH port for Ansible deployment.
+- **8088**: HTTP port for the Kanban UI.
 
-### Systemd Services
+### Systemd Service
 
-1. **ee-kanban.service** — Manages the Node.js server.
-2. **ee-lint.service** — Manages the server-side HTML/JS linter.
-3. **ee-git-init.service** — Manages the Git repository initialization.
-4. **ee-archive.service** — Manages project archiving.
-5. **ee-llm-proxy.service** — Manages the LLM proxy service.
+Create a systemd service to manage the deployment:
 
-### Ansible Playbooks
+```ini
+[Unit]
+Description=EE Kanban + Agnostic AI Runner
+After=network.target
 
-1. **inventory.yml**: Configuration file for Ansible inventory.
-2. **deploy.yml**: Ansible playbook for deploying the platform.
+[Service]
+User=user
+Group=group
+WorkingDirectory=/path/to/ee-runner
+ExecStart=/usr/bin/python3 -m http.server 8088
+Restart=always
 
-### Example Deployment
+[Install]
+WantedBy=multi-user.target
+```
 
-1. **Copy Configuration File**:
-   ```bash
-   cp inventory.example.yml inventory.yml
+### Playbooks
+
+1. **`deploy.yml`** — Deploys the platform using Ansible.
+   ```yaml
+   ---
+   - name: Deploy EE Kanban + Agnostic AI Runner
+     hosts: ee-runner
+     become: yes
+     tasks:
+       - name: Copy configuration files
+         copy:
+           src: inventory.example.yml
+           dest: inventory.yml
+       - name: Initialize Git repositories
+         command: "{{ workspace_path }}/ee-runner/scripts/init_git.sh"
+       - name: Start Kanban UI
+         systemd:
+           name: ee-runner
+           state: started
+           enabled: yes
    ```
 
-2. **Set Configuration**:
-   Edit `inventory.yml` to set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
-
-3. **Run Deployment**:
+2. **`init_git.sh`** — Script to initialize per-project Git repositories.
    ```bash
-   ansible-playbook -i inventory.yml deploy.yml
+   #!/bin/bash
+   WORKSPACE="/home/user/workspace"
+   cd $WORKSPACE/ee-runner
+   git init
+   git add .
+   git commit -m "Initial commit"
    ```
-
-4. **Access Kanban Board**:
-   Open `http://<ansible_host>:8088` in your browser.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **EVT**: Engineering Validation Test
-- **DVT**: Design Validation Test
-- **PVT**: Production Validation Test
-- **LLM**: Large Language Model
-- **Ansible**: Configuration management tool
-- **Kanban**: Visual workflow management system
-- **Git**: Distributed version control system
-- **LLM-agnostic**: Not tied to a specific LLM, compatible with any OpenAI-compatible endpoint
+- **LLM**: Large Language Model — A type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
+- **EVT**: Engineering Validation Test — A phase in the hardware development process where the design is validated through testing.
+- **DVT**: Design Validation Test — A phase in the hardware development process where the design is validated through testing.
+- **PVT**: Production Validation Test — A phase in the hardware development process where the final product is validated through testing.
+- **Kanban**: A visual management system that helps teams manage work items and improve productivity.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:13 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:54 PM EST.*
