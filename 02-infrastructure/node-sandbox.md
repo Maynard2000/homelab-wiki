@@ -98,7 +98,7 @@ The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
 
 ### Services
 
-The `enable_sandbox_services.yml` playbook configures and starts necessary services:
+The `enable_sandbox_services.yml` playbook enables and starts necessary services:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -132,38 +132,40 @@ The `enable_sandbox_services.yml` playbook configures and starts necessary servi
       changed_when: false
 ```
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: Used by the Nginx web server.
-- **8002**: Used by the Raphaël RAG service.
-- **6333**: Used by the Qdrant service.
-- **8080**: Used by the LLaMA server.
+- **8088**: Nginx web server
+- **8080**: Llama server
+- **6333**: Qdrant vector database
+- **8002**: Raphael-RAG service
 
-### systemd
+### Systemd
 
-- **overlayroot.service**: Manages the `overlayroot` configuration.
-- **docker.service**: Manages the Docker daemon.
-- **smbd.service**: Manages the Samba daemon.
-- **ee-kanban-web.service**: Manages the static web server for Kanban.
+- **docker.service**: Manages Docker containers
+- **smbd.service**: Manages Samba file sharing
+- **ee-kanban-web.service**: Manages the Kanban web server
 
 ### Playbooks
 
-- **sandbox-immutable.yml**: Configures the immutable root filesystem.
-- **setup_sandbox_ssd.yml**: Formats and mounts the USB SSD.
-- **enable_sandbox_services.yml**: Enables and starts necessary services.
-- **deploy_ee_kanban_sandbox.yml**: Configures authenticated Samba and web server for Kanban.
+- **deploy_ee_kanban_sandbox.yml**: Configures authenticated Samba and web server
+- **enable_sandbox_services.yml**: Enables and starts necessary services
+- **fix_sandbox_usb_quirk.yml**: Fixes USB storage quirks
+- **sandbox-immutable.yml**: Configures immutable root filesystem
+- **sandbox_nginx.yml**: Deploys and verifies Nginx
+- **setup_sandbox_ssd.yml**: Formats and mounts USB SSD
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling immutable root filesystems.
-- **tmpfs**: A temporary filesystem that resides in volatile memory (RAM), providing a temporary storage solution.
+- **overlayroot**: A package that allows creating a writable overlay on top of a read-only root filesystem, enabling immutable root filesystems.
+- **tmpfs**: A temporary filesystem that stores data in volatile memory (RAM), which is lost when the system reboots.
 - **SSD**: Solid-state drive, a type of non-volatile storage device that uses solid-state memory to store data persistently.
-- **USB**: Universal Serial Bus, a standard interface for connecting devices to computers.
-- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS networking protocol.
-- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background and starts, stops, and manages services.
+- **USB**: Universal Serial Bus, a standard interface that allows devices to communicate with a computer.
+- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
+- **Docker**: An open-source platform that automates the deployment, scaling, and management of applications using containers.
+- **systemd**: A system and service manager for Linux operating systems, designed to replace the traditional SysV init system.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:45 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:26 PM EST.*
