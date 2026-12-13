@@ -98,7 +98,7 @@ The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
 
 ### Services
 
-The `enable_sandbox_services.yml` playbook enables and starts necessary services:
+The `enable_sandbox_services.yml` playbook configures and starts necessary services:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -132,96 +132,36 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
       changed_when: false
 ```
 
-### Web Server
-
-The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share and a static web server:
-
-```yaml
-- name: Configure Authenticated Samba & Web Server on Sandbox
-  hosts: sandbox
-  become: true
-  vars:
-    workspace_dir: /srv/ee-workspace
-    web_port: 8088
-
-  tasks:
-    - name: Configure authenticated Samba share for maynard
-      ansible.builtin.blockinfile:
-        path: /etc/samba/smb.conf
-        marker: "# {mark} ANSIBLE MANAGED EE-WORKSPACE"
-        block: |
-          [ee-workspace]
-             path = {{ workspace_dir }}
-             browseable = yes
-             writable = yes
-             guest ok = no
-             valid users = maynard
-             force user = maynard
-             create mask = 0664
-             directory mask = 0775
-      notify: Restart smbd
-
-    - name: Create systemd static web service for Kanban HTML
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/ee-kanban-web.service
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=EE Kanban Static Web Server
-          After=network.target
-
-          [Service]
-          User=maynard
-          WorkingDirectory={{ workspace_dir }}/web
-          ExecStart=/usr/bin/python3 -m http.server {{ web_port }}
-          Restart=always
-
-          [Install]
-          WantedBy=multi-user.target
-      notify: Reload and start web
-
-  handlers:
-    - name: Restart smbd
-      ansible.builtin.service:
-        name: smbd
-        state: restarted
-
-    - name: Reload and start web
-      ansible.builtin.systemd:
-        name: ee-kanban-web
-        enabled: true
-        state: restarted
-        daemon_reload: true
-```
-
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Samba**: 137, 138, 139, 445
-- **HTTP Server**: 8088
-- **Docker**: 2375, 2376
+- **Overlayroot**: No specific port, but uses `/etc/overlayroot.conf` for configuration.
+- **Samba**: Port 445 (TCP) for SMB/CIFS file sharing.
+- **Web Server**: Port 8088 (HTTP) for serving static files.
 
-### Systemd Services
+### systemd
 
-- `overlayroot.service`: Manages the `overlayroot` configuration.
-- `docker.service`: Manages Docker containers.
-- `smbd.service`: Manages the Samba service.
-- `ee-kanban-web.service`: Manages the static web server for Kanban.
+- **overlayroot**: Managed by `overlayroot` package.
+- **Docker**: Managed by `systemd` service.
+- **Samba**: Managed by `systemd` service.
 
 ### Playbooks
 
-- `sandbox-immutable.yml`: Configures the immutable root filesystem.
-- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
-- `enable_sandbox_services.yml`: Enables and starts necessary services.
-- `deploy_ee_kanban_sandbox.yml`: Configures an authenticated Samba share and a static web server.
+- **sandbox-immutable.yml**: Configures immutable root filesystem.
+- **setup_sandbox_ssd.yml**: Formats and mounts USB SSD.
+- **enable_sandbox_services.yml**: Enables and starts Docker and Samba services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling the creation of an immutable root filesystem.
-- **tmpfs**: A temporary filesystem that resides in memory, providing a fast, temporary storage solution.
-- **USB SSD**: A solid-state drive connected via USB, providing high-speed storage.
-- **Samba**: A software suite that implements the SMB
+- **overlayroot**: A tool that creates a writable overlay on top of a read-only root filesystem, allowing for persistent changes while maintaining an immutable base image.
+- **tmpfs**: Temporary file storage in memory, which is lost when the system reboots.
+- **ext4**: A widely used file system for Linux, known for its reliability and performance.
+- **UUID**: Universally Unique Identifier, used to identify storage devices.
+- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocols.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
+- **systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:07 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:48 PM EST.*
