@@ -38,73 +38,51 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Network Configuration
+### Networking
 
-`worker-01` is configured to boot over the network using PXE. The network settings are defined in the inventory file and injected into the node at boot time.
+The node is configured to boot over the network using PXE. It has a fixed IP address and a hostname.
 
 | Property | Value |
 |---|---|
 | IP Address | `${INVENTORY.worker-01.ip}` |
-| Subnet Mask | `${INVENTORY.worker-01.subnet_mask}` |
-| Gateway | `${INVENTORY.worker-01.gateway}` |
-| DNS Servers | `${INVENTORY.worker-01.dns_servers}` |
+| Hostname | `worker-01` |
+| FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Role Configuration
+### Roles & Services
 
-The node's role is defined as `diskless-alpine-worker`, indicating that it is a minimal compute node without persistent storage. The future role is `seaweedfs-volume`, indicating that the node will be used for distributed object storage.
+The node has a defined role of `diskless-alpine-worker` and a future role of `seaweedfs-volume`. It currently has no defined or detected services.
 
 | Role | Status |
 |---|---|
-| Defined Role | diskless-alpine-worker |
-| Detected Role | diskless-alpine-worker |
-| Future Role | seaweedfs-volume |
+| diskless-alpine-worker | Defined |
+| seaweedfs-volume | Future |
 
-### Service Configuration
-
-The node currently has no defined or detected services. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
-
-| Service | Status |
-|---|---|
-| Defined Services | [] |
-| Detected Services | [] |
-| Future Services | [] |
-
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment & Wiring
 
 ### Ports
 
-The node does not have any defined ports. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
+The node has no defined services, so it does not require any specific ports.
 
-| Port | Service |
-|---|---|
-| None | None |
+### Systemd
 
-### systemd
-
-The node does not have any defined systemd services. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
-
-| Service | Unit | State |
-|---|---|---|
-| None | None | None |
+The node uses `systemd` for service management. There are no defined services, so there are no systemd units to manage.
 
 ### Playbooks
 
-The node does not have any defined playbooks. It is a bare compute resource, ready to accept workloads as the cluster's needs evolve.
+The node is managed using Ansible playbooks. The `profile_infra.yaml` file is used to define the node's configuration, and the `worker-01` playbook is used to deploy the node.
 
 | Playbook | Description |
 |---|---|
-| None | None |
+| profile_infra.yaml | Defines the node's configuration |
+| worker-01 | Deploys the node |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot an operating system from a network server.
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **Diskless**: A system that does not have a local hard drive, relying instead on network storage or ephemeral storage.
-- **Stateless**: A system that does not store data locally, making it easy to scale and maintain.
-- **Drift**: The difference between the defined state of a system and its actual state, indicating that the system has changed in an unintended way.
-- **Inventory**: A list of all the hardware and software assets in a system, used to manage and provision resources.
-- **Profile**: A set of configuration files that define the desired state of a system.
-- **IAC (Infrastructure as Code)**: A method of managing infrastructure using code, allowing for automation, version control, and collaboration.
+- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot an operating system from a network server.
+- **RAM (Random Access Memory)**: Temporary storage used by a computer to hold data and instructions that are currently being used.
+- **Drift**: The difference between the defined state of a system and its actual state, which can indicate issues or misconfigurations.
+- **Unreachable**: Indicates that the system is not responding to network requests, which can be due to network issues or the system being down.
+- **Future**: Refers to planned work or changes that are not yet implemented, which can help in anticipating and preparing for future needs.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:42 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:21 AM EST.*
