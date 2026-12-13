@@ -45,13 +45,12 @@
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor designed to handle graphical processing tasks.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
+- **GPU**: Graphics Processing Unit - A specialized processor for rendering graphics and performing complex calculations.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
 - **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two networked computers.
-- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols used for transmitting data over the World Wide Web.
+- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols used for transmitting data over the internet.
 - **systemd**: A system and service manager for Linux operating systems.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
-- **TLA**: Three-Letter Acronym - A term used to refer to a three-letter acronym.
 
 ## RAG Knowledge Hits
 
@@ -70,18 +69,18 @@ nodes:
   maynard-Z170N-Gaming-5:
     registered: true
     endpoint:
-      address: 192.168.1.103
-      ssh_port: 22
-      fqdn: maynard-Z170N-Gaming-5.local
+      address: ${INVENTORY.maynard-Z170N-Gaming-5.ip}
+      ssh_port: ${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}
+      fqdn: ${INVENTORY.maynard-Z170N-Gaming-5.fqdn}
     hardware_specs:
       model: maynard-Z170N-Gaming-5
       arch: x86_64
       cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-      memory_gb: 8
+      memory_gb: ${INVENTORY.maynard-Z170N-Gaming-5.ram_gb}
       accelerator: NVIDIA GeForce GTX 1080 Ti
-      os: Ubuntu 22.04
-      init: systemd
-      docker: true
+      os: ${INVENTORY.maynard-Z170N-Gaming-5.os}
+      init: ${INVENTORY.maynard-Z170N-Gaming-5.init}
+      docker: ${INVENTORY.maynard-Z170N-Gaming-5.docker}
     roles:
       defined:
       - tier-1-fast-tactician
@@ -94,12 +93,12 @@ nodes:
     services:
       defined:
       - name: llama-server
-        port: 8080
-        unit: llama-server.service
+        port: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}
+        unit: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}
         state: enabled
       detected:
       - name: llama-server
-        port: 8080
+        port: '8080'
         state: running
         model: qwen2.5-coder-7b
       future: []
@@ -117,18 +116,18 @@ nodes:
 maynard-Z170N-Gaming-5:
   registered: true
   endpoint:
-    address: 192.168.1.103
-    ssh_port: 22
-    fqdn: maynard-Z170N-Gaming-5.local
+    address: ${INVENTORY.maynard-Z170N-Gaming-5.ip}
+    ssh_port: ${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}
+    fqdn: ${INVENTORY.maynard-Z170N-Gaming-5.fqdn}
   hardware_specs:
     model: maynard-Z170N-Gaming-5
     arch: x86_64
     cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-    memory_gb: 8
+    memory_gb: ${INVENTORY.maynard-Z170N-Gaming-5.ram_gb}
     accelerator: NVIDIA GeForce GTX 1080 Ti
-    os: Ubuntu 22.04
-    init: systemd
-    docker: true
+    os: ${INVENTORY.maynard-Z170N-Gaming-5.os}
+    init: ${INVENTORY.maynard-Z170N-Gaming-5.init}
+    docker: ${INVENTORY.maynard-Z170N-Gaming-5.docker}
   roles:
     defined:
     - tier-1-fast-tactician
@@ -141,12 +140,12 @@ maynard-Z170N-Gaming-5:
   services:
     defined:
     - name: llama-server
-      port: 8080
-      unit: llama-server.service
+      port: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}
+      unit: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}
       state: enabled
     detected:
     - name: llama-server
-      port: 8080
+      port: '8080'
       state: running
       model: qwen2.5-coder-7b
     future: []
@@ -164,46 +163,14 @@ maynard-Z170N-Gaming-5:
 maynard-Z170N-Gaming-5:
   registered: true
   endpoint:
-    address: 192.168.1.103
-    ssh_port: 22
-    fqdn: maynard-Z170N-Gaming-5.local
+    address: ${INVENTORY.maynard-Z170N-Gaming-5.ip}
+    ssh_port: ${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}
+    fqdn: ${INVENTORY.maynard-Z170N-Gaming-5.fqdn}
   hardware_specs:
     model: maynard-Z170N-Gaming-5
     arch: x86_64
     cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-    memory_gb: 8
-    accelerator: NVIDIA GeForce GTX 1080 Ti
-    os: Ubuntu 22.04
-    init: systemd
-    docker: true
-  roles:
-    defined:
-    - tier-1-fast-tactician
-    - bare-metal-inference
-    detected:
-    - tier-1-fast-tactician
-    - bare-metal-inference
-    future:
-    - code-scout
-  services:
-    defined:
-    - name: llama-server
-      port: 8080
-      unit: llama-server.service
-      state: enabled
-    detected:
-    - name: llama-server
-      port: 8080
-      state: running
-      model: qwen2.5-coder-7b
-    future: []
-  status:
-    defined: active
-    detected: active
-    future: active
-    drift: none
-    loaded_models:
-    - :8080 -> qwen2.5-coder-7b
+    memory_gb: ${INVENTORY.maynard
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:18 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:59 PM EST.*
