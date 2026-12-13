@@ -43,29 +43,24 @@ The single service on this node:
 
 ### Ports
 
-- **8090**: `raphael-web` service
+- **Port 8090**: `raphael-web` service, accessible from the local network.
 
-### Systemd
+### Systemd Services
 
-- **raphael-web.service**: Manages the `raphael-web` service.
+- **raphael-web.service**: Manages the `raphael-web` service, ensuring it starts automatically and runs continuously.
 
 ### Playbooks
 
-- **orchestration.yml**: Main playbook for orchestrating the homelab.
-- **inventory.yml**: Manages the inventory state and roles.
-- **deploy.yml**: Deploys services across the homelab.
+- **Orchestration Playbooks**: Located in `~/homelab-iac/playbooks/orchestration/`, these playbooks manage the configuration and deployment of services across the homelab.
+- **Inventory Management**: Playbooks in `~/homelab-iac/playbooks/inventory/` ensure that the inventory state is up-to-date and that all nodes are correctly configured.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for rendering graphics and performing complex calculations.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
-- **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init system**: A process that manages the startup and shutdown of a computer system.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
-- **Ansible**: An automation tool that simplifies the deployment and management of applications across multiple systems.
-- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
-- **Inventory**: A list of all the systems that Ansible manages, along with their properties and roles.
+- **x86_64**: A 64-bit microprocessor architecture commonly used in servers, workstations, and personal computers.
+- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets, such as in machine learning and AI inference.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **Systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background and starts, stops, and manages system services.
+- **Inventory**: A list of all the resources in a homelab, including servers, storage, and network devices, used to manage and automate their configuration and deployment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:19 AM EST.*
