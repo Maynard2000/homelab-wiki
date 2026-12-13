@@ -43,53 +43,50 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System (NFS) for shared storage |
-| Qdrant | 6333 | Vector Database for storing and querying embeddings |
-| Raphael STT | 8001 | Speech-to-Text (STT) service for voice recognition |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses |
-| Raphael Mapper | 8003 | Mapping service for routing requests |
-| Otterwiki | 8080 | Wiki service for documentation and knowledge management |
-| Raphael Router | 8085 | Router service for fast triage and routing of requests |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service for generating speech from text |
+| NFS Server | 2049 | Network File System (NFS) service for file sharing. |
+| Qdrant | 6333 | Vector database service for efficient similarity search. |
+| Raphael STT | 8001 | Speech-to-Text (STT) service for voice input processing. |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
+| Raphael Mapper | 8003 | Mapping service for data transformation and routing. |
+| Otterwiki | 8080 | Wiki service for documentation and knowledge management. |
+| Raphael Router | 8085 | Router service for request triage and model selection. |
+| Raphael TTS | 8880 | Text-to-Speech (TTS) service for voice output generation. |
 
-### systemd
+### Systemd
 
-All services are managed via systemd units, ensuring they start automatically on boot and are monitored for health.
+Systemd services are managed for each component:
 
-| Service | Unit |
-|---|---|
-| NFS Server | `nfs-kernel-server.service` |
-| Qdrant | `qdrant.service` |
-| Raphael STT | `raphael-stt.service` |
-| Raphael RAG | `raphael-rag.service` |
-| Raphael Mapper | `raphael-mapper.service` |
-| Otterwiki | `otterwiki.service` |
-| Raphael Router | `raphael-router.service` |
-| Raphael TTS | `raphael-tts.service` |
+- `nfs-kernel-server.service`: NFS server for file sharing.
+- `qdrant.service`: Qdrant vector database service.
+- `raphael-stt.service`: Raphael STT service.
+- `raphael-rag.service`: Raphael RAG service.
+- `raphael-mapper.service`: Raphael Mapper service.
+- `otterwiki.service`: Otterwiki service.
+- `raphael-router.service`: Raphael Router service.
+- `raphael-tts.service`: Raphael TTS service.
 
 ### Playbooks
 
-Ansible playbooks are used for deployment and configuration of the orin-nano node. Key playbooks include:
+Ansible playbooks are used for deployment and configuration:
 
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, TTS, RAG) on orin-nano.
-- `profile_infra.yaml`: Manages the inventory and configuration of all homelab nodes.
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on orin-nano.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
-- **Qdrant**: An open-source vector database designed for efficient similarity search and clustering of dense vectors.
+- **Qdrant**: An open-source vector database designed for efficient similarity search.
 - **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to produce more accurate and contextually relevant responses.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generative models to improve the quality of generated responses.
 - **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:36 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:16 PM EST.*
