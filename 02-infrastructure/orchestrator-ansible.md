@@ -24,36 +24,111 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the desired state of the homelab.
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here is an example snippet:
+
+```json
+{
+  "ai-master": {
+    "ansible_host": "192.168.1.100",
+    "ansible_user": "admin"
+  },
+  "orin-nano": {
+    "ansible_host": "192.168.1.101",
+    "ansible_user": "admin"
+  },
+  "maynard-Z170N-Gaming-5": {
+    "ansible_host": "192.168.1.102",
+    "ansible_user": "admin"
+  },
+  "agx-orin": {
+    "ansible_host": "192.168.1.103",
+    "ansible_user": "admin"
+  }
+}
+```
+
+The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here is an example snippet:
+
+```yaml
+role_slots:
+  control_plane:
+    - ai-master
+  sensory_rag_hub:
+    - orin-nano
+  tier_1_fast_tactician:
+    - maynard-Z170N-Gaming-5
+  tier_2_deep_strategist:
+    - agx-orin
+
+service_assignments:
+  raphael_web:
+    - ai-master
+  raphael_router:
+    - orin-nano
+  llama_server:
+    - maynard-Z170N-Gaming-5
+  qdrant:
+    - orin-nano
+  nfs:
+    - orin-nano
+  deep_reasoning:
+    - agx-orin
+  rag_mirror:
+    - agx-orin
+  vision_ml_offload:
+    - agx-orin
+```
 
 ### Playbooks & Roles
 
-Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for deploying and configuring the GPU inference service on the `maynard-Z170N-Gaming-5` node. Playbooks are executed on the control plane node `ai-master`, and changes are reviewed and approved before deployment.
+Ansible playbooks are organized into roles, each responsible for a specific task. For example, the `llama-server` role might look like this:
+
+```yaml
+# roles/llama-server/tasks/main.yml
+- name: Install dependencies
+  apt:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - python3
+    - python3-pip
+
+- name: Install llama-server
+  pip:
+    name: llama-server
+    state: present
+```
 
 ## Deployment & Wiring
 
-### Ports & Networking
+### Ports
 
-The homelab uses a combination of wired and wireless networking to ensure high availability and redundancy. The `ai-master` node is connected to the network via a wired connection, while the other nodes are connected via wireless connections. The `orin-nano` node acts as a router, forwarding traffic between the wired and wireless networks.
+- **22** — SSH for remote access.
+- **80** — HTTP for web services.
+- **443** — HTTPS for secure web services.
 
-### Systemd & Playbooks
+### Systemd Services
 
-Ansible playbooks are executed using the `ansible-playbook` command, which is run on the control plane node `ai-master`. The playbooks are designed to be idempotent, meaning that they can be run multiple times without causing any changes to the system. The `ansible-playbook` command is run using the `systemd` service manager, ensuring that the playbooks are executed at the appropriate time.
+- **`ansible.service`** — Manages the Ansible controller.
+- **`raphael-web.service`** — Manages the Raphael control plane.
 
-### Playbook Playbook
+### Playbooks
 
-The `homelab-iac` repository contains a playbook playbook, which is responsible for deploying and managing the Ansible playbooks. The playbook playbook is executed using the `ansible-playbook` command, and it is designed to be idempotent. The playbook playbook is run using the `systemd` service manager, ensuring that the playbooks are executed at the appropriate time.
+Playbooks are executed using the `ansible-playbook` command. For example, to apply the `llama-server` role to `maynard-Z170N-Gaming-5`, you would run:
+
+```sh
+ansible-playbook -i inventory.json -l maynard-Z170N-Gaming-5 roles/llama-server/main.yml
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Cluster 3-State Model**: A model that evaluates every node for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` when defined and detected states diverge, or `SYNCED` when they match.
-- **Inventory File**: A file that maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured.
-- **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the desired state of the homelab.
-- **Role**: A component of an Ansible playbook that is responsible for a specific aspect of the infrastructure.
-- **Playbook**: A set of instructions that tell Ansible how to configure and manage the infrastructure.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Idempotent**: A property of a function or operation that produces the same result every time it is called with the same input.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **Cluster 3-State Model** — A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Inventory File** — A file that maps hostnames to IP addresses and connection details.
+- **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
+- **Role** — A self-contained set of tasks and handlers that can be reused across multiple playbooks.
+- **Playbook** — A YAML file that defines a series of tasks to be executed on one or more hosts.
+- **Systemd** — A system and service manager for Linux operating systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:30 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:07 AM EST.*
