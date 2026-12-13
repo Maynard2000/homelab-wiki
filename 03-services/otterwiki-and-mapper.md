@@ -23,19 +23,20 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Wiki:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
+- **Curate Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
 ### Raphael Mapper Components
 
 - **FastAPI Service:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
-- **Code-Editing Pipeline:** Enables efficient code analysis by reducing context-window consumption
+- **Code Inspection:** Inspects multi-file projects using ~1.5k–3k tokens instead of reading entire files
+- **Language Models:** Utilizes LLMs for content synthesis and code analysis
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for FastAPI service
+- **OtterWiki:** Port `8080`
+- **Raphael Mapper:** Port `8003`
 
 ### systemd Units
 
@@ -49,7 +50,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/otterwiki --port 8080 --repo /path/to/WIKI_REPO
+ExecStart=/usr/local/bin/otterwiki serve --port 8080 --repo /path/to/WIKI_REPO
 Restart=always
 
 [Install]
@@ -66,7 +67,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/uvicorn raphael_mapper:app --host 0.0.0.0 --port 8003
+ExecStart=/usr/local/bin/uvicorn raphael_mapper.main:app --host 0.0.0.0 --port 8003
 Restart=always
 
 [Install]
@@ -130,19 +131,14 @@ WantedBy=multi-user.target
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A human-readable documentation hub for Markdown pages.
-- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
-- **Web Contract Maps:** A structured representation of web contracts.
-- **Config Key Maps:** A structured representation of configuration keys.
-- **Scout & Surgeon:** A code-editing pipeline that reduces context-window consumption.
-- **LLM:** Large Language Model, a type of deep learning model used for natural language processing.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve model performance.
-- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
-- **Git:** A distributed version control system for tracking changes in source code during software development.
+- **LLM:** Large Language Model - A type of deep learning model designed to understand and generate human-like text.
+- **AST:** Abstract Syntax Tree - A tree representation of the abstract syntactic structure of source code written in a programming language.
+- **RAG:** Retrieval-Augmented Generation - A method that combines retrieval-based and generation-based approaches to improve the performance of language models.
+- **SSH:** Secure Shell - A network protocol that provides secure encrypted communication between two networked computers.
+- **Git:** Distributed Version Control System - A tool for tracking changes in source code during software development.
+- **Markdown:** Plain-text formatting syntax designed to be converted to HTML and other formats.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **uvicorn:** An ASGI server for Python web applications, including FastAPI.
-
-These components and concepts work together to enhance documentation and code intelligence in the homelab environment.
+- **UVicorn:** ASGI Server for Python - An ASGI server implementation for Python, designed to serve ASGI applications like FastAPI.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:01 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:44 AM EST.*
