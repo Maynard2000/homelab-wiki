@@ -53,17 +53,19 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs)
 
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler configuration.
-- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access to computer systems.
-- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A userspace utility program that allows for configuration of IPv4 packet filtering, NAT, and firewall rules.
+- **OpenRC**: Open Run Control - A system and service manager for Unix-like operating systems, primarily used in Alpine Linux.
+- **dnsmasq**: Domain Name System and Message Query protocol daemon - A lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **iptables**: IP Tables - A table-based firewall and network traffic control utility for Linux.
+- **SSH**: Secure Shell - A network protocol for secure remote login and other secure network services.
+- **APK**: Alpine Package Keeper - The package manager for Alpine Linux, similar to `apt` or `yum` in other distributions.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ## RAG Knowledge Hits
 
-- **RAG**: Represents the three pillars of the system: **R**emote **A**ccess, **G**raphical **I**nterface, and **R**esource **M**anagement.
-- **Inventory**: A list of all the resources in the homelab, including hardware, software, and network devices.
-- **State Semantics**: Defines the different states of a resource, such as **defined** (Operator-authored intent), **detected** (Machine-observed reality), and **future** (Planned work).
+- **RAG**: Rapid Application Growth - A strategy for rapidly developing and deploying applications.
+- **Inventory**: A list of all the resources in a system, including hardware, software, and network devices.
+- **IAC**: Infrastructure as Code - The practice of managing infrastructure through code, allowing for automation and version control.
 
 ## Canonical Git Files
 
@@ -204,7 +206,7 @@ appliance:
     loaded_models: []
 ```
 
-This document provides a detailed technical deep-dive into the `appliance` node in your homelab cluster, covering its purpose, architecture, configuration, components, deployment, and wiring.
+This document provides a comprehensive overview of the `appliance` node in the homelab cluster, detailing its purpose, architecture, configuration, and deployment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:50 PM EST.*
