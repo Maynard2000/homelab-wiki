@@ -54,42 +54,71 @@ The Grafana dashboard is a visualization tool that allows users to create custom
 ```yaml
 # /etc/homelab-telemetry/grafana.yaml
 dashboard:
-  title: Homelab Telemetry
-  panels:
-    - title: CPU Usage
-      type: graph
-      targets:
-        - query: SELECT cpu_usage FROM telemetry WHERE $__timeFilter(time)
-    - title: Memory Usage
-      type: graph
-      targets:
-        - query: SELECT memory_usage FROM telemetry WHERE $__timeFilter(time)
+  url: http://grafana.example.com
+  username: admin
+  password: admin
 ```
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
-- **Telemetry Daemon**: 5000
-- **SQLite Collector API**: 8080
-- **Grafana Dashboard**: 3000
+- **Telemetry Daemon**: Listens on port 5000 for incoming data.
+- **SQLite Collector API**: Listens on port 8000 for incoming requests.
+- **Grafana Dashboard**: Listens on port 3000 for incoming web traffic.
 
 ### systemd
 
-The `homelab-telemetry` project includes a systemd service file located at `/etc/systemd/system/homelab-telemetry.service`.
+To manage the services, you can use `systemd`. Below are the service files for each component.
 
-#### Service File Example
+#### Telemetry Daemon
 
 ```ini
 # /etc/systemd/system/homelab-telemetry.service
 [Unit]
-Description=Homelab Telemetry Service
+Description=Homelab Telemetry Daemon
 After=network.target
 
 [Service]
 User=homelab
 Group=homelab
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### SQLite Collector API
+
+```ini
+# /etc/systemd/system/homelab-telemetry-api.service
+[Unit]
+Description=Homelab Telemetry API
+After=network.target
+
+[Service]
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-api.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### Grafana Dashboard
+
+```ini
+# /etc/systemd/system/homelab-grafana.service
+[Unit]
+Description=Homelab Grafana Dashboard
+After=network.target
+
+[Service]
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/grafana-server --config=/etc/grafana/grafana.ini
 Restart=always
 
 [Install]
@@ -98,14 +127,12 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The `homelab-telemetry` project includes Ansible playbooks located in the `/usr/local/share/homelab-telemetry/playbooks` directory.
-
-#### Playbook Example
+To automate the deployment and configuration, you can use Ansible playbooks. Below is an example playbook.
 
 ```yaml
-# /usr/local/share/homelab-telemetry/playbooks/deploy.yml
+# /etc/ansible/playbooks/homelab-telemetry.yml
 ---
-- name: Deploy homelab-telemetry
+- name: Deploy homelab telemetry
   hosts: homelab
   become: yes
   tasks:
@@ -114,11 +141,8 @@ The `homelab-telemetry` project includes Ansible playbooks located in the `/usr/
         name:
           - python3
           - python3-pip
-        state: present
-
-    - name: Install homelab-telemetry
-      pip:
-        name: homelab-telemetry
+          - sqlite3
+          - grafana
         state: present
 
     - name: Copy configuration files
@@ -129,19 +153,23 @@ The `homelab-telemetry` project includes Ansible playbooks located in the `/usr/
         group: homelab
         mode: '0644'
 
-    - name: Start and enable homelab-telemetry service
+    - name: Start and enable services
       systemd:
-        name: homelab-telemetry
+        name: "{{ item }}"
         state: started
         enabled: yes
+      loop:
+        - homelab-telemetry
+        - homelab-telemetry-api
+        - homelab-grafana
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability, designed to help users visualize and analyze metrics, logs, and traces.
+- **Grafana**: An open-source platform for monitoring and observability. It allows users to create custom dashboards to visualize and analyze data.
 - **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
+- **systemd**: A system and service manager for Linux operating systems. It is designed to replace the traditional SysV init system and provide a more flexible and powerful system initialization and management system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:36 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:17 PM EST.*
