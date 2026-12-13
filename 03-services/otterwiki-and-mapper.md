@@ -34,8 +34,8 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 ### Ports
 
-- **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for API access
+- **OtterWiki:** Port `8080`
+- **Raphael Mapper:** Port `8003`
 
 ### systemd Units
 
@@ -49,8 +49,8 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/local/bin/otterwiki --host 0.0.0.0 --port 8080
-Restart=on-failure
+ExecStart=/usr/bin/otterwiki --config /etc/otterwiki/otterwiki.conf
+Restart=always
 
 [Install]
 WantedBy=multi-user.target
@@ -66,8 +66,8 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/local/bin/raphael-mapper --host 0.0.0.0 --port 8003
-Restart=on-failure
+ExecStart=/usr/bin/uvicorn raphael_mapper.main:app --host 0.0.0.0 --port 8003
+Restart=always
 
 [Install]
 WantedBy=multi-user.target
@@ -75,7 +75,7 @@ WantedBy=multi-user.target
 
 ### Ansible Playbooks
 
-#### `otterwiki.yml`
+#### Deploy OtterWiki
 
 ```yaml
 ---
@@ -86,22 +86,22 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3-pip
+          - python3-otterwiki
         state: present
 
-    - name: Install OtterWiki
-      pip:
-        name: otterwiki
-        state: present
+    - name: Configure OtterWiki
+      template:
+        src: otterwiki.conf.j2
+        dest: /etc/otterwiki/otterwiki.conf
 
     - name: Start and enable OtterWiki service
       systemd:
         name: otterwiki.service
-        enabled: yes
         state: started
+        enabled: yes
 ```
 
-#### `raphael-mapper.yml`
+#### Deploy Raphael Mapper
 
 ```yaml
 ---
@@ -112,31 +112,35 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3-pip
+          - python3-uvicorn
+          - python3-ast
         state: present
 
-    - name: Install Raphael Mapper
+    - name: Clone Raphael Mapper repository
+      git:
+        repo: https://github.com/raphael-mapper/raphael-mapper.git
+        dest: /opt/raphael-mapper
+
+    - name: Install Python dependencies
       pip:
-        name: raphael-mapper
-        state: present
+        requirements: /opt/raphael-mapper/requirements.txt
 
     - name: Start and enable Raphael Mapper service
       systemd:
         name: raphael-mapper.service
-        enabled: yes
         state: started
+        enabled: yes
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **OtterWiki:** A human-readable documentation hub.
 - **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
-- **LLM:** Large Language Model, a type of deep learning model that has been trained on a diverse dataset to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
-- **Scout & Surgeon:** A code-editing pipeline designed to reduce context-window consumption during code analysis tasks.
+- **LLM:** Large Language Model, a type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a method that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **Scout & Surgeon:** A code-editing pipeline that aims to reduce context-window consumption during code analysis tasks.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
-- **Git:** A distributed version control system that tracks changes in source code during software development and enables multiple developers to work together on a project.
+- **systemd:** A system and service manager for Linux operating systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:44 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:22 AM EST.*
