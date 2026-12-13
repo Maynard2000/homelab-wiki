@@ -32,8 +32,8 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
 ### Components
 
 - **Qdrant**: A vector similarity search engine.
-- **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **sync_rag.py**: A Python script that runs on the **lab-runner** node, collecting documents from specified sources, hashing them, and pushing only changed or new content to raphael-rag.
+- **raphael-rag**: A FastAPI application for document ingestion, embedding generation, and semantic search.
+- **sync_rag.py**: A Python script running on the **lab-runner** node that collects documents, hashes them, and updates the Qdrant index.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -44,7 +44,7 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
   - **6333**: Qdrant DB
 
 - **lab-runner**:
-  - **N/A**: raphael-rag and Qdrant communicate over localhost.
+  - **N/A**: Runs `sync_rag.py` without exposing ports.
 
 ### systemd
 
@@ -56,8 +56,9 @@ Description=raphael-rag service
 After=network.target
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/raphael-rag
+User=raphael
+Group=raphael
+WorkingDirectory=/home/raphael/raphael-rag
 ExecStart=/usr/bin/python3 -m uvicorn raphael_rag:app --host 0.0.0.0 --port 8002
 Restart=always
 
@@ -65,17 +66,18 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-#### qdrant.service
+#### sync_rag.service
 
 ```ini
 [Unit]
-Description=Qdrant service
+Description=sync_rag service
 After=network.target
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/qdrant
-ExecStart=/usr/bin/qdrant --port 6333
+User=raphael
+Group=raphael
+WorkingDirectory=/home/raphael/raphael-rag
+ExecStart=/usr/bin/python3 sync_rag.py
 Restart=always
 
 [Install]
@@ -84,28 +86,56 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-#### sync_rag.yml
+#### Deploy Playbook
 
 ```yaml
 ---
-- name: Sync documents to raphael-rag
-  hosts: lab-runner
+- name: Deploy raphael-rag and sync_rag
+  hosts: orin, lab-runner
+  become: yes
   tasks:
-    - name: Collect documents from repositories
-      command: python3 /home/ubuntu/raphael-rag/sync_rag.py
-      args:
-        chdir: /home/ubuntu/raphael-rag
+    - name: Install dependencies
+      apt:
+        name:
+          - python3
+          - python3-pip
+        state: present
+
+    - name: Clone raphael-rag repository
+      git:
+        repo: https://github.com/raphael/raphael-rag.git
+        dest: /home/raphael/raphael-rag
+        state: present
+
+    - name: Install Python dependencies
+      pip:
+        requirements: /home/raphael/raphael-rag/requirements.txt
+
+    - name: Enable and start raphael-rag service
+      systemd:
+        name: raphael-rag.service
+        enabled: yes
+        state: started
+
+    - name: Enable and start sync_rag service
+      systemd:
+        name: sync_rag.service
+        enabled: yes
+        state: started
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Qdrant**: A vector similarity search engine used for efficient similarity search of high-dimensional data.
+- **Qdrant**: A vector similarity search engine used for efficient document retrieval.
 - **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **BAAI/bge-small-en-v1.5**: A pre-trained embedding model used to generate embeddings for documents.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **UVicorn**: An ASGI server implementation for Python, used to run FastAPI applications.
+- **sync_rag.py**: A Python script that collects documents, hashes them, and updates the Qdrant index.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **UVicorn**: An ASGI server for Python web applications.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Playbook**: A script used to automate configuration management, application deployment, or other IT-related tasks using Ansible.
+- **Git**: A distributed version control system for tracking changes in source code during software development.
+- **Python**: An interpreted, high-level and general-purpose programming language.
+- **pip**: The package installer for Python.
+- **requirements.txt**: A file containing a list of Python packages that need to be installed for a project.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:40 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:20 PM EST.*
