@@ -35,37 +35,23 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Inventory Setup
 
-All deployment targets are defined in an Ansible inventory file. Copy the provided example and fill in your host details:
+All deployment configuration flows through a single Ansible inventory file. Copy the provided example and set four key variables:
 
-```yaml
-# inventory.yml
-all:
-  hosts:
-    kanban-node:
-      ansible_host: 192.168.1.50
-      ansible_user: labadmin
-      kanban_port: 8088
-      workspace_path: /opt/ee-kanban
+| Variable | Purpose |
+|---|---|
+| `ansible_host` | Target hostname or IP |
+| `ansible_user` | SSH user on target |
+| `kanban_port` | Port for the Kanban UI (default `8088`) |
+| workspace paths | Filesystem locations for project repos |
+
+```bash
+cp inventory.example.yml inventory.yml
+# Edit inventory.yml with your values
 ```
 
-| Parameter | Purpose |
-|---|---|
-| `ansible_host` | Target IP or hostname |
-| `ansible_user` | SSH user for deployment |
-| `kanban_port` | HTTP port for the UI |
-| `workspace_path` | Root for project repos |
+### Core API Endpoints
 
-### LLM Endpoint Configuration
-
-The runner is **LLM-agnostic**. On first launch, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
-
-- Cloud APIs (OpenAI, Anthropic via proxy, etc.)
-- Local inference servers (Ollama, vLLM, llama.cpp)
-- Any endpoint that implements the OpenAI chat completions interface
-
-No config file editing is needed for LLM selection — it is a runtime UI setting.
-
-### Server-Side API Components
+The server exposes three primary REST endpoints:
 
 | Endpoint | Function |
 |---|---|
@@ -73,63 +59,62 @@ No config file editing is needed for LLM selection — it is a runtime UI settin
 | `/api/git/init` | Initialize per-project Git repos |
 | `/api/project/archive` | Archive completed projects |
 
-These endpoints run on the same host and port as the Kanban UI (`:8088` by default). The linter catches HTML/JS issues before code reaches the sandbox QA stage. Git initialization creates isolated repositories per project, keeping hardware validation workstreams cleanly separated.
+### LLM Backend
+
+The runner is **LLM-agnostic**. On first launch, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
+
+- Cloud providers (OpenAI, Anthropic via proxy, etc.)
+- Local inference servers (Ollama, vLLM, llama.cpp)
+- Any endpoint that implements the OpenAI chat completions API
+
+No API keys or model-specific configuration is baked into the platform — the user supplies endpoints at runtime.
 
 ### Task Decomposition Pipeline
 
-The three-stage pipeline enforces discipline:
+Every work item on the Kanban board passes through three enforced stages:
 
-1. **Architect** produces a high-level design document for the task.
-2. **Gate** validates that the design is sound before any code is written — this is a hard checkpoint.
-3. **Atomic Dev Decomposition** splits the validated design into small, individually testable units. Each unit gets its own per-function unit test and behavioral sandbox QA via `<iframe>`.
+1. **Architect** — The AI generates a high-level design document.
+2. **Gate** — A validation checkpoint reviews the architecture before any code is written.
+3. **Atomic Dev Decomposition** — The design is broken into small, isolated units, each with its own unit test and sandbox QA pass.
 
-This mirrors hardware validation philosophy: you don't build the next board revision until the current one passes validation.
+This pipeline ensures that no implementation begins without architectural sign-off, and no code is promoted without passing both unit-level and behavioral sandbox tests.
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Playbook Deployment
+### Ansible Playbook
 
-Deployment is a single command:
+Deployment is a single-command operation:
 
 ```bash
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-This playbook:
+This playbook handles all server provisioning on the target host. There is no manual setup required beyond having Ansible installed on your control node and SSH access to the target.
 
-1. Connects to the target host via SSH using the credentials in `inventory.yml`.
-2. Creates the workspace directory structure at `workspace_path`.
-3. Deploys the Kanban application and API server.
-4. Binds the service to `kanban_port` (default `8088`).
-
-### Port & Network
+### Port & Access
 
 | Item | Value |
 |---|---|
 | Default port | `8088` |
-| Protocol | HTTP (REST + UI) |
 | Access URL | `http://<ansible_host>:8088` |
+| Protocol | HTTP / REST |
 
-The port is configurable via `kanban_port` in the inventory. No reverse proxy is required for homelab use, though one can be placed in front for TLS termination.
+The port is configurable via the `kanban_port` variable in your inventory file. Once deployed, open the URL in a browser, enter your LLM endpoint(s), and the board is ready for use.
 
-### Post-Deploy Steps
+### State Management
 
-1. Open `http://<ansible_host>:8088` in a browser.
-2. Enter your LLM endpoint URL(s) in the top bar of the Kanban UI.
-3. Create your first project — the system will initialize a Git repo via `/api/git/init`.
-4. Begin tasks through the Architect → Gate → Atomic Dev pipeline.
+State is stored entirely in **per-project Git repositories** on the host filesystem. This means:
 
-### State & Persistence
+- No database to maintain or back up separately
+- Full version history for free via Git
+- Projects can be archived via `/api/project/archive` without data loss
+- Workspace paths are set in the inventory file, giving you control over where data lives
 
-All project state is stored in per-project Git repositories on the host filesystem under `workspace_path`. This means:
+### Hardware Telemetry Integration
 
-- **No database** to manage or back up separately.
-- **Git history** provides full audit trail of task evolution.
-- **Archiving** via `/api/project/archive` moves completed projects out of active view while preserving history.
-
-Backups are as simple as copying the `workspace_path` directory.
+The homelab infrastructure includes hardware monitoring hooks (visible in `lab-runner/metrics_ring.py`) that read GPU load, power draw via INA3221 sensors, and thermal zone temperatures from sysfs. These can feed into the Kanban board's QA layer for hardware-in-the-loop validation during DVT/PVT phases.
 
 ---
 
@@ -137,20 +122,20 @@ Backups are as simple as copying the `workspace_path` directory.
 
 | Term | Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify core design functionality |
-| **DVT** | Design Validation Test — mid-phase testing with production-like components |
-| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
-| **Kanban** | Visual workflow management method using boards, columns, and cards to track task state |
-| **LLM** | Large Language Model — AI model capable of text generation and reasoning |
-| **REST** | Representational State Transfer — API style using standard HTTP methods |
-| **QA** | Quality Assurance — systematic process of verifying code correctness |
-| **Sandbox** | Isolated execution environment where code runs safely without affecting the host |
-| **TDD** | Test-Driven Development — practice of writing tests before (or alongside) implementation code |
-| **Ansible** | Automation tool that provisions and configures hosts via YAML playbooks over SSH |
-| **Git** | Distributed version control system for tracking changes in source code |
-| **iframe** | HTML element that embeds one document inside another, used here for sandbox QA rendering |
-| **Linting** | Automated analysis of source code to flag errors and style issues before execution |
-| **OpenAI-compatible endpoint** | Any API server implementing the OpenAI chat completions interface, enabling model portability |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
+| **DVT** | Design Validation Test — mid-phase testing to confirm the design meets specs |
+| **PVT** | Production Validation Test — final phase validating manufacturability at scale |
+| **Kanban** | Visual workflow board with columns representing task stages |
+| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation code |
+| **LLM** | Large Language Model — AI model capable of generating and reasoning about code/text |
+| **REST** | Representational State Transfer — standard API style using HTTP methods |
+| **Ansible** | Automation tool for configuring and deploying software over SSH |
+| **Git** | Distributed version control system for tracking code changes |
+| **Sandbox QA** | Isolated testing environment where code runs without affecting production |
+| **sysfs** | Linux virtual filesystem exposing kernel and device information |
+| **INA3221** | Texas Instruments power monitor IC used for current/voltage sensing |
+| **Ollama** | Local LLM inference server supporting OpenAI-compatible API |
+| **vLLM** | High-throughput LLM inference engine for local or cloud deployment |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:17 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:57 AM EST.*
