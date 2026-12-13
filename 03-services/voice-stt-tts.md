@@ -25,56 +25,45 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Contains environment variables and paths for the TTS and STT services. Key variables include `STT_URL` and `TTS_URL`.
+- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and other settings.
 
-### Deployment
+### Deployment & Wiring
 
-#### Deploying on Orin Nano
+#### Ports
 
-The `deploy_raphael_tts_ubuntu.yml` playbook deploys the Kokoro TTS engine and Faster-Whisper STT service on the Orin Nano. It installs necessary dependencies, creates directory structures, and sets up the Python environment.
+- **STT**: `8001` (Faster-Whisper)
+- **TTS (primary)**: `8880` (Kokoro-82M ONNX)
+- **TTS (legacy)**: `8880` (Piper ONNX on `agx-orin`)
 
-#### Deploying on AGX Orin
+#### Systemd Services
 
-The `deploy_raphael_tts_alpine.yml` playbook deploys the legacy Piper TTS engine on the AGX Orin. It installs dependencies, creates directory structures, and sets up the Python environment.
+- **Kokoro-82M ONNX TTS**: Managed by `raphael-tts.service`
+- **Faster-Whisper STT**: Managed by `faster-whisper.service`
+- **GPT-SoVITS Training**: Managed by `gpt-sovits-backend.service`
 
-#### Migrating Voice Models
+#### Playbooks
 
-The `migrate-raphael-voice.yml` playbook exports a fine-tuned voice model from the ThinkPad P53 to the Orin Nano. It finds the latest checkpoint, exports it to ONNX format, and copies the configuration file.
-
-#### Nightly Training
-
-The `nightly-tts-train.yml` playbook configures an autonomous nightly training process for the GPT-SoVITS voice optimizer. It removes deprecated scripts, copies the new optimizer script, sets up sudo privileges for the `maynard` user, and creates a systemd service to run the training process.
-
-## Deployment/Wiring (Ports, Systemd, Playbooks)
-
-### Ports
-
-- **STT**: Faster-Whisper runs on port `8001`.
-- **TTS (primary)**: Kokoro-82M ONNX runs on port `8880`.
-- **TTS (legacy)**: Piper ONNX runs on port `8880`.
-
-### Systemd Services
-
-- **raphael-tts**: Manages the Kokoro TTS engine.
-- **gpt-sovits-backend**: Manages the GPT-SoVITS voice optimizer.
-
-### Playbooks
-
-- **deploy_raphael_tts_ubuntu.yml**: Deploys the Kokoro TTS engine and Faster-Whisper STT service on the Orin Nano.
-- **deploy_raphael_tts_alpine.yml**: Deploys the legacy Piper TTS engine on the AGX Orin.
-- **migrate-raphael-voice.yml**: Exports a fine-tuned voice model from the ThinkPad P53 to the Orin Nano.
-- **nightly-tts-train.yml**: Configures an autonomous nightly training process for the GPT-SoVITS voice optimizer.
+- **Deploy TTS on Orin Nano**: `deploy_raphael_tts_alpine.yml`
+- **Deploy TTS on Ubuntu Node**: `deploy_raphael_tts_ubuntu.yml`
+- **Migrate Fine-Tuned Voice Model**: `migrate-raphael-voice.yml`
+- **Nightly TTS Training**: `nightly-tts-train.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **CUDA**: Compute Unified Device Architecture by NVIDIA, a parallel computing platform and application programming interface (API) model created by NVIDIA for general computing on graphical processing units (GPUs).
+- **CUDA**: Compute Unified Device Architecture
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI App**: A web application built using the FastAPI framework.
+- **Quantized Model**: A model that has been reduced in size by quantizing the weights, often to improve inference speed and reduce memory usage.
+- **DSP**: Digital Signal Processing
+- **FastAPI Endpoint**: A specific URL path that can be accessed to perform a specific action, such as transcription or speech synthesis.
+- **Systemd Service**: A unit file that defines a service to be managed by systemd, the system and service manager for Linux operating systems.
+- **Ansible Playbook**: A YAML file that contains a set of instructions for automating a task or set of tasks on one or more machines.
 - **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training neural networks.
-- **systemd**: A system and service manager for Linux operating systems.
-- **ansible**: An open-source automation tool that automates configuration management, application deployment, and task automation.
+- **Lightning Checkpoint**: A saved state of a PyTorch Lightning model, including the model's parameters, optimizer state, and other information needed to resume training or inference.
+- **Autonomous Training**: Training a model without direct human intervention, often using machine learning techniques to optimize the model's performance.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:04 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:42 AM EST.*
