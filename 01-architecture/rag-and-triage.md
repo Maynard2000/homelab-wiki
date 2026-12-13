@@ -37,49 +37,142 @@ This script classifies user prompts into one of three tiers:
 
 This script determines the appropriate tools and whether the prompt requires context history:
 
-- **Intent** — Classifies the prompt into **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
-- **Tool Matching** — Selects tools from a registry based on the prompt's requirements.
-- **Context History** — Manages whether the prompt requires historical context.
+- **Intent** — Classifies the prompt into `REASONING`, `ACTION_AVAILABLE`, or `ACTION_MISSING`.
+- **Tool Matching** — Selects the appropriate tools from a registry based on the intent and prompt content.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size to ensure that the model does not exceed its VRAM limits:
-
-- **Window Size** — Adjusts the context window based on the prompt's complexity.
-- **Token Count** — Counts the number of tokens in the prompt to ensure it stays within the model's capacity.
+This script manages the context window size, ensuring that the model does not exceed the available VRAM by limiting the amount of context history it can access.
 
 ### runner.py — Prompt Dispatch
 
-This script dispatches the prompt to the appropriate model or tool:
+This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection:
 
-- **Model Selection** — Routes the prompt to the appropriate model based on the tier classification.
-- **Tool Execution** — Executes the selected tools and combines their outputs.
-- **Context Management** — Manages the context window for multi-step prompts.
+- **Model Dispatch** — Routes the prompt to the 14B or 32B+ model for reasoning and task execution.
+- **Tool Dispatch** — Invokes the selected tools to perform the requested actions.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via HTTP/HTTPS.
-- **RAG_URL** — The endpoint for the Qdrant vector index, typically accessible via HTTP/HTTPS.
+- **Router Triage** — `ROUTER_URL` (e.g., `http://localhost:8080`)
+- **RAG Index** — `RAG_URL` (e.g., `http://localhost:6333`)
 
 ### systemd
 
-- **lab-runner.service** — Manages the main lab-runner service, which includes the Capability Gate and RAG pipeline.
-- **sync_rag.service** — Manages the RAG pipeline service, which rebuilds or updates the Qdrant index.
+The following systemd services manage the components:
+
+- **router_triage.service**
+  ```ini
+  [Unit]
+  Description=Router Triage Service
+  After=network.target
+
+  [Service]
+  ExecStart=/usr/bin/python3 /path/to/router_triage.py
+  Restart=always
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+
+- **capability_gate.service**
+  ```ini
+  [Unit]
+  Description=Capability Gate Service
+  After=network.target
+
+  [Service]
+  ExecStart=/usr/bin/python3 /path/to/capability_gate.py
+  Restart=always
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+
+- **history_budget.service**
+  ```ini
+  [Unit]
+  Description=History Budget Service
+  After=network.target
+
+  [Service]
+  ExecStart=/usr/bin/python3 /path/to/history_budget.py
+  Restart=always
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+
+- **runner.service**
+  ```ini
+  [Unit]
+  Description=Runner Service
+  After=network.target
+
+  [Service]
+  ExecStart=/usr/bin/python3 /path/to/runner.py
+  Restart=always
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+
+- **sync_rag.service**
+  ```ini
+  [Unit]
+  Description=Sync RAG Service
+  After=network.target
+
+  [Service]
+  ExecStart=/usr/bin/python3 /path/to/sync_rag.py
+  Restart=always
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
 
 ### Playbooks
 
-- **deploy_lab_runner.yml** — Deploys the lab-runner service, including the Capability Gate and RAG pipeline.
-- **deploy_rag_pipeline.yml** — Deploys the RAG pipeline service, which rebuilds or updates the Qdrant index.
+The following Ansible playbooks automate the deployment and configuration:
+
+- **deploy.yml**
+  ```yaml
+  ---
+  - name: Deploy lab-runner components
+    hosts: localhost
+    tasks:
+      - name: Install dependencies
+        apt:
+          name:
+            - python3
+            - python3-pip
+          state: present
+
+      - name: Copy configuration files
+        copy:
+          src: /path/to/config
+          dest: /etc/lab-runner
+
+      - name: Start services
+        systemd:
+          name: "{{ item }}"
+          state: started
+          enabled: yes
+        loop:
+          - router_triage
+          - capability_gate
+          - history_budget
+          - runner
+          - sync_rag
+  ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used to store images and other data for display on a computer screen.
-- **Qdrant** — A vector search engine that allows for efficient similarity search and retrieval of data.
-- **Ansible** — An open-source automation tool that simplifies IT infrastructure management.
-- **systemd** — A system and service manager for Linux operating systems, providing a system and service manager for Linux operating systems.
-- **HTTP/HTTPS** — Hypertext Transfer Protocol (HTTP) and Hypertext Transfer Protocol Secure (HTTPS), protocols used for transmitting data over the internet.
+- **VRAM** — Video Random Access Memory, a type of memory used in graphics processing units (GPUs) to store data for rendering.
+- **Qdrant** — A vector database designed for efficient similarity search and clustering of large datasets.
+- **RAG** — Retrieval-Augmented Generation, a technique that combines the strengths of retrieval-based and generative models to improve the quality of generated text.
+- **Ansible** — An open-source automation tool that automates application deployment, configuration management, and application orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:18 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:59 PM EST.*
