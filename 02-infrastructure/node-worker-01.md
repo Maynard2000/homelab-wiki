@@ -33,59 +33,54 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory (GB) | `${INVENTORY.worker-01.ram_gb}` |
-| OS | `${INVENTORY.worker-01.os}` |
-| Init System | `${INVENTORY.worker-01.init}` |
-| Docker | `${INVENTORY.worker-01.docker}` |
+| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
+| OS | ${INVENTORY.worker-01.os} |
+| Init System | ${INVENTORY.worker-01.init} |
+| Docker | ${INVENTORY.worker-01.docker} |
 
 ### Networking
 
-- **PXE Boot**: Configured to boot over the network using PXE.
-- **IP Address**: Assigned dynamically via DHCP.
-- **SSH Access**: Enabled with a predefined SSH key.
+- **IP Address**: `${INVENTORY.worker-01.ip}`
+- **Subnet**: `${INVENTORY.worker-01.subnet}`
+- **Gateway**: `${INVENTORY.worker-01.gateway}`
+- **DNS**: `${INVENTORY.worker-01.dns}`
 
 ### Storage
 
-- **Remote Storage**: Utilizes remote storage for persistent data.
-- **Ephemeral Scratch Space**: Uses ephemeral storage for transient data.
+- **Remote Storage**: Utilizes NFS or iSCSI for persistent data.
+- **Ephemeral Storage**: `/dev/shm` for transient data.
 
 ### Services
 
-- **Defined Services**: None.
-- **Detected Services**: None.
-- **Future Services**: Vision model (on-demand).
+- **Defined Services**: None
+- **Detected Services**: None
+- **Future Services**: `vision-model` (on-demand)
 
-## Deployment/Wiring
+## Deployment & Wiring
 
 ### Ports
 
 | Service | Port | Unit |
 |---|---|---|
-| Vision Model | ${INVENTORY.worker-01.services.vision.port} | ${INVENTORY.worker-01.services.vision.unit} |
+| vision-model | ${INVENTORY.worker-01.services.vision.port} | ${INVENTORY.worker-01.services.vision.unit} |
 
 ### Systemd
 
-- **Service Units**: None defined.
-- **Future Units**: Vision model service.
+- **Unit Files**: Managed via Ansible playbooks.
+- **Service Management**: `systemctl start/stop/restart <service-unit>`
 
-### Playbooks
+### Ansible Playbooks
 
-- **Inventory Playbook**: `~/homelab-iac/inventory.yml`
-- **Profile Playbook**: `~/homelab-iac/profile_infra.yaml`
-- **Deployment Playbook**: `~/homelab-iac/deploy_worker.yml`
+- **Inventory**: `~/homelab-iac/inventory.json`
+- **Playbook**: `~/homelab-iac/playbooks/deploy-worker.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE**: Preboot Execution Environment — A standard for booting a computer over a network.
-- **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to automatically assign IP addresses to devices on a network.
-- **SSH**: Secure Shell — A network protocol that provides secure encrypted communication between two networked computers.
-- **RAM**: Random Access Memory — A type of computer memory that can be read and written to during the operation of a computer.
-- **Ephemeral Storage**: Storage that is temporary and is lost when the system is powered off or rebooted.
-- **Remote Storage**: Storage that is not physically located on the same machine as the system that is accessing it.
-- **PXE Boot**: Booting a computer over a network using the PXE protocol.
-- **Inventory**: A list of all the hardware and software assets in a network or system.
-- **Profile**: A set of configuration settings that define the behavior of a system or application.
-- **Playbook**: A script or set of instructions that automates a task or process.
+- **PXE**: Preboot Execution Environment — A network protocol that allows a computer to boot from a network.
+- **NFS**: Network File System — A distributed file system protocol that allows a user on a client computer to access files over a network as if they were on the local file system.
+- **iSCSI**: Internet Small Computer System Interface — A network-attached storage protocol that provides block-level access to storage devices over a network.
+- **RAM**: Random Access Memory — A type of volatile memory that stores data temporarily while a computer is running.
+- **Drift**: The difference between the defined state (what the system should be) and the detected state (what the system actually is).
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:05 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:46 PM EST.*
