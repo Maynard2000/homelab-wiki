@@ -53,14 +53,12 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Alpine Linux**: A lightweight Linux distribution known for its small footprint and simplicity.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained devices.
 - **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler configuration.
-- **SSH**: Secure Shell, a network protocol providing secure encrypted communication between two networked computers.
+- **SSH**: Secure Shell, a network protocol providing secure encrypted communication over an insecure network.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A user-space utility program for configuring the tables of IPv4 packet filter rules in the Linux kernel.
-- **SeaweedFS**: A distributed file system designed for simplicity, speed, and high availability.
-
-This setup ensures that the `appliance` node is ready for various utility roles and can be easily adapted for future needs in the homelab cluster.
+- **iptables**: A user-space utility program that allows for configuration of IPv4 packet filter rules and NAT rules.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:03 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:40 AM EST.*
