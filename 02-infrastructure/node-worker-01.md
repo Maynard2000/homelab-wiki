@@ -33,7 +33,7 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
+| Memory (GB) | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
@@ -47,56 +47,42 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 ### Roles
 
 - **Defined**: `diskless-alpine-worker`
-- **Detected**: `diskless-alpine-worker`
 - **Future**: `seaweedfs-volume`
 
 ### Services
 
-- **Defined**: `[]`
-- **Detected**: `[]`
-- **Future**: `[]`
+- **Defined**: None
+- **Detected**: None
+- **Future**: None
 
-### Status
-
-- **Defined**: `active`
-- **Detected**: `unreachable`
-- **Future**: `active`
-- **Drift**: `present`
-- **Loaded Models**: `[]`
-
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
 - **PXE Boot**: Typically uses port 67 (DHCP) and 68 (TFTP)
-- **SSH**: `${INVENTORY.worker-01.ssh_port}` (default 22)
-- **HTTP/HTTPS**: 80, 443 (if services are deployed)
+- **SSH**: Port 22 (default)
 
-### systemd
+### Systemd
 
-- **Network Configuration**: Managed by `systemd-networkd`
-- **Diskless Boot**: Uses `systemd-boot` with `initramfs`
+- **Service Units**: None defined
+- **Future**: None defined
 
 ### Playbooks
 
-- **Inventory Management**: `ansible-galaxy collection install community.general`
-- **Role Assignment**: `ansible-playbook assign_role.yml --extra-vars "node=worker-01 role=diskless-alpine-worker"`
-- **Service Deployment**: `ansible-playbook deploy_services.yml --extra-vars "node=worker-01"`
+- **Inventory**: `~/homelab-iac/inventory.json`
+- **Profile**: `~/homelab-iac/profile_infra.yaml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE**: Preboot Execution Environment — a network protocol that allows a computer to boot from a network.
-- **DHCP**: Dynamic Host Configuration Protocol — a network protocol used to automatically configure the IP address of a device on a network.
-- **TFTP**: Trivial File Transfer Protocol — a simple file transfer protocol used for booting and configuration.
-- **SSH**: Secure Shell — a network protocol providing secure encrypted communication between two computers.
-- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure — protocols used for transmitting data over the internet.
-- **systemd**: System and Service Manager — a system and service manager for Linux operating systems.
-- **initramfs**: Initial RAM Filesystem — a temporary root filesystem used during the boot process.
-- **Ansible**: Automation Tool — a configuration management and application deployment tool.
-- **Inventory**: List of managed hosts and their details.
-- **Role**: A set of tasks and variables that can be reused across multiple playbooks.
-- **Service**: A process that runs in the background and provides a specific function.
-- **Drift**: The difference between the defined state and the detected state of a system.
+- **PXE**: Preboot Execution Environment — A network boot protocol that allows a computer to boot from a network.
+- **DHCP**: Dynamic Host Configuration Protocol — A network protocol used to assign IP addresses to devices on a network.
+- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used for booting computers.
+- **SSH**: Secure Shell — A network protocol providing secure encrypted communication between two networked computers.
+- **RAM**: Random Access Memory — A type of computer memory that can be read and written to.
+- **FQDN**: Fully Qualified Domain Name — A unique name for a computer on a network.
+- **Drift**: The difference between the defined state (what is intended) and the detected state (what is observed).
+- **Diskless**: A system that does not have a local hard disk or other persistent storage device.
+- **Stateless**: A system that does not store state information between requests or sessions.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:44 PM EST.*
