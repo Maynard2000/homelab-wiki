@@ -15,8 +15,6 @@ A request to `http://raphael.home` flows:
 
 > Client → Pi-hole DNS → Caddy (`:80`) → basic auth gate → autossh tunnel → `host.docker.internal:8090` → Raphael runner on ai-master.
 
----
-
 ## 2. Configuration & Components
 
 ### DNS & Hosts
@@ -31,95 +29,56 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `raphael.home` | `192.168.1.2` |
 | `wiki.home` | `192.168.1.2` |
 
-All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy. Upstream DNS is set to Cloudflare via:
+All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the universal reverse proxy.
 
-```
-pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'
-```
+### Reverse Proxy with Caddy
 
-Pi-hole v6 also requires `misc.etc_dnsmasq_d true` to load custom drop-in files from `/etc/dnsmasq.d/`.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. The configuration is managed via an Ansible playbook that sets up the necessary Caddyfile entries.
 
-### Caddy Reverse Proxy
+### Secure Remote Access with Tailscale
 
-The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` by the playbook. It defines host-based routing:
+Tailscale is used for encrypted mesh networking, allowing devices to communicate securely without the need for VPNs. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
 
-| Hostname | Proxied To | Auth |
-|---|---|---|
-| `pihole.home` | `host.docker.internal:8080` | None |
-| `jellyfin.home` | `family_apps:8096` | None |
-| `immich.home` | `family_apps:2283` | None |
-| `raphael.home` | `host.docker.internal:8090` | Basic auth |
-| `wiki.home` | `192.168.1.116:8080` | None |
+### PXE Boot Service with dnsmasq
 
-The `:80` catch-all block also proxies to `host.docker.internal:8080` (Pi-hole admin). Only `raphael.home` is gated behind HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that only non-Raspberry Pi devices can boot from the network.
 
-Caddy runs inside Docker with persistent data and config volumes mapped to `/opt/infra/caddy/data` and `/opt/infra/caddy/config`, owned by the `maynard` user.
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
-### Autossh Tunnel
+### Ports
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on ai-master (`192.168.1.102`). This allows Caddy to reach the runner via `host.docker.internal:8090` without exposing the port on the LAN.
+- **Pi-hole**: DNS on `53`, DHCP on `67`, TFTP on `69`
+- **Caddy**: Reverse proxy on `80`
+- **Tailscale**: Mesh networking (dynamic ports)
+- **dnsmasq**: DHCP on `67`, TFTP on `69`
 
-### PXE Boot (dnsmasq Drop-ins)
+### systemd Services
 
-Two dnsmasq drop-in files are deployed:
+- **Pi-hole**: `pihole-FTL.service`
+- **Caddy**: `caddy.service`
+- **Tailscale**: `tailscaled.service`
+- **dnsmasq**: `dnsmasq.service`
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are excluded via `dhcp-mac=set:rpi` tags.
-- **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
+### Ansible Playbooks
 
-### Installed Packages
+The deployment is automated using Ansible playbooks. Key playbooks include:
 
-The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale` via apt.
-
----
-
-## 3. Deployment & Wiring
-
-### Playbook
-
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
-
-### Key Paths
-
-| Path | Purpose |
-|---|---|
-| `/opt/infra/caddy/Caddyfile` | Caddy reverse proxy config |
-| `/opt/infra/caddy/data` | Caddy TLS/data volume |
-| `/opt/infra/caddy/config` | Caddy runtime config |
-| `/opt/infra/pxe` | TFTP root for PXE boot |
-| `/etc/dnsmasq.d/02-pxe.conf` | PXE boot drop-in |
-| `/etc/dnsmasq.d/05-raphael-dns.conf` | Raphael DNS drop-in |
-
-### Port Map
-
-| Service | Port | Protocol |
-|---|---|---|
-| Caddy (HTTP) | `80` | TCP |
-| Pi-hole admin | `8080` | TCP |
-| Raphael tunnel | `8090` | TCP |
-| Jellyfin | `8096` | TCP |
-| Immich | `2283` | TCP |
-| TFTP (PXE) | `69` | UDP |
-
-### Handlers
-
-Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler, ensuring DNS and PXE configurations take effect immediately.
-
-### Wiki Planner Integration
-
-The wiki planner watches `pihole`, `caddy`, `tailscale`, and `profile_infra.yaml` for changes, ensuring this page is flagged for review when networking components are modified.
-
----
+- `pihole.yml`: Configures Pi-hole, reverse proxy, PXE TFTP, and dashboard tunnels.
+- `caddy.yml`: Sets up Caddy as a reverse proxy.
+- `tailscale.yml`: Installs and configures Tailscale for encrypted mesh networking.
+- `dnsmasq.yml`: Configures dnsmasq for PXE boot.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — a protocol that lets a machine boot from the network instead of a local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a lightweight file transfer protocol used by PXE clients to download boot images. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used by most current UEFI systems. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs. |
-| **MAC** | Media Access Control — a unique hardware address assigned to every network interface. |
+- **Pi-hole**: A DNS sinkhole that blocks ads and trackers.
+- **Caddy**: A modern, open-source web server and reverse proxy.
+- **Tailscale**: A network tool that provides encrypted mesh networking.
+- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **autossh**: A utility that automatically restarts SSH sessions and tunnels.
+- **MAC**: Media Access Control address, uniquely identifying network devices.
+- **PXE**: Preboot Execution Environment, a standard for booting computers over a network.
+- **BIOS**: Basic Input/Output System, firmware that initializes hardware and loads the operating system.
+- **EFI**: Extensible Firmware Interface, a successor to BIOS, providing a more secure and flexible boot process.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:42 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:21 AM EST.*
