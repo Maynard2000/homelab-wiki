@@ -45,33 +45,17 @@
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor that can perform many calculations in parallel.
-- **RAM**: Random Access Memory - Temporary storage for data that the CPU can quickly access.
-- **SSD**: Solid State Drive - A type of non-volatile storage that uses solid-state memory to store data.
-- **Ethernet**: A network technology that uses cables to connect devices.
+- **GPU**: Graphics Processing Unit - Specialized for parallel computing tasks.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications.
+- **SSH**: Secure Shell - A network protocol that provides secure encrypted communications over an insecure network.
+- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols for transferring data on the web.
 - **systemd**: A system and service manager for Linux operating systems.
-- **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two computers.
-- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - A protocol used for transmitting data over the internet.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
-- **TLA**: Three-Letter Acronym - A shortened form of a longer term or phrase.
+- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard.
+- **TLA**: Three-Letter Acronym - A term used to refer to a three-letter acronym.
 
 ## RAG Knowledge Hits
 
-- **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor that can perform many calculations in parallel.
-- **RAM**: Random Access Memory - Temporary storage for data that the CPU can quickly access.
-- **SSD**: Solid State Drive - A type of non-volatile storage that uses solid-state memory to store data.
-- **Ethernet**: A network technology that uses cables to connect devices.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications.
-- **systemd**: A system and service manager for Linux operating systems.
-- **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two computers.
-- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - A protocol used for transmitting data over the internet.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
-- **TLA**: Three-Letter Acronym - A shortened form of a longer term or phrase.
-
 ## Canonical Git Files
-
 ### profile_infra.yaml
 ```yaml
 schema_version: '1.0'
@@ -158,7 +142,24 @@ maynard-Z170N-Gaming-5:
     defined:
     - name: llama-server
       port: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}
-      unit
+      unit: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}
+      state: enabled
+    detected:
+    - name: llama-server
+      port: '8080'
+      state: running
+      model: qwen2.5-coder-7b
+    future: []
+  status:
+    defined: active
+    detected: active
+    future: active
+    drift: none
+    loaded_models:
+    - :8080 -> qwen2.5-coder-7b
+```
+
+This document provides a detailed technical overview of the `maynard-Z170N-Gaming-5` compute node, including its purpose, architecture, configuration, and deployment details.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:37 PM EST.*
