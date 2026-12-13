@@ -47,83 +47,22 @@ The `appliance.yml` Ansible playbook installs the following baseline packages vi
 
 The `appliance` node does not use systemd. Instead, it uses OpenRC for service management. The essential services are managed using the following OpenRC services:
 
-- `sshd`: Secure Shell daemon for remote access.
-- `acpid`: ACPI daemon for handling power management events.
-- `syslog`: System logging service.
+- `sshd`
+- `acpid`
+- `syslog`
 
 ### Playbooks
 
-The `appliance.yml` Ansible playbook is responsible for configuring the `appliance` node. It ensures that the necessary packages are installed and that essential OpenRC services are enabled and started.
-
-```yaml
----
-- name: Configure lightweight Alpine appliance node
-  hosts: appliance
-  become: true
-
-  vars:
-    appliance_user: "maynard"
-    appliance_packages:
-      - bash
-      - curl
-      - dnsmasq
-      - dosfstools
-      - e2fsprogs
-      - git
-      - iptables
-      - openssh
-      - openssh-client
-      - openssl
-      - py3-pip
-      - py3-virtualenv
-      - python3
-      - sudo
-
-  tasks:
-    - name: Ensure baseline Alpine packages are installed
-      community.general.apk:
-        name: "{{ appliance_packages }}"
-        state: present
-        update_cache: true
-
-    - name: Ensure /etc/sudoers includes /etc/sudoers.d
-      ansible.builtin.lineinfile:
-        path: /etc/sudoers
-        line: "#includedir /etc/sudoers.d"
-        state: present
-        validate: "visudo -cf %s"
-
-    - name: Ensure maynard and wheel group have passwordless sudo
-      ansible.builtin.copy:
-        dest: /etc/sudoers.d/wheel
-        owner: root
-        group: root
-        mode: "0440"
-        content: |
-          Defaults:maynard !requiretty
-          maynard ALL=(ALL:ALL) NOPASSWD: ALL
-          %wheel ALL=(ALL:ALL) NOPASSWD: ALL
-        validate: "visudo -cf %s"
-
-    - name: Ensure essential OpenRC services are enabled and started
-      ansible.builtin.service:
-        name: "{{ item }}"
-        enabled: true
-        state: started
-      loop:
-        - sshd
-        - acpid
-        - syslog
-```
+The `appliance.yml` playbook is used to configure the `appliance` node. It ensures that the necessary packages are installed and that essential OpenRC services are enabled and started.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained systems.
 - **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler design.
-- **SSH**: Secure Shell, a network protocol providing secure encrypted communication between two networked computers.
+- **SSH**: A network protocol for secure remote login and command-line access to computer systems.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A user-space utility program that allows for configuration of IPv4 packet filter rules and NAT rules.
-- **Ansible**: An automation tool that automates application deployment, configuration management, and application orchestration.
+- **iptables**: A packet filtering system for the Linux kernel, used to configure network traffic rules.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:46 AM EST.*
