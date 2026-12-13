@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Contains configuration settings for the TTS and STT services, including model paths, URLs, and environment variables.
+- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -33,20 +33,18 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX on `agx-orin`)
+- **TTS (legacy)**: `8880` (Piper ONNX on AGX Orin)
 
 #### Systemd Services
 
-- **Kokoro-82M ONNX**: Managed via `raphael-tts.service`
-- **Faster-Whisper**: Managed via `faster-whisper.service`
-- **GPT-SoVITS**: Managed via `gpt-sovits-backend.service`
+- **Kokoro TTS**: Managed by `raphael-tts.service`
+- **GPT-SoVITS Training**: Managed by `raphael-tts-nightly-train.service`
 
 #### Playbooks
 
-- **deploy_raphael_tts_alpine.yml**: Deploys TTS and audio extraction on Alpine-based nodes.
-- **deploy_raphael_tts_ubuntu.yml**: Deploys TTS and pipeline on Ubuntu-based nodes.
-- **migrate-raphael-voice.yml**: Exports fine-tuned voice models.
-- **nightly-tts-train.yml**: Configures autonomous nightly training for GPT-SoVITS.
+- **Deploy Kokoro TTS**: `deploy_raphael_tts_alpine.yml` (for Alpine) and `deploy_raphael_tts_ubuntu.yml` (for Ubuntu)
+- **Migrate Voice Model**: `migrate-raphael-voice.yml`
+- **Nightly TTS Training**: `nightly-tts-train.yml`
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -83,7 +81,8 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
--
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:59 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:42 AM EST.*
