@@ -35,55 +35,48 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and running:
 
-1. **Qdrant**: A vector database service running on port 6333.
-2. **Raphaël-RAG API**: A knowledge retrieval API running on port 8002.
-3. **Llama Server**: A language model server running on port 8080.
+1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
+2. **Raphael-RAG**: An API for the RAG pipeline, which combines a vector store with a retrieval-augmented generation model. It runs on port `8002`.
+3. **Llama-Server**: A server for the LLaMA model, likely used for language generation tasks. It runs on port `8080`.
 
 ### Components
 
-- **Qwen4-35B-A3B**: A large language model for deep reasoning tasks.
-- **RAG Pipeline**: A knowledge retrieval pipeline using Qdrant and the Raphaël-RAG API.
-- **Vision Inference**: Future planned role to handle vision tasks.
-- **ML Offload**: Future planned role to offload machine learning tasks.
+- **Qwen4-35B-A3B**: A large language model running on the GPU, capable of handling complex reasoning tasks.
+- **RAG Pipeline**: A system that combines a vector store with a retrieval-augmented generation model, enabling efficient and context-aware text generation.
+- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces for real-time image recognition and analysis.
+- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson, freeing up the x86 node for other tasks.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-| Service | Port | Unit |
-|---|---|---|
-| Qdrant | 6333 | qdrant.service |
-| Raphaël-RAG API | 8002 | raphael-rag.service |
-| Llama Server | 8080 | llama-server.service |
+- **Qdrant**: Port `6333`
+- **Raphael-RAG**: Port `8002`
+- **Llama-Server**: Port `8080`
 
-### systemd
+### systemd Services
 
-Each service is managed by a systemd unit file:
-
-- `qdrant.service`
-- `raphael-rag.service`
-- `llama-server.service`
+- **qdrant.service**
+- **raphael-rag.service**
+- **llama-server.service**
 
 ### Playbooks
 
-The deployment is automated using Ansible playbooks:
-
-- `setup-agx-orin.yml`: Configures the node with static IP, updates packages, installs necessary tools, and sets up CUDA paths.
-- `profile_infra.yaml`: Manages the inventory and configuration of the node.
+- **setup-agx-orin.yml**: A playbook to configure the `agx-orin` node with static IP, update packages, and install necessary software.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful AI development platform.
-- **ARM64 (aarch64)**: A 64-bit ARM architecture.
-- **NVIDIA Jetson AGX Orin**: The specific SoC (System on Chip) used in the AGX Orin.
-- **Orin (nvgpu)**: The GPU accelerator integrated into the AGX Orin.
+- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based development platform for AI and machine learning applications.
+- **aarch64**: A 64-bit ARM architecture, commonly used in embedded systems and mobile devices.
+- **NVIDIA Jetson AGX Orin**: The specific model of the Jetson AGX Orin Developer Kit.
+- **Orin (nvgpu)**: The GPU accelerator integrated into the Jetson AGX Orin.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
-- **Qdrant**: A vector database for efficient similarity search.
-- **Raphaël-RAG API**: A knowledge retrieval API for integrating with Qdrant.
-- **Llama Server**: A language model server for running large language models.
-- **Vision Inference**: The process of interpreting visual information.
-- **ML Offload**: The transfer of machine learning tasks to a more powerful device.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
+- **Qdrant**: A vector database for efficient similarity search and clustering.
+- **RAG Pipeline**: A system combining a vector store with a retrieval-augmented generation model for context-aware text generation.
+- **LLaMA**: A large language model used for various natural language processing tasks.
+- **Vision Inference**: The process of using machine learning models to interpret and understand visual data.
+- **ML Offload**: The process of transferring machine learning tasks to a more powerful device or platform to free up resources on the primary device.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:52 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:32 PM EST.*
