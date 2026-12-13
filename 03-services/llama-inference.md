@@ -32,74 +32,72 @@ This design keeps latency low for simple queries while reserving the AGX Orin's 
 | Hardware | NVIDIA Jetson Orin Nano |
 | Model | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
 | Model path | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Router port | `8085` |
-| STT port | `8001` |
-| TTS port | `8880` |
-| Mapper port | `8003` |
+| API port | `8085` |
+| Router URL | `http://192.168.1.116:8085/v1` |
 
-The router also hosts speech-to-text (`STT_URL`), text-to-speech (`TTS_URL`), and a mapper service (`MAPPER_URL`), making `orin-nano` the edge gateway for voice and routing tasks.
+The router also hosts adjacent services: STT on port `8001`, TTS on port `8880`, and a mapper service on port `8003`.
 
 ### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
 
 | Setting | Value |
 |---------|-------|
-| CPU | Intel i7-6700K @ 4.00 GHz |
-| GPU | NVIDIA GTX 1080 Ti (11 GB VRAM) |
-| Model | `qwen2.5-coder-7b` |
-| Port | `8080` |
-| Context size | `24,576` tokens |
-| KV cache | `q8_0` (K and V) |
-| GPU layers | `99` (all offloaded) |
-| Parallel slots | `1` |
-| Flash Attention | enabled (`-fa on`) |
-| Chat template | Jinja (`--jinja`) |
-| Alias | `qwen2.5-coder-14b` |
+| Hardware | Intel i7-6700K + GTX 1080 Ti (11 GB VRAM) |
+| Model | Qwen2.5-Coder-7B |
+| API port | `8080` |
+| LLM URL | `http://192.168.1.103:8080/v1` |
 
-> **Note:** The systemd alias is `qwen2.5-coder-14b` but the detected loaded model is `qwen2.5-coder-7b`. The alias is a legacy label; the actual GGUF served is the 7B variant.
+The `tune-z170n-coder.yml` Ansible playbook manages the systemd unit. Key `llama-server` flags:
+
+- `--n-gpu-layers 99` — offload all layers to the 1080 Ti.
+- `--ctx-size {{ ctx_size }}` — context window (templated; README references 24,576).
+- `--parallel 1` — single concurrent request.
+- `--jinja` + `--chat-template-file` — Jinja2 chat template for correct token formatting.
+- `--cache-type-k q8_0 --cache-type-v q8_0` — 8-bit quantized KV cache to save VRAM.
+- `-fa on` — Flash Attention enabled.
+- `--alias qwen2.5-coder-14b` — model alias reported via the API.
+
+The systemd unit runs as `{{ service_user }}`, uses `Restart=always` with `RestartSec=5`, and is `WantedBy=multi-user.target`.
 
 ### Tier-2: Deep Strategist (`agx-orin`)
 
 | Setting | Value |
 |---------|-------|
-| Hardware | NVIDIA Jetson AGX Orin (32 GB unified) |
-| Model | Qwen4-35B-A3B-UD-IQ4_XS |
+| Hardware | NVIDIA Jetson AGX Orin (32 GB unified RAM) |
+| Model | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) |
 | Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| LLM port | `8080` |
-| Vision port | `8082` (on-demand socket) |
-| RAG port | `8002` |
-| Qdrant port | `6333` |
-| Context size | `24,576` tokens |
-| KV cache | `q8_0` |
-| Parallel slots | `1` |
+| API port | `8080` |
+| LLM URL | `http://192.168.1.128:8080/v1` |
 
-The AGX Orin also runs **Qdrant** (vector DB) and **Raphael-RAG** (retrieval-augmented generation service), making it the knowledge backbone alongside inference.
+The AGX Orin also runs **Qdrant** (vector DB, port `6333`) and **Raphael-RAG** (port `8002`) as co-located services. A **Vision** endpoint (`Qwen2.5-VL-7B`) is available on-demand at port `8082` via a systemd socket.
 
-### Triage Classification Logic
+### Shared Config (`config.py`)
 
-`classify_tier()` uses a layered decision cascade:
+All URLs and model paths are centralized in `config.py` with `.env` overrides. Key variables:
 
-1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
-2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd".
-3. **Short-prompt heuristic** — ≤ 4 words with no known target → CHAT.
-4. **Tool keywords** — "hardware", "status", "health", "restart", "deploy", "git", "rag", "wiki", "gpu", etc. → CODE.
-5. **3B model fallback** — sends truncated prompt (500 chars) to `orin-nano:8085` with `max_tokens: 6`, `temperature: 0.0`, 2.5 s timeout.
-6. **Default** — falls back to STRATEGY if strategy keywords match, otherwise CODE.
+| Variable | Default |
+|----------|---------|
+| `ROUTER_URL` | `http://192.168.1.116:8085/v1` |
+| `Z170N_LLM_URL` | `http://192.168.1.103:8080/v1` |
+| `ORIN_LLM_URL` | `http://192.168.1.128:8080/v1` |
+| `VISION_URL` | `http://192.168.1.128:8082/v1/chat/completions` |
+| `RAG_URL` | `http://192.168.1.128:8002` |
+
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Ports & Endpoints
+### Triage Logic (`router_triage.py`)
 
-| Service | Host | Port | URL |
-|---------|------|------|-----|
-| Router/Triage | `orin-nano` | `8085` | `http://192.168.1.116:8085/v1` |
-| Tier-1 LLM | `maynard-Z170N` | `8080` | `http://192.168.1.103:8080/v1` |
-| Tier-2 LLM | `agx-orin` | `8080` | `http://192.168.1.128:8080/v1` |
-| Vision | `agx-orin` | `8082` | `http://192.168.1.128:8082/v1/chat/completions` |
-| RAG | `agx-orin` | `8002` | `http://192.168.1.128:8002` |
-| STT | `orin-nano` | `8001` | `http://192.168.1.116:8001/v1/audio/transcriptions` |
-| TTS |
+The `classify_tier()` function applies rules in strict order:
+
+1. **Explicit mentions** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt ≥ 601 chars → STRATEGY.
+2. **Strategy keywords** — "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd".
+3. **Short-prompt heuristic** — ≤ 4 words with no known target (hostnames, file extensions) → CHAT.
+4. **Tool keywords** — "hardware", "status", "health", "restart", "deploy", "git", "rag", "wiki", etc. → CODE.
+5. **3B model fallback** — sends the prompt (truncated to 500 chars) to the Tier-0 model with `max_tokens: 6`, `temperature: 0.0`, and a 2.5 s timeout. Parses the single-word response.
+6. **Final fallback
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 08:42 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 09:23 PM EST.*
