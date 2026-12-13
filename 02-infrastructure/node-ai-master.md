@@ -49,20 +49,21 @@ The single service on this node:
 
 ### Playbooks
 
-- **Orchestration Playbooks**: Used to manage the homelab's configuration and deployment.
-- **Inventory Management**: Ensures the inventory state is up-to-date.
+- **control-plane.yml**: Configures the control plane and Ansible orchestrator roles.
+- **inventory-management.yml**: Manages the inventory state and node roles.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for parallel computing and rendering graphics.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and instructions while they are being processed.
+- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets, often for AI and machine learning tasks.
+- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
 - **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init System**: A process that initializes and manages other processes on a computer.
+- **Init system**: The process that starts other processes on a computer when it boots up.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
 - **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Inventory**: A list of all the nodes and their properties in the homelab.
-- **Drift**: The difference between the intended state and the actual state of the system.
+- **Control plane**: The part of a system responsible for managing and coordinating the operation of other parts of the system.
+- **Orchestrator**: A system or tool that controls and manages the deployment and operation of applications or services.
+- **Drift**: The difference between the intended state and the actual state of a system, often used in configuration management to track changes over time.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:03 PM EST.*
