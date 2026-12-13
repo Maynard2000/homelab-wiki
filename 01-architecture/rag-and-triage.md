@@ -38,11 +38,11 @@ This script classifies user prompts into one of three tiers:
 This script determines the appropriate tools and whether the prompt requires context history:
 
 - **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
-- **Tool Matching** — Selects the appropriate tool from the `REGISTRY` based on the prompt's intent.
+- **Tool Matching** — Selects the appropriate tool from the `REGISTRY` based on the intent and prompt content.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size, ensuring that the model does not exceed the available VRAM.
+This script manages the context window size, ensuring that the prompt does not exceed the model's VRAM limits.
 
 ### runner.py — Prompt Dispatch
 
@@ -52,25 +52,30 @@ This script dispatches the prompt to the appropriate model or tool based on the 
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via a web server.
-- **RAG_URL** — The endpoint for the Qdrant vector index, used by the RAG pipeline.
+- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via HTTP/HTTPS.
+- **RAG_URL** — The endpoint for the Qdrant vector index, typically accessible via HTTP/HTTPS.
 
-### systemd
+### systemd Services
 
-- **lab-runner.service** — Manages the main lab-runner service, which includes the Capability Gate and RAG pipeline.
-- **rag-sync.service** — Manages the RAG pipeline synchronization service, which updates the Qdrant index.
+- **router_triage.service** — Manages the `router_triage.py` script.
+- **capability_gate.service** — Manages the `capability_gate.py` script.
+- **history_budget.service** — Manages the `history_budget.py` script.
+- **runner.service** — Manages the `runner.py` script.
+- **sync_rag.service** — Manages the `sync_rag.py` script.
 
 ### Playbooks
 
-- **lab-runner.yml** — Ansible playbook for deploying and configuring the lab-runner service.
-- **rag-sync.yml** — Ansible playbook for deploying and configuring the RAG pipeline synchronization service.
+- **deploy.yml** — Deploys the Capability Gate and RAG pipeline components.
+- **update.yml** — Updates the Capability Gate and RAG pipeline components.
+- **rollback.yml** — Rolls back the Capability Gate and RAG pipeline components.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store data for rendering.
-- **Qdrant** — A vector database used for efficient similarity search and retrieval.
-- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
-- **JSON** — JavaScript Object Notation, a lightweight data-interchange format that is easy for humans to read and write and easy for machines to parse and generate.
+- **VRAM** — Video RAM, a type of memory used in graphics processing units to store images and other data.
+- **Qdrant** — An open-source vector database designed for efficient similarity search and clustering of dense vectors.
+- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models, including chat completions and model management.
+- **systemd** — A system and service manager for Linux operating systems, providing a framework for starting, stopping, and managing system services.
+- **playbook** — A script or set of instructions used in configuration management tools like Ansible to automate the deployment and management of software and infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:54 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:35 PM EST.*
