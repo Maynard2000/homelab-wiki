@@ -23,7 +23,9 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### Inventory Management
 
-The inventory is managed using a JSON file (`inventory.json`) that lists all nodes in the homelab. Each node has details such as hostname, IP, OS, architecture, hardware, RAM, GPU, and Docker status.
+The inventory is managed using a JSON file (`inventory.json`) and a YAML file (`profile_infra.yaml`). These files define the hardware specifications, roles, and services for each node in the homelab.
+
+#### inventory.json
 
 ```json
 {
@@ -72,9 +74,7 @@ The inventory is managed using a JSON file (`inventory.json`) that lists all nod
 }
 ```
 
-### Profile Configuration
-
-The profile configuration (`profile_infra.yaml`) specifies the roles, services, and hardware specifications for each node. This file is used by infrastructure as code (IAC) tools to manage the nodes.
+#### profile_infra.yaml
 
 ```yaml
 schema_version: '1.0'
@@ -86,24 +86,24 @@ state_semantics:
   detected: Machine-observed reality; read-only, refreshed by discovery.
   future: Planned work; excluded from drift calculations.
 nodes:
-  orin-nano:
+  agx-orin:
     registered: false
     endpoint:
-      address: ${INVENTORY.orin-nano.ip}
-      ssh_port: ${INVENTORY.orin-nano.ssh_port}
-      fqdn: ${INVENTORY.orin-nano.fqdn}
+      address: ${INVENTORY.agx-orin.ip}
+      ssh_port: ${INVENTORY.agx-orin.ssh_port}
+      fqdn: ${INVENTORY.agx-orin.fqdn}
     hardware_specs:
       model: NVIDIA Jetson AGX Orin Developer Kit
       arch: aarch64
       soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.orin-nano.ram_gb}
+      memory_gb: ${INVENTORY.agx-orin.ram_gb}
       accelerator: Orin (nvgpu)
-      os: ${INVENTORY.orin-nano.os}
-      init: ${INVENTORY.orin-nano.init}
-      docker: ${INVENTORY.orin-nano.docker}
+      os: ${INVENTORY.agx-orin.os}
+      init: ${INVENTORY.agx-orin.init}
+      docker: ${INVENTORY.agx-orin.docker}
     roles:
       defined:
-      - tier-0-fast-triage
+      - tier-2-deep-strategist
       - edge-ai-worker
       detected: []
       future:
@@ -111,15 +111,23 @@ nodes:
       - ml-offload
     services:
       defined:
-      - name: qwen2.5-3b-instruct
+      - name: qdrant
+        port: '6333'
+        unit: qdrant.service
+        state: enabled
+      - name: raphael-rag
+        port: '8002'
+        unit: raphael-rag.service
+        state: enabled
+      - name: llama-server
         port: '8080'
-        unit: qwen2.5-3b-instruct.service
+        unit: llama-server.service
         state: enabled
       detected: []
       future:
       - name: vision-model
-        port: ${INVENTORY.orin-nano.services.vision.port}
-        unit: ${INVENTORY.orin-nano.services.vision.unit}
+        port: ${INVENTORY.agx-orin.services.vision.port}
+        unit: ${INVENTORY.agx-orin.services.vision.unit}
         state: on-demand
     status:
       defined: active
@@ -129,7 +137,9 @@ nodes:
 
 ### Configuration Files
 
-The configuration files (`config.py`) define environment variables and URLs for the inference servers and control plane components.
+The configuration for the inference services is managed using a Python script (`config.py`). This script loads environment variables and sets up the necessary URLs and paths for each model and service.
+
+#### config.py
 
 ```python
 import os
@@ -152,10 +162,7 @@ ORIN_NANO_MODEL = os.getenv(
 Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
 ORIN_MODEL = os.getenv(
     "ORIN_MODEL",
-    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-)
-
-ORIN_HOST = os.getenv("ORIN
+    "/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:16 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:57 PM EST.*
