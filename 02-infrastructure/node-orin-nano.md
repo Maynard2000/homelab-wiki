@@ -39,7 +39,7 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
-| Otterwiki | 8080 | `otterwiki.service` |
+| OtterWiki | 8080 | `otterwiki.service` |
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
@@ -49,45 +49,121 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | File sharing for configuration and data storage. |
+| NFS Server | 2049 | Network File System (NFS) server for file sharing. |
 | Qdrant | 6333 | Vector database for storing and querying embeddings. |
-| Raphael STT | 8001 | Speech-to-text service for voice input. |
-| Raphael RAG | 8002 | Retrieval-augmented generation service for context-aware responses. |
-| Raphael Mapper | 8003 | Mapping service for integrating various components. |
-| Otterwiki | 8080 | Knowledge management platform for documentation and collaboration. |
-| Raphael Router | 8085 | Routing service for directing requests to appropriate handlers. |
-| Raphael TTS | 8880 | Text-to-speech service for voice output. |
+| Raphael STT | 8001 | Speech-to-Text (STT) service for voice recognition. |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware text generation. |
+| Raphael Mapper | 8003 | Mapper service for managing and routing requests. |
+| OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
+| Raphael Router | 8085 | Router service for handling incoming requests and routing them to appropriate services. |
+| Raphael TTS | 8880 | Text-to-Speech (TTS) service for generating speech from text. |
 
 ### Systemd
 
-Systemd services are managed for each component:
+orin-nano uses systemd to manage its services. Each service is defined in a separate unit file located in `/etc/systemd/system/`. For example, the `raphael-stt.service` unit file might look like this:
 
-- `nfs-kernel-server.service`: Manages the NFS server.
-- `qdrant.service`: Manages the Qdrant vector database.
-- `raphael-stt.service`: Manages the Raphael STT service.
-- `raphael-rag.service`: Manages the Raphael RAG service.
-- `raphael-mapper.service`: Manages the Raphael Mapper service.
-- `otterwiki.service`: Manages the Otterwiki service.
-- `raphael-router.service`: Manages the Raphael Router service.
-- `raphael-tts.service`: Manages the Raphael TTS service.
+```ini
+[Unit]
+Description=Raphael STT Service
+After=network.target
+
+[Service]
+User=maynard
+Group=maynard
+ExecStart=/opt/raphael-stt/venv/bin/python3 /opt/raphael-stt/main.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+To start, stop, or enable a service, you can use the following commands:
+
+```sh
+sudo systemctl start raphael-stt.service
+sudo systemctl stop raphael-stt.service
+sudo systemctl enable raphael-stt.service
+```
 
 ### Playbooks
 
-Playbooks are used for deployment and configuration:
+orin-nano uses Ansible playbooks to automate the deployment and configuration of its services. The `migrate-tier0-to-orin-nano.yml` playbook is used to deploy the Tier-0 Sensory, Voice, and RAG sidecars on orin-nano. Here is a snippet from the playbook:
 
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, RAG, TTS) on the orin-nano.
+```yaml
+- name: Deploy Tier-0 Sensory, Voice, and RAG Sidecars on Orin Nano
+  hosts: orin-nano
+  become: true
+  vars:
+    multimodal_root: /opt/raphael-multimodal
+    kokoro_dir: /opt/raphael-multimodal/tts/kokoro
+    rag_root: /opt/raphael-rag
+    stt_port: 8001
+    tts_port: 8880
+    qdrant_port: 6333
+    rag_api_port: 8002
+
+  tasks:
+    - name: Install system audio and Python dependencies
+      ansible.builtin.apt:
+        name:
+          - python3-venv
+          - python3-pip
+          - ffmpeg
+          - libsndfile1
+          - curl
+        state: present
+        update_cache: true
+
+    - name: Create Tier-0 directory structure on Orin Nano NVMe
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: maynard
+        group: maynard
+        mode: "0755"
+      loop:
+        - "{{ multimodal_root }}"
+        - "{{ multimodal_root }}/stt"
+        - "{{ multimodal_root }}/tts"
+        - "{{ kokoro_dir }}"
+        - "{{ rag_root }}"
+        - "{{ rag_root }}/qdrant_storage"
+        - "{{ rag_root }}/cache"
+
+    - name: Create isolated Python venv for STT and TTS sidecars
+      ansible.builtin.command:
+        cmd: python3 -m venv {{ multimodal_root }}/venv
+        creates: "{{ multimodal_root }}/venv/bin/pip"
+
+    - name: Install faster-whisper, kokoro-onnx, and FastAPI server packages
+      ansible.builtin.pip:
+        name:
+          - fastapi
+          - uvicorn[standard]
+          - python-multipart
+          - faster-whisper
+          - kokoro-onnx
+          - onnxruntime
+          - soundfile
+          - numpy
+        virtualenv: "{{ multimodal_root }}/venv"
+```
+
+To run the playbook, use the following command:
+
+```sh
+ansible-playbook migrate-tier0-to-orin-nano.yml
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
-- **Qdrant**: An open-source vector database designed for efficient similarity search and clustering of dense vectors.
+- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
+- **Qdrant**: An open-source vector database that allows efficient storage and querying of embeddings.
 - **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to improve the quality of generated responses.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to produce more accurate and contextually relevant text.
 - **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **FQDN (Fully Qualified Domain Name)**: A unique name for a device on a network, including the domain name.
-- **SSH (Secure Shell)**: A network protocol that provides secure encrypted communication between two computers over an insecure network.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **systemd**: A system and service manager for Linux operating systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:20 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:01 PM EST.*
