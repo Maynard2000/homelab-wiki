@@ -132,97 +132,37 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
       changed_when: false
 ```
 
-### Networking
-
-The `deploy_ee_kanban_sandbox.yml` playbook configures Samba and a web server:
-
-```yaml
-- name: Configure Authenticated Samba & Web Server on Sandbox
-  hosts: sandbox
-  become: true
-  vars:
-    workspace_dir: /srv/ee-workspace
-    web_port: 8088
-
-  tasks:
-    - name: Configure authenticated Samba share for maynard
-      ansible.builtin.blockinfile:
-        path: /etc/samba/smb.conf
-        marker: "# {mark} ANSIBLE MANAGED EE-WORKSPACE"
-        block: |
-          [ee-workspace]
-             path = {{ workspace_dir }}
-             browseable = yes
-             writable = yes
-             guest ok = no
-             valid users = maynard
-             force user = maynard
-             create mask = 0664
-             directory mask = 0775
-      notify: Restart smbd
-
-    - name: Create systemd static web service for Kanban HTML
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/ee-kanban-web.service
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=EE Kanban Static Web Server
-          After=network.target
-
-          [Service]
-          User=maynard
-          WorkingDirectory={{ workspace_dir }}/web
-          ExecStart=/usr/bin/python3 -m http.server {{ web_port }}
-          Restart=always
-
-          [Install]
-          WantedBy=multi-user.target
-      notify: Reload and start web
-
-  handlers:
-    - name: Restart smbd
-      ansible.builtin.service:
-        name: smbd
-        state: restarted
-
-    - name: Reload and start web
-      ansible.builtin.systemd:
-        name: ee-kanban-web
-        enabled: true
-        state: restarted
-        daemon_reload: true
-```
-
-## Deployment/wiring (ports, systemd, playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **8088**: Static web server for Kanban HTML
-- **445**: Samba file sharing
+- **overlayroot**: No specific port, but uses `overlayroot` for root filesystem management.
+- **Samba**: Port 445 (TCP) for file sharing.
+- **Web Server**: Port 8088 (HTTP) for serving static files.
 
 ### systemd
 
-- `overlayroot.service`: Manages the overlayroot filesystem
-- `docker.service`: Manages Docker containers
-- `smbd.service`: Manages Samba file sharing
-- `ee-kanban-web.service`: Manages the static web server for Kanban HTML
+- **overlayroot.service**: Manages the `overlayroot` service.
+- **docker.service**: Manages the Docker service.
+- **smbd.service**: Manages the Samba service.
+- **ee-kanban-web.service**: Manages the static web server for Kanban.
 
 ### Playbooks
 
-- `sandbox-immutable.yml`: Configures the immutable root filesystem
-- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD
-- `enable_sandbox_services.yml`: Enables and starts necessary services
-- `deploy_ee_kanban_sandbox.yml`: Configures Samba and a web server
+- **sandbox-immutable.yml**: Configures the immutable root filesystem.
+- **setup_sandbox_ssd.yml**: Formats and mounts the USB SSD.
+- **enable_sandbox_services.yml**: Enables and starts necessary services.
+- **deploy_ee_kanban_sandbox.yml**: Configures authenticated Samba and web server for Kanban.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that allows creating a writable overlay on top of a read-only root filesystem, enabling immutable base images.
-- **tmpfs**: A temporary filesystem that stores data in memory, providing fast access but losing data on reboot.
-- **ext4**: A widely used file system for Linux, known for its reliability and performance.
-- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
-- **systemd
+- **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling immutable root filesystems.
+- **tmpfs**: Temporary file system, a RAM-based file system that stores data in volatile memory.
+- **ext4**: A fourth extended file system, a widely used file system in Linux.
+- **Samba**: A software suite that provides file and print services for various operating systems, using the SMB/CIFS networking protocol.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background to start, stop, and manage processes.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:22 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:03 PM EST.*
