@@ -24,160 +24,64 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. It is structured as follows:
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the provisioning process.
 
-```json
-{
-  "ai-master": {
-    "ansible_host": "192.168.1.100",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private_key"
-  },
-  "orin-nano": {
-    "ansible_host": "192.168.1.101",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private_key"
-  },
-  "maynard-Z170N-Gaming-5": {
-    "ansible_host": "192.168.1.102",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private_key"
-  },
-  "agx-orin": {
-    "ansible_host": "192.168.1.103",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private_key"
-  }
-}
-```
+### Playbooks & Roles
 
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. It is structured as follows:
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router node.
 
-```yaml
-role_slots:
-  control_plane:
-    - ai-master
-  sensory_rag_hub:
-    - orin-nano
-  tier_1_fast_tactician:
-    - maynard-Z170N-Gaming-5
-  tier_2_deep_strategist:
-    - agx-orin
+### Example Playbook
 
-services:
-  raphael_web:
-    role_slots: [control_plane]
-  raphael_router:
-    role_slots: [sensory_rag_hub]
-  llama_server:
-    role_slots: [tier_1_fast_tactician]
-  qdrant:
-    role_slots: [sensory_rag_hub]
-  nfs:
-    role_slots: [sensory_rag_hub]
-  deep_reasoning:
-    role_slots: [tier_2_deep_strategist]
-  vision_ml_offload:
-    role_slots: [tier_2_deep_strategist]
-```
-
-### Playbooks
-
-Playbooks are written in YAML and are located in the `~/homelab-iac/playbooks` directory. Each playbook is designed to manage a specific role or service. For example, the `deploy_raphael_web.yml` playbook is responsible for deploying the Raphael control plane on the `ai-master` node.
+Here is an example of an Ansible playbook that provisions a new node:
 
 ```yaml
 ---
-- name: Deploy Raphael Web
-  hosts: ai-master
+- name: Provision a new node
+  hosts: all
   become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name: "{{ item }}"
-        state: present
-      loop:
-        - nginx
-        - python3
-        - python3-pip
-
-    - name: Copy Raphael Web files
-      copy:
-        src: /path/to/raphael-web
-        dest: /var/www/html
-
-    - name: Start and enable Nginx
-      service:
-        name: nginx
-        state: started
-        enabled: yes
+  roles:
+    - role: base
+    - role: {{ node_role }}
 ```
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+In this playbook, the `node_role` variable is dynamically set based on the role slot defined in the `profile_infra.yaml` file.
+
+## Deployment & Wiring
 
 ### Ports
 
-Each node has specific ports that need to be open for communication. For example, the `ai-master` node needs to have ports 80 and 443 open for Nginx, and the `orin-nano` node needs to have ports 22 and 8080 open for SSH and Qdrant, respectively.
+The following ports are used in the homelab:
 
-### Systemd
+- **22** — SSH for remote access
+- **80** — HTTP for web services
+- **443** — HTTPS for secure web services
 
-Systemd services are used to manage the lifecycle of services on each node. For example, the `raphael-web` service is managed by the following Systemd unit file:
+### Systemd Services
 
-```ini
-[Unit]
-Description=Raphael Web Service
-After=network.target
+The following systemd services are used in the homelab:
 
-[Service]
-User=admin
-Group=admin
-ExecStart=/usr/bin/python3 /var/www/html/raphael-web.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+- **`ansible.service`** — Manages the Ansible controller
+- **`raphael-web.service`** — Manages the Raphael control plane
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of services on each node. For example, the `deploy_raphael_web.yml` playbook is used to deploy the Raphael control plane on the `ai-master` node.
+The following Ansible playbooks are used in the homelab:
 
-```yaml
----
-- name: Deploy Raphael Web
-  hosts: ai-master
-  become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name: "{{ item }}"
-        state: present
-      loop:
-        - nginx
-        - python3
-        - python3-pip
-
-    - name: Copy Raphael Web files
-      copy:
-        src: /path/to/raphael-web
-        dest: /var/www/html
-
-    - name: Start and enable Nginx
-      service:
-        name: nginx
-        state: started
-        enabled: yes
-```
+- **`provision.yml`** — Provisions new nodes
+- **`sync.yml`** — Synchronizes the infrastructure state
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Cluster 3-State Model**: A model that evaluates nodes for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
-- **Inventory File**: A file that maps hostnames to IP addresses and connection details.
-- **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles.
-- **Playbook**: A file written in YAML that automates the deployment and configuration of services on each node.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Port**: A communication endpoint on a network device.
-- **Role Slot**: A slot in the infrastructure that can be assigned a specific role or service.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **Cluster 3-State Model** — A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Inventory File** — A file that maps hostnames to IP addresses and connection details.
+- **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
+- **Role** — A self-contained set of tasks, variables, and files that can be reused across multiple playbooks.
+- **Playbook** — A YAML file that defines a series of tasks to be executed on one or more hosts.
+- **Systemd** — A system and service manager for Linux operating systems.
+- **SSH** — A network protocol for secure remote login and command execution.
+- **HTTP** — A protocol for transmitting data over the web.
+- **HTTPS** — A protocol for transmitting data over the web using SSL/TLS encryption.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:08 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:48 PM EST.*
