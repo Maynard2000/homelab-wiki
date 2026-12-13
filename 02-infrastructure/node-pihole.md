@@ -50,50 +50,53 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Configures DHCP options for PXE boot.
 - Sets TFTP root directory to `/opt/infra/pxe`.
 
-**`05-raphael-dns.conf`** — Custom DNS records for the Raphael web runner:
-- Maps `raphael.home` to the node's IP address.
+**`05-raphael-dns.conf`** — Custom DNS records for the lab:
+- Maps `raphael.home` to the pihole node's IP.
 
 ### Caddy Configuration
 
-Caddy is configured to handle HTTP traffic on port 80. The configuration file is located at `/etc/caddy/Caddyfile` and includes routes for various services.
+Caddy is configured to handle HTTP traffic on port 80. The configuration file is located at `/etc/caddy/Caddyfile` and includes routes for various services hosted on the pihole node.
 
 ### Autossh Tunnel
 
 An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is configured to start automatically at boot.
 
+---
+
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **53:** Pi-hole FTL (DNS)
-- **80:** Caddy (HTTP)
-- **22:** SSH (for management)
-- **8090:** Autossh tunnel to Raphael web runner
+- **53** — Pi-hole FTL (DNS)
+- **80** — Caddy (HTTP)
+- **8090** — Autossh tunnel to Raphael web runner on `ai-master`
 
 ### systemd Services
 
-- **pihole-FTL.service:** Manages the Pi-hole FTL service.
-- **caddy.service:** Manages the Caddy web server.
-- **autossh.service:** Manages the autossh tunnel to the Raphael web runner.
+- `pihole-FTL.service` — Pi-hole FTL service
+- `caddy.service` — Caddy service
+- `autossh.service` — Autossh tunnel service
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The main playbook `pihole.yml` configures the node with the necessary services and settings. The playbook includes tasks for:
+The deployment is managed using Ansible playbooks. The main playbook `pihole.yml` is located at `~/homelab-iac/playbooks/pihole.yml`. It includes tasks for installing required packages, configuring DNS, setting up Caddy, and managing the autossh tunnel.
 
-- Installing required packages.
-- Configuring Pi-hole, Caddy, and dnsmasq.
-- Setting up the autossh tunnel.
+The playbook uses variables defined in `~/homelab-iac/vars/pihole.yml`, which includes details such as IP addresses, upstream DNS servers, and custom DNS records.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL:** The Fast Lightweight DNS sinkhole engine used by Pi-hole for ad-blocking.
-- **Caddy:** A modern, open-source web server and reverse proxy.
+- **DNS Sinkhole:** A network device that blocks unwanted DNS requests, effectively ad-blocking.
+- **Pi-hole FTL:** The Fast Lightweight DNS Resolver for Pi-hole, providing high-performance DNS filtering.
+- **Caddy:** A modern, open-source web server that is easy to configure and use.
 - **dnsmasq:** A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **autossh:** A utility for automatically maintaining SSH tunnels.
-- **FQDN:** Fully Qualified Domain Name, the complete name of a domain or host on the Internet.
-- **TFTP:** Trivial File Transfer Protocol, used for transferring files between a client and a server over a network.
+- **PXE Boot Server:** A server that allows network booting of computers over the network.
+- **Autossh:** A utility that automatically restarts SSH sessions and tunnels, ensuring they remain active even if the connection is lost.
+- **FQDN:** Fully Qualified Domain Name, a unique name for a computer on a network.
+- **TFTP:** Trivial File Transfer Protocol, used for transferring small files over a network.
 - **DHCP:** Dynamic Host Configuration Protocol, used to automatically assign IP addresses to devices on a network.
-- **SSH:** Secure Shell, a network protocol for secure remote login and command-line access to computer systems.
+- **SSH Tunnel:** A secure tunnel over SSH, allowing encrypted communication between two points on a network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:59 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:37 AM EST.*
