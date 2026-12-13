@@ -54,9 +54,16 @@ The Grafana dashboard is a visualization tool that allows users to create custom
 ```yaml
 # /etc/homelab-telemetry/grafana.yaml
 dashboard:
-  url: http://localhost:3000
-  username: admin
-  password: admin
+  title: Homelab Telemetry
+  panels:
+    - title: CPU Usage
+      type: graph
+      targets:
+        - query: cpu_usage
+    - title: Memory Usage
+      type: graph
+      targets:
+        - query: memory_usage
 ```
 
 ## Deployment/Wiring
@@ -80,9 +87,9 @@ Description=Homelab Telemetry Service
 After=network.target
 
 [Service]
-User=homelab
-Group=homelab
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry.py
+User=homelab-telemetry
+Group=homelab-telemetry
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon
 Restart=always
 
 [Install]
@@ -91,12 +98,12 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The `homelab-telemetry` project includes Ansible playbooks located in the `playbooks` directory.
+The `homelab-telemetry` project includes Ansible playbooks for deploying and configuring the components.
 
 #### Playbook Example
 
 ```yaml
-# playbooks/deploy.yml
+# deploy.yml
 ---
 - name: Deploy homelab-telemetry
   hosts: homelab
@@ -116,11 +123,8 @@ The `homelab-telemetry` project includes Ansible playbooks located in the `playb
 
     - name: Configure homelab-telemetry
       copy:
-        src: /etc/homelab-telemetry/config.yaml
+        src: /path/to/config.yaml
         dest: /etc/homelab-telemetry/config.yaml
-        owner: homelab
-        group: homelab
-        mode: '0644'
 
     - name: Start homelab-telemetry service
       systemd:
@@ -132,9 +136,9 @@ The `homelab-telemetry` project includes Ansible playbooks located in the `playb
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability, providing features for data visualization and alerting.
-- **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
+- **Grafana**: An open-source platform for monitoring, alerting, and visualization.
+- **SQLite**: A C-language library that implements a small, fast, self-contained, high-reliability, full-featured, SQL database engine.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:32 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:13 PM EST.*
