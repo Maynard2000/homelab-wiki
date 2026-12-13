@@ -53,17 +53,18 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ### Playbooks
 
-The `appliance.yml` playbook is responsible for configuring the `appliance` node. It installs essential packages and ensures that the necessary OpenRC services are enabled and started.
+The `appliance.yml` playbook is responsible for configuring the `appliance` node. It ensures that the necessary packages are installed and that essential services are enabled and started.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained devices.
+- **Alpine Linux**: A lightweight Linux distribution designed for embedded systems and containers.
 - **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler configuration.
-- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
+- **SSH**: A network protocol for secure remote login and command-line access to computer systems.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A user-space utility program that allows for configuration of IPv4 packet filter rules and NAT tables.
+- **iptables**: A packet filtering system for Linux, used to configure network traffic rules.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
 
-This setup ensures that the `appliance` node is ready for various utility roles and can be easily adapted for future distributed storage needs.
+This setup ensures that the `appliance` node is ready for various utility roles and can be easily adapted for future needs.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:19 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:02 PM EST.*
