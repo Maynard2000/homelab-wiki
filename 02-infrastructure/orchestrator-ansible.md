@@ -24,117 +24,98 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here’s an example snippet:
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here is an example snippet:
 
 ```json
 {
   "ai-master": {
     "ansible_host": "192.168.1.100",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private/key"
+    "ansible_user": "admin"
   },
   "orin-nano": {
     "ansible_host": "192.168.1.101",
-    "ansible_user": "admin",
-    "ansible_ssh_private_key_file": "/path/to/private/key"
+    "ansible_user": "admin"
+  },
+  "maynard-Z170N-Gaming-5": {
+    "ansible_host": "192.168.1.102",
+    "ansible_user": "admin"
+  },
+  "agx-orin": {
+    "ansible_host": "192.168.1.103",
+    "ansible_user": "admin"
   }
 }
 ```
 
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here’s an example snippet:
+The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here is an example snippet:
 
 ```yaml
 role_slots:
-  control_plane: ai-master
-  sensory_rag_hub: orin-nano
-  tier_1_fast_tactician: maynard-Z170N-Gaming-5
-  tier_2_deep_strategist: agx-orin
+  control_plane:
+    - ai-master
+  sensory_rag_hub:
+    - orin-nano
+  tier_1_fast_tactician:
+    - maynard-Z170N-Gaming-5
+  tier_2_deep_strategist:
+    - agx-orin
 
 services:
-  raphael_web: ai-master
-  raphael_router: orin-nano
-  llama_server: maynard-Z170N-Gaming-5
-  qdrant: orin-nano
-  nfs: orin-nano
-  deep_reasoning: agx-orin
-  vision_ml_offload: agx-orin
+  raphael_web:
+    role_slots: [control_plane]
+  raphael_router:
+    role_slots: [sensory_rag_hub]
+  llama_server:
+    role_slots: [tier_1_fast_tactician]
+  rag_mirror:
+    role_slots: [tier_2_deep_strategist]
 ```
 
-### Playbooks
+### Playbooks & Roles
 
-Ansible playbooks are used to automate the provisioning and management of the homelab. Playbooks are written in YAML and are stored in the `homelab-iac` repository. Here’s an example of a simple playbook:
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. Here are some key roles:
 
-```yaml
----
-- name: Provision Control Plane
-  hosts: ai-master
-  tasks:
-    - name: Install Raphael control plane
-      command: /path/to/install/raphael-web.sh
-```
+- **`role/raphael-web`**: Installs and configures the Raphael control plane.
+- **`role/raphael-router`**: Installs and configures the router.
+- **`role/llama-server`**: Installs and configures the GPU inference server.
+- **`role/rag-mirror`**: Installs and configures the RAG mirror.
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+Each role contains tasks, handlers, and templates to ensure the desired state is achieved.
+
+## Deployment & Wiring
 
 ### Ports
 
-The following ports are used in the homelab:
+- **22**: SSH for remote management.
+- **80**: HTTP for web access.
+- **443**: HTTPS for secure web access.
+- **8080**: Additional HTTP port for specific services.
 
-- **22** — SSH for remote access
-- **80** — HTTP for web services
-- **443** — HTTPS for secure web services
+### Systemd Services
 
-### Systemd
-
-Systemd services are used to manage the homelab infrastructure. Here’s an example of a simple systemd service file:
-
-```ini
-[Unit]
-Description=Raphael Control Plane
-After=network.target
-
-[Service]
-ExecStart=/path/to/raphael-web.sh
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+- **`ansible.service`**: Manages the Ansible controller service.
+- **`inventory-sync.service`**: Synchronizes the inventory file dynamically.
+- **`profile-sync.service`**: Synchronizes the profile file dynamically.
 
 ### Playbooks
 
-Playbooks are used to deploy and manage the homelab infrastructure. Playbooks are written in YAML and are stored in the `homelab-iac` repository. Here’s an example of a simple playbook:
-
-```yaml
----
-- name: Provision Control Plane
-  hosts: ai-master
-  tasks:
-    - name: Install Raphael control plane
-      command: /path/to/install/raphael-web.sh
-```
+- **`deploy.yml`**: Main playbook to deploy all roles.
+- **`sync_inventory.yml`**: Syncs the inventory file.
+- **`sync_profile.yml`**: Syncs the profile file.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Cluster 3-State Model** — A model that evaluates nodes for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
-- **Inventory** — A file that maps hostnames to IP addresses and connection details.
-- **Profile** — A file that defines role slots, service assignments, and infrastructure profiles.
-- **Playbook** — A file written in YAML that automates the provisioning and management of infrastructure.
-- **Systemd** — A system and service manager for Linux operating systems.
-- **SSH** — A network protocol that provides secure encrypted communication between two networked computers.
-- **HTTP** — A protocol for transmitting data over the World Wide Web.
-- **HTTPS** — A protocol for transmitting data over the World Wide Web with security features.
-- **TCP/IP** — A set of communication protocols used for interconnecting network devices.
-- **IP** — A protocol used to identify and locate devices on a network.
-- **MAC** — A hardware address used to identify a network interface controller.
-- **DNS** — A system that translates domain names into IP addresses.
-- **NFS** — A protocol that allows a client to mount a file system over a network and access it as if it were a local file system.
-- **STT** — Speech-to-Text, a technology that converts spoken language into text.
-- **TTS** — Text-to-Speech, a technology that converts text into spoken language.
-- **Qdrant** — A vector database that allows for efficient similarity search and retrieval of data.
-- **Bare-metal GPU Inference** — The process of running machine learning models on bare-metal GPUs for inference.
-- **Deep Reasoning** — The process of using machine learning algorithms to perform complex reasoning tasks.
-- **Vision/ML Offload** — The process of offloading machine learning tasks to specialized hardware, such as GPUs or TPUs, for improved performance.
+- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
+- **Cluster 3-State Model**: A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Inventory File**: A file that maps hostnames to IP addresses and connection details.
+- **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles.
+- **Role**: A self-contained set of tasks, handlers, and templates that encapsulate a specific aspect of the infrastructure.
+- **Playbook**: A script that defines a series of tasks to be executed by Ansible.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **SSH**: A network protocol for secure remote login and command execution.
+- **HTTP/HTTPS**: Protocols for transmitting data over the internet.
+- **Port**: A communication endpoint on a network device.
+- **Service**: A process that runs in the background and provides a specific function.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:12 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:53 PM EST.*
