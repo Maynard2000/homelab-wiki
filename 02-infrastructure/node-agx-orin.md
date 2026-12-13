@@ -35,39 +35,40 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and running:
 
-1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
+1. **Qdrant**: A vector database for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
 2. **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
-3. **Llama-Server**: A server for running the Qwen4-35B-A3B model. It runs on port `8080`.
+3. **Llama-Server**: A server for hosting and serving the Qwen4-35B-A3B model. It runs on port `8080`.
 
 ### Components
 
-- **Qwen4-35B-A3B**: A large language model used for deep reasoning tasks.
-- **RAG Pipeline**: Combines Qdrant and raphaël-rag to provide a knowledge retrieval backend.
-- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces.
-- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson.
+- **Qwen4-35B-A3B**: A large language model designed for deep reasoning tasks, running on the Orin GPU.
+- **RAG Pipeline**: Combines Qdrant and raphaël-rag to provide a comprehensive knowledge retrieval and inference system.
+- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces for vision tasks.
+- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson for better performance and efficiency.
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
-- **Qdrant**: Port `6333`
-- **Raphaël-RAG**: Port `8002`
-- **Llama-Server**: Port `8080`
+| Service | Port | Unit |
+|---|---|---|
+| Qdrant | 6333 | qdrant.service |
+| Raphaël-RAG | 8002 | raphael-rag.service |
+| Llama-Server | 8080 | llama-server.service |
 
-### systemd Services
+### Systemd
 
-Each service is managed by a systemd service unit file:
+Systemd units for each service are defined in `/etc/systemd/system/`:
 
-- **qdrant.service**
-- **raphaël-rag.service**
-- **llama-server.service**
+- `qdrant.service`
+- `raphael-rag.service`
+- `llama-server.service`
 
 ### Playbooks
 
-The deployment and configuration of `agx-orin` are handled by Ansible playbooks:
+Ansible playbooks are used for deployment and configuration:
 
-- **profile_infra.yaml**: Defines the inventory and configuration for the node.
-- **setup-agx-orin.yml**: Baseline configuration for the Jetson AGX Orin, including network settings, package installation, and service configuration.
+- `setup-agx-orin.yml`: Baseline configuration for the Jetson AGX Orin, including static IP setup, package installation, and service configuration.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -75,10 +76,10 @@ The deployment and configuration of `agx-orin` are handled by Ansible playbooks:
 - **aarch64**: ARM64 architecture, used by the Jetson AGX Orin.
 - **systemd**: A system and service manager for Linux operating systems.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **Qwen4-35B-A3B**: A large language model used for deep reasoning tasks.
-- **RAG Pipeline**: A combination of Qdrant and raphaël-rag for efficient knowledge retrieval.
-- **Vision Inference**: The process of using machine learning models to interpret and understand visual data.
-- **ML Offload**: The process of transferring machine learning tasks from a high-performance computing system to a lower-power system, such as a Jetson AGX Orin.
+- **Qwen4-35B-A3B**: A large language model for deep reasoning tasks.
+- **RAG Pipeline**: A system combining Qdrant and raphaël-rag for knowledge retrieval and inference.
+- **Vision Inference**: The process of interpreting and understanding visual data.
+- **ML Offload**: The process of transferring machine learning tasks to a more powerful device for better performance.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 11:50 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 12:31 PM EST.*
