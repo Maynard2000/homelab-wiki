@@ -132,40 +132,96 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
       changed_when: false
 ```
 
+### Web Server
+
+The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share and a static web server:
+
+```yaml
+- name: Configure Authenticated Samba & Web Server on Sandbox
+  hosts: sandbox
+  become: true
+  vars:
+    workspace_dir: /srv/ee-workspace
+    web_port: 8088
+
+  tasks:
+    - name: Configure authenticated Samba share for maynard
+      ansible.builtin.blockinfile:
+        path: /etc/samba/smb.conf
+        marker: "# {mark} ANSIBLE MANAGED EE-WORKSPACE"
+        block: |
+          [ee-workspace]
+             path = {{ workspace_dir }}
+             browseable = yes
+             writable = yes
+             guest ok = no
+             valid users = maynard
+             force user = maynard
+             create mask = 0664
+             directory mask = 0775
+      notify: Restart smbd
+
+    - name: Create systemd static web service for Kanban HTML
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/ee-kanban-web.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=EE Kanban Static Web Server
+          After=network.target
+
+          [Service]
+          User=maynard
+          WorkingDirectory={{ workspace_dir }}/web
+          ExecStart=/usr/bin/python3 -m http.server {{ web_port }}
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Reload and start web
+
+  handlers:
+    - name: Restart smbd
+      ansible.builtin.service:
+        name: smbd
+        state: restarted
+
+    - name: Reload and start web
+      ansible.builtin.systemd:
+        name: ee-kanban-web
+        enabled: true
+        state: restarted
+        daemon_reload: true
+```
+
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: Nginx web server
-- **8080**: Llama server
-- **6333**: Qdrant vector database
-- **8002**: Raphael-RAG service
+- **Samba**: 137, 138, 139, 445
+- **HTTP Server**: 8088
+- **Docker**: 2375, 2376
 
-### Systemd
+### Systemd Services
 
-- **docker.service**: Manages Docker containers
-- **smbd.service**: Manages Samba file sharing
-- **ee-kanban-web.service**: Manages the Kanban web server
+- `overlayroot.service`: Manages the `overlayroot` configuration.
+- `docker.service`: Manages Docker containers.
+- `smbd.service`: Manages the Samba service.
+- `ee-kanban-web.service`: Manages the static web server for Kanban.
 
 ### Playbooks
 
-- **deploy_ee_kanban_sandbox.yml**: Configures authenticated Samba and web server
-- **enable_sandbox_services.yml**: Enables and starts necessary services
-- **fix_sandbox_usb_quirk.yml**: Fixes USB storage quirks
-- **sandbox-immutable.yml**: Configures immutable root filesystem
-- **sandbox_nginx.yml**: Deploys and verifies Nginx
-- **setup_sandbox_ssd.yml**: Formats and mounts USB SSD
+- `sandbox-immutable.yml`: Configures the immutable root filesystem.
+- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
+- `enable_sandbox_services.yml`: Enables and starts necessary services.
+- `deploy_ee_kanban_sandbox.yml`: Configures an authenticated Samba share and a static web server.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A package that allows creating a writable overlay on top of a read-only root filesystem, enabling immutable root filesystems.
-- **tmpfs**: A temporary filesystem that stores data in volatile memory (RAM), which is lost when the system reboots.
-- **SSD**: Solid-state drive, a type of non-volatile storage device that uses solid-state memory to store data persistently.
-- **USB**: Universal Serial Bus, a standard interface that allows devices to communicate with a computer.
-- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS protocol.
-- **Docker**: An open-source platform that automates the deployment, scaling, and management of applications using containers.
-- **systemd**: A system and service manager for Linux operating systems, designed to replace the traditional SysV init system.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling the creation of an immutable root filesystem.
+- **tmpfs**: A temporary filesystem that resides in memory, providing a fast, temporary storage solution.
+- **USB SSD**: A solid-state drive connected via USB, providing high-speed storage.
+- **Samba**: A software suite that implements the SMB
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:26 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:07 PM EST.*
