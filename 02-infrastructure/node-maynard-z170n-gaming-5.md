@@ -31,21 +31,21 @@ The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently, two slot
 | ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
 | ChannelB-DIMM1 | Empty | — | — |
 
-Both installed modules are G.Skill sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for Skylake on this board without XMP profile support. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 64 GB.
+Both installed modules are G.Skill DDR4 sticks (part number `F4-3200C16-8GTZ`), rated for 3200 MT/s but running at 2133 MT/s — the native maximum for the Skylake memory controller on this board without XMP overclocking. Total installed RAM is **16 GB**. Two slots remain free for future expansion up to 32 GB (or 64 GB with all four slots populated).
 
 ## Configuration & Components
 
 ### Role Definitions
 
-The node carries two active roles and one planned role, all tracked in `profile_infra.yaml`:
+The node carries three role classifications in `profile_infra.yaml`:
 
-| Role | Status | Description |
-|---|---|---|
-| `tier-1-fast-tactician` | Active | Fast, low-latency inference |
-| `bare-metal-inference` | Active | No containerization layer |
-| `code-scout` | Future | Planned code review/scouting |
+| Category | Roles |
+|---|---|
+| **Defined** (intent) | `tier-1-fast-tactician`, `bare-metal-inference` |
+| **Detected** (observed) | `tier-1-fast-tactician`, `bare-metal-inference` |
+| **Future** (planned) | `code-scout` |
 
-Both defined and detected roles are in agreement — **drift is `none`**. The node's status is `active` across defined, detected, and future states.
+Defined and detected roles are in full alignment — no drift. The `code-scout` role is excluded from drift calculations per the state semantics in `profile_infra.yaml`.
 
 ### Service: llama-server
 
@@ -55,64 +55,78 @@ The node runs a single defined service:
 |---|---|
 | Service name | `llama-server` |
 | Port | `8080` |
-| Systemd unit | Referenced via `${INVENTORY...services.llm.unit}` |
-| State | Enabled & running |
+| Systemd unit | Defined via inventory variable |
+| State | `enabled` (defined), `running` (detected) |
 | Loaded model | `qwen2.5-coder-7b` |
 
-The `llama-server` process is confirmed running on port 8080, serving the `qwen2.5-coder-7b` model. This is the node's sole inference endpoint. The model is loaded and mapped as `:8080 -> qwen2.5-coder-7b` in the status block.
+The `llama-server` service is the sole inference endpoint. It listens on port **8080** and serves the `qwen2.5-coder-7b` model. This is confirmed by both the defined service configuration and the detected runtime state, with no drift between intent and reality.
 
-### Comparison with Tier-2 Node
+### Node Status
 
-For context, `agx-orin` runs a significantly larger model (`Qwen4-35B-A3B-UD-IQ4_XS`) and hosts additional services including `qdrant` (port 6333) and `raphael-rag` (port 8002). The maynard node is intentionally lean — one model, one service, one job done fast.
+| Field | Value |
+|---|---|
+| Defined status | `active` |
+| Detected status | `active` |
+| Drift | `none` |
+| Loaded models | `:8080` → `qwen2.5-coder-7b` |
+
+The node is fully operational with zero configuration drift. All defined services are running as expected.
+
+### Endpoint Configuration
+
+The node's endpoint details (IP address, SSH port, FQDN) are managed through inventory variables in `profile_infra.yaml`:
+
+- **Address**: `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → resolves to `192.168.1.103`
+- **SSH port**: Managed via inventory
+- **FQDN**: Managed via inventory
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network Exposure
 
-The node is registered in the IaC inventory with the following endpoint configuration:
+The node exposes a single service port:
 
-- **IP Address:** `192.168.1.103`
-- **SSH Port:** Referenced via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
-- **FQDN:** Referenced via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+| Port | Service | Protocol |
+|---|---|---|
+| 8080 | `llama-server` | HTTP |
 
-### Systemd Service Management
+This is the standard port for llama.cpp-based inference servers, providing an OpenAI-compatible API for chat completions, code generation, and other LLM tasks.
 
-The `llama-server` service is managed as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit name is templated in the inventory but resolves to the actual systemd unit file on the host. The service is confirmed in `running` state by discovery.
+### Systemd Integration
 
-### Infrastructure-as-Code Integration
+The `llama-server` service is configured as a systemd unit with `enabled` state, ensuring it starts automatically on boot. The unit name is defined via the inventory variable `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, keeping the configuration DRY and centrally managed.
 
-The node is fully registered in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Its hardware specs, roles, services, and status are all tracked with the standard three-state model:
+### Infrastructure-as-Code
 
-- **Defined** — operator-authored intent (authoritative)
-- **Detected** — machine-observed reality (read-only, refreshed by discovery)
-- **Future** — planned work (excluded from drift calculations)
+The node is fully registered in the homelab IaC stack:
 
-Currently, defined and detected states are fully aligned with zero drift. The only future item is the `code-scout` role, which has no associated services yet (`future: []`).
+- **Hardware spec**: Defined in `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`
+- **Role & service profile**: Defined in `homelab-iac/profile_infra.yaml`
+- **Inventory source**: `~/homelab-iac/inventory.json`
+- **IaC repo**: `~/homelab-iac`
 
-### Hardware Inventory File
+The inventory snapshot date is `2026-12-03T13:50:21Z`. All hardware specs, roles, and services flow from this central inventory through variable references, enabling consistent management across the homelab.
 
-Detailed hardware specs are maintained in `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`, which captures the full DIMM slot inventory, BIOS version, and board identification data. This file serves as the source of truth for physical hardware state.
+### Comparison with Tier-2 Node
+
+| Aspect | maynard (Tier-1) | agx-orin (Tier-2) |
+|---|---|---|
+| Model | qwen2.5-coder-7b | Qwen4-35B |
+| Focus | Code generation | Strategic reasoning |
+| Arch | x86_64 | aarch64 |
+| Services | llama-server | llama-server, qdrant, raphael-rag |
+
+The Tier-1/Tier-2 split allows the homelab to route fast, code-focused requests to `maynard` while reserving `agx-orin` for deeper analysis with larger models and additional services like vector search (Qdrant) and RAG pipelines.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **Mini-ITX** | A compact motherboard form factor (17×17 cm), ideal for small builds |
-| **DDR4** | Fourth-generation double data rate synchronous dynamic RAM |
-| **MT/s** | Mega Transfers per second — measures memory data rate |
-| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference |
-| **GDDR5X** | A high-speed GPU memory standard used on the GTX 1080 Ti |
-| **LLM** | Large Language Model — AI models that generate and process text |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **FQDN** | Fully Qualified Domain Name — a complete domain address (e.g., `host.lan`) |
-| **Drift** | Mismatch between defined (intended) state and detected (actual) state |
-| **Systemd unit** | A service managed by the Linux systemd init system |
-| **Skylake** | Intel's 6th-generation Core CPU microarchitecture (2015–2016) |
-| **XMP** | Extreme Memory Profile — an Intel BIOS feature for RAM overclocking |
-| **Tier-1** | First-tier role: fast, lightweight inference for quick tasks |
-| **Tier-2** | Second-tier role: deeper, slower reasoning with larger models |
-| **Bare-metal** | Running directly on hardware without a hypervisor or container layer |
-| **7B**
+| **Mini-ITX** | A compact motherboard form factor (17×17 cm) designed for small-form-factor builds. |
+| **MT/s** | Mega Transfers per second — measures memory data rate. DDR4-2133 transfers 2133 million times per second. |
+| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference buffers. |
+| **GDDR5X** | A high-speed GPU memory standard used on the GTX 1080 Ti. |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:42 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:19 AM EST.*
