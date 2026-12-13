@@ -31,76 +31,98 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ## Configuration & Components
 
-### Inventory Configuration
+### Configuration Files
 
-To configure the deployment, copy `inventory.example.yml` to `inventory.yml` and set the following variables:
+1. **`inventory.example.yml`** — Example inventory file for Ansible.
+2. **`deploy.yml`** — Ansible playbook for deploying the platform.
+3. **`kanban-board.html`** — HTML file for the Kanban board UI.
+4. **`server.js`** — Node.js server handling HTTP requests.
+5. **`llm-runner.js`** — JavaScript for running LLM tasks.
+6. **`unit-tests.js`** — JavaScript for running per-function unit tests.
+7. **`sandbox-qa.js`** — JavaScript for rendering behavioral sandbox QA.
 
-- `ansible_host`: The IP address or hostname of the deploy target.
-- `ansible_user`: The username for SSH access to the deploy target.
-- `kanban_port`: The port on which the Kanban UI will be accessible.
-- `workspace_path`: The path to the workspace directory where projects will be stored.
+### Components
 
-Example `inventory.yml`:
-
-```yaml
-all:
-  hosts:
-    ee-kanban:
-      ansible_host: 192.168.1.100
-      ansible_user: ubuntu
-      kanban_port: 8088
-      workspace_path: /home/ubuntu/ee-kanban-workspace
-```
-
-### Deployment
-
-To deploy the platform, run the following command:
-
-```bash
-ansible-playbook -i inventory.yml deploy.yml
-```
-
-### Accessing the Kanban UI
-
-After deployment, open `http://<ansible_host>:8088` in your web browser. Enter your OpenAI-compatible LLM endpoint URL(s) in the top bar to configure the AI task runner.
+1. **Kanban Board** — Visual interface for managing tasks and workflow stages.
+2. **Server-Side Linter** — `/api/lint` endpoint for linting HTML/JS code.
+3. **Git Integration** — `/api/git/init` for initializing per-project Git repositories.
+4. **Project Archiving** — `/api/project/archive` for archiving completed projects.
+5. **LLM Task Runner** — Integration with OpenAI-compatible LLM endpoints for automated task execution.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: Kanban UI
-- **22**: SSH (for Ansible)
+- **8088** — Port for the Kanban board UI.
 
 ### Systemd Service
 
-The platform is managed by a systemd service. The service file is located at `/etc/systemd/system/ee-kanban.service`. Ensure it is enabled and started:
+Create a systemd service file to manage the platform:
 
-```bash
-sudo systemctl enable ee-kanban
-sudo systemctl start ee-kanban
+```ini
+[Unit]
+Description=EE Kanban + Agnostic AI Runner
+After=network.target
+
+[Service]
+User=youruser
+Group=yourgroup
+ExecStart=/usr/bin/node server.js
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-### Playbooks
+### Ansible Playbook
 
-The deployment is handled by an Ansible playbook located at `deploy.yml`. This playbook performs the following tasks:
+**`deploy.yml`** — Deploys the platform on a target host:
 
-1. Installs necessary dependencies.
-2. Clones the platform repository.
-3. Configures the environment.
-4. Starts the Kanban UI service.
+```yaml
+---
+- name: Deploy EE Kanban + Agnostic AI Runner
+  hosts: all
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - nodejs
+          - npm
+        state: present
+
+    - name: Copy files to target
+      copy:
+        src: "{{ item }}"
+        dest: /opt/ee-kanban
+      loop:
+        - kanban-board.html
+        - server.js
+        - llm-runner.js
+        - unit-tests.js
+        - sandbox-qa.js
+
+    - name: Install Node.js dependencies
+      npm:
+        path: /opt/ee-kanban
+        state: present
+
+    - name: Enable and start the service
+      systemd:
+        name: ee-kanban
+        enabled: yes
+        state: started
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model
-- **EVT**: Engineering Validation Test
-- **DVT**: Design Validation Test
-- **PVT**: Production Validation Test
-- **Kanban**: Visual workflow board
-- **Ansible**: Automation tool
-- **Git**: Version control system
-- **HTML/JS**: Hypertext Markup Language and JavaScript
-- **REST**: Representational State Transfer
-- **LLM-agnostic**: Not dependent on a specific LLM implementation
+- **LLM** — Large Language Model: A type of deep learning model designed to understand and generate human-like text.
+- **EVT** — Engineering Validation Test: A phase in hardware development where the design is validated through testing.
+- **DVT** — Design Validation Test: A phase in hardware development where the design is validated through testing.
+- **PVT** — Production Validation Test: A phase in hardware development where the final product is validated through testing.
+- **Kanban** — A visual workflow management system that helps teams manage work items and improve productivity.
+- **Ansible** — An automation tool for configuration management, application deployment, and task automation.
+- **Git** — A distributed version control system for tracking changes in source code during software development.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:11 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:50 AM EST.*
