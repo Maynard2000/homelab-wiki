@@ -33,138 +33,46 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is set up to handle basic authentication and forward requests to the appropriate backend services.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and can be managed using `docker-compose`.
 
 ### Tailscale
 
-Tailscale is used for secure remote access. An `autossh` tunnel is configured to forward port `8090` to the Raphael web runner on ai-master.
+Tailscale is used for encrypted mesh networking, allowing secure remote access to the homelab. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
 
 ### dnsmasq
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that Raspberry Pi clients do not attempt to boot from the PXE server.
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This is done through drop-in configuration files in `/etc/dnsmasq.d/`.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
-- **Caddy**: 80 (HTTP)
-- **Tailscale**: 4164 (Tailscale control plane)
-- **autossh**: 8090 (forwarded to Raphael web runner)
+- **Pi-hole**: DNS on `53`, DHCP on `67`, TFTP on `69`
+- **Caddy**: HTTP on `80`
+- **Tailscale**: Mesh networking
+- **autossh**: SSH tunnel on `8090`
 
 ### systemd
 
-- **Pi-hole**: `pihole.service`
+- **Pi-hole**: `pihole-FTL.service`
 - **Caddy**: `caddy.service`
 - **Tailscale**: `tailscaled.service`
-- **autossh**: `raphael-tunnel.service`
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The `pihole.yml` playbook configures Pi-hole, Caddy, dnsmasq, and the `autossh` tunnel.
-
-```yaml
-# pihole.yml
----
-- name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
-  hosts: pihole
-  become: true
-
-  vars_files:
-    - ../vars/secrets.yml
-
-  vars:
-    pihole_ip: "192.168.1.2"
-    family_apps_ip: "192.168.1.10"
-    ai_master_ip: "192.168.1.102"
-    tunnel_user: "maynard"
-
-    pihole_upstreams:
-      - "1.1.1.1"
-      - "1.0.0.1"
-
-    pihole_hosts:
-      - "192.168.1.2 pihole.home"
-      - "192.168.1.2 jellyfin.home"
-      - "192.168.1.2 immich.home"
-      - "192.168.1.2 raphael.home"
-      - "192.168.1.2 wiki.home"
-
-    dnsmasq_configs:
-      - name: "02-pxe.conf"
-        content: |
-          dhcp-match=set:bios,option:client-arch,0
-          dhcp-match=set:efi-x86_64,option:client-arch,7
-          dhcp-match=set:efi-x86_64,option:client-arch,9
-
-          dhcp-mac=set:rpi,dc:a6:32:*:*:*
-          dhcp-mac=set:rpi,e4:5f:01:*:*:*
-          dhcp-mac=set:rpi,d8:3a:dd:*:*:*
-          dhcp-mac=set:rpi,2c:cf:67:*:*:*
-
-          log-dhcp
-          enable-tftp
-          tftp-root=/opt/infra/pxe
-          pxe-prompt="Raspberry Pi Boot",0
-          pxe-service=0,"Raspberry Pi Boot"
-
-          dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,{{ pihole_ip }}
-          dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,{{ pihole_ip }}
-      - name: "05-raphael-dns.conf"
-        content: |
-          address=/raphael.home/{{ pihole_ip }}
-
-    autossh_tunnels:
-      - name: "raphael-tunnel"
-        description: "SSH Tunnel to Raphael Web Runner on ai-master"
-        port: 8090
-
-  tasks:
-    - name: Install required packages
-      ansible.builtin.apt:
-        name:
-          - autossh
-          - dnsmasq
-          - caddy
-          - tailscale
-
-    - name: Configure dnsmasq
-      ansible.builtin.lineinfile:
-        path: /etc/dnsmasq.d/{{ item.name }}
-        line: "{{ item.content }}"
-      loop: "{{ dnsmasq_configs }}"
-
-    - name: Configure autossh tunnel
-      ansible.builtin.copy:
-        content: |
-          #!/bin/bash
-          autossh -M 0 -f -N -R {{ item.port }}:localhost:8090 {{ tunnel_user }}@ai-master
-        dest: /usr/local/bin/{{ item.name }}
-        mode: '0755'
-      loop: "{{ autossh_tunnels }}"
-
-    - name: Enable and start services
-      ansible.builtin.systemd:
-        name: "{{ item.name }}"
-        state: started
-        enabled: yes
-      loop:
-        - name: pihole
-          state: enabled
-        - name: caddy
-          state: enabled
-        - name: tailscaled
-          state: enabled
-        - name: raphael-tunnel
-          state: enabled
-```
+The deployment is managed using Ansible playbooks. The main playbook `pihole.yml` configures Pi-hole, Caddy, dnsmasq, and Tailscale. It includes tasks for installing required packages, configuring services, and setting up the autossh tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole**: A network-level ad blocker that operates as a DNS sinkhole.
-- **Caddy**: A modern, open-source web server that is easy to configure and use.
-- **Tailscale**: A network tool that provides encrypted mesh networking.
-- **dn
+- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
+- **Caddy**: A modern, open-source web server that is easy to use and configure.
+- **Tailscale**: A network tool that provides secure, encrypted mesh networking.
+- **autossh**: A utility that automatically restarts SSH sessions and tunnels.
+- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
+- **TFTP**: Trivial File Transfer Protocol — A simple file transfer protocol used for booting.
+- **PXE**: Preboot Execution Environment — A network boot protocol that allows a computer to boot from a network.
+
+This setup ensures a robust and secure networking environment for the homelab, providing DNS resolution, reverse proxying, remote access, and PXE boot capabilities.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:19 PM EST.*
