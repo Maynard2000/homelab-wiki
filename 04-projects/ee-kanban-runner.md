@@ -35,47 +35,51 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Inventory Setup
 
-The entire deployment is driven by a single Ansible inventory file. Copy the provided example and set four key variables:
+All deployment is driven by an Ansible inventory file. Copy the provided example and fill in your target host details:
+
+```bash
+cp inventory.example.yml inventory.yml
+```
+
+Key inventory variables:
 
 | Variable | Purpose |
 |---|---|
 | `ansible_host` | Target hostname or IP |
-| `ansible_user` | SSH user on target |
-| `kanban_port` | HTTP port for the UI (default `8088`) |
-| workspace paths | Filesystem locations for repos |
+| `ansible_user` | SSH user for deployment |
+| `kanban_port` | Port for the Kanban UI (default `8088`) |
+| workspace paths | Filesystem locations for project repos |
 
-```bash
-cp inventory.example.yml inventory.yml
-# Edit inventory.yml with your values
-```
+### LLM Endpoint Configuration
 
-### Core API Endpoints
-
-The server exposes three primary REST endpoints:
-
-- **`/api/lint`** — Server-side HTML/JS linter. Validates front-end code before it reaches the browser sandbox, catching syntax and structural errors early.
-- **`/api/git/init`** — Initializes a per-project Git repository on the host. Each Kanban project gets its own isolated repo, keeping version history clean and independent.
-- **`/api/project/archive`** — Archives completed projects, moving them out of the active board while preserving history.
-
-### LLM Backend
-
-The runner is **LLM-agnostic**. On first load, you enter one or more OpenAI-compatible endpoint URLs in the top bar of the Kanban UI. This means you can point it at:
+The runner is **LLM-agnostic**. After deployment, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
 
 - Cloud providers (OpenAI, Azure OpenAI, etc.)
-- Local inference servers (Ollama, vLLM, llama.cpp servers)
-- Any endpoint that implements the OpenAI chat completions API
+- Local inference servers (Ollama, vLLM, llama.cpp server)
+- Any gateway that exposes an OpenAI-compatible `/v1/chat/completions` API
 
-No code changes are needed to swap backends — just update the URL in the UI.
+No code changes or config file edits are needed to swap backends — the endpoint is set at runtime through the browser UI.
 
-### Task Decomposition Pipeline
+### Server-Side API Components
 
-Every task on the board flows through three mandatory stages:
+The deployed application exposes three core REST endpoints:
 
-1. **Architect** — The AI generates a high-level design document for the task.
-2. **Gate** — A validation checkpoint reviews the architecture before any code is written. This prevents wasted implementation effort on flawed designs.
-3. **Atomic Dev Decomposition** — The approved design is broken into small, isolated units. Each unit gets its own per-function unit test and a behavioral sandbox QA check rendered in an `<iframe>`.
+| Endpoint | Function |
+|---|---|
+| `/api/lint` | Server-side HTML/JS linting of generated code |
+| `/api/git/init` | Initializes a per-project Git repository |
+| `/api/project/archive` | Archives completed projects |
 
-This pipeline enforces test-driven development discipline on hardware-adjacent software work.
+The lint endpoint is significant: it catches syntax and structural errors in AI-generated code **before** the code reaches the sandbox QA stage, reducing wasted inference cycles on malformed output.
+
+### State Management
+
+State is stored entirely in **per-project Git repositories** on the host filesystem. This design choice means:
+
+- No database server to maintain or back up separately
+- Full version history of every task and code artifact
+- Easy backup — just copy the workspace directory
+- Natural audit trail for compliance in hardware validation workflows
 
 ---
 
@@ -89,51 +93,49 @@ Deployment is a single command:
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-This playbook handles all server provisioning, file placement, and service startup on the target host. The playbook is designed to be idempotent — safe to re-run for updates.
+This playbook handles all provisioning on the target host — installing dependencies, setting up the application, and configuring the service. The target host must be reachable via SSH by the specified `ansible_user`.
 
-### Port & Access
+### Network & Ports
 
-| Item | Value |
+| Item | Detail |
 |---|---|
 | Default port | `8088` (configurable via `kanban_port`) |
+| Protocol | HTTP (REST API + browser UI) |
 | Access URL | `http://<ansible_host>:8088` |
-| Protocol | HTTP / REST |
 
-After deployment, open the URL in a browser and configure your LLM endpoint(s) in the top bar to begin using the board.
+Ensure the target host's firewall allows inbound TCP on the configured `kanban_port`. If running behind a reverse proxy, forward the port accordingly.
 
-### State & Persistence
+### Post-Deploy Steps
 
-State is stored entirely in **per-project Git repositories** on the host filesystem. This means:
-
-- No database server to maintain
-- Full version history for free via Git
-- Easy backup — just copy the workspace directory
-- Projects are isolated from each other by default
+1. Open `http://<ansible_host>:8088` in a browser.
+2. Enter your LLM endpoint URL(s) in the top bar of the Kanban UI.
+3. Create your first project — the system will initialize a Git repo via `/api/git/init` automatically.
 
 ### Hardware Telemetry Integration
 
-The homelab infrastructure includes hardware monitoring hooks (via `metrics_ring.py`) that read GPU load, power draw (INA3221 sensors), and thermal zone data from `/sys` filesystem paths. These can inform hardware validation decisions during EVT/DVT/PVT phases by providing real-time telemetry from test rigs.
+For homelab deployments on hardware with onboard sensors (e.g., NVIDIA Jetson-class boards), the metrics collection scripts in `lab-runner/metrics_ring.py` can read GPU load, power draw via INA3221 sensors, and thermal zone temperatures from standard Linux sysfs paths (`/sys/class/thermal/`, `/sys/class/drm/`, `/sys/bus/i2c/drivers/ina3221/`). This allows the Kanban board to coexist with infrastructure monitoring on the same host.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase testing to confirm the design meets specs |
-| **PVT** | Production Validation Test — final phase ensuring manufacturing readiness |
-| **Kanban** | Visual workflow management method using boards and cards to track task states |
-| **LLM** | Large Language Model — AI model capable of text generation and reasoning |
-| **REST** | Representational State Transfer — API style using standard HTTP methods |
-| **TDD** | Test-Driven Development — practice of writing tests before (or alongside) code |
-| **QA** | Quality Assurance — systematic process to verify correctness |
-| **IaC** | Infrastructure as Code — managing servers via declarative config (e.g., Ansible) |
-| **Ansible** | Automation tool that provisions and manages servers via YAML playbooks |
-| **Sandbox** | Isolated environment for running/testing code without affecting the host |
-| **Git** | Distributed version control system for tracking code changes |
-| **Idempotent** | Safe to run multiple times without causing unintended side effects |
-| **OpenAI-compatible** | Any API endpoint that implements the OpenAI chat completions interface |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify core electronics work |
+| **DVT** | Design Validation Test — mid-phase verifying the design meets specs under real conditions |
+| **PVT** | Production Validation Test — final phase confirming the design is ready for mass manufacturing |
+| **Kanban** | Visual task management board with columns representing workflow stages |
+| **TDD** | Test-Driven Development — writing tests before (or alongside) code to enforce correctness |
+| **LLM** | Large Language Model — AI model capable of generating code, text, and reasoning |
+| **REST** | Representational State Transfer — standard API style using HTTP verbs (GET, POST, etc.) |
+| **Ansible** | Automation tool that configures remote servers via YAML playbooks over SSH |
+| **QA** | Quality Assurance — automated checks that code behaves correctly before promotion |
+| **Sandbox** | Isolated environment where code runs safely without affecting the host system |
+| **sysfs** | Linux virtual filesystem exposing kernel and hardware device information |
+| **INA3221** | A current/power monitor IC commonly found on development boards like Jetson |
+| **GPU** | Graphics Processing Unit — parallel compute chip used for AI inference and graphics |
+| **PCIe** | Peripheral Component Interconnect Express — high-speed bus for internal hardware |
+| **MAC** | Media Access Control — unique hardware address assigned to a network interface |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 10:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:03 PM EST.*
