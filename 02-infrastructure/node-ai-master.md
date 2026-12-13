@@ -40,13 +40,13 @@ The single service on this node:
 | Name | `raphael-web` |
 | Port | `8090` |
 | Unit | `raphael-web.service` |
-| State | enabled (defined) / running (detected) |
+| State | enabled / running |
 
-This is the operator-facing web dashboard for the Raphael system. It is the only service declared on `ai-master`, reinforcing the node's narrow mandate: manage the fleet, don't run models.
+`raphael-web` is the operator-facing web dashboard for the homelab. It is defined as `enabled` in `profile_infra.yaml` and detected as `running`, confirming zero drift. No future services are planned for this node.
 
 ### Endpoint & Connectivity
 
-| Field | Source |
+| Property | Value |
 |---|---|
 | Address | `${INVENTORY.ai-master.ip}` |
 | SSH port | `${INVENTORY.ai-master.ssh_port}` |
@@ -56,54 +56,72 @@ All endpoint values resolve from `inventory.json`. The node is registered (`regi
 
 ### State Semantics
 
-The node follows the homelab's three-state model defined in `profile_infra.yaml`:
+The homelab uses a three-state model defined in `profile_infra.yaml`:
 
-- **Defined** — operator-authored intent; authoritative.
-- **Detected** — machine-observed reality; read-only, refreshed by discovery.
-- **Future** — planned work; excluded from drift calculations.
+- **Defined** — Operator-authored intent; authoritative.
+- **Detected** — Machine-observed reality; read-only, refreshed by discovery.
+- **Future** — Planned work; excluded from drift calculations.
 
-For `ai-master`, defined and detected states are fully aligned. No future roles or services are planned.
+For `ai-master`, defined and detected states are identical across all dimensions. The `future` arrays for roles, services, and status are all empty, meaning no changes are planned.
 
 ## Deployment & Wiring
 
 ### Systemd Unit
 
-`raphael-web` runs as a systemd-managed service (`raphael-web.service`) with `state: enabled`, meaning it starts automatically on boot. The detected state confirms it is currently `running` on port `8090`.
-
-### Ansible Orchestration
-
-As the `ansible-orchestrator`, `ai-master` is the node from which playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file (schema version `1.0`) serves as the declarative intent document, with a snapshot timestamp of `2026-12-03T13:50:21Z`.
+The service runs as a systemd unit named `raphael-web.service`. The node's init system is resolved from `${INVENTORY.ai-master.init}`, which in a standard x86_64 Linux deployment will be `systemd`. The unit is set to `enabled`, ensuring it starts on boot.
 
 ### Port Map
 
-| Port | Service | Node |
+| Port | Service | Protocol |
 |---|---|---|
-| `8090` | `raphael-web` | `ai-master` |
+| `8090` | `raphael-web` | HTTP |
+| `${INVENTORY.ai-master.ssh_port}` | SSH | TCP |
 
-No other ports are declared. The node does not expose inference endpoints, vector database ports, or RAG API ports — those are handled by `agx-orin` (ports `6333`, `8002`, `8080`) and `maynard-Z170N-Gaming-5` (port `8080`).
+Port 8090 is the only application-level port. SSH access is used for Ansible orchestration and remote management.
+
+### Ansible Orchestration
+
+As the `ansible-orchestrator`, `ai-master` is the node from which playbooks are executed against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file (schema version `1.0`) serves as the authoritative state document, with an inventory snapshot timestamped `2026-12-03T13:50:21Z`.
+
+### Relationship to Other Nodes
+
+`ai-master` does not run inference workloads but depends on the inference nodes for AI capabilities:
+
+| Node | Role | Key Service |
+|---|---|---|
+| `agx-orin` | tier-2-deep-strategist | `llama-server` (`:8080`) |
+| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | `llama-server` (`:8080`) |
+
+The `raphael-web` UI on `ai-master` likely proxies or references these inference endpoints to provide a unified dashboard, though the web service itself handles no model loading (`loaded_models: []`).
 
 ### Drift Monitoring
 
-Drift is computed by comparing `defined` vs. `detected` across status, roles, and services. For `ai-master`, drift is **none**. Any divergence — a stopped service, an unexpected role, a missing unit — would surface here first, since this node is the orchestrator that runs discovery.
+Drift is computed by comparing `defined` vs. `detected` states. For `ai-master`, drift is **none** — the node is exactly as intended. This is verified across:
+
+- **Status**: defined `active`, detected `active`
+- **Roles**: both lists contain `control-plane` and `ansible-orchestrator`
+- **Services**: `raphael-web` on port `8090` is defined and detected as running
+
+No remediation playbooks are needed.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **IaC** | Infrastructure as Code — managing servers through declarative config files instead of manual setup. |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname (e.g., `ai-master.lan`). |
-| **GPU** | Graphics Processing Unit — a chip optimized for parallel math, used for AI inference. |
-| **RAM** | Random Access Memory — the working memory a computer uses while running. |
-| **SSH** | Secure Shell — encrypted remote login protocol used to manage servers. |
-| **Systemd** | The init system and service manager on most modern Linux distros; handles starting/stopping services. |
-| **Drift** | The gap between what you *intended* a system to look like and what it *actually* looks like. |
-| **Orchestrator** | The node or tool that coordinates configuration and deployments across multiple machines. |
-| **Control Plane** | The management layer that directs other nodes, as opposed to doing raw compute work itself. |
-| **Playbook** | An Ansible file describing a sequence of tasks to automate on remote machines. |
-| **Inventory** | A JSON/YAML file listing all nodes, their addresses, and their properties. |
-| **Defined / Detected / Future** | The three-state model: *defined* = intent, *detected* = reality, *future* = planned. |
-| **Schema Version** | A version tag on a config file so tools know which format to expect. |
-| **Variable Interpolation** | Replacing placeholders like `${INVENTORY.ai-master.ip}` with real values at runtime. |
+| **Ansible** | An open-source automation tool for configuring and managing remote systems using YAML-based playbooks. |
+| **Control plane** | The management layer that orchestrates and monitors other nodes, as opposed to running workloads directly. |
+| **Drift** | The difference between the operator's defined intent and the machine's detected actual state. Zero drift means perfect alignment. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `ai-master.homelab.local`). |
+| **GPU** | Graphics Processing Unit — a hardware accelerator used for parallel computation, especially AI inference. |
+| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
+| **Orchestrator** | A system or node that coordinates and automates the deployment and configuration of other systems. |
+| **RAM** | Random Access Memory — the system's working memory, measured here in gigabytes. |
+| **RAG** | Retrieval-Augmented Generation — a technique combining LLM responses with retrieved knowledge base content. |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access, used here for Ansible execution. |
+| **Systemd** | The default init system and service manager on most modern Linux distributions. |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation of exactly three letters (e.g., GPU, RAM, SSH). |
+| **Unit** | In systemd, a unit is a single manageable component (service, timer, mount, etc.) defined in a `.service` or similar file. |
+| **x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:07 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:47 AM EST.*
