@@ -49,43 +49,45 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System (NFS) service for file sharing. |
-| Qdrant | 6333 | Vector database for efficient similarity search. |
-| Raphael STT | 8001 | Speech-to-Text (STT) service for voice input. |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
-| Raphael Mapper | 8003 | Mapper service for data mapping and transformation. |
-| Otterwiki | 8080 | Wiki service for documentation and knowledge management. |
-| Raphael Router | 8085 | Router service for request triage and routing. |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service for voice output. |
+| NFS Server | 2049 | File sharing for configuration and data storage. |
+| Qdrant | 6333 | Vector database for storing and querying embeddings. |
+| Raphael STT | 8001 | Speech-to-text service for voice input. |
+| Raphael RAG | 8002 | Retrieval-augmented generation service for context-aware responses. |
+| Raphael Mapper | 8003 | Mapping service for integrating various components. |
+| Otterwiki | 8080 | Knowledge management platform for documentation and collaboration. |
+| Raphael Router | 8085 | Routing service for directing requests to appropriate handlers. |
+| Raphael TTS | 8880 | Text-to-speech service for voice output. |
 
 ### Systemd
 
 Systemd services are managed for each component:
 
-- `nfs-kernel-server.service`: NFS server for file sharing.
-- `qdrant.service`: Qdrant vector database service.
-- `raphael-stt.service`: Raphael STT service.
-- `raphael-rag.service`: Raphael RAG service.
-- `raphael-mapper.service`: Raphael Mapper service.
-- `otterwiki.service`: Otterwiki service.
-- `raphael-router.service`: Raphael Router service.
-- `raphael-tts.service`: Raphael TTS service.
+- `nfs-kernel-server.service`: Manages the NFS server.
+- `qdrant.service`: Manages the Qdrant vector database.
+- `raphael-stt.service`: Manages the Raphael STT service.
+- `raphael-rag.service`: Manages the Raphael RAG service.
+- `raphael-mapper.service`: Manages the Raphael Mapper service.
+- `otterwiki.service`: Manages the Otterwiki service.
+- `raphael-router.service`: Manages the Raphael Router service.
+- `raphael-tts.service`: Manages the Raphael TTS service.
 
 ### Playbooks
 
-Playbooks are used for automation and deployment:
+Playbooks are used for deployment and configuration:
 
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, TTS, RAG) on the orin-nano.
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, RAG, TTS) on the orin-nano.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **NFS (Network File System)**: A distributed file system protocol that allows users to access files over a network.
-- **Qdrant**: An open-source vector database designed for efficient similarity search and retrieval.
-- **STT (Speech-to-Text)**: A technology that converts spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A method that combines retrieval-based and generation-based approaches to improve the quality of generated responses.
-- **TTS (Text-to-Speech)**: A technology that converts text into spoken language.
+- **Qdrant**: An open-source vector database designed for efficient similarity search and clustering of dense vectors.
+- **STT (Speech-to-Text)**: The process of converting spoken language into text.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to improve the quality of generated responses.
+- **TTS (Text-to-Speech)**: The process of converting text into spoken language.
 - **Systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
+- **Docker**: An open-source platform for developing, shipping, and running applications in containers.
+- **FQDN (Fully Qualified Domain Name)**: A unique name for a device on a network, including the domain name.
+- **SSH (Secure Shell)**: A network protocol that provides secure encrypted communication between two computers over an insecure network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:20 PM EST.*
