@@ -66,53 +66,33 @@ def classify_tier(prompt: str) -> str:
 
 ### Wiki & RAG Toolchain
 
-The Wiki & RAG Toolchain (`lab-runner/tools/`) includes modules for:
+The Wiki & RAG Toolchain is responsible for generating wiki pages, indexing RAG data, and discovering tools. The key components include:
 
-- **Wiki Page Generation**: Automatically generates wiki pages based on user queries.
-- **RAG Indexing**: Builds a retrievable knowledge base using the Retrieval-Augmented Generation (RAG) technique.
-- **Tool Discovery**: Identifies and lists available tools within the homelab.
+- **Wiki Page Generation**: Uses Markdown templates and data from the RAG index to generate dynamic wiki pages.
+- **RAG Indexing**: Builds a searchable index of the homelab's knowledge base, allowing for quick retrieval of relevant information.
+- **Tool Discovery**: Scans the homelab for available tools and integrates them into the routing pipeline.
 
-These modules ensure that the appropriate context is available for each tier, enhancing the accuracy and relevance of responses.
-
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment & Wiring
 
 ### Ports
 
-- **Router Triage**: Listens on port `8080` for incoming prompts.
-- **Wiki & RAG Toolchain**: Uses port `5000` for web services and `27017` for MongoDB.
+- **Router Triage**: Exposes a REST API on port `8080` for incoming prompts.
+- **Wiki & RAG Toolchain**: Runs on port `5000` and communicates with the router via HTTP requests.
 
-### Systemd
+### Systemd Services
 
-To manage the services, you can use the following `systemd` units:
-
-#### Router Triage Service
+To ensure the registry runs continuously, you can create a systemd service file:
 
 ```ini
 [Unit]
-Description=Raphael Router Triage Service
+Description=Raphael Tool Registry
 After=network.target
 
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/python3 /path/to/router_triage.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### Wiki & RAG Toolchain Service
-
-```ini
-[Unit]
-Description=Raphael Wiki & RAG Toolchain Service
-After=network.target
-
-[Service]
-User=raphael
-Group=raphael
-ExecStart=/usr/bin/python3 /path/to/wiki_rag_toolchain.py
+WorkingDirectory=/home/raphael/lab-runner
+ExecStart=/usr/bin/python3 router_triage.py
 Restart=always
 
 [Install]
@@ -121,7 +101,7 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-To deploy and configure the services, you can use Ansible playbooks. Here’s a simple example:
+Ansible playbooks can be used to deploy and configure the registry:
 
 ```yaml
 ---
@@ -139,42 +119,30 @@ To deploy and configure the services, you can use Ansible playbooks. Here’s a 
     - name: Copy router_triage.py
       copy:
         src: /path/to/router_triage.py
-        dest: /usr/bin/router_triage.py
+        dest: /home/raphael/lab-runner/router_triage.py
+        owner: raphael
+        group: raphael
         mode: '0755'
 
-    - name: Copy wiki_rag_toolchain.py
-      copy:
-        src: /path/to/wiki_rag_toolchain.py
-        dest: /usr/bin/wiki_rag_toolchain.py
-        mode: '0755'
-
-    - name: Enable and start router_triage service
+    - name: Start router_triage service
       systemd:
         name: router_triage
-        enabled: yes
         state: started
-
-    - name: Enable and start wiki_rag_toolchain service
-      systemd:
-        name: wiki_rag_toolchain
         enabled: yes
-        state: started
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CHAT**: Conversational AI, typically used for simple, conversational interactions.
-- **CODE**: Code generation or manipulation, often involving programming tasks.
-- **STRATEGY**: High-level planning or decision-making, typically for complex tasks.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve the quality of responses.
-- **Qwen2.5-3b-Instruct**: A specific model used for instruction-following tasks.
-- **14B-Class Model**: A large language model with approximately 14 billion parameters.
-- **32B/35B-Class Model**: Larger language models with around 32 billion or 35 billion parameters.
-- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **CODE**: Code-related requests, such as writing scripts or performing git operations.
+- **STRATEGY**: High-level, strategic requests, such as system architecture or Ansible playbooks.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generative models to improve performance.
+- **Qwen2.5-3b-Instruct**: A small local model used for fallback classification in ambiguous cases.
+- **14B-Class Model**: A larger model capable of handling more complex tasks, such as code generation.
+- **32B/35B-Class Model**: The most powerful models, suitable for high-level strategic planning and architecture design.
+- **Ansible**: An automation tool used for configuration management, application deployment, and task automation.
 - **Systemd**: A system and service manager for Linux operating systems.
-- **MongoDB**: A NoSQL database used for storing and retrieving data.
-
-These terms and concepts are essential for understanding the architecture and functionality of the Raphael Tool Registry.
+- **REST API**: Representational State Transfer Application Programming Interface, used for communication between the router and other components.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:01 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:42 PM EST.*
