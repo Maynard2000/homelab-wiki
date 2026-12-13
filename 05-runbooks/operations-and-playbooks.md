@@ -24,77 +24,61 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 
 The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
 
-### Playbook Structure
+### Playbooks
 
 Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
-- `base.yml` — Base configuration for all nodes.
-- `production.yml` — Production-specific configurations.
-- `sandbox.yml` — Sandbox-specific configurations.
-- `services.yml` — Deployment of services like Nginx, PostgreSQL, etc.
+- `setup.yml` — Initial setup of new nodes.
+- `services.yml` — Deployment and management of systemd services.
+- `docker.yml` — Deployment and management of Docker containers.
+- `networking.yml` — Configuration of network settings.
 
-### Role Structure
+### Roles
 
-Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
+Roles are used to encapsulate reusable playbooks and variables. Key roles include:
 
-- `common` — Common configurations for all nodes.
-- `production` — Production-specific configurations.
-- `sandbox` — Sandbox-specific configurations.
-- `services` — Deployment of services like Nginx, PostgreSQL, etc.
+- `common` — Common configurations across all nodes.
+- `services` — Role for deploying and managing services.
+- `docker` — Role for deploying and managing Docker containers.
+- `network` — Role for configuring network settings.
 
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **SSH** (`22`) — Used for Ansible control and management.
-- **HTTP/HTTPS** (`80`, `443`) — Used for web services.
-- **Nginx** (`8080`) — Used for reverse proxying.
-- **PostgreSQL** (`5432`) — Used for database services.
+- **SSH:** 22 (default)
+- **HTTP:** 80
+- **HTTPS:** 443
+- **Docker Registry:** 5000
 
-### Systemd Services
+### systemd
 
-- **Nginx** — `nginx.service`
-- **PostgreSQL** — `postgresql.service`
+Systemd services are managed through the `services.yml` playbook. Key services include:
 
-### Playbook Deployment
+- `nginx` — Web server.
+- `docker` — Container runtime.
+- `pihole` — DNS sinkhole.
 
-To deploy a playbook, use the following command:
+### Playbooks
 
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/production.yml
-```
+Playbooks are executed using the `ansible-playbook` command. Key commands include:
 
-To deploy a sandbox playbook, use the following command:
-
-```bash
-ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/sandbox.yml
-```
-
-### Example Playbook
-
-Here is an example playbook for deploying Nginx:
-
-```yaml
----
-- name: Deploy Nginx
-  hosts: all
-  become: yes
-  roles:
-    - common
-    - production
-    - services
-```
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/setup.yml` — Initial setup of new nodes.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/services.yml` — Deployment and management of systemd services.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/docker.yml` — Deployment and management of Docker containers.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/networking.yml` — Configuration of network settings.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory** — A list of managed hosts and their associated variables.
-- **Playbook** — A YAML file that defines a set of tasks to be executed on one or more hosts.
-- **Role** — A set of tasks, variables, and files that can be reused across multiple playbooks.
-- **Systemd** — A system and service manager for Linux operating systems.
-- **SSH** — A network protocol for secure remote login and command-line access to computer systems.
-- **Nginx** — An open-source web server and reverse proxy server.
-- **PostgreSQL** — An open-source object-relational database system.
+- **Ansible:** Open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory:** File that defines the list of managed hosts and their variables.
+- **Playbook:** YAML file that contains a series of tasks to be executed on managed hosts.
+- **Role:** Encapsulated set of tasks, variables, and files that can be reused across multiple playbooks.
+- **Systemd:** System and service manager for Linux operating systems.
+- **SSH:** Secure Shell protocol for secure remote login and command execution.
+- **Docker:** Platform for developing, shipping, and running applications in containers.
+- **HTTP:** Hypertext Transfer Protocol for transmitting data over the web.
+- **HTTPS:** Secure version of HTTP that encrypts data transmitted between the client and server.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 01:50 PM EST.*
