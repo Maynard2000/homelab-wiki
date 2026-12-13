@@ -39,6 +39,9 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
+| Raphael Router | 8085 | `raphael-router.service` |
+| OtterWiki | 8080 | `otterwiki.service` |
+| Raphael TTS | 8880 | `raphael-tts.service` |
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -46,108 +49,46 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System (NFS) service |
-| Qdrant (vector DB) | 6333 | Vector database service |
-| Raphael STT | 8001 | Speech-to-Text (STT) service |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service |
-| Raphael Mapper | 8003 | Mapper service |
+| NFS Server | 2049 | File sharing for configuration and data storage. |
+| Qdrant | 6333 | Vector database for efficient similarity search. |
+| Raphael STT | 8001 | Speech-to-text conversion. |
+| Raphael RAG | 8002 | Retrieval-augmented generation for context-aware responses. |
+| Raphael Mapper | 8003 | Data mapping and transformation. |
+| Raphael Router | 8085 | Fast routing and triage of incoming requests. |
+| OtterWiki | 8080 | Web-based knowledge management system. |
+| Raphael TTS | 8880 | Text-to-speech conversion. |
 
 ### systemd
 
 All services are managed via systemd units:
 
-```bash
-# Example systemd unit file for Raphael STT
-[Unit]
-Description=Raphael STT Service
-After=network.target
-
-[Service]
-User=maynard
-Group=maynard
-ExecStart=/opt/raphael-stt/raphael-stt.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+- `nfs-kernel-server.service`
+- `qdrant.service`
+- `raphael-stt.service`
+- `raphael-rag.service`
+- `raphael-mapper.service`
+- `raphael-router.service`
+- `otterwiki.service`
+- `raphael-tts.service`
 
 ### Playbooks
 
-Ansible playbooks are used for deployment and configuration:
+The deployment and configuration of orin-nano are automated using Ansible playbooks:
 
-```yaml
-# Example Ansible playbook for deploying Tier-0 services on orin-nano
----
-- name: Deploy Tier-0 Sensory, Voice, and RAG Sidecars on Orin Nano
-  hosts: orin-nano
-  become: true
-  vars:
-    multimodal_root: /opt/raphael-multimodal
-    kokoro_dir: /opt/raphael-multimodal/tts/kokoro
-    rag_root: /opt/raphael-rag
-    stt_port: 8001
-    tts_port: 8880
-    qdrant_port: 6333
-    rag_api_port: 8002
-
-  tasks:
-    - name: Install system audio and Python dependencies
-      ansible.builtin.apt:
-        name:
-          - python3-venv
-          - python3-pip
-          - ffmpeg
-          - libsndfile1
-          - curl
-        state: present
-        update_cache: true
-
-    - name: Create Tier-0 directory structure on Orin Nano NVMe
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        owner: maynard
-        group: maynard
-        mode: "0755"
-      loop:
-        - "{{ multimodal_root }}"
-        - "{{ multimodal_root }}/stt"
-        - "{{ multimodal_root }}/tts"
-        - "{{ kokoro_dir }}"
-        - "{{ rag_root }}"
-        - "{{ rag_root }}/qdrant_storage"
-        - "{{ rag_root }}/cache"
-
-    - name: Create isolated Python venv for STT and TTS sidecars
-      ansible.builtin.command:
-        cmd: python3 -m venv {{ multimodal_root }}/venv
-        creates: "{{ multimodal_root }}/venv/bin/pip"
-
-    - name: Install faster-whisper, kokoro-onnx, and FastAPI server packages
-      ansible.builtin.pip:
-        name:
-          - fastapi
-          - uvicorn[standard]
-          - python-multipart
-          - faster-whisper
-          - kokoro-onnx
-          - onnxruntime
-          - soundfile
-          - numpy
-        virtualenv: "{{ multimodal_root }}/venv"
-```
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, TTS, RAG) on orin-nano.
+- `profile_infra.yaml`: Defines the inventory and configuration of all nodes in the homelab.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A distributed file system protocol that allows a user on a client computer to access files over a network as if they were stored on the local file system.
-- **Qdrant**: An open-source vector database that allows efficient storage and retrieval of high-dimensional vectors.
+- **NFS (Network File System)**: A distributed file system protocol that allows a user on a client computer to access files over a network as if they were on the local file system.
+- **Qdrant**: An open-source vector database designed for efficient similarity search and retrieval.
 - **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A method for improving the quality of generated text by incorporating relevant information from a knowledge base.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines the strengths of retrieval-based and generative models to produce more contextually relevant responses.
 - **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
-- **systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **NVIDIA Jetson Orin Nano**: A small, powerful edge computing platform designed for AI and machine learning applications.
+- **Docker**: A containerization platform that allows developers to package and run applications in lightweight, portable containers.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager for starting, stopping, and managing system services.
+- **Ansible**: An automation tool that simplifies IT infrastructure management by automating repetitive tasks and managing configurations across multiple systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:38 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:17 AM EST.*
