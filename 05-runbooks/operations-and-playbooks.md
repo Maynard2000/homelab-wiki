@@ -22,18 +22,18 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible'
 | Production | `~/homelab-iac/inventory.ini` | All homelab hosts |
 | Sandbox | `~/.hermes/inventories/sandbox/hosts.yml` | `.99`, `.167` |
 
-The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned: **`host_vars` files override inventory-level settings**. A stale `host_vars/sandbox-pi.yml` with `ansible_connection: local` silently redirected playbooks to run on `ai-master` instead of the remote Pi. Always audit both `hosts.yml` and any `host_vars/` overrides before executing.
+The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned: stale `host_vars` files (e.g., `host_vars/sandbox-pi.yml` with `ansible_connection: local`) silently override `hosts.yml` and cause playbooks to execute locally on `ai-master` instead of the intended remote node. Always verify with `ansible -i <inventory> <group> -m ping` before running new playbooks.
 
 ### Node-Specific Constraints
 
 | Node | OS / Init | Key Constraint |
 |---|---|---|
-| `sandbox-pi` (`192.168.1.99`) | ARM64 Linux | Port `8080` taken; use `8088` |
+| `sandbox-pi` (`192.168.1.99`) | ARM64 Linux | Port `8080` occupied; use `8088` |
 | `appliance-pi` (`192.168.1.167`) | Alpine / OpenRC | No `systemd`; use `apk` + `service` |
 
 ### Flux-Resilient Playbook Standard
 
-Playbooks and `profile_infra.yaml` must **never hardcode mutable hardware state** — RAM size, DIMM counts, GPU model, `/dev/sd*` or `/dev/nvme*` paths, or NIC names like `enp9s0`/`eth0`. Keep `profile_infra.yaml` declarative for roles and intended services only.
+Never hardcode mutable hardware state — RAM size, DIMM counts, GPU model, `/dev/sd*`/`/dev/nvme*` paths, or NIC names like `enp9s0`/`eth0` — in `profile_infra.yaml`, Ansible playbooks, or systemd units. Keep `profile_infra.yaml` declarative for roles and intended services only.
 
 ### Scout & Surgeon Pipeline
 
@@ -41,42 +41,35 @@ Playbooks and `profile_infra.yaml` must **never hardcode mutable hardware state*
 |---|---|---|
 | Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
 | Scout | `z170n` (`192.168.1.103:8080`) | Minimal edit slices |
-| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Verified hunks |
+| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Search/replace hunks |
 
-Edits are staged as unified diffs in `~/lab-runner/.pending_tools/` and require explicit **Approve & Apply Patch** via the web UI before touching live files.
+Verification runs on `ai-master` → `orin-nano` in a temp directory (`/tmp/raphael_surgery_*`). Patches that introduce syntax errors are rejected. Verified diffs are written to `~/lab-runner/.pending_tools/` and require explicit **Approve & Apply Patch** in the web UI before touching live files.
 
 ## 3. Deployment & Wiring
 
-### SSH & Connectivity
+### Ports & Services
 
-All Ansible connections use SSH with the key `/home/maynard/.ssh/id_ed25519_homelab`. If a node's IP changes, run:
+| Service | Port | Notes |
+|---|---|---|
+| Nginx (sandbox test) | `8088:80` | Avoid `8080` on `.99` |
+| Scout (z170n) | `8080` | Qwen2.5-Coder-14B |
+| Surgeon (agx-orin) | `8080` | Qwen2.5-32B |
+| Mapper (orin-nano) | `8003` | AST map endpoint |
 
-```bash
-ssh-keygen -f ~/.ssh/known_hosts -R <ip>
-```
+### SSH & Known Hosts
 
-on `ai-master`, then verify via `discover_nodes` (updating `inventory.json`) and commit with `git_sync`.
-
-### Port Assignments & Service Checks
-
-- **Avoid port `8080`** on `sandbox-pi` — a `python3` service already binds `0.0.0.0:8080`. Use `8088` for sandbox staging.
-- Before assigning any sandbox port, run `ss -tulpn` on the target to confirm availability.
-- Verify HTTP endpoints from `ai-master` using `delegate_to: localhost` with `ansible.builtin.uri`.
+If a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
 ### Playbook Execution Patterns
 
-**Dry-run with diff:**
 ```bash
+# Dry-run with diff
 ansible-playbook -i ~/homelab-iac/inventory.ini \
   ~/homelab-iac/playbooks/otterwiki.yml --check --diff
-```
 
-**Sandbox ping test (always run first):**
-```bash
+# Sandbox ping test
 ansible -i ~/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
-
-**Docker module note:** Use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings follow `HOST:CONTAINER` syntax.
 
 ### Migration Runbook (OtterWiki Example)
 
@@ -85,27 +78,29 @@ ansible -i ~/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 3. Update `hosts:` in `~/homelab-iac/playbooks/otterwiki.yml` and upstream IP in `pihole.yml`
 4. Verify with `--check --diff`, then apply and confirm `http://wiki.home` loads
 
+### Docker Module Usage
+
+Always use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings follow `HOST:CONTAINER` format. Check `ss -tulpn` before assigning sandbox ports. Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
+
 ### Ticket Hygiene
 
-Resolved tickets must be marked `"status": "closed"` in `tickets.json` to maintain accurate tracking.
+All resolved tickets must be marked `"closed"` in `tickets.json` to maintain accurate status tracking.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
-| **YAML** | YAML Ain't Markup Language — human-readable data format used for Ansible inventories and configs |
-| **OpenRC** | A dependency-based init system used by Alpine Linux (replaces `systemd`) |
-| **APK** | Alpine Package Keeper — the package manager for Alpine Linux |
-| **Hub-and-spoke** | Architecture where one central node (hub) pushes configuration to all remote nodes (spokes) |
-| **`host_vars`** | Per-host variable files in Ansible that override inventory-level settings |
-| **`delegate_to`** | Ansible directive to run a task on a different host than the current play target |
-| **`--check --diff`** | Ansible flags for dry-run mode that show what changes would be made without applying them |
-| **Scout & Surgeon** | Multi-stage pipeline that maps code (AST), identifies minimal edits, generates patches, and gates them behind human approval |
-| **Flux-resilient** | Design principle: never hardcode values that can change (hardware paths, NIC names, RAM) |
-| **`rsync -aHAX --numeric-ids`** | Archive-mode file sync preserving hard links, ACLs, extended attributes, and numeric UIDs/GIDs |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files rather than manual setup. |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer between nodes. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux as a lightweight alternative to systemd. |
+| **APK** | Alpine Package Keeper — the package manager for Alpine Linux (equivalent to `apt` or `dnf`). |
+| **Hub-and-spoke** | Architecture where one central node (hub) pushes configuration to all other nodes (spokes). |
+| **`host_vars`** | Ansible mechanism for per-host variable overrides; takes precedence over group vars and inventory defaults. |
+| **`delegate_to`** | Ansible keyword that runs a task on a different host than the current play target. |
+| **`--check --diff`** | Ansible flags for dry-run mode: `--check` simulates without changes, `--diff` shows what would change. |
+| **Scout & Surgeon** | Multi-stage AI pipeline that maps code structure, identifies minimal edits, generates patches, and gates them behind human approval. |
+| **`profile_infra.yaml`** | Declarative YAML file describing node roles and intended services; must not contain mutable hardware state
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:41 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:19 AM EST.*
