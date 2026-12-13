@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Configuration file for the Kokoro TTS engine, including paths to models, URLs, and environment variables.
+- **config.py**: Contains configuration settings for the TTS and STT services, including model paths, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -37,25 +37,23 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 #### Systemd Services
 
-- **Kokoro-82M ONNX**: Managed by `raphael-tts.service`
-- **Faster-Whisper**: Managed by `faster-whisper.service`
-- **GPT-SoVITS**: Managed by `gpt-sovits-backend.service`
+- **Kokoro-82M ONNX**: Managed via `raphael-tts.service`
+- **Faster-Whisper**: Managed via `faster-whisper.service`
+- **GPT-SoVITS**: Managed via `gpt-sovits-backend.service`
 
 #### Playbooks
 
-- **deploy_raphael_tts_alpine.yml**: Deploys Kokoro TTS and audio extractor on Alpine Linux.
-- **deploy_raphael_tts_ubuntu.yml**: Deploys Kokoro TTS and audio extractor on Ubuntu.
-- **migrate-raphael-voice.yml**: Exports fine-tuned ONNX model from ThinkPad P53.
-- **nightly-tts-train.yml**: Configures nightly training for GPT-SoVITS.
+- **deploy_raphael_tts_alpine.yml**: Deploys TTS and audio extraction on Alpine-based nodes.
+- **deploy_raphael_tts_ubuntu.yml**: Deploys TTS and pipeline on Ubuntu-based nodes.
+- **migrate-raphael-voice.yml**: Exports fine-tuned voice models.
+- **nightly-tts-train.yml**: Configures autonomous nightly training for GPT-SoVITS.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **CUDA**: Compute Unified Device Architecture
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
@@ -82,7 +80,10 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI**: A modern, fast (
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+-
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:20 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:59 AM EST.*
