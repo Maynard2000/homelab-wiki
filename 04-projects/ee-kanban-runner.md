@@ -35,107 +35,114 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ### Inventory Setup
 
-All deployment is driven by a single Ansible inventory file. Copy the provided example and fill in your target details:
+All deployment targets are defined in an Ansible inventory file. Copy the provided example and fill in your host details:
 
 ```bash
 cp inventory.example.yml inventory.yml
 ```
 
-| Key | Purpose |
-|-----|---------|
+Key inventory variables:
+
+| Variable | Purpose |
+|---|---|
 | `ansible_host` | Target hostname or IP |
-| `ansible_user` | SSH user on target |
+| `ansible_user` | SSH user for deployment |
 | `kanban_port` | Port for the Kanban UI (default `8088`) |
 | workspace paths | Filesystem locations for project repos |
 
-### API Endpoints
+### LLM Endpoint Configuration
 
-The server exposes three core REST endpoints:
+The runner is **LLM-agnostic**. On first launch, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
+
+- Cloud APIs (OpenAI, Anthropic via proxy, etc.)
+- Local inference servers (Ollama, vLLM, llama.cpp)
+- Any endpoint that implements the OpenAI chat completions interface
+
+No server-side config file changes are needed for LLM switching — it's all done through the browser UI.
+
+### Server-Side API Components
+
+The deploy target exposes several REST endpoints:
 
 | Endpoint | Function |
-|----------|----------|
+|---|---|
 | `/api/lint` | Server-side HTML/JS linting |
 | `/api/git/init` | Initialize per-project Git repos |
 | `/api/project/archive` | Archive completed projects |
 
-### LLM Backend
-
-The runner is **LLM-agnostic**. On first launch, open the Kanban UI and enter one or more OpenAI-compatible endpoint URLs in the top bar. This means you can point it at:
-
-- Cloud providers (OpenAI, Azure OpenAI, etc.)
-- Local inference servers (Ollama, vLLM, llama.cpp)
-- Any proxy that speaks the OpenAI chat completions API
-
-No code changes are needed to swap backends — just update the URL in the UI.
+These endpoints run on the same host as the Kanban UI and are managed as part of the single deployable unit.
 
 ### Task Decomposition Pipeline
 
-Every work item flows through three mandatory stages:
+Every task on the Kanban board flows through three enforced stages:
 
-1. **Architect** — The AI generates a high-level design document.
-2. **Gate** — A validation checkpoint reviews the architecture before any code is written.
-3. **Atomic Dev Decomposition** — The design is broken into small, isolated units, each with its own unit test suite.
+1. **Architect** — The AI generates a high-level design document for the task.
+2. **Gate** — A validation checkpoint reviews the architecture before any code is written. This prevents premature implementation.
+3. **Atomic Dev Decomposition** — The approved design is broken into small, isolated units. Each unit gets its own per-function unit test and behavioral sandbox QA rendered in an `<iframe>`.
 
-This pipeline ensures that no implementation begins without architectural sign-off, and that every atomic task is independently testable.
+This pipeline ensures that no code ships without passing both static (unit test) and behavioral (sandbox) validation.
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Playbook
+### Ansible-Driven Deploy
 
-Deployment is a single command:
+The entire platform is deployed via a single Ansible playbook:
 
 ```bash
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-This playbook handles all server provisioning, file placement, and service startup on the target host. No manual steps are required beyond inventory configuration.
+This playbook:
+- SSHes into the target host using the credentials from `inventory.yml`
+- Provisions the Kanban UI and API server
+- Sets up per-project Git repository infrastructure
+- Configures the web server on the specified `kanban_port`
 
 ### Port & Access
 
-| Item | Value |
-|------|-------|
-| Default port | `8088` |
+| Item | Detail |
+|---|---|
+| Default port | `8088` (configurable via `kanban_port`) |
 | Access URL | `http://<ansible_host>:8088` |
-| Protocol | HTTP (REST + UI) |
+| Protocol | HTTP / REST |
 
-After deployment, open the URL in a browser and configure your LLM endpoint(s) via the top bar.
+After deployment, open the URL in a browser and configure your LLM endpoint(s) in the top bar to begin using the platform.
 
 ### State Management
 
-State is stored entirely in **per-project Git repositories** on the host filesystem. This means:
+State is stored entirely in **per-project Git repositories** on the host filesystem. There is no external database, no message queue, and no container orchestration required. This makes the system:
 
-- No database to maintain or back up separately.
-- Full version history of all project artifacts.
-- Easy archival via the `/api/project/archive` endpoint.
-- Portability — the workspace directory can be backed up or migrated as a whole.
+- **Portable** — move the workspace directory and you move all state
+- **Auditable** — full Git history of every task and code change
+- **Simple** — no additional services to monitor or maintain
 
-### Hardware Telemetry Integration
+### Hardware Context
 
-For homelab hardware nodes (e.g., AGX Orin), the platform can coexist with existing metrics collection. The `metrics_ring.py` script on lab runners reads GPU load, power draw (via INA3221 sensors), and thermal zone data from `/sys` filesystem paths, providing hardware-level observability alongside the Kanban workflow.
+In the homelab, this platform can run on any Linux host. For edge/AI workloads that feed into the LLM pipeline, hosts like the **AGX Orin** (with Realtek RTL8822CE Wi-Fi and onboard GPU metrics via `/sys/devices/gpu.0/load` and INA3221 power monitoring) serve as local inference backends. The `metrics_ring.py` script on lab runners collects GPU utilization, power draw, and thermal data from sysfs — useful for monitoring inference capacity when the Kanban runner dispatches tasks to local models.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
+| Term | Plain-English Definition |
+|---|---|
 | **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase confirming the design meets specifications |
-| **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **Kanban** | Visual workflow management method using boards and cards to track task state |
-| **LLM** | Large Language Model — AI model capable of text generation and reasoning |
-| **REST** | Representational State Transfer — API style using standard HTTP methods |
-| **TDD** | Test-Driven Development — practice of writing tests before implementation |
-| **QA** | Quality Assurance — systematic process to verify correctness |
-| **Git** | Distributed version control system for tracking code changes |
-| **Ansible** | Automation tool for provisioning and configuring servers via YAML playbooks |
-| **AGX Orin** | NVIDIA Jetson AGX Orin — embedded ARM-based AI computing module |
-| **INA3221** | Texas Instruments power monitor IC used for current/voltage sensing |
-| **Sandbox** | Isolated environment for safely running and testing code |
-| **Atomic Dev** | A single, indivisible unit of development work with its own test |
-| **Gate** | A checkpoint that must be passed before proceeding to the next phase |
+| **DVT** | Design Validation Test — mid-phase testing to confirm the design meets specs |
+| **PVT** | Production Validation Test — final phase ensuring the design works at production scale |
+| **Kanban** | A visual board (columns of cards) for tracking work items through stages |
+| **LLM** | Large Language Model — AI model that generates text/code (e.g., GPT, Llama) |
+| **REST** | Representational State Transfer — standard API style using HTTP verbs |
+| **Ansible** | Automation tool that configures servers via YAML playbooks over SSH |
+| **Git** | Version control system that tracks changes to files with full history |
+| **TDD** | Test-Driven Development — writing tests before code to enforce correctness |
+| **Sandbox QA** | Isolated testing environment where code runs safely without side effects |
+| **`<iframe>`** | HTML element that embeds one page inside another — used here for sandbox rendering |
+| **AGX Orin** | NVIDIA embedded AI computer module used for edge inference workloads |
+| **sysfs** | Linux virtual filesystem exposing kernel and hardware info at `/sys` |
+| **INA3221** | Texas Instruments power monitor chip readable via I²C on some boards |
+| **I²C** | Inter-Integrated Circuit — simple two-wire protocol for board-level sensor communication |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:56 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:34 AM EST.*
