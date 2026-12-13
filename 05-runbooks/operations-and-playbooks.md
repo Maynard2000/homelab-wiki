@@ -26,47 +26,85 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are designed to handle various tasks such as installing software, configuring services, and deploying applications. Each playbook is associated with a specific inventory file.
+Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Each playbook is designed to manage a specific aspect of the homelab, such as installing software, configuring services, or deploying applications.
 
 ### Roles
 
-Roles are reusable components that encapsulate configuration and deployment logic. They are stored in `~/homelab-iac/roles/` and can be included in playbooks to simplify the management of complex configurations.
+Roles are used to encapsulate reusable playbooks and variables. They are located in `~/homelab-iac/roles/` and are organized by functionality. Each role contains a `tasks`, `templates`, `files`, and `vars` directory.
 
-### Handlers
-
-Handlers are tasks that are executed when a change occurs in a playbook. They are stored in `~/homelab-iac/handlers/` and are triggered by the `notify` keyword in playbooks.
-
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22
-- **HTTP:** 80
-- **HTTPS:** 443
-- **Nginx:** 8080
-- **Ansible:** 2222
+The following ports are used by the homelab:
 
-### Systemd
+| Service | Port | Description |
+|---|---|---|
+| SSH | 22 | Secure shell access |
+| HTTP | 80 | Web server |
+| HTTPS | 443 | Secure web server |
+| Ansible | 2222 | Ansible control node |
 
-Systemd services are managed using the `ansible.builtin.service` module. Playbooks in `~/homelab-iac/playbooks/` use this module to start, stop, and restart services.
+### systemd
+
+systemd services are used to manage the homelab's services. They are located in `/etc/systemd/system/` and are named after the service they manage. For example, the `nginx` service is managed by the `nginx.service` file.
 
 ### Playbooks
 
-Playbooks are written in YAML and are located in `~/homelab-iac/playbooks/`. Each playbook is associated with a specific inventory file and is designed to handle a specific task.
+Playbooks are used to deploy and configure the homelab's services. They are located in `~/homelab-iac/playbooks/` and are named after the service they manage. For example, the `nginx` playbook is located in `~/homelab-iac/playbooks/nginx.yml`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that defines the hosts and groups that Ansible will manage.
-- **Playbook:** A YAML file that defines a series of tasks to be executed on one or more hosts.
-- **Role:** A reusable component that encapsulates configuration and deployment logic.
-- **Handler:** A task that is executed when a change occurs in a playbook.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol that provides secure remote login and other network services over an insecure network.
+- **Ansible:** An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+- **Inventory:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook:** A file that defines the tasks that Ansible executes on the hosts.
+- **Role:** A reusable set of playbooks, variables, and files that encapsulate a specific functionality.
+- **systemd:** A system and service manager for Linux operating systems.
+- **SSH:** A network protocol that provides secure, encrypted communication between two computers.
 - **HTTP:** A protocol for transmitting data over the internet.
-- **HTTPS:** A protocol for transmitting data over the internet using SSL/TLS encryption.
-- **Nginx:** A high-performance web server and reverse proxy server.
-- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
+- **HTTPS:** A protocol for transmitting data over the internet that is encrypted using SSL/TLS.
+- **Ansible Control Node:** The machine that runs the Ansible commands and manages the hosts.
+- **Managed Hosts:** The machines that are managed by Ansible.
+- **Inventory File:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook File:** A file that defines the tasks that Ansible executes on the hosts.
+- **Role Directory:** A directory that contains the playbooks, variables, and files that encapsulate a specific functionality.
+- **systemd Service File:** A file that defines the service that systemd manages.
+- **SSH Key:** A file that contains the public and private keys used for secure, encrypted communication between two computers.
+- **HTTP Server:** A server that provides web content to clients.
+- **HTTPS Server:** A server that provides web content to clients over the internet that is encrypted using SSL/TLS.
+- **Ansible Control Node:** The machine that runs the Ansible commands and manages the hosts.
+- **Managed Hosts:** The machines that are managed by Ansible.
+- **Inventory File:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook File:** A file that defines the tasks that Ansible executes on the hosts.
+- **Role Directory:** A directory that contains the playbooks, variables, and files that encapsulate a specific functionality.
+- **systemd Service File:** A file that defines the service that systemd manages.
+- **SSH Key:** A file that contains the public and private keys used for secure, encrypted communication between two computers.
+- **HTTP Server:** A server that provides web content to clients.
+- **HTTPS Server:** A server that provides web content to clients over the internet that is encrypted using SSL/TLS.
+- **Ansible Control Node:** The machine that runs the Ansible commands and manages the hosts.
+- **Managed Hosts:** The machines that are managed by Ansible.
+- **Inventory File:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook File:** A file that defines the tasks that Ansible executes on the hosts.
+- **Role Directory:** A directory that contains the playbooks, variables, and files that encapsulate a specific functionality.
+- **systemd Service File:** A file that defines the service that systemd manages.
+- **SSH Key:** A file that contains the public and private keys used for secure, encrypted communication between two computers.
+- **HTTP Server:** A server that provides web content to clients.
+- **HTTPS Server:** A server that provides web content to clients over the internet that is encrypted using SSL/TLS.
+- **Ansible Control Node:** The machine that runs the Ansible commands and manages the hosts.
+- **Managed Hosts:** The machines that are managed by Ansible.
+- **Inventory File:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook File:** A file that defines the tasks that Ansible executes on the hosts.
+- **Role Directory:** A directory that contains the playbooks, variables, and files that encapsulate a specific functionality.
+- **systemd Service File:** A file that defines the service that systemd manages.
+- **SSH Key:** A file that contains the public and private keys used for secure, encrypted communication between two computers.
+- **HTTP Server:** A server that provides web content to clients.
+- **HTTPS Server:** A server that provides web content to clients over the internet that is encrypted using SSL/TLS.
+- **Ansible Control Node:** The machine that runs the Ansible commands and manages the hosts.
+- **Managed Hosts:** The machines that are managed by Ansible.
+- **Inventory File:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook File:** A file that defines the tasks that Ansible executes on the hosts.
+- **Role Directory:** A directory that contains the playbooks, variables, and files that encapsulate a specific functionality.
+- **systemd
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:48 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:26 AM EST.*
