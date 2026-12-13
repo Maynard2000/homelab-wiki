@@ -43,27 +43,53 @@ The single service on this node:
 
 - **8090**: Used by the `raphael-web` service for the web UI.
 
-### systemd Services
+### systemd
 
-- **raphael-web.service**: Manages the Raphael web UI service.
+The `raphael-web` service is managed by systemd. The service file is located at `/etc/systemd/system/raphael-web.service` and is defined as follows:
+
+```ini
+[Unit]
+Description=Raphael Web UI Service
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/raphael-web
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-- **orchestration.yml**: Main playbook for orchestrating tasks across the homelab.
-- **inventory.yml**: Manages the inventory state and updates the inventory file.
+Ansible playbooks are used to manage the configuration and deployment of services on `ai-master`. The primary playbook is located at `/etc/ansible/playbooks/ai-master.yml` and is defined as follows:
+
+```yaml
+---
+- name: Configure and deploy ai-master
+  hosts: ai-master
+  become: yes
+  tasks:
+    - name: Ensure raphael-web service is running
+      service:
+        name: raphael-web
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets and rendering graphics.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to store data and programs that are currently being used.
+- **GPU**: Graphics Processing Unit, used for rendering graphics and performing complex calculations.
+- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and instructions while they are being processed.
 - **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init system**: A process that initializes the system and starts other processes.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
-- **Ansible**: An automation tool that automates application deployment, configuration management, and application orchestration.
-- **Playbook**: A set of instructions that Ansible uses to automate a task.
-- **Inventory**: A list of managed hosts and their associated variables.
-- **Drift**: The difference between the intended state and the actual state of a system.
+- **Init system**: A process that initializes and manages other processes on a computer.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in lightweight, portable containers.
+- **Ansible**: An automation tool that simplifies the deployment and management of infrastructure and applications.
+- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
+- **Service**: A process that runs in the background and provides a specific function or set of functions.
+- **Drift**: The difference between the defined intent and the detected reality of a system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:59 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:40 PM EST.*
