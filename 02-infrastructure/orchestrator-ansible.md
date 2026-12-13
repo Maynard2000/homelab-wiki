@@ -24,60 +24,74 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly configured without hardcoding. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, allowing for flexible and scalable provisioning.
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the homelab's architecture.
 
-### Ansible Playbooks
+### Playbooks & Roles
 
-Ansible playbooks are used to automate the provisioning and management of the homelab infrastructure. These playbooks are stored in the `homelab-iac` repository and are executed from the `ai-master` control plane. Each playbook is designed to handle a specific task, such as installing software, configuring services, or setting up network interfaces.
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router node.
 
-### Role-Based Configuration
+### Example Playbook
 
-The homelab uses role-based configuration to ensure that each node is correctly configured for its assigned role. Roles are defined in the `homelab-iac` repository and are applied to nodes based on the information in the `inventory.json` and `profile_infra.yaml` files.
+Here is an example of a simple Ansible playbook that sets up a basic web server:
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+```yaml
+---
+- name: Set up a basic web server
+  hosts: webservers
+  become: yes
+  tasks:
+    - name: Install Apache
+      apt:
+        name: apache2
+        state: present
+
+    - name: Ensure Apache is running
+      service:
+        name: apache2
+        state: started
+        enabled: yes
+```
+
+## Deployment & Wiring
 
 ### Ports
 
-The homelab uses a variety of ports for communication between nodes and services. The following table summarizes the ports used by each node:
+The following ports are used in the homelab:
 
-| Node / Role Slot | Ports |
-|:---|:---|
-| Control Plane | 22 (SSH), 80 (HTTP), 443 (HTTPS) |
-| Sensory & RAG Hub | 22 (SSH), 80 (HTTP), 443 (HTTPS), 5000 (STT/TTS), 6333 (Qdrant), 2049 (NFS) |
-| Tier-1 Fast Tactician | 22 (SSH), 80 (HTTP), 443 (HTTPS), 8080 (LLaMA Server) |
-| Tier-2 Deep Strategist | 22 (SSH), 80 (HTTP), 443 (HTTPS), 8080 (Deep Reasoning), 6333 (RAG Mirror), 5000 (Vision/ML Offload) |
+- **80**: HTTP traffic
+- **443**: HTTPS traffic
+- **22**: SSH access
 
 ### Systemd Services
 
-The homelab uses Systemd services to manage the provisioning and management of the infrastructure. The following table summarizes the Systemd services used by each node:
+The following systemd services are used to manage the homelab's infrastructure:
 
-| Node / Role Slot | Systemd Services |
-|:---|:---|
-| Control Plane | `raphael-web.service`, `ansible.service` |
-| Sensory & RAG Hub | `raphael-router.service`, `stt-tts.service`, `qdrant.service`, `nfs.service` |
-| Tier-1 Fast Tactician | `llama-server.service` |
-| Tier-2 Deep Strategist | `deep-reasoning.service`, `rag-mirror.service`, `vision-ml-offload.service` |
+- **raphael-web**: The control plane web interface
+- **ansible-controller**: The Ansible controller service
 
 ### Playbooks
 
-The homelab uses Ansible playbooks to automate the provisioning and management of the infrastructure. The following table summarizes the playbooks used by each node:
+Ansible playbooks are used to deploy and manage the homelab's infrastructure. Playbooks are written in YAML and are organized into roles. Each role is responsible for a specific aspect of the infrastructure.
 
-| Node / Role Slot | Playbooks |
-|:---|:---|
-| Control Plane | `control-plane.yml` |
-| Sensory & RAG Hub | `sensory-rag-hub.yml` |
-| Tier-1 Fast Tactician | `tier-1-fast-tactician.yml` |
-| Tier-2 Deep Strategist | `tier-2-deep-strategist.yml` |
+### Example Playbook Deployment
+
+To deploy the `llama-server` role, you would run the following command:
+
+```bash
+ansible-playbook -i inventory.json roles/llama-server/main.yml
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Cluster 3-State Model**: A model that evaluates nodes for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Ansible**: An open-source automation tool used to configure and manage infrastructure.
+- **Cluster 3-State Model**: A model that evaluates nodes for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
 - **Inventory File**: A file that maps hostnames to IP addresses and connection details.
 - **Profile File**: A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role-Based Configuration**: A method of configuring infrastructure based on the assigned role of each node.
+- **Role**: A self-contained set of tasks and variables that can be reused in multiple playbooks.
+- **Playbook**: A script written in YAML that defines a series of tasks to be executed on one or more hosts.
 - **Systemd**: A system and service manager for Linux operating systems.
-- **Playbook**: A script written in YAML that defines a series of tasks to be executed by Ansible.
+- **Port**: A communication endpoint on a network device.
+- **SSH**: A network protocol that provides secure remote login and other network services over an insecure network.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:15 PM EST.*
