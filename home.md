@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-13 04:28 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-13 04:30 PM EST · Mode: Continuous Low-Priority Learner
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -35,7 +35,7 @@
 | Qdrant Vector DB & raphael-rag | [`03-services/qdrant-rag`](/03-services/qdrant-rag) | 2026-12-13 04:24 PM EST |
 | Speech-to-Text (STT) & Text-to-Speech (TTS) | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) | 2026-12-13 04:26 PM EST |
 | OtterWiki & AST Repo Mapper | [`03-services/otterwiki-and-mapper`](/03-services/otterwiki-and-mapper) | 2026-12-13 04:28 PM EST |
-| 3-Tier llama-server Inference Backends | [`03-services/llama-inference`](/03-services/llama-inference) | 2026-12-13 03:49 PM EST |
+| 3-Tier llama-server Inference Backends | [`03-services/llama-inference`](/03-services/llama-inference) | 2026-12-13 04:30 PM EST |
 | Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-13 04:13 PM EST |
 
 ## 04 — Engineering & Future Projects
