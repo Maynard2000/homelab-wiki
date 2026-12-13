@@ -23,89 +23,85 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### Inference Backends
 
-Each tier runs a `llama-server` instance exposing an OpenAI-compatible `/v1` endpoint on port **8080**. The model loaded on each node is defined in `config.py` and confirmed by `profile_infra.yaml` detected state:
+Each tier runs a `llama-server` instance (from the llama.cpp project) serving a GGUF-quantized model:
 
-| Node | Model Identifier | Port |
-|------|------------------|------|
-| `orin-nano` | Qwen2.5-3B-Instruct-Q4_K_M.gguf | 8080 |
-| `maynard-Z170N-Gaming-5` | qwen2.5-coder-7b | 8080 |
-| `agx-orin` | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) | 8080 |
+| Node | Port | Model File | systemd Unit |
+|------|------|-----------|--------------|
+| `orin-nano` | 8085 | Qwen2.5-3B-Instruct-Q4_K_M.gguf | llama-server |
+| `maynard-Z170N-Gaming-5` | 8080 | qwen2.5-coder-7b | llama-server |
+| `agx-orin` | 8080 | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) | llama-server |
 
-The Tier-2 model uses a **UD-IQ4_XS** quantization split across two GGUF shards (`00001-of-00002`), loaded from `/opt/models/` on `agx-orin`.
+All three backends expose an OpenAI-compatible `/v1/chat/completions` endpoint. The `config.py` module centralizes their URLs:
 
-### Control Plane URLs
+- `ROUTER_URL` → `http://192.168.1.116:8085/v1` (Tier-0)
+- `Z170N_LLM_URL` → `http://192.168.1.103:8080/v1` (Tier-1)
+- `ORIN_LLM_URL` → `http://192.168.1.128:8080/v1` (Tier-2)
 
-The `lab-runner` resolves tier endpoints via environment variables in `config.py`:
+### Control Plane Modules
 
-| Variable | Target | Default URL |
-|----------|--------|-------------|
-| `ROUTER_URL` | Tier-0 router | `http://192.168.1.116:8085/v1` |
-| `Z170N_LLM_URL` | Tier-1 inference | `http://192.168.1.103:8080/v1` |
-| `ORIN_LLM_URL` | Tier-2 inference | `http://192.168.1.128:8080/v1` |
-| `RAG_URL` | RAG pipeline | `http://192.168.1.128:8002` |
+The `lab-runner` package contains the routing logic:
 
-An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` objects, allowing dynamic node addition without code changes.
+- **`router_triage.py`** — classifies prompt complexity and selects the target tier.
+- **`capability_gate.py`** — short-circuits simple queries at Tier-0 to avoid unnecessary escalation.
+- **`history_budget.py`** — allocates context window tokens proportionally so that multi-turn conversations don't overflow smaller models.
+- **`runner.py`** / **`web.py`** — the main entry points; `runner.py` handles CLI invocations, `web.py` exposes a local API.
 
 ### Supporting Services
 
-Beyond inference, `orin-nano` hosts several ancillary services:
+| Service | Host | Port | Purpose |
+|---------|------|------|---------|
+| raphael-rag | `agx-orin` | 8002 | RAG retrieval API |
+| qdrant | `agx-orin` | 6333 | Vector database |
+| STT | `orin-nano` | 8001 | Speech-to-text |
+| TTS | `orin-nano` | 8880 | Text-to-speech |
+| mapper | `orin-nano` | 8003 | Network/service mapper |
 
-- **STT** (speech-to-text) on port **8001**
-- **TTS** (text-to-speech) on port **8880**
-- **Mapper** (network/service discovery) on port **8003**
+### Infrastructure-as-Code
 
-`agx-orin` additionally exposes a **vision endpoint** on port **8082** (planned/on-demand per `profile_infra.yaml`).
-
-### Roles in `profile_infra.yaml`
-
-Each node declares defined, detected, and future roles. Current assignments:
-
-| Node | Defined Roles | Future Roles |
-|------|---------------|--------------|
-| `agx-orin` | tier-2-deep-strategist, edge-ai-worker | vision-inference, ml-offload |
-| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician, bare-metal-inference | code-scout |
-| `orin-nano` | (Tier-0 triage/router) | — |
-
-Drift status is **none** across all three nodes — defined intent matches detected reality.
+`profile_infra.yaml` declares each node's roles, services, and expected state. The `defined` vs `detected` vs `future` state semantics allow drift detection: if a service is defined but not detected, the system flags it. For example, `agx-orin` has a future role of `vision-inference` on a dedicated port, not yet deployed.
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Ports & Network Map
 
-All inference services run as **systemd units** (`llama-server.service`) on their respective nodes. The full port map:
+All inference traffic stays on the `192.168.1.0/24` LAN. Key port assignments:
 
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | 8080 | llama-server (Tier-0) |
-| `orin-nano` | 8085 | Router endpoint |
-| `orin-nano` | 8001 | STT |
-| `orin-nano` | 8880 | TTS |
-| `orin-nano` | 8003 | Mapper |
-| `maynard-Z170N-Gaming-5` | 8080 | llama-server (Tier-1) |
-| `agx-orin` | 8080 | llama-server (Tier-2) |
-| `agx-orin` | 6333 | Qdrant vector DB |
-| `agx-orin` | 8002 | raphael-rag |
-| `agx-orin` | 8082 | Vision (future) |
+| Port | Service | Node |
+|------|---------|------|
+| 8080 | llama-server (Tier-1 or Tier-2) | `maynard` / `agx-orin` |
+| 8085 | llama-server (Tier-0) | `orin-nano` |
+| 8002 | raphael-rag | `agx-orin` |
+| 6333 | Qdrant | `agx-orin` |
+| 8001 | STT | `orin-nano` |
+| 8880 | TTS | `orin-nano` |
 
-### Request Flow
+### systemd Units
 
-1. A prompt arrives at the `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates whether Tier-0 can handle it.
-3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
-4. `history_budget.py` trims context to fit the target tier's window.
-5. The request is dispatched to the appropriate `llama-server` `/v1/chat/completions` endpoint.
-6. For knowledge-grounded queries, `raphael-rag` on `agx-orin:8002` retrieves context from Qdrant (`agx-orin:6333`) before inference.
+Each inference backend runs as a systemd service (`llama-server.service`). The `profile_infra.yaml` declares these units with `state: enabled`, meaning they start on boot. The `agx-orin` also runs `qdrant.service` and `raphael-rag.service` as persistent units.
 
-### Infrastructure as Code
+### Playbooks & Automation
 
-The `homelab-iac` repo maintains `profile_infra.yaml` as the authoritative intent document. The `lab-runner` reads `inventory.json` for live node discovery (IPs, hardware specs, status). The `_wiki_planner.py` tool uses RAG queries against these files to auto-generate and curate wiki pages, watching for drift between defined and detected states.
+The `homelab-iac` repository contains Ansible playbooks and the `lab-runner` tooling. The `_wiki_planner.py` module references key files that drive deployment:
+
+- `inventory.json` — machine-readable node registry (hostname, IP, hardware specs, status).
+- `profile_infra.yaml` — declarative intent for each node's roles and services.
+- `config.py` — runtime configuration consumed by `lab-runner` at execution time.
+
+The `lab-runner` itself is invoked from `ai-master` and reaches out to each tier via HTTP. No GPU is required on `ai-master` — it performs only routing, gating, and context management in CPU-bound Python.
+
+### Model Loading
+
+The `profile_infra.yaml` tracks `loaded_models` per node, confirming which GGUF file is currently resident in VRAM. For `agx-orin`, this is the multi-part `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (a 2-shard quantized model). For `maynard-Z170N-Gaming-5`, it's `qwen2.5-coder-7b`. This live tracking enables drift detection if a model is swapped or fails to load.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
+| Term | Plain-English Definition |
+|------|--------------------------|
 | **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during inference. |
-| **GGUF** | A binary file format for storing quantized language models,
+| **GGUF** | A file format for storing quantized language models, used by llama.cpp. |
+|
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:01 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:41 AM EST.*
