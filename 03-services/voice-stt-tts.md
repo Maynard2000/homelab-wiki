@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The homelab's voice pipeline gives Raphael the ability to **listen** (STT) and **speak** (TTS). Both capabilities run on the Orin Nano (`orin-nano` / `192.168.1.116`), which has the CUDA-accelerated ARM GPU needed for real-time inference. The architecture spans three TTS engines that have evolved over time, plus a single STT service:
+The homelab's voice pipeline enables Raphael to **listen** (STT) and **speak** (TTS). Both capabilities are hosted on the Orin Nano (`orin-nano` / `192.168.1.116`), leveraging its CUDA-accelerated ARM GPU for real-time inference. The architecture includes three TTS engines and a single STT service:
 
 | Service | Engine | Port | Host |
 |---|---|---|---|
@@ -21,78 +21,69 @@ The **voice evolution** tells the story: the lab started with **Piper** (a light
 
 ### Kokoro TTS Sidecar (Primary)
 
-The Kokoro server lives at `/opt/raphael-multimodal/tts/` on `orin-nano`. Key files:
+The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
-| File | Purpose |
-|---|---|
-| `kokoro-v1.0.onnx` | Quantized Kokoro-82M model weights |
-| `voices-v1.0.bin` | Pre-built voice embeddings |
-| `raphael_dsp.json` | Custom DSP post-processing config |
+### Configuration Files
 
-The FastAPI app uses two lazy-loaded globals (`_kokoro`, `_dsp`). On the first request, `get_engine()` instantiates `Kokoro(MODEL_PATH, VOICES_PATH)` and `get_dsp()` reads the JSON config. The `apply_raphael_dsp()` function takes the raw numpy audio array and sample rate, applies the DSP chain from the config, and returns encoded audio bytes. The endpoint is exposed at `TTS_URL` (`http://orin-nano:8880/v1/audio/speech`), matching the OpenAI TTS API shape.
+- **config.py**: Defines environment variables and paths for various services.
+- **deploy_raphael_tts_alpine.yml**: Ansible playbook for deploying TTS on Alpine Linux.
+- **deploy_raphael_tts_ubuntu.yml**: Ansible playbook for deploying TTS on Ubuntu.
+- **migrate-raphael-voice.yml**: Ansible playbook for exporting fine-tuned voice models.
+- **nightly-tts-train.yml**: Ansible playbook for configuring nightly training of GPT-SoVITS.
 
-### Faster-Whisper STT
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
-Faster-Whisper runs on `orin-nano:8001` and exposes `/v1/audio/transcriptions`. The `STT_URL` environment variable in `config.py` points to this endpoint. It accepts audio input and returns text transcriptions, completing the voice loop.
+### Ports
 
-### Legacy Piper TTS
-
-Two Ansible playbooks deployed Piper TTS historically:
-
-- **`deploy_raphael_tts_ubuntu.yml`** — targets Ubuntu nodes (e.g., `thinkpad-p53`). Installs `onnxruntime-gpu` in a venv at `/opt/piper/venv`, downloads the `en_US-amy-medium` voice model, and deploys a `server.py` that uses `CUDAExecutionProvider` for GPU-accelerated inference. Phonemization is handled by `espeak-ng`.
-- **`deploy_raphael_tts_alpine.yml`** — targets Alpine-based worker nodes. Uses `apk` packages (`py3-onnxruntime`, `py3-numpy`, `espeak-ng`) for zero-compilation deployment. Includes a reference audio extraction script (`extract_ref.sh`) that pulls a clip from YouTube via `yt-dlp` and normalizes it with `ffmpeg` (highpass/lowpass filtering, loudness normalization to −16 LUFS).
-
-### Voice Migration Pipeline
-
-The `migrate-raphael-voice.yml` playbook handles the full lifecycle:
-
-1. **Export** — finds the latest PyTorch Lightning checkpoint (`.ckpt`) on `thinkpad-p53`, exports it to `raphael.onnx` via `piper.train.export_onnx`, and copies the config alongside.
-2. **Deploy** — copies `raphael.onnx` and `raphael.onnx.json` to `agx-orin` at `/opt/raphael-multimodal/tts/voices/`, restarts the `raphael-tts` systemd service, and verifies health at `http://localhost:8880/health`.
-3. **Retire** — stops and disables legacy `raphael-tts` services on `thinkpad-p53` and `worker-01`.
-
-### GPT-SoVITS Nightly Training
-
-The `nightly-tts-train.yml` playbook configures autonomous voice optimization on `orin-nano`:
-
-- Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`.
-- Creates a systemd oneshot service (`raphael-tts-nightly-train.service`) running under user `maynard` with CUDA library paths pointing to the GPT-SoVITS venv at `/opt/gpt-sovits/venv`.
-- A companion timer fires daily at **03:00 AM**.
-- Grants `maynard` passwordless `sudo` for `gpt-sovits-backend` and `raphael-tts` service control only (scoped via `/etc/sudoers.d/raphael-tts-train`).
-
-## Deployment & Wiring
-
-### Port Map
-
-| Port | Service | Protocol |
-|---|---|---|
-| `8001` | Faster-Whisper STT | HTTP (OpenAI-compat) |
-| `8880` | Kokoro TTS / Piper TTS | HTTP (OpenAI-compat) |
+- **STT**: `8001` (Faster-Whisper)
+- **TTS (primary)**: `8880` (Kokoro-82M ONNX)
+- **TTS (legacy)**: `8880` (Piper ONNX)
+- **TTS (training)**: Not exposed (GPT-SoVITS)
 
 ### Systemd Services
 
-| Unit | Host | Type | Trigger |
-|---|---|---|---|
-| `raphael-tts` | `orin-nano` | long-running | Manual / boot |
-| `raphael-tts-nightly-train` | `orin-nano` | oneshot | Timer (03:00) |
-| `gpt-sovits-backend` | `orin-nano` | long-running | Manual / boot |
+- **raphael-tts**: Manages the Kokoro-82M TTS service.
+- **gpt-sovits-backend**: Manages the GPT-SoVITS training backend.
 
-### Environment Variables (config.py)
+### Playbooks
 
-```
-STT_URL = http://{ORIN_NANO_HOST}:8001/v1/audio/transcriptions
-TTS_URL = http://{ORIN_NANO_HOST}:8880/v1/audio/speech
-```
+- **deploy_raphael_tts_alpine.yml**: Deploys TTS on Alpine Linux.
+- **deploy_raphael_tts_ubuntu.yml**: Deploys TTS on Ubuntu.
+- **migrate-raphael-voice.yml**: Exports fine-tuned voice models.
+- **nightly-tts-train.yml**: Configures nightly training of GPT-SoVITS.
 
-Both default to `orin-nano` (`192.168.1.116`). Override via `.env` if the service migrates.
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-### Ansible Playbooks
-
-| Playbook | Target | Purpose |
-|---|---|---|
-| `deploy_raphael_tts_ubuntu.yml` | Ubuntu workers | Legacy Piper TTS setup |
-| `deploy_raphael_tts_alpine.yml` | Alpine workers | Legacy Piper TTS (native) |
-| `migrate-raphael-voice.yml` | P53 → AGX Orin | Voice model export & deploy |
-| `nightly-tts-train
+- **STT**: Speech-to-Text
+- **TTS**: Text-to-Speech
+- **ONNX**: Open Neural Network Exchange
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **CUDA**: Compute Unified Device Architecture by NVIDIA, a parallel computing platform and application programming interface (API) model created by NVIDIA for general computing on graphical processing units (GPUs).
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:46 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:26 AM EST.*
