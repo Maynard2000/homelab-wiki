@@ -98,7 +98,7 @@ The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
 
 ### Services
 
-The `enable_sandbox_services.yml` playbook enables and starts necessary services:
+The `enable_sandbox_services.yml` playbook configures and starts necessary services:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -136,15 +136,16 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
 
 ### Ports
 
-- **overlayroot**: No specific port, but uses `overlayroot` for root filesystem management.
-- **Samba**: Port 445 (TCP) for file sharing.
-- **Web Server**: Port 8088 (HTTP) for serving static files.
+- **8088**: Used by the Nginx web server.
+- **8002**: Used by the Raphaël RAG service.
+- **6333**: Used by the Qdrant service.
+- **8080**: Used by the LLaMA server.
 
 ### systemd
 
-- **overlayroot.service**: Manages the `overlayroot` service.
-- **docker.service**: Manages the Docker service.
-- **smbd.service**: Manages the Samba service.
+- **overlayroot.service**: Manages the `overlayroot` configuration.
+- **docker.service**: Manages the Docker daemon.
+- **smbd.service**: Manages the Samba daemon.
 - **ee-kanban-web.service**: Manages the static web server for Kanban.
 
 ### Playbooks
@@ -157,12 +158,12 @@ The `enable_sandbox_services.yml` playbook enables and starts necessary services
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **overlayroot**: A tool that allows for a writable overlay on top of a read-only root filesystem, enabling immutable root filesystems.
-- **tmpfs**: Temporary file system, a RAM-based file system that stores data in volatile memory.
-- **ext4**: A fourth extended file system, a widely used file system in Linux.
-- **Samba**: A software suite that provides file and print services for various operating systems, using the SMB/CIFS networking protocol.
+- **tmpfs**: A temporary filesystem that resides in volatile memory (RAM), providing a temporary storage solution.
+- **SSD**: Solid-state drive, a type of non-volatile storage device that uses solid-state memory to store data persistently.
+- **USB**: Universal Serial Bus, a standard interface for connecting devices to computers.
+- **Samba**: A software suite that provides file and print services over a network using the SMB/CIFS networking protocol.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background to start, stop, and manage processes.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background and starts, stops, and manages services.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:45 PM EST.*
