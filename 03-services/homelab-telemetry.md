@@ -59,76 +59,38 @@ dashboard:
     - title: CPU Usage
       type: graph
       targets:
-        - metric: cpu.usage
+        - query: SELECT cpu_usage FROM telemetry WHERE $__timeFilter(time)
     - title: Memory Usage
       type: graph
       targets:
-        - metric: memory.usage
+        - query: SELECT memory_usage FROM telemetry WHERE $__timeFilter(time)
 ```
 
-## Deployment/Wiring
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Telemetry Daemon**: Exposes no ports directly.
-- **SQLite Collector API**: Runs on port 5000.
-- **Grafana Dashboard**: Runs on port 3000.
+- **Telemetry Daemon**: 5000
+- **SQLite Collector API**: 8080
+- **Grafana Dashboard**: 3000
 
 ### systemd
 
-The project includes systemd service files to manage the deployment and operation of the components.
+The `homelab-telemetry` project includes a systemd service file located at `/etc/systemd/system/homelab-telemetry.service`.
 
-#### Telemetry Daemon
+#### Service File Example
 
 ```ini
 # /etc/systemd/system/homelab-telemetry.service
 [Unit]
-Description=Homelab Telemetry Daemon
+Description=Homelab Telemetry Service
 After=network.target
 
 [Service]
-ExecStart=/usr/bin/python3 /usr/local/bin/telemetry_daemon.py
-Restart=always
 User=homelab
 Group=homelab
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### SQLite Collector API
-
-```ini
-# /etc/systemd/system/homelab-telemetry-api.service
-[Unit]
-Description=Homelab Telemetry API
-After=network.target
-
-[Service]
-ExecStart=/usr/bin/python3 /usr/local/bin/api.py
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon
 Restart=always
-User=homelab
-Group=homelab
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### Grafana Dashboard
-
-Grafana is typically installed and managed separately, but the project includes a systemd service file to manage the Grafana service.
-
-```ini
-# /etc/systemd/system/grafana.service
-[Unit]
-Description=Grafana instance
-After=network.target
-
-[Service]
-User=grafana
-Group=grafana
-ExecStart=/usr/sbin/grafana-server --config=/etc/grafana/grafana.ini
-Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
@@ -136,12 +98,12 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The project includes Ansible playbooks to automate the deployment and configuration of the components.
+The `homelab-telemetry` project includes Ansible playbooks located in the `/usr/local/share/homelab-telemetry/playbooks` directory.
 
-#### Deploy Playbook
+#### Playbook Example
 
 ```yaml
-# deploy.yml
+# /usr/local/share/homelab-telemetry/playbooks/deploy.yml
 ---
 - name: Deploy homelab-telemetry
   hosts: homelab
@@ -156,14 +118,16 @@ The project includes Ansible playbooks to automate the deployment and configurat
 
     - name: Install homelab-telemetry
       pip:
-        name:
-          - homelab-telemetry
+        name: homelab-telemetry
         state: present
 
-    - name: Configure homelab-telemetry
-      template:
-        src: config.yaml.j2
-        dest: /etc/homelab-telemetry/config.yaml
+    - name: Copy configuration files
+      copy:
+        src: /etc/homelab-telemetry/
+        dest: /etc/homelab-telemetry/
+        owner: homelab
+        group: homelab
+        mode: '0644'
 
     - name: Start and enable homelab-telemetry service
       systemd:
@@ -172,33 +136,12 @@ The project includes Ansible playbooks to automate the deployment and configurat
         enabled: yes
 ```
 
-#### Grafana Playbook
-
-```yaml
-# deploy_grafana.yml
----
-- name: Deploy Grafana
-  hosts: homelab
-  become: yes
-  tasks:
-    - name: Install Grafana
-      apt:
-        name: grafana
-        state: present
-
-    - name: Start and enable Grafana service
-      systemd:
-        name: grafana
-        state: started
-        enabled: yes
-```
-
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
+- **Grafana**: An open-source platform for monitoring and observability, designed to help users visualize and analyze metrics, logs, and traces.
 - **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
-- **Grafana**: An open-source platform for monitoring and observability, designed to handle large volumes of data and provide real-time insights.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:55 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 05:36 PM EST.*
