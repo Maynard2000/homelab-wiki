@@ -23,67 +23,81 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ### Inference Backends
 
-Each tier runs a `llama-server` instance as a systemd service, all listening on port **8080** locally:
+Each tier runs a `llama-server` instance (from llama.cpp) serving a GGUF-quantized model on port **8080**. The model identifiers are defined in `config.py`:
 
-| Node | Service Unit | Model File | Port |
-|------|-------------|------------|------|
-| `orin-nano` | `llama-server.service` | Qwen2.5-3B-Instruct-Q4_K_M.gguf | 8080 |
-| `maynard-Z170N-Gaming-5` | `llama-server.service` | qwen2.5-coder-7b | 8080 |
-| `agx-orin` | `llama-server.service` | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) | 8080 |
+| Node | Model Identifier | Port |
+|------|------------------|------|
+| `orin-nano` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | 8080 |
+| `maynard-Z170N-Gaming-5` | `qwen2.5-coder-7b` | 8080 |
+| `agx-orin` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | 8080 |
 
-Model paths are defined in `config.py` via environment variables (`ORIN_NANO_MODEL`, `Z170N_MODEL`, `ORIN_MODEL`), allowing overrides without code changes. The Tier-2 model uses a **UD-IQ4_XS quantization** split across two GGUF shards (`00001-of-00002`), a format optimized for large MoE models on constrained memory.
+All three are managed as **systemd units** (`llama-server.service`) and are detected as running in `profile_infra.yaml`.
 
-### Control Plane & Routing
+### Control Plane URLs
 
-The `lab-runner` exposes a router endpoint on `orin-nano` at port **8085** (`ROUTER_URL`). The router URL is the single entry point for clients — it internally decides which tier handles a request. Additional service endpoints on `orin-nano` include:
+The `lab-runner` resolves tier endpoints via environment variables in `config.py`:
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| Router | 8085 | Request triage & dispatch |
-| STT | 8001 | Speech-to-text transcription |
-| TTS | 8880 | Text-to-speech synthesis |
-| Mapper | 8003 | Network topology mapping |
+| Variable | Target | Default URL |
+|----------|--------|-------------|
+| `ROUTER_URL` | Tier-0 router | `http://192.168.1.116:8085/v1` |
+| `Z170N_LLM_URL` | Tier-1 inference | `http://192.168.1.103:8080/v1` |
+| `ORIN_LLM_URL` | Tier-2 inference | `http://192.168.1.128:8080/v1` |
+| `RAG_URL` | RAG pipeline | `http://192.168.1.128:8002` |
 
-On `agx-orin`, the RAG stack comprises **raphael-rag** (port 8002) and **Qdrant** (port 6333). The vision endpoint is planned at port 8082 on `agx-orin` (future role: `vision-inference`).
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` objects, allowing dynamic node addition without code changes.
 
-### Infrastructure Profile
+### Supporting Services
 
-`profile_infra.yaml` declares each node's **defined** roles, services, and expected state. The `lab-runner` compares defined intent against **detected** reality (via discovery probes) to surface drift. All three inference nodes currently show `drift: none` — defined and detected states are in sync.
+| Service | Host | Port | Unit |
+|---------|------|------|------|
+| Qdrant (vector DB) | `agx-orin` | 6333 | `qdrant.service` |
+| raphael-rag | `agx-orin` | 8002 | `raphael-rag.service` |
+| STT (speech-to-text) | `orin-nano` | 8001 | — |
+| TTS (text-to-speech) | `orin-nano` | 8880 | — |
+| Mapper | `orin-nano` | 8003 | — |
+| Vision (future) | `agx-orin` | 8082 | on-demand |
+
+### Roles in `profile_infra.yaml`
+
+Each node carries **defined**, **detected**, and **future** role lists. Currently defined and detected roles are in sync (zero drift):
+
+- **`agx-orin`**: `tier-2-deep-strategist`, `edge-ai-worker` (future: `vision-inference`, `ml-offload`)
+- **`maynard-Z170N-Gaming-5`**: `tier-1-fast-tactician`, `bare-metal-inference` (future: `code-scout`)
+- **`orin-nano`**: Tier-0 triage and routing (inferred from router URL on port 8085)
 
 ## Deployment & Wiring
 
 ### Ports & Network Map
 
-| Hostname + IP | Key Ports | Role |
-|---------------|-----------|------|
-| `ai-master` (`192.168.1.102`) | — | Control plane host |
-| `orin-nano` (`192.168.1.116`) | 8080, 8085, 8001, 8880, 8003 | Tier-0 + router |
-| `maynard-Z170N` (`192.168.1.103`) | 8080 | Tier-1 inference |
-| `agx-orin` (`192.168.1.128`) | 8080, 8002, 6333 | Tier-2 + RAG |
+All inference traffic flows over the `192.168.1.0/24` LAN. Key ports:
 
-All inference endpoints expose an OpenAI-compatible `/v1/chat/completions` API. The `config.py` module constructs URLs from environment variables (`ORIN_LLM_URL`, `Z170N_LLM_URL`, `ROUTER_URL`), so the control plane can reach any tier over the LAN without hardcoded addresses.
+| Port | Service | Node(s) |
+|------|---------|---------|
+| 8080 | llama-server | all 3 tiers |
+| 8085 | Router (Tier-0) | `orin-nano` |
+| 8002 | raphael-rag | `agx-orin` |
+| 6333 | Qdrant | `agx-orin` |
+| 8001 | STT | `orin-nano` |
+| 8880 | TTS | `orin-nano` |
+| 8003 | Mapper | `orin-nano` |
 
-### Systemd & Service Management
+### Systemd Units
 
-Each inference node runs `llama-server.service` under **systemd** (all three nodes use systemd init). The `profile_infra.yaml` declares these services as `state: enabled`, meaning they start on boot. The `agx-orin` also runs `qdrant.service` and `raphael-rag.service`, both enabled and detected as running.
+Each inference node runs `llama-server.service` under **systemd**. The `profile_infra.yaml` declares these as `state: enabled`, and detection confirms they are `running`. The AGX Orin additionally runs `qdrant.service` and `raphael-rag.service`, both enabled and confirmed running.
 
-### Playbooks & IaC
+### Infrastructure-as-Code
 
-The homelab uses an **Infrastructure-as-Code** approach with `homelab-iac` as the canonical repo. `profile_infra.yaml` serves as the single source of truth for node roles and service definitions. The `_wiki_planner.py` tool in `lab-runner/tools/` watches key files (`config.py`, `profile_infra.yaml`, `router_triage.py`) and triggers RAG-powered wiki updates when changes are detected — keeping documentation in sync with infrastructure state.
+The `homelab-iac` repository maintains `profile_infra.yaml` as the authoritative intent document. It references `inventory.json` for node metadata (IP, hardware specs, OS, Docker status). The `lab-runner`'s `_wiki_planner.py` watches key files (`config.py`, `profile_infra.yaml`, `router_triage.py`) and triggers wiki regeneration when they change, keeping documentation in sync with infrastructure state.
 
-The `inventory.json` file is the machine-discovered ground truth, refreshed periodically. It records hostname, IP, OS, architecture, RAM, GPU, Docker availability, and last-seen timestamps for all eight nodes in the homelab.
+### Request Flow
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+1. A prompt arrives at the **router** on `orin-nano:8085`.
+2. `capability_gate.py` evaluates whether Tier-0 can handle it.
+3. If escalation is needed, `router_triage.py` classifies the task and dispatches to Tier-1 (`maynard:8080`) or Tier-2 (`agx-orin:8080`).
+4. `history_budget.py` manages context window sizing so each tier's limited VRAM isn't overwhelmed by conversation history.
+5. For knowledge-augmented responses, `raphael-rag` on `agx-orin:8002` queries Qdrant (`:6333`) and injects retrieved context into the prompt.
 
-| Term | Plain-English Definition |
-|------|--------------------------|
-| **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during inference. |
-| **GGUF** | A file format for storing quantized language models, designed for use with llama.cpp. |
-| **MoE** | Mixture of Experts — a model architecture where only a subset of parameters activates per token, reducing compute. |
-| **UD-IQ4_XS** | A specific quantization scheme (Ultra-Dense, 4-bit, Extra-Small) that compresses model weights aggressively. |
-| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt. |
-| **Qdrant** | An open-source vector database used to store and search embeddings for RAG. |
-| **IaC** | Infrastructure as Code — managing server configuration through declarative
+## Learning Corner: Acronyms (TLAs)
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:07 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-12 11:47 PM EST.*
