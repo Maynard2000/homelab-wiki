@@ -51,15 +51,160 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 - `acpid`
 - `syslog`
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+## Learning Corner: Acronyms (TLAs)
 
-- **Alpine Linux**: A lightweight Linux distribution known for its small footprint and simplicity.
-- **OpenRC**: An init system for Unix-like operating systems, similar to systemd but with a simpler design.
-- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access.
-- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: A packet filtering system for Linux, used to configure network traffic rules.
-- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
-- **YAML**: A human-readable data serialization standard for all programming languages.
+- **TLA**: Three-Letter Acronym
+- **DNS**: Domain Name System
+- **DHCP**: Dynamic Host Configuration Protocol
+- **iptables**: IPv4 Table
+- **OpenRC**: Open Run Control
+- **SSH**: Secure Shell
+- **SeaweedFS**: A distributed file system
+
+## RAG Knowledge Hits
+
+- **RAG**: Retrieval-Augmented Generation
+- **Inventory**: List of assets
+- **IAC**: Infrastructure as Code
+- **Drift**: Differences between defined and detected states
+
+## Canonical Git Files
+
+### profile_infra.yaml
+```yaml
+schema_version: '1.0'
+inventory_source: ~/homelab-iac/inventory.json
+iac_repo: ~/homelab-iac
+inventory_snapshot: '2026-12-03T13:50:21Z'
+state_semantics:
+  defined: Operator-authored intent; authoritative.
+  detected: Machine-observed reality; read-only, refreshed by discovery.
+  future: Planned work; excluded from drift calculations.
+nodes:
+  appliance:
+    registered: true
+    endpoint:
+      address: ${INVENTORY.appliance.ip}
+      ssh_port: ${INVENTORY.appliance.ssh_port}
+      fqdn: ${INVENTORY.appliance.fqdn}
+    hardware_specs:
+      model: ${INVENTORY.appliance.hardware}
+      memory_gb: ${INVENTORY.appliance.ram_gb}
+      os: ${INVENTORY.appliance.os}
+      init: ${INVENTORY.appliance.init}
+      docker: ${INVENTORY.appliance.docker}
+    roles:
+      defined:
+      - diskless-alpine-node
+      detected:
+      - diskless-alpine-node
+      future:
+      - seaweedfs-volume
+    services:
+      defined: []
+      detected: []
+      future: []
+    status:
+      defined: active
+      detected: active
+      future: active
+      drift: none
+      loaded_models: []
+```
+
+### appliance.yml
+```yaml
+---
+- name: Configure lightweight Alpine appliance node
+  hosts: appliance
+  become: true
+
+  vars:
+    appliance_user: "maynard"
+    appliance_packages:
+      - bash
+      - curl
+      - dnsmasq
+      - dosfstools
+      - e2fsprogs
+      - git
+      - iptables
+      - openssh
+      - openssh-client
+      - openssl
+      - py3-pip
+      - py3-virtualenv
+      - python3
+      - sudo
+
+  tasks:
+    - name: Ensure baseline Alpine packages are installed
+      community.general.apk:
+        name: "{{ appliance_packages }}"
+        state: present
+        update_cache: true
+
+    - name: Ensure /etc/sudoers includes /etc/sudoers.d
+      ansible.builtin.lineinfile:
+        path: /etc/sudoers
+        line: "#includedir /etc/sudoers.d"
+        state: present
+        validate: "visudo -cf %s"
+
+    - name: Ensure maynard and wheel group have passwordless sudo
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/wheel
+        owner: root
+        group: root
+        mode: "0440"
+        content: |
+          Defaults:maynard !requiretty
+          maynard ALL=(ALL:ALL) NOPASSWD: ALL
+          %wheel ALL=(ALL:ALL) NOPASSWD: ALL
+        validate: "visudo -cf %s"
+
+    - name: Ensure essential OpenRC services are enabled and started
+      ansible.builtin.service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - sshd
+        - acpid
+        - syslog
+```
+
+### Node YAML (appliance)
+```yaml
+appliance:
+  registered: true
+  endpoint:
+    address: ${INVENTORY.appliance.ip}
+    ssh_port: ${INVENTORY.appliance.ssh_port}
+    fqdn: ${INVENTORY.appliance.fqdn}
+  hardware_specs:
+    model: ${INVENTORY.appliance.hardware}
+    memory_gb: ${INVENTORY.appliance.ram_gb}
+    os: ${INVENTORY.appliance.os}
+    init: ${INVENTORY.appliance.init}
+    docker: ${INVENTORY.appliance.docker}
+  roles:
+    defined:
+    - diskless-alpine-node
+    detected:
+    - diskless-alpine-node
+    future:
+    - seaweedfs-volume
+  services:
+    defined: []
+    detected: []
+    future: []
+  status:
+    defined: active
+    detected: active
+    future: active
+    drift: none
+    loaded_models: []
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 02:44 PM EST.*
