@@ -31,74 +31,99 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ## Configuration & Components
 
-### Components
-
-- **Kanban UI**: A web-based Kanban board accessible via HTTP on port 8088.
-- **API Endpoints**:
-  - `/api/lint`: Server-side HTML/JS linter.
-  - `/api/git/init`: Initializes per-project Git repositories.
-  - `/api/project/archive`: Archives projects.
-- **LLM Endpoint**: User-configurable OpenAI-compatible language model for AI task execution.
-
 ### Configuration Files
 
-- **`inventory.example.yml`**: Example inventory file for Ansible deployment.
-- **`deploy.yml`**: Ansible playbook for deploying the platform.
+1. **`inventory.example.yml`** — Example inventory file for Ansible. Rename to `inventory.yml` and set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
+2. **`deploy.yml`** — Ansible playbook to deploy the platform.
+3. **`kanban-board.html`** — HTML file for the Kanban board UI.
+4. **`api.py`** — Python script handling HTTP requests for linting, Git initialization, and project archiving.
+5. **`llm.py`** — Python script for interacting with the LLM endpoint.
 
-### Configuration Steps
+### Components
 
-1. **Copy `inventory.example.yml` to `inventory.yml`**:
-   ```bash
-   cp inventory.example.yml inventory.yml
-   ```
-
-2. **Edit `inventory.yml`**:
-   - Set `ansible_host`: The IP address or hostname of the deploy target.
-   - Set `ansible_user`: The username for SSH access.
-   - Set `kanban_port`: The port on which the Kanban UI will be accessible (default is 8088).
-   - Set workspace paths for projects.
-
-3. **Run the Ansible playbook**:
-   ```bash
-   ansible-playbook -i inventory.yml deploy.yml
-   ```
+- **Kanban Board**: A visual interface for managing tasks and workflows.
+- **LLM Endpoint**: An OpenAI-compatible language model for automated task execution and validation.
+- **Git Repositories**: Per-project repositories for storing code and project state.
+- **API Endpoints**: RESTful API for linting, Git operations, and project management.
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: HTTP port for the Kanban UI.
-- **22**: SSH port for Ansible deployment.
+- **8088**: Port for the Kanban board UI.
+- **8000**: Port for the LLM endpoint (if not using a reverse proxy).
 
 ### Systemd Service
 
-A systemd service is provided to manage the platform. The service file is located at `/etc/systemd/system/ee-kanban.service`. Ensure it is enabled and started:
+Create a systemd service file to manage the platform:
 
-```bash
-sudo systemctl enable ee-kanban.service
-sudo systemctl start ee-kanban.service
+```ini
+[Unit]
+Description=EE Kanban + Agnostic AI Runner
+After=network.target
+
+[Service]
+User=youruser
+Group=yourgroup
+WorkingDirectory=/path/to/your/project
+ExecStart=/usr/bin/python3 api.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
 ```
 
 ### Ansible Playbook
 
-The `deploy.yml` playbook automates the deployment process. It performs the following tasks:
+The `deploy.yml` playbook should include tasks for:
 
-1. **Install dependencies**: Installs necessary packages on the deploy target.
-2. **Clone the repository**: Clones the EE Kanban repository to the specified workspace.
-3. **Configure the environment**: Sets up the environment variables and configuration files.
-4. **Start the Kanban UI**: Starts the Kanban UI service.
+1. Installing dependencies.
+2. Setting up the web server (e.g., Flask).
+3. Configuring the LLM endpoint.
+4. Starting the service.
+
+Example task:
+
+```yaml
+- name: Install dependencies
+  apt:
+    name:
+      - python3
+      - python3-pip
+    state: present
+
+- name: Install Python packages
+  pip:
+    name:
+      - flask
+      - requests
+    state: present
+
+- name: Copy files to deploy target
+  copy:
+    src: "{{ item }}"
+    dest: "/path/to/your/project/{{ item }}"
+  loop:
+    - api.py
+    - kanban-board.html
+    - llm.py
+
+- name: Start the service
+  systemd:
+    name: ee-kanban-runner
+    state: started
+    enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model
-- **EVT**: Engineering Validation Test
-- **DVT**: Design Validation Test
-- **PVT**: Production Validation Test
-- **Kanban**: Agile project management method using a visual board
-- **Ansible**: Automation tool for IT infrastructure
-- **Git**: Distributed version control system
-- **HTML/JS**: Hypertext Markup Language and JavaScript for web development
-- **LLM-agnostic**: Capable of working with any OpenAI-compatible language model
+- **LLM**: Large Language Model — A type of deep learning model designed to understand and generate human-like text.
+- **EVT**: Engineering Validation Test — The initial phase of hardware development where the design is validated.
+- **DVT**: Design Validation Test — The phase where the design is validated before implementation.
+- **PVT**: Production Validation Test — The final phase where the hardware is validated in a production-like environment.
+- **Kanban**: A visual management tool for workflow optimization.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **Git**: A distributed version control system for tracking changes in source code during software development.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:09 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:51 PM EST.*
