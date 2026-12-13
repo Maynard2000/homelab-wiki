@@ -48,35 +48,101 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Configures DHCP options for PXE boot.
 - Sets TFTP root directory to `/opt/infra/pxe`
 
-**`05-raphael-dns.conf`** — Custom DNS records for the Raphael web runner:
+**`05-raphael-dns.conf`** — Custom DNS records:
 - Maps `raphael.home` to `192.168.1.2`
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **53** — Pi-hole FTL (DNS)
-- **80** — Caddy (HTTP)
-- **8090** — Autossh tunnel to Raphael web runner on `ai-master`
+- **53** — DNS (Pi-hole FTL)
+- **80** — HTTP (Caddy)
+- **8090** — SSH tunnel to Raphael web runner on `ai-master`
 
-### systemd
+### systemd Services
 
-- **pihole-FTL.service** — Manages Pi-hole FTL service
-- **caddy.service** — Manages Caddy service
-- **autossh.service** — Manages autossh tunnel to Raphael web runner
+- **pihole-FTL.service** — Pi-hole DNS service
+- **caddy.service** — Caddy HTTP reverse proxy
+- **autossh.service** — SSH tunnel to Raphael web runner
 
 ### Playbooks
 
-- **pihole.yml** — Configures Pi-hole, Caddy, PXE TFTP, and Dashboard Tunnels
+The `pihole.yml` playbook configures the node:
+
+```yaml
+- name: Configure Pi-hole, Reverse Proxy, PXE TFTP, and Dashboard Tunnels
+  hosts: pihole
+  become: true
+
+  vars_files:
+    - ../vars/secrets.yml
+
+  vars:
+    pihole_ip: "192.168.1.2"
+    family_apps_ip: "192.168.1.10"
+    ai_master_ip: "192.168.1.102"
+    tunnel_user: "maynard"
+
+    pihole_upstreams:
+      - "1.1.1.1"
+      - "1.0.0.1"
+
+    pihole_hosts:
+      - "192.168.1.2 pihole.home"
+      - "192.168.1.2 jellyfin.home"
+      - "192.168.1.2 immich.home"
+      - "192.168.1.2 raphael.home"
+      - "192.168.1.2 wiki.home"
+
+    dnsmasq_configs:
+      - name: "02-pxe.conf"
+        content: |
+          dhcp-match=set:bios,option:client-arch,0
+          dhcp-match=set:efi-x86_64,option:client-arch,7
+          dhcp-match=set:efi-x86_64,option:client-arch,9
+
+          dhcp-mac=set:rpi,dc:a6:32:*:*:*
+          dhcp-mac=set:rpi,e4:5f:01:*:*:*
+          dhcp-mac=set:rpi,d8:3a:dd:*:*:*
+          dhcp-mac=set:rpi,2c:cf:67:*:*:*
+
+          log-dhcp
+          enable-tftp
+          tftp-root=/opt/infra/pxe
+          pxe-prompt="Raspberry Pi Boot",0
+          pxe-service=0,"Raspberry Pi Boot"
+
+          dhcp-boot=tag:bios,tag:!rpi,netboot.xyz.kpxe,,{{ pihole_ip }}
+          dhcp-boot=tag:efi-x86_64,tag:!rpi,netboot.xyz.efi,,{{ pihole_ip }}
+      - name: "05-raphael-dns.conf"
+        content: |
+          address=/raphael.home/{{ pihole_ip }}
+
+    autossh_tunnels:
+      - name: "raphael-tunnel"
+        description: "SSH Tunnel to Raphael Web Runner on ai-master"
+        port: 8090
+
+  tasks:
+    - name: Install required packages
+      ansible.builtin.apt:
+        name:
+          - autossh
+          - dnsmasq
+          - caddy
+          - pihole-FTL
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL:** Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests.
-- **Caddy:** A modern, open-source web server that simplifies HTTP routing and reverse proxying.
-- **dnsmasq:** A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **TFTP:** Trivial File Transfer Protocol, used for booting network devices.
-- **Autossh:** A utility that automatically restarts SSH sessions and tunnels.
-- **FQDN:** Fully Qualified Domain Name, the complete name of a domain or host on the internet.
+- **Pi-hole FTL**: Fast Lightweight DNS sinkhole.
+- **Caddy**: A powerful, easy-to-use web server with automatic HTTPS.
+- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **PXE Boot**: Preboot Execution Environment, allowing network booting of computers.
+- **autossh**: A utility for automatically restarting SSH sessions and tunnels.
+- **FQDN**: Fully Qualified Domain Name, the complete name of a domain or host on the Internet.
+- **TFTP**: Trivial File Transfer Protocol, used for transferring files between hosts on a network.
+- **SSH Tunnel**: A secure tunnel over SSH, allowing encrypted communication between two points.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 03:20 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 04:01 PM EST.*
