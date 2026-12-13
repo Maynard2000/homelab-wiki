@@ -49,21 +49,21 @@ The single service on this node:
 
 ### Playbooks
 
-- **control-plane.yml**: Configures the control plane and Ansible orchestrator roles.
-- **inventory-management.yml**: Manages the inventory state and node roles.
+- **control-plane.yml**: Deploys and configures the control plane components.
+- **ansible-orchestrator.yml**: Configures Ansible to manage the homelab.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets, often for AI and machine learning tasks.
+- **GPU**: Graphics Processing Unit, used for parallel computation and rendering graphics.
 - **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
 - **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init system**: The process that starts other processes on a computer when it boots up.
+- **Init system**: The process that starts other processes on a computer, typically at boot time.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Control plane**: The part of a system responsible for managing and coordinating the operation of other parts of the system.
-- **Orchestrator**: A system or tool that controls and manages the deployment and operation of applications or services.
-- **Drift**: The difference between the intended state and the actual state of a system, often used in configuration management to track changes over time.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and task automation.
+- **Control plane**: The part of a system responsible for managing and coordinating the other components.
+- **Orchestrator**: A system or tool that manages and coordinates the deployment and operation of applications and services.
+- **Drift**: The difference between the intended state and the actual state of a system, often used in configuration management to detect changes that need to be addressed.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:03 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:44 PM EST.*
