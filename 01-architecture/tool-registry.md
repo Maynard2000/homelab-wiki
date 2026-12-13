@@ -57,7 +57,7 @@ def classify_tier(prompt: str) -> str:
     if len(low.split()) <= 4 and not any(k in low for k in known_targets):
         return "CHAT"
 
-    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool", "script", "command")
+    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool", "lookup", "script", "command", "memory", "history", "status", "check", "git", "file", "operations")
     if any(t in low for t in tool_triggers):
         return "CODE"
 
@@ -66,47 +66,104 @@ def classify_tier(prompt: str) -> str:
 
 ### Wiki & RAG Toolchain
 
-The Wiki & RAG Toolchain (`lab-runner/tools/`) includes several Python modules:
+The Wiki & RAG Toolchain is responsible for generating wiki pages, indexing RAG data, and discovering tools. The key components include:
 
-- **wiki_generator.py**: Generates wiki pages based on user input.
-- **rag_indexer.py**: Indexes RAG data for quick retrieval.
-- **tool_discovery.py**: Discovers and lists available tools in the homelab.
-
-These modules work together to provide context and support for the routing decisions made by the Router Triage.
+- **Wiki Page Generator**: Generates wiki pages based on user queries and existing content.
+- **RAG Indexer**: Indexes RAG data for quick retrieval and integration into the routing pipeline.
+- **Tool Discovery**: Discovers and integrates available tools into the system.
 
 ## Deployment/Wiring
 
 ### Ports
 
-- **8080**: HTTP server for the Router Triage.
-- **8081**: HTTP server for the Wiki & RAG Toolchain.
+- **Router Triage**: Exposes a REST API on port `8080` for classification requests.
+- **Wiki & RAG Toolchain**: Runs on port `8081` and communicates with the router via HTTP requests.
 
 ### Systemd Services
 
-- **router_triage.service**: Manages the Router Triage process.
-- **wiki_toolchain.service**: Manages the Wiki & RAG Toolchain process.
+To deploy and manage the services, you can use systemd. Below is an example of a systemd service file for the Router Triage:
+
+```ini
+[Unit]
+Description=Router Triage Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+WorkingDirectory=/home/raphael/lab-runner
+ExecStart=/usr/bin/python3 router_triage.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks:
+To automate the deployment and configuration, you can use Ansible playbooks. Below is an example playbook for setting up the Router Triage service:
 
-- **deploy_router.yml**: Deploys and configures the Router Triage.
-- **deploy_toolchain.yml**: Deploys and configures the Wiki & RAG Toolchain.
+```yaml
+---
+- name: Deploy Router Triage Service
+  hosts: homelab
+  become: yes
+  tasks:
+    - name: Install Python dependencies
+      pip:
+        name:
+          - flask
+          - urllib3
+        state: present
+
+    - name: Copy router_triage.py to server
+      copy:
+        src: router_triage.py
+        dest: /home/raphael/lab-runner/router_triage.py
+        owner: raphael
+        group: raphael
+        mode: '0755'
+
+    - name: Create systemd service file
+      copy:
+        content: |
+          [Unit]
+          Description=Router Triage Service
+          After=network.target
+
+          [Service]
+          User=raphael
+          Group=raphael
+          WorkingDirectory=/home/raphael/lab-runner
+          ExecStart=/usr/bin/python3 router_triage.py
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/router_triage.service
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Reload systemd and start service
+      systemd:
+        name: router_triage
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **CHAT**: Chat Tier, handles conversational and simple requests.
-- **CODE**: Code Tier, handles coding and tool-related requests.
-- **STRATEGY**: Strategy Tier, handles complex architecture and planning requests.
-- **RAG**: Retrieval-Augmented Generation, a technique for improving model performance by incorporating external knowledge.
-- **Qwen2.5-3b-instruct**: A small local model used for fallback classification in ambiguous cases.
-- **14B-class model**: A larger model capable of handling more complex coding tasks.
-- **32B/35B-class model**: The largest models, suitable for high-level strategy and architecture planning.
+- **CHAT**: Chat-based interactions, typically involving conversational responses.
+- **CODE**: Code-based interactions, involving programming and scripting.
+- **STRATEGY**: Strategy-based interactions, involving complex planning and architecture.
+- **RAG**: Retrieval-Augmented Generation, a technique for enhancing language models with external knowledge.
+- **Qwen2.5-3b-Instruct**: A specific model used for chat-based interactions.
+- **14B-Class Model**: A larger model capable of handling more complex code-based tasks.
+- **32B/35B-Class Model**: The largest models capable of handling the most complex strategy-based tasks.
 - **Ansible**: An automation tool for configuration management, application deployment, and task automation.
-- **systemd**: A system and service manager for Linux operating systems.
-- **HTTP Server**: A server that handles HTTP requests and responses.
-
-This setup ensures that the homelab's AI infrastructure is efficiently and securely managed, with clear routing and context-aware tools.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Playbook**: A set of instructions for automating a task or a series of tasks in Ansible.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:14 AM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 10:53 AM EST.*
