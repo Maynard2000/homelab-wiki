@@ -47,17 +47,17 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via `misc.etc_dnsmas
 
 Two custom configs are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf`** — PXE boot server configuration:
+**`02-pxe.conf`** — PXE boot support:
 
-- Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7, 9`)
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
-- Enables TFTP with root at `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-RPi clients
-- RPi clients get a "Raspberry Pi Boot" prompt instead
+- Matches BIOS (client-arch 0) and EFI x86_64 (client-arch 7, 9) clients.
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them separately.
+- Enables TFTP with root at `/opt/infra/pxe`.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients.
+- Pi clients receive a "Raspberry Pi Boot" prompt.
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
-- `address=/raphael.home/192.168.1.2` — ensures Raphael resolves locally
+- Pins `raphael.home` to `192.168.1.2` via `address=` directive.
 
 ### Installed Packages
 
@@ -65,10 +65,14 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 ### Directory Structure
 
-Created under `/opt/infra/` owned by user `maynard`:
+Under `/opt/infra/`, owned by user `maynard`:
 
-- `/opt/infra/caddy/` — Caddy config and data
-- `/opt/infra/pxe/` — PXE boot files served via TFTP
+- `/opt/infra/caddy/` — Caddy config and data directories
+- `/opt/infra/pxe/` — PXE boot file root
+
+### Autossh Tunnel
+
+A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, enabling local access to the AI interface.
 
 ## 3. Deployment & Wiring
 
@@ -76,48 +80,45 @@ Created under `/opt/infra/` owned by user `maynard`:
 
 | Service | Port | Unit | State |
 |---------|------|------|-------|
-| `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
-| `caddy` | 80 | `caddy.service` | enabled/running |
-| `autossh` | 8090 | (tunnel) | running |
+| pihole-FTL | 53 | `pihole-FTL.service` | enabled/running |
+| caddy | 80 | `caddy.service` | enabled/running |
 
 ### Ansible Playbook
 
-The node is managed by `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
+The node is managed by `pihole.yml` targeting `hosts: pihole` with `become: true`. Key variables:
 
-1. **Install packages** — apt with 3600s cache validity
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams`
-4. **Deploy dnsmasq drop-ins** — copies to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`
-5. **Create directory structure** — `/opt/infra` tree owned by `maynard`
+- `pihole_ip`: `192.168.1.2`
+- `ai_master_ip`: `ai-master.home`
+- `tunnel_user`: `maynard`
+- `pihole_upstreams`: `["1.1.1.1", "1.0.0.1"]`
 
-### Autossh Tunnel
-
-A persistent SSH tunnel (`raphael-tunnel`) forwards port **8090** to the Raphael web runner on `ai-master`, allowing local access to the AI interface through the Pi-hole node.
+The playbook loads secrets from `../vars/secrets.yml` and executes tasks in order: package install → Pi-hole config → dnsmasq drop-ins → directory creation → service management.
 
 ### Drift Detection
 
-The `profile_infra.yaml` tracks defined vs. detected state. For `pihole`, all three roles and both services are confirmed running with **zero drift** — the node matches its declared intent exactly.
+The profile confirms zero drift: all three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are both defined and detected. Both services are enabled and running. No future roles or services are planned.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
+| Term | Meaning |
+|------|---------|
 | **DNS** | Domain Name System — translates domain names to IP addresses |
 | **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine (replaces legacy dnsmasq-only mode) |
 | **PXE** | Preboot eXecution Environment — protocol for booting machines over the network |
 | **TFTP** | Trivial File Transfer Protocol — simple file transfer used by PXE for boot images |
-| **UEFI** | Unified Extensible Firmware Interface — modern replacement for BIOS |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS in UEFI systems |
 | **BIOS** | Basic Input/Output System — legacy firmware interface for PC boot |
 | **MAC** | Media Access Control — unique hardware address assigned to network interfaces |
 | **SSH** | Secure Shell — encrypted protocol for remote terminal access |
-| **autossh** | Utility that maintains a persistent SSH tunnel, reconnecting on failure |
-| **TTL** | Time To Live — in DNS, how long a cached record is valid; in acronyms, "Too Long; Didn't Read" |
-| **TLA** | Three-Letter Acronym — abbreviation like DNS, PXE, UEFI |
-| **drift** | Difference between declared configuration (intent) and actual running state |
-| **sinkhole** | A DNS server that blocks queries to known ad/tracking domains |
-| **reverse proxy** | Server that forwards requests to backend services based on hostname/path rules |
-| **drop-in config** | A small config file placed in a directory that extends a larger service's configuration |
-| **netboot.xyz** | Project providing network-bootable OS installers via PXE |
+| **TLS** | Transport Layer Security — cryptographic protocol for HTTPS encryption |
+| **Drift** | Discrepancy between defined (intended) state and detected (actual) state |
+| **Sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
+| **Reverse Proxy** | Server that forwards client requests to appropriate backend services |
+| **Autossh** | Wrapper around SSH that automatically reconnects if the tunnel drops |
+| **Drop-in** | A small config file placed in a directory that extends a larger service's config |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled files |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 01:13 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 02:08 PM EST.*
