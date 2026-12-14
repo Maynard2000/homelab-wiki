@@ -38,6 +38,9 @@ This design ensures that simple queries are handled efficiently while complex ta
 | ROUTER_URL | `http://192.168.1.116:8085/v1` |
 | ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
 | VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
+| STT_URL | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS_URL | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG_URL | `http://192.168.1.128:8002` |
 | SSH_USER | `ubuntu` |
 | SSH_KEY_PATH | `<redacted>` |
 | PXE_HOST | `127.0.0.1` |
@@ -58,6 +61,9 @@ This design ensures that simple queries are handled efficiently while complex ta
 | ROUTER_URL | `http://192.168.1.116:8085/v1` |
 | ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
 | VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
+| STT_URL | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS_URL | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG_URL | `http://192.168.1.128:8002` |
 | SSH_USER | `ubuntu` |
 | SSH_KEY_PATH | `<redacted>` |
 | PXE_HOST | `127.0.0.1` |
@@ -78,47 +84,14 @@ This design ensures that simple queries are handled efficiently while complex ta
 | ROUTER_URL | `http://192.168.1.116:8085/v1` |
 | ORIN_LLM_URL | `http://192.168.1.128:8080/v1` |
 | VISION_URL | `http://192.168.1.128:8082/v1/chat/completions` |
+| STT_URL | `http://192.168.1.116:8001/v1/audio/transcriptions` |
+| TTS_URL | `http://192.168.1.116:8880/v1/audio/speech` |
+| RAG_URL | `http://192.168.1.128:8002` |
 | SSH_USER | `ubuntu` |
 | SSH_KEY_PATH | `<redacted>` |
 | PXE_HOST | `127.0.0.1` |
 | PXE_HTTP_PORT | `8081` |
-| MAPPER_URL | `http://192.168.1.116:8003` |
-| Z170N_LLM_URL | `http://192.168.1.103:8080/v1` |
-
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
-
-### Ports
-
-- **orin-nano (Tier-0)**: 8085 (Router), 8080 (llama-server)
-- **maynard-Z170N-Gaming-5 (Tier-1)**: 8085 (Router), 8080 (llama-server)
-- **agx-orin (Tier-2)**: 8085 (Router), 8080 (llama-server)
-
-### Systemd Services
-
-#### Tier-0: Router / Triage (`orin-nano`)
-
-```ini
-[Unit]
-Description=llama-server for Tier-0
-After=network.target
-
-[Service]
-User=ubuntu
-ExecStart=/usr/bin/python3 /path/to/router_triage.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### Tier-1: Fast Tactician (`maynard-Z170N-Gaming-5`)
-
-```ini
-[Unit]
-Description=llama-server for Tier-1
-After=network.target
-
-[Service]
+| MAPPER_URL | `http://192.168.1.116:8
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:34 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:15 PM EST.*
