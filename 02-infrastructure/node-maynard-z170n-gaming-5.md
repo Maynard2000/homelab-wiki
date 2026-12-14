@@ -2,210 +2,112 @@
 
 ## Purpose & Architecture
 
-`maynard-Z170N-Gaming-5` (`192.168.1.103`) is a dedicated inference node designed for high-performance, low-latency language model serving. Built around a Skylake-era desktop CPU and a powerful GPU, it is optimized for code generation and completion tasks.
+`maynard-Z170N-Gaming-5` (`192.168.1.103`) is a bare-metal inference node serving as the homelab's **tier-1-fast-tactician**. It delivers low-latency language model responses optimized for code generation and completion tasks. A planned future role as **code-scout** suggests expansion into automated code review or scouting workflows.
 
-### Purpose
-- **Low-Latency Inference**: Designed to provide fast responses for coding tasks.
-- **Code Generation**: Specialized for generating and completing code snippets efficiently.
-- **Scalability**: Future role for automated code review or scouting workflows.
+### Hardware Platform
 
-### Architecture
-- **CPU**: Intel Core i7-6700K @ 4.00 GHz (4-core/8-thread Skylake).
-- **GPU**: NVIDIA GeForce GTX 1080 Ti (11 GB GDDR5X VRAM).
-- **Memory**: 8 GB DDR4 (expandable to 64 GB).
-- **OS**: Custom Linux distribution optimized for inference.
+| Component | Specification |
+|-----------|--------------|
+| Motherboard | Gigabyte Z170N-Gaming 5 |
+| CPU | Intel Core i7-6700K @ 4.00 GHz |
+| Architecture | x86_64 |
+| GPU | NVIDIA GeForce GTX 1080 Ti |
+| BIOS | F5 (04/25/2016) |
+
+### Memory Configuration
+
+The board has 4 DIMM slots with a maximum capacity of 64 GB. Currently populated with 16 GB across two channels:
+
+| Slot | Size | Type | Speed |
+|------|------|------|-------|
+| ChannelA-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
+| ChannelA-DIMM1 | Empty | — | — |
+| ChannelB-DIMM0 | 8 GB | DDR4 | 2133 MT/s |
+| ChannelB-DIMM1 | Empty | — | — |
+
+Modules are G.Skill F4-3200C16-8GTZ (rated for 3200 MT/s but running at 2133 MT/s due to platform limitations). Two slots remain available for future expansion.
+
+### Roles
+
+- **Defined & Detected**: `tier-1-fast-tactician`, `bare-metal-inference`
+- **Future**: `code-scout`
+
+The node is registered, active, and shows **zero drift** between defined intent and detected reality.
 
 ## Configuration & Components
 
-### Components
-- **CPU**: Intel Core i7-6700K.
-- **GPU**: NVIDIA GeForce GTX 1080 Ti.
-- **Memory**: 8 GB DDR4.
-- **Storage**: SSD for OS and models.
-- **Network**: 1 Gbps Ethernet.
-- **Software**: Docker, custom inference server (`llama-server`), and model (`qwen2.5-coder-7b`).
+### Infrastructure Definition
 
-### Configuration Files
-- **`profile_infra.yaml`**: Defines the infrastructure and services.
-- **`maynard-Z170N-Gaming-5.yaml`**: Specific configuration for this node.
+The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Key configuration values are templated via `${INVENTORY.maynard-Z170N-Gaming-5.*}` references, pulling from `~/homelab-iac/inventory.json`. This includes IP address, SSH port, FQDN, RAM, OS, init system, and Docker status.
+
+### Service Definition
+
+| Property | Value |
+|----------|-------|
+| Service Name | `llama-server` |
+| Port | 8080 |
+| Unit | Templated (`services.llm.unit`) |
+| State | enabled |
+| Loaded Model | `qwen2.5-coder-7b` |
+
+The detected state confirms `llama-server` is actively running on port 8080 serving the `qwen2.5-coder-7b` model. This matches the defined intent exactly.
+
+### Hardware Detail File
+
+`homelab-iac/hardware/maynard-z170n-gaming-5.yaml` stores low-level hardware discovery data including vendor strings, BIOS version, and per-slot memory details. This file supports automated drift detection and hardware inventory reconciliation.
 
 ## Deployment/Wiring
 
-### Ports
-- **SSH**: 22 (for remote management).
-- **HTTP/HTTPS**: 8080 (for serving the inference model).
+### Network & Ports
 
-### systemd Services
-- **`llama-server.service`**: Manages the inference server.
+| Port | Purpose |
+|------|---------|
+| 22 | SSH (remote management) |
+| 8080 | llama-server inference API |
 
-### Playbooks
-- **`deploy.yml`**: Automates the deployment and configuration of the node.
-- **`update_model.yml`**: Updates the inference model.
+The SSH port is templated via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`. The inference endpoint is confirmed on port 8080.
+
+### systemd Service
+
+The `llama-server` runs as a systemd unit (defined via template `services.llm.unit`). It is set to `enabled` state, ensuring it starts on boot. The service serves the `qwen2.5-coder-7b` GGUF model on port 8080.
+
+### Drift Status
+
+```
+defined:  active
+detected: active
+future:   active
+drift:    none
+```
+
+No configuration drift exists. The node's observed state perfectly matches its declared intent in `profile_infra.yaml`.
+
+### Inventory Integration
+
+The node is `registered: true` in the infrastructure profile, meaning it participates in automated discovery, drift detection, and deployment pipelines. The inventory snapshot date is `2026-12-03T13:50:21Z`.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor for rendering graphics and performing complex calculations.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
-- **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two networked computers.
-- **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols used for transmitting data over the internet.
-- **systemd**: A system and service manager for Linux operating systems.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
-
-## RAG Knowledge Hits
-
-- **profile_infra.yaml**: This file defines the infrastructure and services for the homelab, including the compute nodes, storage, and network settings.
-- **maynard-Z170N-Gaming-5.yaml**: This file contains specific configuration details for the `maynard-Z170N-Gaming-5` compute node, such as its hardware specifications, roles, and services.
-- **llama-server.service**: This systemd service manages the `llama-server`, which is the custom inference server used for code generation and completion tasks.
-- **deploy.yml**: This Ansible playbook automates the deployment and configuration of the compute node, including installing software, setting up services, and configuring network settings.
-- **update_model.yml**: This Ansible playbook updates the inference model used by the `llama-server` to ensure it is running the latest version.
-
-## Canonical Git Files
-
-### profile_infra.yaml
-```yaml
-schema_version: '1.0'
-inventory_source: ~/homelab-iac/inventory.json
-iac_repo: ~/homelab-iac
-inventory_snapshot: '2026-12-03T13:50:21Z'
-state_semantics:
-  defined: Operator-authored intent; authoritative.
-  detected: Machine-observed reality; read-only, refreshed by discovery.
-  future: Planned work; excluded from drift calculations.
-nodes:
-  maynard-Z170N-Gaming-5:
-    registered: true
-    endpoint:
-      address: 192.168.1.103
-      ssh_port: 22
-      fqdn: maynard-Z170N-Gaming-5.local
-    hardware_specs:
-      model: maynard-Z170N-Gaming-5
-      arch: x86_64
-      cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-      memory_gb: 8
-      accelerator: NVIDIA GeForce GTX 1080 Ti
-      os: Ubuntu 22.04
-      init: systemd
-      docker: true
-    roles:
-      defined:
-      - tier-1-fast-tactician
-      - bare-metal-inference
-      detected:
-      - tier-1-fast-tactician
-      - bare-metal-inference
-      future:
-      - code-scout
-    services:
-      defined:
-      - name: llama-server
-        port: 8080
-        unit: llama-server.service
-        state: enabled
-      detected:
-      - name: llama-server
-        port: 8080
-        state: running
-        model: qwen2.5-coder-7b
-      future: []
-    status:
-      defined: active
-      detected: active
-      future: active
-      drift: none
-      loaded_models:
-      - :8080 -> qwen2.5-coder-7b
-```
-
-### maynard-Z170N-Gaming-5.yaml
-```yaml
-maynard-Z170N-Gaming-5:
-  registered: true
-  endpoint:
-    address: 192.168.1.103
-    ssh_port: 22
-    fqdn: maynard-Z170N-Gaming-5.local
-  hardware_specs:
-    model: maynard-Z170N-Gaming-5
-    arch: x86_64
-    cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-    memory_gb: 8
-    accelerator: NVIDIA GeForce GTX 1080 Ti
-    os: Ubuntu 22.04
-    init: systemd
-    docker: true
-  roles:
-    defined:
-    - tier-1-fast-tactician
-    - bare-metal-inference
-    detected:
-    - tier-1-fast-tactician
-    - bare-metal-inference
-    future:
-    - code-scout
-  services:
-    defined:
-    - name: llama-server
-      port: 8080
-      unit: llama-server.service
-      state: enabled
-    detected:
-    - name: llama-server
-      port: 8080
-      state: running
-      model: qwen2.5-coder-7b
-    future: []
-  status:
-    defined: active
-    detected: active
-    future: active
-    drift: none
-    loaded_models:
-    - :8080 -> qwen2.5-coder-7b
-```
-
-### llama-server.service
-```ini
-[Unit]
-Description=LLaMA Server
-After=network.target
-
-[Service]
-User=ubuntu
-Group=ubuntu
-ExecStart=/usr/bin/docker run -d --name llama-server -p 8080:8080 -v /home/ubuntu/models:/models llama-server:latest
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### deploy.yml
-```yaml
----
-- name: Deploy compute node
-  hosts: maynard-Z170N-Gaming-5
-  become: yes
-  tasks:
-    - name: Update package list
-      apt:
-        update_cache: yes
-
-    - name: Install Docker
-      apt:
-        name: docker.io
-        state: present
-
-    - name: Start and enable Docker service
-      service:
-        name: docker
-        state: started
-        enabled: yes
-
-    - name: Pull LLaMA Server Docker image
-      docker_image:
-        name
+| Term | Definition |
+|------|------------|
+| **CPU** | Central Processing Unit — the primary processor executing instructions. |
+| **GPU** | Graphics Processing Unit — a specialized processor excelling at parallel math, ideal for ML inference. |
+| **DDR4** | Double Data Rate 4 — a generation of RAM offering higher bandwidth than DDR3. |
+| **MT/s** | Mega Transfers per second — measures memory data rate. |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick. |
+| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot. |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access. |
+| **systemd** | The default init system and service manager on most Linux distributions. |
+| **drift** | Discrepancy between declared configuration (intent) and observed reality. |
+| **bare-metal** | Running directly on hardware without a hypervisor or VM layer. |
+| **tier-1-fast-tactician** | Role designation: a fast-response inference node for quick tasks. |
+| **code-scout** | Future role: automated code review/scanning capability. |
+| **GGUF** | A model file format optimized for llama.cpp-based inference servers. |
+| **qwen2.5-coder-7b** | A 7-billion-parameter code-specialized language model from the Qwen family. |
+| **IaC** | Infrastructure as Code — managing systems through declarative config files. |
+| **FQDN** | Fully Qualified Domain Name — a complete domain address (e.g., `host.lan`). |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-13 09:35 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 10:44 PM EST.*
