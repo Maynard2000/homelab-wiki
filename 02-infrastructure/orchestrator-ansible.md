@@ -24,41 +24,90 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the homelab's architecture.
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the system's architecture.
 
 ### Playbooks & Roles
 
-Ansible playbooks are organized into roles, each responsible for a specific aspect of the infrastructure. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router for the Sensory & RAG Hub.
+Ansible playbooks are organized into roles, each responsible for a specific aspect of the system. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router.
+
+### Example Playbook
+
+Here is an example of a simple Ansible playbook that sets up a basic web server:
+
+```yaml
+---
+- name: Set up a basic web server
+  hosts: webservers
+  roles:
+    - webserver
+```
+
+### Example Role
+
+Here is an example of an Ansible role that sets up a basic web server:
+
+```yaml
+---
+- name: Install Apache
+  apt:
+    name: apache2
+    state: present
+
+- name: Start Apache
+  service:
+    name: apache2
+    state: started
+    enabled: yes
+```
 
 ## Deployment & Wiring
 
 ### Ports
 
-- **22** — SSH for remote access.
-- **80** — HTTP for web services.
-- **443** — HTTPS for secure web services.
+The following ports are used in the homelab:
+
+| Port | Description |
+|:---|:---|
+| 22 | SSH |
+| 80 | HTTP |
+| 443 | HTTPS |
+| 8080 | Custom application |
 
 ### Systemd Services
 
-- **`ansible.service`** — Manages the Ansible controller service.
-- **`raphael-web.service`** — Manages the Raphael control plane service.
+The following systemd services are used in the homelab:
+
+| Service | Description |
+|:---|:---|
+| raphael-web | The Raphael control plane web interface |
+| raphael-router | The router service |
+| llama-server | The bare-metal GPU inference server |
 
 ### Playbooks
 
-The `homelab-iac` repository contains a series of Ansible playbooks that are used to provision and manage the homelab's infrastructure. These playbooks are executed on the control plane node `ai-master` and are designed to be idempotent, meaning they can be run multiple times without causing any harm.
+The following Ansible playbooks are used in the homelab:
+
+| Playbook | Description |
+|:---|:---|
+| setup-infra | Sets up the infrastructure |
+| deploy-webserver | Deploys a web server |
+| deploy-gpu-server | Deploys a GPU server |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — An open-source automation tool used for configuration management, application deployment, and task automation.
-- **Cluster 3-State Model** — A model that evaluates nodes for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
-- **Inventory File** — A file that maps hostnames to IP addresses and connection details.
-- **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role** — A self-contained set of tasks and variables that can be reused in Ansible playbooks.
-- **Playbook** — A script written in YAML that defines a series of tasks to be executed by Ansible.
-- **Systemd** — A system and service manager for Linux operating systems.
-- **SSH** — A network protocol that provides secure encrypted communication between two networked computers.
-- **HTTP** — A protocol for transferring data over the World Wide Web.
-- **HTTPS** — A protocol for transferring data over the World Wide Web with security features.
+- **Ansible**: A configuration management and automation tool.
+- **Cluster 3-State Model**: A model where each node is evaluated for defined, detected, and future roles.
+- **DRIFT**: A state where the defined and detected states of a node diverge.
+- **SYNCED**: A state where the defined and detected states of a node match.
+- **Inventory**: A list of managed hosts and their attributes.
+- **Profile**: A configuration file that defines the role slots, service assignments, and infrastructure profiles.
+- **Role**: A self-contained set of tasks that can be reused in multiple playbooks.
+- **Playbook**: A set of instructions that tell Ansible what to do.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **SSH**: A network protocol that provides secure remote login and other network services over an insecure network.
+- **HTTP**: A protocol for transferring data on the World Wide Web.
+- **HTTPS**: A protocol for transferring data on the World Wide Web securely.
+- **Custom Application**: A software application that is not part of the standard set of applications provided by the operating system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:56 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:37 PM EST.*
