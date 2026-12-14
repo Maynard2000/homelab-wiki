@@ -12,7 +12,7 @@ Architecturally, orin-nano fulfills three defined roles:
 | `memory-rag-host` | Active (defined & detected) |
 | `tier-0-fast-triage-router` | Future (planned) |
 
-The node runs on an ARM aarch64 architecture with an onboard NVIDIA GPU accelerator, managed via systemd init with Docker available. It is registered in the homelab inventory and reachable over SSH at its configured IP and FQDN.
+The node runs on an ARM aarch64 architecture with an onboard NVIDIA GPU accelerator, managed via systemd init with Docker available. It is registered in the homelab inventory and reachable over [SSH](/glossary#ssh) at its configured IP and FQDN.
 
 The design philosophy is **low-latency edge inference**: orin-nano handles small, fast models (Qwen2.5-3B for routing, Whisper-small for STT, Kokoro-82M for TTS) so that heavier tier-1 and tier-2 nodes (`maynard-Z170N-Gaming-5` and `agx-orin`) are reserved for deep strategic reasoning and large-model workloads.
 
@@ -45,46 +45,15 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on edge hardware.
-
-### Directory Layout
-
-The deploy playbook establishes the following structure on NVMe storage:
-
-| Path | Purpose |
+| Port | Model |
 |---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecars root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS model & voices |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Qdrant vector data |
-| `/opt/raphael-rag/cache/` | RAG cache layer |
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-All directories are owned by user `maynard`.
+### Drift Status
 
-### Python Environment
-
-An isolated virtualenv at `/opt/raphael-multimodal/venv` hosts the ML inference stack:
-
-- **faster-whisper** — optimized Whisper inference (model: `small.en`, compute type: `int8`)
-- **kokoro-onnx** + **onnxruntime** — Kokoro-82M TTS via ONNX
-- **FastAPI** + **Uvicorn** — async HTTP serving
-- **soundfile**, **numpy** — audio I/O and numerical ops
-
-System dependencies installed via apt: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
-
-### TTS DSP Tuning
-
-The Kokoro TTS sidecar uses a custom DSP parameter file (`raphael_dsp.json`) with mathematically fitted values:
-
-| Parameter | Value |
-|---|---|
-| Pitch lift | 1.08 |
-| Pre-emphasis | 0.085 |
-| Stereo width | 6.8 ms |
-| MSE loss | 0.20101 |
-
-Three-tap filter at 8.0, 15.5, and 24.0 ms with gains 0.315, 0.2163, and 0.1275.
+| Defined | Detected | Drift |
+|---|---|---|
+| active | active | **none** |
 
 ## Deployment & Wiring
 
@@ -92,13 +61,42 @@ Three-tap filter at 8.0, 15.5, and 24.0 ms with gains 0.315, 0.2163, and 0.1275.
 
 Two primary playbooks target orin-nano:
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG, Qdrant). Installs system packages, creates directory structure, builds the Python venv, copies Kokoro model artifacts from `ai-master`, and writes server scripts.
+**`migrate-tier0-to-orin-nano.yml`** — Deploys the Tier-0 sensory, voice, and RAG sidecars. Key variables:
 
-2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service (port 8003).
+| Variable | Value |
+|---|---|
+| `multimodal_root` | `/opt/raphael-multimodal` |
+| `rag_root` | `/opt/raphael-rag` |
+| `stt_port` | 8001 |
+| `tts_port` | 8880 |
+| `qdrant_port` | 6333 |
+| `rag_api_port` | 8002 |
 
-Both playbooks run with `become: true` (sudo) and target `hosts: orin-nano`.
+The playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv at `/opt/raphael-multimodal/venv`, and pip-installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, and `uvicorn`. It copies the pre-staged **Kokoro-82M** ONNX model and voices bundle from ai-master, then writes a custom DSP parameter file (`raphael_dsp.json`) with tuned pitch, pre-emphasis, and reverb settings.
 
-### Port Map
+**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (port 8003).
+
+### Directory Structure
+
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper STT server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Isolated Python virtualenv
+/opt/raphael-rag/
+├── qdrant_storage/
+├── cache/
+```
+
+### STT Server Details
+
+The STT sidecar runs a FastAPI app using `faster-whisper` with the `small.en` model at `int8` precision. It includes a **homelab vocabulary prompt** to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.). Endpoints:
+
+- `GET /health` — liveness check
+- `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint
+
+### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -111,33 +109,23 @@ Both playbooks run with `become: true` (sudo) and target `hosts: orin-nano`.
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### Systemd Units
-
-Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-rag.service`, etc.), all in `enabled` state. The node's status block confirms **drift: none** — defined intent matches detected reality exactly.
-
-### Pipeline Position
-
-orin-nano is the **entry point** of the Raphael request pipeline:
-
-1. Voice input arrives → STT (port 8001) transcribes via Whisper-small
-2. Router (port 8085) triages with Qwen2.5-3B for fast intent classification
-3. RAG (port 8002) retrieves context from Qdrant (port 6333)
-4. Heavy reasoning is forwarded to tier-1 (`maynard`) or tier-2 (`agx-orin`)
-5. TTS (port 8880) synthesizes the response via Kokoro-82M
+All services are managed as systemd units, ensuring automatic restart on failure and boot-time activation.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, filters, emphasis) |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference |
-| **MSE** | Mean Squared Error — a loss metric measuring average squared difference between predicted and actual values |
-| **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
-| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference |
-| **RAG** | Retrieval-Augmented Generation — a technique that fetches relevant context from a vector DB before generating a response |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio signals (pitch, reverb, emphasis). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host. |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
+| **NFS** | Network File System — a protocol allowing remote file access over a network (port 2049). |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
+| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in external knowledge retrieved from a vector database. |
+| **STT** | Speech-to-Text — the process of converting spoken audio into written text (here, via Whisper). |
+| **TTS** | Text-to-Speech — the process of synthesizing human-like audio from written text (here, via Kokoro-82M). |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
+| **Zero Drift** | A state where the defined (intended) configuration matches the detected (actual) configuration exactly. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-13 10:47 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 11:37 PM EST.*
