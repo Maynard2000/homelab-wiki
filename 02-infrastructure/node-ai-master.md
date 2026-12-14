@@ -45,25 +45,28 @@ The single service on this node:
 
 ### systemd Services
 
-- **raphael-web.service**: Manages the Raphael web UI service.
+The `ai-master` node runs a single systemd service:
 
-### Playbooks
+| Service Name | Port | Unit File |
+|---|---|---|
+| `raphael-web.service` | 8090 | `raphael-web.service` |
 
-- **orchestration.yml**: Main playbook for managing the homelab's infrastructure.
-- **inventory.yml**: Manages the inventory state and updates the inventory file.
+### Ansible Playbooks
+
+Ansible playbooks are used to manage the configuration and deployment of the `ai-master` node. The primary playbook is `ai-master.yml`, which ensures that the node is properly configured and that the `raphael-web` service is running.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for parallel processing of large data sets, often for AI and machine learning tasks.
+- **GPU**: Graphics Processing Unit, used for parallel processing and rendering graphics.
 - **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
 - **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init System**: The process that starts other processes on a computer when it boots up.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications inside lightweight, portable containers.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
-- **Playbook**: A set of instructions that Ansible uses to automate a task or a series of tasks.
-- **Inventory**: A list of all the hosts and their details that Ansible manages.
-- **Drift**: The difference between the intended state and the actual state of a system.
+- **Init system**: The process that starts other processes on a computer when it boots up.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
+- **Ansible**: An automation tool that automates application deployment, configuration management, and application orchestration.
+- **Control plane**: The part of a system that manages and coordinates the other parts of the system.
+- **Orchestrator**: A system or process that coordinates the actions of multiple components or services to achieve a common goal.
+- **Drift**: The difference between the intended state of a system and its actual state.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:25 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:06 PM EST.*
