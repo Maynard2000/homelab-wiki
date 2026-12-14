@@ -23,25 +23,23 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Tool:** `curate_wiki` discovers new subjects, synthesizes content, and publishes pages
-- **Write Tool:** `wiki_write` commits pages to the Git repository
+- **Curate Wiki Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
 ### Raphael Mapper Components
 
-- **FastAPI Service:** Listens on port `8003`
-- **AST Parser:** Parses Python source code using the `ast` module
-- **Web Contract Maps:** Generates structured representations of imports, classes, functions, and call graphs
+- **FastAPI Service:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
+- **Code-Editing Pipeline:** Enables code analysis tasks with reduced context-window consumption
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** Port `8080`
-- **Raphael Mapper:** Port `8003`
+- **OtterWiki:** Port `8080` for web interface
+- **Raphael Mapper:** Port `8003` for FastAPI service
 
-### systemd Units
+### Systemd Units
 
-#### OtterWiki
+#### OtterWiki Service (`otterwiki.service`)
 
 ```ini
 [Unit]
@@ -51,14 +49,14 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/otterwiki --host 0.0.0.0 --port 8080
+ExecStart=/usr/bin/python3 /home/raphael/otterwiki/run.py
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-#### Raphael Mapper
+#### Raphael Mapper Service (`raphael-mapper.service`)
 
 ```ini
 [Unit]
@@ -68,7 +66,7 @@ After=network.target
 [Service]
 User=raphael
 Group=raphael
-ExecStart=/usr/bin/uvicorn raphael_mapper.main:app --host 0.0.0.0 --port 8003
+ExecStart=/usr/bin/python3 /home/raphael/raphael-mapper/run.py
 Restart=always
 
 [Install]
@@ -77,7 +75,7 @@ WantedBy=multi-user.target
 
 ### Ansible Playbooks
 
-#### Deploy OtterWiki
+#### `otterwiki.yml`
 
 ```yaml
 ---
@@ -88,8 +86,19 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3-otterwiki
+          - python3
+          - python3-pip
         state: present
+
+    - name: Install OtterWiki
+      pip:
+        name: otterwiki
+        state: present
+
+    - name: Configure OtterWiki
+      template:
+        src: otterwiki.conf.j2
+        dest: /etc/otterwiki/otterwiki.conf
 
     - name: Start and enable OtterWiki service
       systemd:
@@ -98,7 +107,7 @@ WantedBy=multi-user.target
         enabled: yes
 ```
 
-#### Deploy Raphael Mapper
+#### `raphael-mapper.yml`
 
 ```yaml
 ---
@@ -109,9 +118,19 @@ WantedBy=multi-user.target
     - name: Install dependencies
       apt:
         name:
-          - python3-uvicorn
-          - python3-ast
+          - python3
+          - python3-pip
         state: present
+
+    - name: Install Raphael Mapper
+      pip:
+        name: raphael-mapper
+        state: present
+
+    - name: Configure Raphael Mapper
+      template:
+        src: raphael-mapper.conf.j2
+        dest: /etc/raphael-mapper/raphael-mapper.conf
 
     - name: Start and enable Raphael Mapper service
       systemd:
@@ -122,13 +141,17 @@ WantedBy=multi-user.target
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **OtterWiki:** A human-readable documentation hub for Markdown pages.
+- **OtterWiki:** A human-readable documentation hub accessible via a web interface.
 - **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
+- **Web Contract Maps:** A structured representation of web contracts, likely used for API documentation.
+- **Config Key Maps:** A structured representation of configuration keys, useful for configuration management.
 - **LLM:** Large Language Model, a type of deep learning model that has been trained on a vast corpus of text to understand and generate human-like text.
-- **RAG:** Retrieval-Augmented Generation, a method that combines retrieval-based and generation-based approaches to improve the quality of generated text.
-- **Scout & Surgeon:** A code-editing pipeline that uses AST parsing to provide context and insights during code analysis tasks.
+- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **Scout & Surgeon:** A code-editing pipeline designed to improve code analysis tasks by reducing context-window consumption.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **systemd:** A system and service manager for Linux operating systems.
+- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two computers over an insecure network.
+- **Git:** A distributed version control system that tracks changes to source code during software development.
+- **Markdown:** A plain text formatting syntax designed to be easy to read and write, and easy to convert to HTML and other formats.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:13 PM EST.*
