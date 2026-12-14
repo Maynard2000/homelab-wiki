@@ -35,46 +35,47 @@ This script classifies user prompts into one of three tiers:
 
 ### capability_gate.py — Intent & Tool Matching
 
-This script determines the appropriate tools and whether the prompt requires context history:
+This script determines the appropriate tools and whether the prompt requires context history. It uses the 3B router model to classify the intent and then matches it with available tools.
 
-- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
-- **Tool Matching** — Selects tools from the `REGISTRY` based on the prompt's intent.
+### history_budget.py — Context Management
 
-### history_budget.py — Context Window Management
+This script manages the context window size, ensuring that the model does not exceed its VRAM limits by maintaining a manageable amount of historical context.
 
-This script manages the context window size, ensuring that the model does not exceed the available VRAM.
+### runner.py — Dispatch
 
-### runner.py — Prompt Dispatch
+This script dispatches the prompt to the appropriate model or tool based on the classification and tool matching results.
 
-This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection.
+### sync_rag.py — RAG Pipeline
+
+This script maintains a vector index of homelab documentation, wiki pages, and repo files, enabling efficient retrieval of grounded answers.
 
 ## 3. Deployment & Wiring
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, compatible with OpenAI's API.
-- **RAG_URL** — The endpoint for the Qdrant vector index.
+- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via OpenAI's API.
+- **RAG_URL** — The endpoint for the Qdrant vector index, used for efficient document retrieval.
 
-### Systemd Services
+### Systemd
 
-- **router_triage.service** — Runs `router_triage.py` to classify user prompts.
-- **capability_gate.service** — Runs `capability_gate.py` to determine tools and context requirements.
-- **history_budget.service** — Runs `history_budget.py` to manage context window size.
-- **runner.service** — Runs `runner.py` to dispatch prompts to appropriate models or tools.
-- **sync_rag.service** — Runs `sync_rag.py` to update the Qdrant vector index.
+- **router_triage.service** — Manages the `router_triage.py` script.
+- **capability_gate.service** — Manages the `capability_gate.py` script.
+- **history_budget.service** — Manages the `history_budget.py` script.
+- **runner.service** — Manages the `runner.py` script.
+- **sync_rag.service** — Manages the `sync_rag.py` script.
 
 ### Playbooks
 
-- **deploy.yml** — Deploys the Capability Gate and RAG pipeline components.
-- **update.yml** — Updates the Qdrant vector index.
+- **deploy.yml** — Deploys all the necessary components and services.
+- **update.yml** — Updates the components and services to the latest version.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used to store images and other data for display on a computer screen.
-- **Qdrant** — A vector database designed for efficient similarity search and clustering of large datasets.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models and other services.
-- **Systemd** — A system and service manager for Linux operating systems.
-- **Playbook** — A script or set of instructions used to automate the deployment and management of software and infrastructure.
+- **VRAM** — Video RAM, a type of memory used for storing graphics data in a computer's video card.
+- **Qdrant** — A vector database used for efficient similarity search and clustering of large datasets.
+- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models.
+- **systemd** — A system and service manager for Linux operating systems.
+- **Ansible** — An automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:43 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:23 PM EST.*
