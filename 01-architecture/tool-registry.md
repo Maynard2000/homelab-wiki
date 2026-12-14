@@ -26,67 +26,73 @@ The architecture is intentionally minimal on the routing side—no external depe
 The `classify_tier()` function in `router_triage.py` evaluates prompts through a waterfall of checks:
 
 1. **Explicit `@mention` overrides** — `@router` or `@3b` forces CHAT; `@14b` or `@tactician` forces CODE; `@32b`, `@35b`, `@strategist`, or `@think` forces STRATEGY. A prompt ≥ 601 characters also auto-escalates to STRATEGY.
-2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, and `systemd` immediately route to STRATEGY.
+2. **Strategy keyword triggers** — Words like *architect*, *refactor*, *surgery*, *multi-file*, *diagnose*, *root cause*, *strategy*, *design*, *ansible*, *playbook*, and *systemd* immediately route to STRATEGY.
 3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it's classified as CHAT.
-4. **Tool/CODE keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `rag`, `wiki`, `service`, `gpu`, `restart`, and `inventory` route to CODE.
-5. **LLM fallback** — If no rule fires, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with a 2.5-second timeout and `max_tokens: 6`. The response is parsed for a tier keyword.
-6. **Final fallback** — If the LLM call fails or returns no match, the function re-checks strategy triggers; if none match, it defaults to CODE.
+4. **Tool/CODE keyword triggers** — Terms like *hardware*, *ram*, *status*, *health*, *deploy*, *git*, *rag*, *wiki*, *restart*, *service*, *gpu*, and *inventory* route to CODE.
+5. **LLM fallback** — If no rule fires, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Final fallback** — On timeout or error, the function re-checks strategy triggers; if none match, it defaults to CODE.
 
 ### Guardrail Constants
 
 - **`TRIAGE_SYSTEM`** — The system prompt sent to the fallback model. It instructs the model to reply with *only* one word: `CHAT`, `CODE`, or `STRATEGY`.
-- **`ROUTER_URL`** — Imported from `config.py`; points to the local inference endpoint (e.g., Ollama or vLLM).
-- **`known_targets`** — A tuple of hostnames (`ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, `all`) and file extensions (`.py`, `.yml`, `.md`, `.json`, `.js`, `.html`) used to distinguish meaningful short prompts from chitchat.
+- **`ROUTER_URL`** — Imported from `config.py`; points to the local inference endpoint (e.g., an Ollama or llama.cpp server).
+- **Timeout** — Hard-coded at 2.5 seconds via `urllib.request.urlopen(req, timeout=2.5)`.
 
 ### Deployed Raphael Services
 
-The registry's ecosystem includes several Ansible-managed services:
+The registry's companion services are deployed via Ansible playbooks across the homelab:
 
 | Service | Host | Port | Install Dir |
 |---------|------|------|-------------|
 | Raphael AST Mapper | `orin-nano` | 8003 | `/opt/raphael-mapper` |
 | Raphael TTS Server | `thinkpad-p53` | — | `/opt/raphael-tts` |
-| AI Master | (per playbook) | — | systemd-managed |
+| AI Master | (per playbook) | — | (systemd-managed) |
 
 ## Deployment & Wiring
 
-### Ansible Playbooks
+### Raphael AST Mapper (`deploy_mapper.yml`)
 
-All Raphael services are deployed via Ansible playbooks in `homelab-iac/`:
+- **Host:** `orin-nano`
+- **Service user:** `raphael` (system user, `/usr/sbin/nologin`, no home)
+- **Install directory:** `/opt/raphael-mapper` (mode `0755`)
+- **Port:** `8003`
+- **Steps:** Creates system user → creates install dir → sets up Python venv → installs mapper dependencies → deploys systemd unit.
 
-- **`deploy_mapper.yml`** — Targets `orin-nano`. Creates a system user `raphael` (nologin shell), sets up `/opt/raphael-mapper` with a Python venv, and installs the AST/Web Contract Mapper. Service runs on **port 8003** as a systemd unit named `raphael-mapper`.
-- **`deploy_raphael_tts_ubuntu.yml`** — Targets `thinkpad-p53` (configurable via `target_worker`). Installs system dependencies (`ffmpeg`, `yt-dlp`, `espeak-ng`, `python3-venv`), downloads the Piper voice model (`en_US-amy-medium`) from HuggingFace, and sets up `/opt/raphael-tts` and `/opt/piper`.
-- **`deploy_ai_master.yml`** — Deploys the AI Master service with a systemd unit file, ensuring it starts on boot and is managed by systemd.
+### Raphael TTS Server (`deploy_raphael_tts_ubuntu.yml`)
 
-### Port & Service Map
+- **Host:** `thinkpad-p53` (default, overridable via `target_worker` var)
+- **User:** `maynard` (or `ansible_user`)
+- **Install directory:** `/opt/raphael-tts`
+- **Piper directory:** `/opt/piper`
+- **Voice model:** `en_US-amy-medium` (downloaded from HuggingFace as ONNX)
+- **System deps:** `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`
 
-| Hostname | Role | Key Port |
-|----------|------|----------|
-| `orin-nano` | AST Mapper | 8003 |
-| `thinkpad-p53` | TTS / Piper | varies |
-| (AI Master host) | Inference / Router | per config |
+### AI Master (`deploy_ai_master.yml`)
 
-### Systemd Integration
+- Deploys the primary AI orchestration service with a systemd unit file copied to the target host.
 
-Each service follows the same pattern: a dedicated system user, a venv under `/opt/<service>`, and a systemd unit file copied into place by the playbook. The `deploy_ai_master.yml` playbook explicitly copies the unit file to the systemd directory, ensuring the inference endpoint that `router_triage.py` calls is always available.
+### Router Triage Wiring
+
+`router_triage.py` is imported directly by the lab-runner pipeline. It requires:
+- `config.py` in the same package, exporting `ROUTER_URL` (the local LLM inference endpoint).
+- No external Python packages—only `json` and `urllib.request` from the standard library.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **RAG** | Retrieval-Augmented Generation — a technique where the model fetches relevant documents before answering, grounding responses in real data. |
-| **AST** | Abstract Syntax Tree — a tree representation of code structure, used by the mapper to analyze source files. |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (handled by the Piper voice engine). |
-| **Piper** | A fast, local neural TTS engine that runs on edge hardware like the Jetson Nano. |
-| **LLM** | Large Language Model — the AI models (3B, 14B, 32B parameters) used for inference. |
-| **vLLM** | A high-performance LLM serving library; one possible backend for `ROUTER_URL`. |
-| **Ollama** | A local LLM runtime that serves models via an OpenAI-compatible API. |
-| **Ansible** | An automation tool for configuring and deploying software across servers using YAML playbooks. |
-| **systemd** | The init system and service manager on Linux; controls how daemons start, stop, and restart. |
-| **venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
-| **Jetson Nano / AGX Orin** | NVIDIA edge-computing boards used in the homelab for local inference and services. |
-| **Guardrails** | Rules and constraints that prevent misrouting or unsafe actions in the AI pipeline. |
-| **Waterfall** | A
+| Term | Plain-English Definition |
+|------|--------------------------|
+| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
+| **AST** | Abstract Syntax Tree — a structured tree representation of source code used for analysis and mapping. |
+| **RAG** | Retrieval-Augmented Generation — a technique that feeds relevant documents into an LLM prompt to ground its answers. |
+| **LLM** | Large Language Model — the AI model that generates text responses (e.g., qwen2.5, 14B-class). |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained machine learning models. |
+| **venv** | Python Virtual Environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts. |
+| **systemd** | The init system and service manager on Linux; manages how daemons start, stop, and restart. |
+| **Ansible playbook** | A YAML file defining a sequence of automation tasks to configure or deploy software on remote hosts. |
+| **Tier** | A routing classification level (CHAT, CODE, STRATEGY) that determines which model or toolchain handles a request. |
+| **Guardrail** | A constraint or rule that prevents misrouting, excessive resource use, or unsafe operations. |
+| **Waterfall** | A sequential decision chain where each check either resolves the classification or passes to the next. |
+| **`ROUTER_URL`** | The network address of the local LLM inference server used as the triage fallback. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-13 11:16 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 12:01 AM EST.*
