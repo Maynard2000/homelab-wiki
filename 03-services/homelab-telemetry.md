@@ -66,7 +66,7 @@ dashboard:
         - query: memory_usage
 ```
 
-## Deployment/Wiring
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
@@ -76,20 +76,56 @@ dashboard:
 
 ### systemd
 
-The `homelab-telemetry` project includes a systemd service file located at `/etc/systemd/system/homelab-telemetry.service`.
+The `homelab-telemetry` components are managed using systemd services.
 
-#### Service File Example
+#### Telemetry Daemon Service
 
 ```ini
 # /etc/systemd/system/homelab-telemetry.service
 [Unit]
-Description=Homelab Telemetry Service
+Description=Homelab Telemetry Daemon
 After=network.target
 
 [Service]
 User=homelab-telemetry
 Group=homelab-telemetry
-ExecStart=/usr/bin/python3 /opt/homelab-telemetry/daemon.py
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### SQLite Collector API Service
+
+```ini
+# /etc/systemd/system/homelab-telemetry-api.service
+[Unit]
+Description=Homelab Telemetry API
+After=network.target
+
+[Service]
+User=homelab-telemetry
+Group=homelab-telemetry
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-api.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### Grafana Dashboard Service
+
+```ini
+# /etc/systemd/system/homelab-telemetry-grafana.service
+[Unit]
+Description=Homelab Telemetry Grafana Dashboard
+After=network.target
+
+[Service]
+User=homelab-telemetry
+Group=homelab-telemetry
+ExecStart=/usr/bin/grafana-server --config=/etc/grafana/grafana.ini
 Restart=always
 
 [Install]
@@ -98,14 +134,14 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The `homelab-telemetry` project includes Ansible playbooks located in the `/opt/homelab-telemetry/playbooks` directory.
+The deployment of the `homelab-telemetry` components can be automated using Ansible playbooks.
 
-#### Playbook Example
+#### Example Playbook
 
 ```yaml
-# /opt/homelab-telemetry/playbooks/deploy.yml
+# deploy_homelab_telemetry.yml
 ---
-- name: Deploy homelab-telemetry
+- name: Deploy Homelab Telemetry
   hosts: homelab
   become: yes
   tasks:
@@ -115,37 +151,41 @@ The `homelab-telemetry` project includes Ansible playbooks located in the `/opt/
           - python3
           - python3-pip
           - sqlite3
+          - grafana
         state: present
 
-    - name: Install homelab-telemetry
-      pip:
-        name: homelab-telemetry
-        state: present
-
-    - name: Configure homelab-telemetry
+    - name: Copy configuration files
       copy:
-        src: /etc/homelab-telemetry/config.yaml
+        src: /path/to/config.yaml
         dest: /etc/homelab-telemetry/config.yaml
         owner: homelab-telemetry
         group: homelab-telemetry
         mode: '0644'
 
-    - name: Start homelab-telemetry service
+    - name: Install Python packages
+      pip:
+        name:
+          - homelab-telemetry-daemon
+          - homelab-telemetry-api
+        state: present
+
+    - name: Start and enable services
       systemd:
-        name: homelab-telemetry
+        name: "{{ item }}"
         state: started
         enabled: yes
+      loop:
+        - homelab-telemetry
+        - homelab-telemetry-api
+        - homelab-telemetry-grafana
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **CPU**: Central Processing Unit - The primary component of a computer that executes instructions and performs calculations.
-- **Grafana**: An open-source platform for monitoring and observability, providing tools for creating custom dashboards and visualizations.
-- **HTTP**: Hypertext Transfer Protocol - A protocol for transferring data over the internet.
-- **REST**: Representational State Transfer - A design pattern for building web services that uses standard HTTP methods (GET, POST, PUT, DELETE) to manipulate resources.
+- **Grafana**: An open-source platform for monitoring and observability, providing a unified interface for querying, visualizing, and alerting on metrics, logs, and traces.
 - **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:19 PM EST.*
