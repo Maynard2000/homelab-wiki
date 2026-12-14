@@ -22,84 +22,86 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 ### Inventory & Connection Rules
 
-The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. A stale `host_vars/sandbox-pi.yml` override once caused playbooks to execute locally on `ai-master` instead of SSH-ing to `sandbox-pi` (`192.168.1.99`).
+The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. A stale `host_vars/sandbox-pi.yml` override once caused playbooks to execute locally on `ai-master` instead of SSH-ing to the target.
 
-**Verified connection pattern:**
-
-| Node | Role | Connection |
+| Node | Role | OS / Notes |
 |---|---|---|
-| `ai-master` (`192.168.1.102`) | Control node | `local` |
-| `sandbox-pi` (`192.168.1.99`) | ARM64 test target | SSH |
-| `appliance-pi` (`192.168.1.167`) | Alpine appliance | SSH |
+| `ai-master` (`192.168.1.102`) | Control node | Ansible hub |
+| `sandbox-pi` (`192.168.1.99`) | Staging | ARM64 Raspberry Pi |
+| `appliance-pi` (`192.168.1.167`) | Edge | Alpine Linux, OpenRC |
 
-SSH keys use `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are active on sandbox targets. Always verify connectivity with `ansible -i <inventory> <group> -m ping` before running new playbooks.
+SSH keys use `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are active on sandbox nodes. If a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
-### Hardware Abstraction
+### Module & Collection Pitfalls
 
-`profile_infra.yaml` is parsed by `_wiki_planner.py` to generate per-node wiki pages. The file declares roles and intended services per node but must never contain hardware-specific identifiers. This keeps playbooks portable across hardware swaps and re-imaging events.
+Several Ansible module gotchas have been documented:
 
-### Module Gotchas
+- **Docker containers**: Use `community.docker.docker_container`, not `ansible.builtin.docker_container` (which does not exist).
+- **Alpine packages**: Use `community.general.apk` and `ansible.builtin.service` — Alpine uses `apk` + OpenRC, not `systemd`.
+- **Port mappings**: Docker port mappings follow `HOST:CONTAINER` order.
+- **Caddy `{uri}` in shell strings**: Passing `redir https://...{uri}` inside `ansible -m shell -a` triggers Jinja2 template syntax errors. Use `ansible -m script` or `ansible.builtin.blockinfile` instead.
 
-- Use `community.docker.docker_container`, not `ansible.builtin.docker_container`.
-- Docker port mappings follow `HOST:CONTAINER` order.
-- On `sandbox-pi`, avoid port `8080` (occupied by a `python3` service); use `8088` instead.
-- On Alpine targets (`appliance-pi`), use `community.general.apk` and `ansible.builtin.service` (OpenRC, no `systemd`).
-- Caddy `{uri}` inside `ansible -m shell -a` triggers Jinja2 errors — use `ansible -m script` or `blockinfile` instead.
+### Reserved Ports & Pre-Flight Checks
+
+Port `8080` on `sandbox-pi` (`192.168.1.99`) is occupied by an existing `python3` service. Always run `ss -tulpn` before assigning sandbox ports. The staging port for sandbox containers is `8088`. HTTP endpoint verification is delegated to `localhost` (`ai-master`) via `delegate_to: localhost` to confirm end-to-end LAN reachability.
 
 ## Deployment & Wiring
 
-### Running Playbooks
+### Pre-Flight Verification
 
-Standard invocation:
+Before running any new playbook against a staging node, always verify connectivity:
 
 ```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini \
-  ~/homelab-iac/playbooks/<playbook>.yml --check --diff
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-The `--check --diff` dry-run is mandatory before applying changes to production nodes. For OtterWiki migrations specifically, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with the check run before executing.
+This confirms SSH reachability and correct `ansible_connection` settings before any destructive operations.
 
-### Service Bring-Up Patterns
+### Container Deployment Pattern
 
-For container-based services (e.g., EE Kanban on `infra-pi-01.home:8088`):
+When deploying containers to sandbox nodes:
 
-1. Store deploy keys on persistent mounts (`/mnt/telemetry-data/`).
-2. Stream project files via `tar --exclude=.git -cf - . | ssh ... tar -xf -` to avoid read-only `.git/objects` permission errors.
-3. Launch background processes with `subprocess.Popen(..., start_new_session=True, stdin=DEVNULL)` — avoid `pkill -f` self-termination.
-4. Verify HTTP endpoints from `ai-master` via `delegate_to: localhost` with `ansible.builtin.uri`.
+1. Verify container images support `linux/arm64` (for Raspberry Pi targets).
+2. Check available ports with `ss -tulpn`.
+3. Use `community.docker.docker_container` with correct `HOST:CONTAINER` port mapping.
+4. Delegate HTTP health checks to `localhost` via `delegate_to: localhost`.
 
-### Known Hosts & Key Rotation
+### Service Migration (OtterWiki Example)
 
-When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
+The `migrate-otterwiki` runbook follows a four-step process:
 
-### Scout & Surgeon Workflow
+1. **Stop** the container on the source node (`docker-compose down`).
+2. **Sync** data via `rsync -aHAX --numeric-ids` to preserve UIDs/GIDs.
+3. **Update** `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`, then verify with `--check --diff`.
+4. **Verify** that `http://wiki.home` loads correctly, then clean up the old host.
 
-For code edits across the cluster:
+### EE Kanban Deployment
 
-1. Invoke `scout_and_surgery(repo="...", task="<spec>")`.
-2. The pipeline maps contracts on `orin-nano`, scouts on `z170n`, drafts on `agx-orin`.
-3. A unified diff is staged for human approval (`Approve & Apply Patch`) before any file is modified.
+The `ee-kanban` service deploys onto diskless Alpine (`infra-pi-01.home:8088`) backed by `/mnt/telemetry-data/kanban`. Key operational lessons:
 
-### Operational Runbook Structure
+- **OpenRC `HOME` issue**: Background processes fail with `exit status 255` because `HOME` is unset. Store deploy keys on the persistent mSATA mount and pass explicit `-o StrictHostKeyChecking` options.
+- **Git directory copying**: `scp -r` fails on read-only `.git/objects/*` files. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **`pkill -f` self-termination**: Remote `pkill` can kill its own SSH shell. Pass a Python snippet via `stdin` that filters `int(p) != os.getpid()` and launches processes with `start_new_session=True`.
 
-Runbooks live under `docs/` in the IaC repo and are watched by `_wiki_planner.py`. Each runbook covers a specific service lifecycle (deploy, migrate, teardown). The planner auto-generates wiki pages from these documents plus `profile_infra.yaml` node definitions.
+### Pi-hole DNS Configuration
+
+Pi-hole v6 changed the `dns.hosts` format to unquoted bracketed output, breaking `json.loads()`. The fix strips `[`/`]`, splits on `,`, and writes back via `pihole-FTL --config dns.hosts '<json_array>'`. The `playbooks/pihole.yml` file is the source of truth for DNS entries.
+
+### Flux-Resilient Standard in Practice
+
+All playbooks and `profile_infra.yaml` must remain free of hardware-specific paths or identifiers. Node discovery is handled dynamically. The `iac_gate.py` tooling and `_wiki_planner.py` read `profile_infra.yaml` to enumerate nodes by hostname and metadata, ensuring the declarative file drives automation without embedding mutable state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
-| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files rather than manual setup. |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux (replaces `systemd`). |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick installed on a motherboard. |
-| **NIC** | Network Interface Controller — a network adapter (identified by names like `enp9s0` or `eth0`). |
-| **Hub-and-spoke** | Architecture where one central node (hub) pushes configuration to multiple remote nodes (spokes). |
-| **`--check --diff`** | Ansible flags for a dry run that shows what *would* change without making changes. |
-| **`host_vars`** | Per-host variable files in Ansible that override group-level settings — a common source of silent misconfiguration. |
-| **Flux-Resilient Standard** | The homelab rule that mutable hardware identifiers must never be hardcoded, keeping configs portable across hardware changes. |
-| **Scout & Surgeon** | A 3-tier distributed AST editing pipeline: scout targets, draft edits, then apply after human approval. |
-| **`delegate_to: localhost`** | Ansible directive to run a task on the control node instead of the target — used for HTTP verification from `ai-master`. |
+| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
+| **NIC** | Network Interface Controller — hardware (or virtual) network hardware; names like `enp9s0` are mutable and must not be hardcoded. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux, replacing `systemd`. |
+| **RAG** | Retrieval-Augmented Generation — a technique combining document retrieval with LLM generation for grounded answers. |
+| **SSH** | Secure Shell — cryptographic protocol for remote terminal access and command execution. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 06:05 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 06:49 AM EST.*
