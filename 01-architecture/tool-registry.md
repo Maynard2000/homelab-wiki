@@ -57,7 +57,7 @@ def classify_tier(prompt: str) -> str:
     if len(low.split()) <= 4 and not any(k in low for k in known_targets):
         return "CHAT"
 
-    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool", "lookup")
+    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool", "lookup", "git", "file", "operations")
     if any(t in low for t in tool_triggers):
         return "CODE"
 
@@ -66,111 +66,86 @@ def classify_tier(prompt: str) -> str:
 
 ### Wiki & RAG Toolchain
 
-The Wiki & RAG Toolchain (`lab-runner/tools/`) includes several Python modules:
+The Wiki & RAG Toolchain (`lab-runner/tools/`) includes modules for:
 
-- **wiki_generator.py** — Generates wiki pages based on user input.
-- **rag_indexer.py** — Indexes RAG data for quick retrieval.
-- **tool_discovery.py** — Discovers and lists available tools within the homelab.
+- **Wiki Page Generation**: Automatically generates wiki pages based on user input.
+- **RAG Indexing**: Indexes and retrieves relevant information using a Retrieval-Augmented Generation (RAG) model.
+- **Tool Discovery**: Discovers and lists available tools within the homelab.
 
-These modules work together to provide context and support for the routing decisions made by the Router Triage.
+These modules ensure that the appropriate context is available at execution time, allowing for more accurate and efficient responses.
 
 ## Deployment/Wiring
 
 ### Ports
 
-- **Router Triage**: Listens on port 8080 for incoming HTTP requests.
-- **Wiki & RAG Toolchain**: Uses port 5000 for web services and port 9000 for RAG indexing.
+- **Router Triage**: Uses port 8080 for HTTP requests.
+- **Wiki & RAG Toolchain**: Uses port 9000 for API calls.
 
 ### Systemd Services
 
-To ensure the Tool Registry and its components run continuously, systemd services are configured:
+To deploy the Raphael Tool Registry, create a systemd service file:
 
-- **router_triage.service**:
-  ```ini
-  [Unit]
-  Description=Router Triage Service
-  After=network.target
+```ini
+[Unit]
+Description=Raphael Tool Registry
+After=network.target
 
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/router_triage.py
-  Restart=always
-  User=raphael
-  Group=raphael
+[Service]
+User=raphael
+Group=raphael
+WorkingDirectory=/home/raphael/lab-runner
+ExecStart=/usr/bin/python3 router_triage.py
+Restart=always
 
-  [Install]
-  WantedBy=multi-user.target
-  ```
-
-- **wiki_toolchain.service**:
-  ```ini
-  [Unit]
-  Description=Wiki & RAG Toolchain Service
-  After=network.target
-
-  [Service]
-  ExecStart=/usr/bin/python3 /path/to/wiki_toolchain.py
-  Restart=always
-  User=raphael
-  Group=raphael
-
-  [Install]
-  WantedBy=multi-user.target
-  ```
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-Ansible playbooks are used for deployment and configuration:
+To automate the deployment and configuration, use Ansible playbooks:
 
-- **deploy_tool_registry.yml**:
-  ```yaml
-  ---
-  - name: Deploy Raphael Tool Registry
-    hosts: homelab
-    become: yes
-    tasks:
-      - name: Install dependencies
-        apt:
-          name:
-            - python3
-            - python3-pip
-          state: present
+```yaml
+---
+- name: Deploy Raphael Tool Registry
+  hosts: homelab
+  become: yes
+  tasks:
+    - name: Install dependencies
+      apt:
+        name:
+          - python3
+          - python3-pip
+        state: present
 
-      - name: Copy router_triage.py
-        copy:
-          src: /path/to/router_triage.py
-          dest: /usr/bin/router_triage.py
-          mode: '0755'
+    - name: Clone repository
+      git:
+        repo: https://github.com/raphael/lab-runner.git
+        dest: /home/raphael/lab-runner
+        state: present
 
-      - name: Copy wiki_toolchain.py
-        copy:
-          src: /path/to/wiki_toolchain.py
-          dest: /usr/bin/wiki_toolchain.py
-          mode: '0755'
+    - name: Install Python dependencies
+      pip:
+        requirements: /home/raphael/lab-runner/requirements.txt
 
-      - name: Enable and start router_triage service
-        systemd:
-          name: router_triage.service
-          enabled: yes
-          state: started
-
-      - name: Enable and start wiki_toolchain service
-        systemd:
-          name: wiki_toolchain.service
-          enabled: yes
-          state: started
-  ```
+    - name: Start Router Triage service
+      systemd:
+        name: raphael-tool-registry
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CHAT**: Conversational AI, typically used for simple, conversational interactions.
-- **CODE**: Code-related queries, often involving programming or scripting.
-- **STRATEGY**: High-level, strategic queries, typically involving architecture, planning, or complex problem-solving.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generative models to improve the quality of generated text.
-- **Qwen2.5-3b-Instruct**: A specific model used for CHAT tier routing.
-- **14B-Class Model**: A larger model capable of handling more complex CODE queries.
-- **32B/35B-Class Model**: The largest models used for STRATEGY tier routing, capable of handling highly complex and multi-step planning tasks.
-
-These components and concepts work together to ensure that the homelab's AI infrastructure is both efficient and effective, providing the right tools and models for every user request.
+- **CODE**: Code-based requests, involving programming, scripting, or tool lookups.
+- **STRATEGY**: High-level, strategic requests, often involving architecture, system planning, or complex problem-solving.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generative models to improve the quality of responses.
+- **Qwen2.5-3b-Instruct**: A specific model used for routing and classification tasks.
+- **14B-Class Model**: A large language model with approximately 14 billion parameters, suitable for complex coding and strategy-related tasks.
+- **32B/35B-Class Model**: Larger models with around 32 or 35 billion parameters, ideal for high-level strategic planning and architecture design.
+- **Ansible**: An automation tool used for configuration management, application deployment, and task automation.
+- **Systemd**: A system and service manager for Linux operating systems, used to manage the deployment and lifecycle of services.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:45 PM EST.*
