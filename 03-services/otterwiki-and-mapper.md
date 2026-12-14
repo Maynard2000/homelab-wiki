@@ -28,117 +28,71 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 ### Raphael Mapper Components
 
 - **FastAPI Microservice:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
-- **Code-Editing Pipeline:** Enables efficient code analysis by reducing context-window consumption
+- **Code-Editing Pipeline:** Enables code inspection using ~1.5k–3k tokens instead of reading entire files
+- **Imports, Classes, Functions, Call Graphs:** Produces structured representations of Python source code
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **OtterWiki:** Port `8080` for web interface
-- **Raphael Mapper:** Port `8003` for API access
+- **OtterWiki:** Port `8080`
+- **Raphael Mapper:** Port `8003`
 
 ### Systemd Units
 
-#### OtterWiki
-
-```ini
-[Unit]
-Description=OtterWiki Service
-After=network.target
-
-[Service]
-User=raphael
-Group=raphael
-WorkingDirectory=/home/raphael/otterwiki
-ExecStart=/usr/bin/python3 /home/raphael/otterwiki/otterwiki.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### Raphael Mapper
-
-```ini
-[Unit]
-Description=Raphael Mapper Service
-After=network.target
-
-[Service]
-User=raphael
-Group=raphael
-WorkingDirectory=/home/raphael/raphael-mapper
-ExecStart=/usr/bin/python3 /home/raphael/raphael-mapper/raphael-mapper.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+- **OtterWiki:** `otterwiki.service`
+- **Raphael Mapper:** `raphael-mapper.service`
 
 ### Ansible Playbooks
 
-#### Deploy OtterWiki
+OtterWiki and `raphael-mapper` are deployed using Ansible playbooks. The playbooks ensure that the services are installed, configured, and running on `orin-nano`.
+
+#### Example Playbook Snippet
 
 ```yaml
 ---
-- name: Deploy OtterWiki
+- name: Deploy OtterWiki and Raphael Mapper
   hosts: orin-nano
   become: yes
   tasks:
     - name: Install dependencies
       apt:
         name:
-          - python3
           - python3-pip
+          - git
         state: present
 
-    - name: Clone OtterWiki repository
-      git:
-        repo: https://github.com/raphael/otterwiki.git
-        dest: /home/raphael/otterwiki
-        version: main
-
-    - name: Install Python dependencies
+    - name: Install OtterWiki
       pip:
-        requirements: /home/raphael/otterwiki/requirements.txt
+        name: otterwiki
+        state: present
 
-    - name: Enable and start OtterWiki service
+    - name: Install Raphael Mapper
+      pip:
+        name: raphael-mapper
+        state: present
+
+    - name: Configure OtterWiki
+      template:
+        src: otterwiki.conf.j2
+        dest: /etc/otterwiki/otterwiki.conf
+
+    - name: Configure Raphael Mapper
+      template:
+        src: raphael-mapper.conf.j2
+        dest: /etc/raphael-mapper/raphael-mapper.conf
+
+    - name: Start and enable OtterWiki
       systemd:
         name: otterwiki.service
-        enabled: yes
         state: started
-```
+        enabled: yes
 
-#### Deploy Raphael Mapper
-
-```yaml
----
-- name: Deploy Raphael Mapper
-  hosts: orin-nano
-  become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - python3
-          - python3-pip
-        state: present
-
-    - name: Clone Raphael Mapper repository
-      git:
-        repo: https://github.com/raphael/raphael-mapper.git
-        dest: /home/raphael/raphael-mapper
-        version: main
-
-    - name: Install Python dependencies
-      pip:
-        requirements: /home/raphael/raphael-mapper/requirements.txt
-
-    - name: Enable and start Raphael Mapper service
+    - name: Start and enable Raphael Mapper
       systemd:
         name: raphael-mapper.service
-        enabled: yes
         state: started
+        enabled: yes
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
@@ -147,10 +101,10 @@ WantedBy=multi-user.target
 - **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
 - **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
 - **LLM:** Large Language Model, a type of deep learning model that has been trained on a large corpus of text to understand and generate human-like text.
-- **SSH:** Secure Shell, a network protocol that provides secure encrypted communication between two computers over an insecure network.
-- **Git:** A distributed version control system for tracking changes in source code during software development.
+- **Scout & Surgeon:** A code-editing pipeline that enables efficient code inspection and analysis.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **Systemd:** A system and service manager for Linux operating systems.
+- **Ansible:** An open-source automation tool that automates configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:53 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:43 PM EST.*
