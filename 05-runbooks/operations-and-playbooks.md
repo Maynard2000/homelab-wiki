@@ -22,25 +22,27 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 ### Inventory & Connection Rules
 
-The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. Stale `host_vars/` files can silently override `hosts.yml` settings and cause playbooks to execute on the wrong machine.
+The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. Stale `host_vars/` files can silently override `hosts.yml` settings and cause playbooks to execute on `ai-master` instead of the intended remote node.
 
-**Verified inventory path:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml`
-
-**SSH key:** `/home/maynard/.ssh/id_ed25519_homelab` — deployed via `ssh-copy-id` to all targets.
-
-### Node-Specific Constraints
-
-| Node | OS / Arch | Key Constraint |
+| Node | Role | OS / Notes |
 |---|---|---|
-| `sandbox-pi` (`192.168.1.99`) | ARM64 Raspberry Pi | Verify images support `linux/arm64` |
-| `appliance-pi` (`192.168.1.167`) | Alpine Linux | `apk` + OpenRC, no `systemd` |
-| `ai-master` (`192.168.1.102`) | Control node | `ansible_connection: local` only here |
+| `ai-master` (`192.168.1.102`) | Control node | SSH key: `id_ed25519_homelab` |
+| `sandbox-pi` (`192.168.1.99`) | Staging / sandbox | ARM64 Pi, Docker |
+| `appliance-pi` (`192.168.1.167`) | Edge appliance | Alpine, OpenRC, `apk` |
 
-For `appliance-pi`, use `community.general.apk` for packages and `ansible.builtin.service` for service management. For `sandbox-pi`, use `community.docker.docker_container` (not `ansible.builtin.docker_container`, which is invalid). Docker port mappings must follow `HOST:CONTAINER` order.
+### SSH & Known-Hosts Hygiene
 
-### Port Reservations
+When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`. Passwordless SSH using `/home/maynard/.ssh/id_ed25519_homelab` is required for all targets.
 
-Avoid port `8080` on `sandbox-pi` — a `python3` service already binds `0.0.0.0:8080`. Use `8088` or higher for sandbox staging. Always run `ss -tulpn` before assigning new ports.
+### Alpine Linux Specifics
+
+`appliance-pi` runs Alpine Linux with `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` for package management and `ansible.builtin.service` for service control. Docker containers on ARM64 nodes (`sandbox-pi`) must use images that support `linux/arm64`.
+
+### Docker Module Naming
+
+`ansible.builtin.docker_container` is invalid — always use `community.docker.docker_container`. Docker port mappings follow `HOST:CONTAINER` syntax. Avoid port `8080` on `sandbox-pi` (`192.168.1.99`) — it is occupied by an existing `python3` service.
+
+## Deployment & Wiring
 
 ### Pre-Flight Verification
 
@@ -50,63 +52,52 @@ Before running any new playbook against a target, always verify connectivity:
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
 
-If a host key changes (e.g., after reimaging), run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
-
-## Deployment & Wiring
-
-### Playbook Execution
-
-Run playbooks with dry-run checks first:
-
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini \
-  ~/homelab-iac/playbooks/otterwiki.yml --check --diff
-```
-
-For HTTP endpoint verification from remote nodes, delegate checks to `localhost` (`ai-master`) using `delegate_to: localhost` with `ansible.builtin.uri`.
+Check open ports on target nodes with `ss -tulpn` before assigning new service ports.
 
 ### OtterWiki Migration Runbook
 
 1. **Stop container on source:** `docker-compose -f /opt/otterwiki/docker-compose.yml down`
 2. **Sync data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
-3. **Update playbooks:** Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
-4. **Verify:** Confirm `http://wiki.home` loads and logins correctly, then decommission old host
+3. **Update playbooks:** Edit `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`. Verify with `ansible-playbook --check --diff`.
+4. **Verify:** Confirm `http://wiki.home` loads pages and logins correctly.
 
-### Scout & Surgeon Pipeline
+### EE Kanban Deployment Gotchas
 
-The Scout & Surgeon workflow enables safe multi-file code edits across the cluster without direct disk modification until human approval:
+The `ee-kanban` service deploys onto diskless Alpine (`infra-pi-01.home:8088`) backed by `/mnt/telemetry-data/kanban`. Key lessons:
 
-| Stage | Node | Role |
-|---|---|---|
-| Map | `orin-nano` (`192.168.1.116`) | AST/contract mapping |
-| Scout | `z170n` (`192.168.1.103`) | Target slice identification |
-| Surgeon | `agx-orin` (`192.168.1.128`) | Edit generation |
-| Verify | `ai-master` (`192.168.1.102`) | Syntax & diff staging |
+- **OpenRC `HOME` issue:** Background processes fail with `exit status 255` because `HOME` is unset. Store deploy keys on the persistent mount and pass `-o StrictHostKeyChecking=no`.
+- **`scp -r` on `.git` dirs:** Overwriting read-only `.git/objects/*` (`0444`) fails. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
+- **`pkill -f` self-termination:** Remote `pkill` matches its own SSH shell. Use a Python snippet via `stdin` that filters `int(p) != os.getpid()` and launches with `subprocess.Popen(..., start_new_session=True)`.
+- **Caddy `{uri}` in Ansible `-a` strings:** Jinja2 template syntax errors occur. Use `ansible -m script` or `ansible.builtin.blockinfile` instead of inline `-a` strings containing `{uri}`.
+- **Pi-hole v6 `dns.hosts` format:** Output is unquoted bracketed items, not valid JSON. Strip `[`/`]`, split on `,`, and write back via `pihole-FTL --config dns.hosts '<json_array>'`.
 
-The pipeline packages the repo, streams it to `orin-nano` for AST mapping, identifies minimal edit slices via `z170n`, generates search/replace hunks on `agx-orin`, then verifies the patched tree in a temp directory (`/tmp/raphael_surgery_*`). Any patch introducing a `PYTHON_SYNTAX_ERROR` is rejected. Verified diffs are written to `~/lab-runner/.pending_tools/` and require explicit **Approve & Apply Patch** in the web UI before live files are modified.
+### Scout & Surgeon Workflow
 
-### Operational Guardrails
+When editing code or UI files in `lab-runner` or `homelab-iac`, invoke `scout_and_surgery(repo="...", task="<spec>")`. The pipeline maps AST/Web contracts on `orin-nano`, scouts target slices on `z170n`, drafts verified edits on `agx-orin`, and stages a unified diff for human approval before modifying any file.
 
-- All resolved tickets must be marked `"closed"` in `tickets.json` for accurate status tracking.
-- `profile_infra.yaml` is parsed by `_wiki_planner.py` to auto-generate wiki pages per node — keep it declarative and role-focused.
-- Never hardcode mutable hardware identifiers in any playbook, systemd unit, or inventory variable.
+### Runbook Documentation
+
+Operational runbooks are stored in `homelab-iac/docs/runbooks/` and are watched by `_wiki_planner.py` for automatic wiki updates. The `iac_gate.py` script validates inventory and infrastructure changes before deployment.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
-| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files |
+| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes |
 | **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
-| **DNS** | Domain Name System — translates domain names to IP addresses; Pi-hole provides network-wide DNS with ad blocking |
-| **YAML** | YAML Ain't Markup Language — human-readable data serialization format used for Ansible inventories and configs |
-| **ARM64** | 64-bit ARM architecture — used by Raspberry Pi 4/5 and NVIDIA AGX Orin |
-| **OpenRC** | Dependency-based init system used by Alpine Linux (alternative to `systemd`) |
-| **rsync** | Remote sync utility — efficiently transfers and synchronizes files between hosts |
-| **Hub-and-spoke** | Network topology where a central node (`ai-master`) controls and communicates with all edge nodes |
-| **Flux-Resilient** | Design principle ensuring playbooks survive hardware changes by never hardcoding mutable state |
-| **Dry-run** | Execution mode (`--check --diff`) that shows what changes would be made without applying them |
-| **Delegate_to** | Ansible directive to run a task on a different host than the playbook target |
+| **DNS** | Domain Name System — translates domain names to IP addresses; Pi-hole acts as a DNS sinkhole |
+| **OS** | Operating System |
+| **RAM** | Random Access Memory |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **GPU** | Graphics Processing Unit |
+| **NIC** | Network Interface Card |
+| **YAML** | YAML Ain't Markup Language — human-readable data serialization format used in Ansible inventories |
+| **JSON** | JavaScript Object Notation — lightweight data-interchange format |
+| **AST** | Abstract Syntax Tree — parse tree of code used by Scout & Surgeon for safe edits |
+| **UID/GID** | User ID / Group ID — numeric identifiers for file ownership in Linux |
+| **TLD** | Top-Level Domain — e.g., `.home` in `wiki.home` |
+| **OpenRC**
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-13 10:40 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 11:12 PM EST.*
