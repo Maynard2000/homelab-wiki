@@ -32,13 +32,15 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 
 All resolve to `192.168.1.2` because Caddy — running on the same host — acts as the single ingress point. Upstream DNS is set to Cloudflare resolvers via:
 
-```bash
+```
 pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'
 ```
 
+Pi-hole v6 also requires `misc.etc_dnsmasq_d` set to `true` so that custom drop-in files in `/etc/dnsmasq.d/` are loaded.
+
 ### Caddy Reverse Proxy
 
-The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` by the `pihole.yml` playbook. It defines host-based routing:
+The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` and owned by the `maynard` user. It defines host-based routing:
 
 | Hostname | Proxied To | Auth |
 |---|---|---|
@@ -48,20 +50,18 @@ The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` by the `pihole.yml` pl
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). Caddy runs as a Docker container with persistent data and config volumes under `/opt/infra/caddy/data` and `/opt/infra/caddy/config`.
+The `host.docker.internal` references allow the Docker container to reach services running directly on the Pi-hole host. The `raphael.home` route is the only one protected by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
 
-### Autossh Tunnel
+### Autossh Tunnels
 
-An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection from the Pi-hole host to ai-master, forwarding local port `8090` to the Raphael web runner. The tunnel runs under the `maynard` user account. This allows Caddy — which only sees `host.docker.internal:8090` — to reach a service running on a completely different machine without exposing that machine directly to the LAN.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` through SSH to the Raphael web runner on ai-master. This means Caddy never needs direct network access to ai-master — the tunnel carries traffic over the existing SSH connection (and Tailscale mesh if active).
 
 ### PXE Boot (dnsmasq Drop-ins)
 
-Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac=set:rpi` tags.
-- **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
-
-Pi-hole v6 must have `misc.etc_dnsmasq_d` enabled (set via `pihole-FTL --config`) for these drop-ins to load.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` and `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry as a redundant DNS path.
 
 ## 3. Deployment & Wiring
 
@@ -82,7 +82,7 @@ The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-c
 
 ### Directory Structure
 
-The playbook ensures the following layout under `/opt/infra`:
+All infrastructure files live under `/opt/infra/`, owned by `maynard`:
 
 ```
 /opt/infra/
@@ -93,34 +93,37 @@ The playbook ensures the following layout under `/opt/infra`:
 └── pxe/
 ```
 
-All owned by `maynard:maynard` with `0755` permissions.
-
-### Service Order
-
-1. **Pi-hole FTL** is configured first (upstreams, hosts, dnsmasq.d toggle).
-2. **dnsmasq drop-ins** are copied, triggering a `pihole-FTL` restart via handler.
-3. **Caddy** is deployed and started via Docker Compose.
-4. **Autossh tunnel** is established to ai-master on port `8090`.
-5. **Tailscale** is available for mesh VPN access to the node.
-
 ### Ports Summary
 
 | Service | Port | Protocol |
 |---|---|---|
-| Caddy (HTTP) | `80` | TCP |
-| Pi-hole FTL (DNS) | `53` | UDP/TCP |
-| Autossh tunnel | `8090` | TCP |
-| TFTP (PXE) | `69` | UDP |
+| Caddy (ingress) | `80` | HTTP |
+| Pi-hole admin | `8080` | HTTP |
+| Raphael tunnel | `8090` | HTTP |
+| Jellyfin (remote) | `8096` | HTTP |
+| Immich (remote) | `2283` | HTTP |
+| Wiki (remote) | `8080` | HTTP |
+| TFTP (PXE) | `69` | TFTP |
+
+### Handlers
+
+Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler, ensuring DNS configuration takes effect immediately after playbook runs.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |---|---|
 | **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot eXecution Environment — boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple, connectionless protocol used to deliver boot files. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used by UEFI-booted systems. |
-| **BIOS** | Basic Input/Output System
+| **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; the firmware standard on most current PCs. |
+| **BIOS** | Basic Input/Output System — legacy firmware interface for booting hardware. |
+| **MAC** | Media Access Control — a unique hardware address burned into a network interface card. |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access and tunneling. |
+| **TLS** | Transport Layer Security — cryptographic protocol that encrypts network traffic (used by Tailscale and Caddy). |
+| **HTTP** | HyperText Transfer Protocol — the foundation of
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 05:11 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 05:54 AM EST.*
