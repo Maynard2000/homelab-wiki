@@ -27,46 +27,56 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 - **`@`-mention overrides** — explicit routing: `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
 - **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-- **Short-prompt heuristic** — prompts ≤4 words with no known target names default to CHAT.
+- **Short-prompt CHAT gate** — prompts ≤4 words with no known target names default to CHAT.
 - **Tool triggers** — keywords like `hardware`, `status`, `health`, `deploy`, `git`, `restart`, `wiki`, `log` route to CODE.
-- **Fallback** — if the 3B model call times out or fails, the router re-checks strategy triggers; otherwise defaults to CODE.
+- **Fallback** — if the 3B model call times out or fails, the router re-checks strategy triggers and defaults to CODE.
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment Variables (`config.py`)
+### Service Configuration (`config.py`)
 
-All endpoints and model identifiers are driven by environment variables with sensible defaults:
+All endpoint URLs and model paths are centralized in `config.py` with environment-variable overrides via `.env`:
 
-| Variable | Default Value | Purpose |
-|----------|---------------|---------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 triage model |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 coder model |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 strategist |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 LLM endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 LLM endpoint |
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 coder endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 strategist |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model |
+| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
+| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
 
-Additional services are also configured: `VISION_URL` (`:8082` on `agx-orin`), `STT_URL` (`:8001` on `orin-nano`), `TTS_URL` (`:8880` on `orin-nano`), `RAG_URL` (`:8002` on `agx-orin`), and `MAPPER_URL` (`:8003` on `orin-nano`). An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+Model identifiers are also configurable: `ORIN_NANO_MODEL` points to the Qwen2.5-3B GGUF, `Z170N_MODEL` to `qwen2.5-coder-7b`, and `ORIN_MODEL` to the Qwen4-35B-A3B UD-IQ4_XS GGUF. An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
 
-### Infrastructure Profile (`profile_infra.yaml`)
+### Hardware & Model Details
 
-The profile declares each node's roles, services, and drift status:
+| Host | Hardware | VRAM / RAM |
+|------|----------|------------|
+| `orin-nano` | Jetson Nano (aarch64) | Unified RAM |
+| `maynard-Z170N-Gaming-5` | i7-6700K + GTX 1080 Ti | 11 GB VRAM |
+| `agx-orin` | Jetson AGX Orin (aarch64) | 32 GB Unified |
 
-| Node | Defined Role | Key Services | Drift |
-|------|-------------|--------------|-------|
-| `orin-nano` | Tier-0 triage | llama-server `:8085` | — |
-| `maynard-Z170N-Gaming-5` | Tier-1 fast tactician | llama-server `:8080` | none |
-| `agx-orin` | Tier-2 deep strategist | llama-server `:8080`, qdrant `:6333`, raphael-rag `:8002` | present |
+The Z170N runs `Qwen2.5-Coder-14B-Instruct` per the homelab-iac README (with `24,576` context, `q8_0` KV cache) for rapid coding and tool-calling loops. The AGX Orin runs `Qwen2.5-32B-Instruct` (also `24,576` ctx, `q8_0` KV cache, Flash Attention, `--parallel 1`) for complex architecture and root-cause diagnostics. The `profile_infra.yaml` confirms the Z170N currently has `qwen2.5-coder-7b` loaded on `:8080` with no drift.
 
-`agx-orin` shows drift: its status is `defined: active` but `detected: unreachable`, meaning the node is expected to be running but was not reachable at last discovery. It also has a future role for `vision-inference` and `ml-offload`.
+### Role Definitions (`profile_infra.yaml`)
+
+Each node declares defined roles, detected roles, and future plans:
+
+- **`agx-orin`** — defined: `tier-2-deep-strategist`, `edge-ai-worker`; future: `vision-inference`, `ml-offload`.
+- **`maynard-Z170N-Gaming-5`** — defined & detected: `tier-1-fast-tactician`, `bare-metal-inference`; future: `code-scout`.
+- **`orin-nano`** — registered, hosts the router and auxiliary services (STT, TTS, mapper).
 
 ## 3. Deployment & Wiring
 
-### systemd Service Template (Z170N Playbook)
+### systemd Service (Z170N Playbook)
 
-The `tune-z170n-coder.yml` Ansible playbook deploys `llama-server` as a systemd service with these key flags:
+The `tune-z170n-coder.yml` Ansible playbook deploys a systemd unit for the Z170N inference server:
 
 ```ini
+[Service]
+Type=simple
+User={{ service_user }}
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -80,19 +90,11 @@ ExecStart={{ llama_bin }} \
   --cache-type-v q8_0 \
   -fa on \
   --alias qwen2.5-coder-14b
+Restart=always
+RestartSec=5
 ```
 
-Key flags explained:
-
-- **`--n-gpu-layers 99`** — offload all layers to GPU (the 1080 Ti has 11 GB VRAM).
-- **`--ctx-size`** — context window; the homelab-iac README specifies `24,576` tokens for both Tier-1 and Tier-2.
-- **`--cache-type-k q8_0` / `--cache-type-v q8_0`** — 8-bit quantized KV cache to reduce VRAM pressure.
-- **`-fa on`** — enables Flash Attention for faster inference.
-- **`--parallel 1`** — single concurrent request (appropriate for a single-GPU setup).
-- **`--jinja`** — uses Jinja2 chat template for proper message formatting.
-- **`Restart=always` / `RestartSec=5`** — systemd auto-restarts on crash after 5 seconds.
-
-The playbook uses a handler (`
+Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `--cache-type-k q8_0
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 04:05 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 04:52 PM EST.*
