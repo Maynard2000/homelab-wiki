@@ -35,16 +35,16 @@ No drift exists between defined and detected state — the node matches its inte
 
 Three services run persistently on `agx-orin`, all enabled and running:
 
-1. **Qdrant**: A vector search engine, accessible via port `6333`.
-2. **Raphaël-RAG**: A knowledge retrieval API, accessible via port `8002`.
-3. **Llama-Server**: A language model server, accessible via port `8080`.
+1. **Qdrant**: A vector database used for efficient similarity search and clustering of dense vectors. It runs on port `6333`.
+2. **Raphaël-RAG**: A knowledge retrieval API built on top of Qdrant. It runs on port `8002`.
+3. **Llama-Server**: A server for running the Qwen4-35B-A3B model. It runs on port `8080`.
 
 ### Components
 
-- **Qwen4-35B-A3B**: A large language model running on the node.
-- **RAG Pipeline**: Integrates Qdrant and raphaël-rag for efficient knowledge retrieval and inference.
-- **Vision Inference**: Future planned role to leverage the Jetson's camera interfaces for image recognition.
-- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson's powerful GPU.
+- **Qwen4-35B-A3B**: A large language model that handles deep reasoning tasks.
+- **RAG Pipeline**: Combines Qdrant for vector storage and retrieval with raphaël-rag for knowledge retrieval.
+- **Vision Inference**: Future planned role to handle vision-based inference tasks.
+- **ML Offload**: Future planned role to offload machine learning tasks to the Jetson.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -56,27 +56,29 @@ Three services run persistently on `agx-orin`, all enabled and running:
 
 ### systemd Services
 
+Each service is managed by a systemd service unit file:
+
 - **qdrant.service**
-- **raphaël-rag.service**
+- **raphael-rag.service**
 - **llama-server.service**
 
 ### Playbooks
 
-- **setup-agx-orin.yml**: Configures the node with static IP, updates packages, installs necessary tools, and sets up network interfaces.
-- **profile_infra.yaml**: Manages the node's configuration and services, ensuring they match the defined roles and states.
+The deployment and configuration of `agx-orin` are handled by Ansible playbooks:
+
+- **setup-agx-orin.yml**: Configures the basic system settings, installs necessary packages, and sets up network configurations.
+- **profile_infra.yaml**: Manages the inventory and configuration of the node, including roles and services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based development kit for AI and machine learning applications.
-- **aarch64**: A 64-bit ARM architecture.
-- **NVIDIA Jetson AGX Orin**: The specific model of the Jetson AGX Orin Developer Kit.
-- **Orin (nvgpu)**: The integrated GPU accelerator in the Jetson AGX Orin.
+- **NVIDIA Jetson AGX Orin Developer Kit**: A powerful ARM-based developer kit for AI and machine learning applications.
+- **aarch64**: ARM64 architecture, used by the Jetson AGX Orin.
 - **systemd**: A system and service manager for Linux operating systems.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **Qwen4-35B-A3B**: A large language model designed for deep reasoning tasks.
-- **RAG Pipeline**: A system combining a vector store (Qdrant) and a retrieval API (raphaël-rag) for efficient knowledge retrieval and inference.
-- **Vision Inference**: The process of using machine learning models to interpret and understand visual data.
-- **ML Offload**: The transfer of machine learning tasks from a CPU to a GPU or other hardware accelerator for faster processing.
+- **Qwen4-35B-A3B**: A large language model for deep reasoning tasks.
+- **RAG Pipeline**: Combines vector storage and retrieval with knowledge retrieval for efficient query processing.
+- **Vision Inference**: The process of interpreting and understanding visual information.
+- **ML Offload**: The transfer of machine learning tasks to a more powerful device or system to reduce latency and improve performance.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:50 PM EST.*
