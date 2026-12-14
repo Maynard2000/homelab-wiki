@@ -31,10 +31,10 @@ The platform separates responsibilities across two planes with DNS-level ingress
                      │ SSH (tar sync)
                      ▼
 ┌───────────────────────────────────────────────────┐
-│  Staging & Runtime Plane                          │
-│  `sandbox.home` (`:8095`)                        │
-│  Live prototype HTTP server                      │
-│  Artifacts in /mnt/ssd/ee-sandbox/<PROJECT_ID>   │
+│  Staging & Runtime Plane                         │
+│  `sandbox.home` (`:8095`)                       │
+│  Live prototype HTTP server                     │
+│  Artifacts at /mnt/ssd/ee-sandbox/<PROJECT_ID>  │
 └───────────────────────────────────────────────────┘
 ```
 
@@ -44,54 +44,63 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ## Configuration & Components
 
-### Control Plane (`infra-pi-01.home`)
+### Control Plane — `infra-pi-01.home`
 
-The Kanban runner operates as an **OpenRC service** named `ee-kanban`, launched from `/opt/ee-kanban-runner`. Because `infra-pi-01` boots diskless via Alpine PXE, all persistent state is stored on a USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`. Persistence across reboots is achieved through `infra-pi-01.apkovl.tar.gz` hosted on `pihole.home`.
+| Component | Path / Detail |
+|-----------|---------------|
+| Service | OpenRC (`ee-kanban`) from `/opt/ee-kanban-runner` |
+| Persistence | Survives diskless Alpine PXE boots via `infra-pi-01.apkovl.tar.gz` stored on `pihole.home` |
+| Board state | `.board_state.json` on USB mSATA SSD |
+| Config | `config.json` (LLM endpoint, project settings) |
+| Archives | `archive/` directory (timestamped snapshots) |
+| Git repos | `projects/<PROJECT_ID>` per-project repositories |
+| Storage root | `/mnt/telemetry-data/kanban` on USB mSATA SSD |
 
-| Path | Purpose |
-|------|---------|
-| `/opt/ee-kanban-runner` | Application code & service binary |
-| `/mnt/telemetry-data/kanban` | Persistent state root |
-| `.board_state.json` | Kanban board state |
-| `config.json` | Runtime configuration |
-| `archive/` | Timestamped project snapshots |
-| `projects/<PROJECT_ID>` | Per-project Git repos |
+### Staging Plane — `sandbox.home`
 
-### Staging Plane (`sandbox.home`)
-
-Receives project artifacts over SSH using `tar --exclude=.git` and unpacks them into `/mnt/ssd/ee-sandbox/<PROJECT_ID>`. A detached HTTP server serves live prototypes on port `8095`.
+| Component | Path / Detail |
+|-----------|---------------|
+| Artifact root | `/mnt/ssd/ee-sandbox/<PROJECT_ID>` |
+| Sync method | SSH `tar --exclude=.git` from control plane |
+| HTTP server | Detached preview server on port `8095` |
 
 ### Key API Endpoints
 
-| Endpoint | Method | Function |
-|----------|--------|----------|
-| `/api/projects` | GET | List active projects & archives |
-| `/api/project/archive` | POST | Snapshot tasks, artifacts, Git repo |
-| `/api/project/restore` | POST | Restore from archive snapshot |
-| `/api/project/archive/delete` | POST | Permanently remove archive |
-| `/api/project/deploy-sandbox` | POST | Sync files to `sandbox.home` |
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/api/projects` | `GET` | List active projects & archives |
+| `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git repo |
+| `/api/project/restore` | `POST` | Restore from archive snapshot |
+| `/api/project/archive/delete` | `POST` | Permanently remove archive |
+| `/api/project/deploy-sandbox` | `POST` | Sync files to `sandbox.home`, restart preview |
 
-### Features
+### Real-Time Live Preview
 
-- **Multi-Project & Archive Manager** — Full lifecycle management with timestamped snapshots and one-click restore.
-- **Real-Time Live Preview** — Docked split-pane drawer with live `srcdoc` rendering, `</> Code` toggle, and auto-refresh on AI-Dev file writes/patches.
-- **Sandbox Deployment** — One-click sync to `sandbox.home` with automatic HTTP server restart on `:8095`.
+The UI includes a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This provides immediate visual feedback during the atomic dev decomposition phase without requiring a full sandbox deploy.
 
 ---
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Ports & Network
 
-| Host | Port | Service |
-|------|------|---------|
-| `infra-pi-01.home` | `8088` | Kanban board & API |
-| `sandbox.home` | `8095` | Live prototype server |
-| `pihole.home` | `80/443` | DNS + redirect ingress |
+| Host | Port | Role |
+|------|------|------|
+| `infra-pi-01.home` | `8088` | Kanban API & board UI |
+| `sandbox.home` | `8095` | Live prototype HTTP server |
+| `pihole.home` | `53` / `80` | DNS + redirect ingress |
 
 ### Service Management
 
-The `ee-kanban` service runs under **OpenRC** (not systemd, as `infra-pi-01` runs Alpine Linux). It starts automatically on boot via the PXE-booted `apkovl` overlay.
+The Kanban runner runs as an **OpenRC** service (not systemd) on the Alpine Linux control plane:
+
+```bash
+rc-service ee-kanban start
+rc-service ee-kanban stop
+rc-service ee-kanban restart
+```
+
+Because `infra-pi-01` boots diskless via PXE, the service definition and configuration are persisted through the `apkovl` overlay tarball (`infra-pi-01.apkovl.tar.gz`) hosted on `pihole.home`. This ensures the runner re-registers and starts automatically on every boot without local storage dependency.
 
 ### Deploying Updates
 
@@ -101,16 +110,17 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the latest application code to `/opt/ee-kanban-runner` and restarting the OpenRC service.
+This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner` and restarting the OpenRC service.
 
-### Sandbox Sync Flow
+### Sandbox Deploy Flow
 
-When triggered via the UI (`POST /api/project/deploy-sandbox`), the control plane:
+When triggered from the UI (`🚀 Sandbox` button), the control plane executes:
 
-1. Archives the project directory with `tar --exclude=.git`
-2. Transfers the archive to `sandbox.home` over SSH
-3. Extracts into `/mnt/ssd/ee-sandbox/<PROJECT_ID>`
-4. Restarts the detached HTTP preview server on `:8095`
+1. `tar --exclude=.git` of the project directory.
+2. SSH transfer to `sandbox.home` into `/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
+3. Restart of the detached HTTP server on port `8095`.
+
+This provides a clean, isolated staging environment for each project without polluting the control plane's storage or process space.
 
 ---
 
@@ -118,26 +128,24 @@ When triggered via the UI (`POST /api/project/deploy-sandbox`), the control plan
 
 | Term | Definition |
 |------|------------|
-| **EVT** | Engineering Validation Test — first hardware build phase to verify design intent |
-| **DVT** | Design Validation Test — second phase confirming design meets specs under real conditions |
-| **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **Kanban** | Visual workflow management board with columns representing task states |
-| **LLM** | Large Language Model — AI model used for code generation and design reasoning |
-| **OpenRC** | Init system used by Alpine Linux for service management (alternative to systemd) |
-| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **apkovl** | Alpine Package Overlay — tarball preserving packages/config across Alpine reboots |
-| **mSATA** | Mini-SATA SSD form factor used for compact persistent storage |
-| **DNS** | Domain Name System — translates hostnames to IP addresses |
-| **Split-DNS** | DNS configuration serving different answers to internal vs. external clients |
-| **TLS** | Transport Layer Security — encryption protocol for HTTPS connections |
-| **DNS-01** | ACME challenge type proving domain ownership via DNS record for cert issuance |
-| **Caddy** | Web server handling TLS termination and reverse proxying |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **Ansible** | Automation tool for provisioning and deploying via YAML playbooks |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
+| **EVT** | Engineering Validation Test — first hardware build phase to validate design intent |
+| **DVT** | Design Validation Test — second phase confirming manufacturability and reliability |
+| **PVT** | Production Validation Test — final phase verifying production-line readiness |
+| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation code |
+| **LLM** | Large Language Model — AI model used for code generation and architectural reasoning |
 | **API** | Application Programming Interface — HTTP endpoints for programmatic interaction |
-| **QA** | Quality Assurance — automated testing/validation layer before code promotion |
-| **srcdoc** | HTML iframe attribute for embedding inline HTML content directly |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
+| **DNS** | Domain Name System — resolves hostnames to IP addresses |
+| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
+| **PXE** | Preboot Execution Environment — boots a machine over the network without local storage |
+| **OpenRC** | Dependency-based init system used by Alpine Linux (alternative to systemd) |
+| **APK OVL** | Alpine Package Overlay — tarball persisting packages/config across diskless boots |
+| **IaC** | Infrastructure as Code — managing servers through declarative, version-controlled configs |
+| **Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) |
+| **Caddy** | Web server that automates TLS certificate provisioning and reverse proxying |
+| **DNS-01** | ACME challenge type proving domain ownership via DNS TXT records (no inbound HTTP needed) |
+| **srcdoc** | HTML iframe attribute embedding content directly without a separate URL |
+| **tar** | Tape Archive — utility for bundling files into a single transferable archive |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 02:48 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 03:31 AM EST.*
