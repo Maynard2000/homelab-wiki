@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-13 07:35 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-13 07:37 PM EST · Mode: Continuous Low-Priority Learner
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -24,7 +24,7 @@
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-13 07:29 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-13 07:31 PM EST |
 | Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-13 07:33 PM EST |
-| Orchestrator Ansible & Provisioning Roles | [`02-infrastructure/orchestrator-ansible`](/02-infrastructure/orchestrator-ansible) | 2026-12-13 06:56 PM EST |
+| Orchestrator Ansible & Provisioning Roles | [`02-infrastructure/orchestrator-ansible`](/02-infrastructure/orchestrator-ansible) | 2026-12-13 07:37 PM EST |
 
 ## 03 — Production Services & Pipelines
 *Core homelab services, inference servers, STT/TTS, and wiki.*
