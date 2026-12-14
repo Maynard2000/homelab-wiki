@@ -48,52 +48,53 @@ Each node runs a lightweight Python agent that samples CPU, memory, disk I/O, ne
 
 ### Telemetry Payload Builder (`lab-runner/telemetry_payload.py`)
 
-The `telemetry_payload.py` script in `lab-runner` assembles topology and health data for AI consumption. It pulls from:
+The `build_topology_json()` function assembles a live or cached topology view by merging:
 
 - **`INV_JSON`** — node inventory from the collector API.
-- **`thresholds.json`** (`telemetry_cfg/`) — per-metric scoring thresholds.
-- **`node_metadata.json`** (`telemetry_cfg/`) — role badges, purpose strings, expected services.
-- **`profile_infra.yaml`** (`~/homelab-iac/`) — live service definitions merged into node metadata via `_merged_meta()`.
+- **`THRESH_JSON`** (`telemetry_cfg/thresholds.json`) — scoring thresholds for health evaluation.
+- **`META_JSON`** (`telemetry_cfg/node_metadata.json`) — role badges, purpose strings, and expected services per node.
+- **`profile_infra.yaml`** (`~/homelab-iac/profile_infra.yaml`) — infrastructure profile that augments metadata with defined services from Ansible node declarations.
 
-The `build_topology_json(live=True)` function calls `collect_telemetry()` for real-time data, scores each metric against thresholds via `score_metric`, computes per-node health with `compute_node_health`, and enriches with hardware specs from `hw_profile_loader` and live utilization probes from `live_util_probe`.
+The `_merged_meta()` function overlays `profile_infra.yaml` service definitions onto the base metadata, ensuring expected-services lists stay in sync with the IaC source of truth.
 
 ## Deployment & Wiring
 
-### Ports
+### Ports & Endpoints
 
-| Service | Port | Host |
+| Host | Port | Service |
 |:---|:---|:---|
-| Telemetry Collector API | `8091` | `infra-pi-01` (`192.168.1.110`) |
-| Grafana | `3000` | `infra-pi-01` (`192.168.1.110`) |
-| Caddy Reverse Proxy | `443` | `192.168.1.2` |
+| `infra-pi-01` (`192.168.1.110`) | `:8091` | Telemetry collector API |
+| `infra-pi-01` (`192.168.1.110`) | `:3000` | Grafana dashboards |
+| Caddy (`192.168.1.2`) | `:443` | Reverse proxy → `maynard-homelab.dev` |
 
 ### Hardware & Netboot Notes
 
 - **USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
-- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot archive, ensuring telemetry survives diskless node reboots.
+- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot archive, ensuring telemetry survives diskless reboots.
 
 ### Data Flow Summary
 
-1. Agents on each node POST 30-second averaged metrics to `POST /api/ingest`.
-2. On boot and every 6 hours, agents POST static hardware specs to `POST /api/inventory`.
-3. Raphael workflows and the `homelab-iac` Ansible callback plugin emit annotations via `POST /api/events`.
-4. Grafana reads `telemetry.db` directly (read-only) and renders dashboards behind Caddy at `https://maynard-homelab.dev`.
-5. `lab-runner/telemetry_payload.py` queries the collector API and local config files to build a topology JSON for AI right-sizing analysis.
+1. Agents sample at 2s → average over 30s → `POST /api/ingest` to `infra-pi-01:8091`.
+2. Collector writes to SQLite WAL-mode DB at `/mnt/telemetry-data/telemetry.db`.
+3. Grafana reads the DB directly via `frser-sqlite-datasource`.
+4. Caddy proxies `https://maynard-homelab.dev` → Grafana `:3000`.
+5. Raphael and Ansible callbacks emit events via `POST /api/events` for annotation and AI correlation.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |:---|:---|
-| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without blocking, ideal for telemetry ingestion alongside dashboard reads. |
-| **DMI** | Desktop Management Interface — standardized data exposed by BIOS/UEFI about hardware (system model, board, memory slots). |
-| **UAS** | USB Attached SCSI — a protocol that can cause instability on certain USB-to-SATA bridges; disabled here via kernel quirk. |
-| **xHCI** | eXtensible Host Controller Interface — the modern USB 3.x host controller standard. |
-| **PXE** | Preboot Execution Environment — network booting protocol used for diskless Alpine nodes. |
-| **LBU** | Alpine Linux's `lbu` (lbu = "local backup utility") — manages the diskless overlay so changes persist across reboots. |
-| **VRAM** | Video RAM — dedicated memory on a GPU, monitored for AI workload sizing. |
-| **TLA** | Three-Letter Acronym — shorthand term used throughout this wiki for quick reference. |
-| **Hub-and-Spoke** | Architecture where all nodes (spokes) report to a central server (hub), simplifying collection and query. |
-| **Rolling Average** | A metric computed over a sliding time window (here, 30 seconds) to smooth out spikes and reduce storage overhead. |
+| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database. |
+| **DMI** | Desktop Management Interface — standardized hardware identification data (motherboard, BIOS, system info) exposed by firmware. |
+| **UAS** | USB Attached SCSI — a protocol enabling command queuing over USB for faster storage; disabled here via quirk to avoid resets. |
+| **xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard (Intel). |
+| **PXE** | Preboot Execution Environment — network booting protocol used for diskless node provisioning. |
+| **LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the diskless overlay by packaging changes into the boot archive. |
+| **IaC** | Infrastructure as Code — declarative configuration (e.g., Ansible, YAML) treated as the source of truth for system state. |
+| **VRAM** | Video RAM — memory dedicated to GPU workloads; tracked here for AI right-sizing decisions. |
+| **TLA** | Three-Letter Acronym — shorthand abbreviation like WAL, DMI, or PXE. |
+| **Rolling Average** | A statistical mean computed over a sliding time window (here, 30 seconds) to smooth out instantaneous spikes. |
+| **Hub-and-Spoke** | A topology where all agents (spokes) report to a central server (hub), simplifying collection and storage.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 01:23 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 02:08 AM EST.*
