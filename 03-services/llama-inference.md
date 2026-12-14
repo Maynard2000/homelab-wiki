@@ -77,7 +77,7 @@ This design ensures that simple queries are handled efficiently while complex ta
 |---------|-------|
 | LLM_HOST | `127.0.0.1` |
 | LLM_PORT | `8080` |
-| MODEL | `qwen4-35b-a3b-ud-iq4_xs` |
+| MODEL | `qwen2.5-coder-7b` |
 | ORIN_NANO_MODEL | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 | ORIN_HOST | `192.168.1.128` |
 | ORIN_NANO_HOST | `192.168.1.116` |
@@ -91,7 +91,8 @@ This design ensures that simple queries are handled efficiently while complex ta
 | SSH_KEY_PATH | `<redacted>` |
 | PXE_HOST | `127.0.0.1` |
 | PXE_HTTP_PORT | `8081` |
-| MAPPER_URL | `http://192.168.1.116:8
+| MAPPER_URL | `http://192.168.1.116:8003` |
+|
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:46 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 09:28 PM EST.*
