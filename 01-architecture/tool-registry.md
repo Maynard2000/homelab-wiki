@@ -66,35 +66,30 @@ def classify_tier(prompt: str) -> str:
 
 ### Wiki & RAG Toolchain
 
-The Wiki & RAG Toolchain (`lab-runner/tools/`) includes modules for:
+The Wiki & RAG Toolchain is responsible for generating wiki pages, indexing RAG data, and discovering tools. These components are crucial for providing context and enabling tool lookups.
 
-- **Wiki Page Generation**: Automatically generates wiki pages based on user queries.
-- **RAG Indexing**: Builds a Retrieval-Augmented Generation (RAG) index for efficient knowledge retrieval.
-- **Tool Discovery**: Identifies and lists available tools within the homelab.
-
-These modules ensure that the appropriate context is available for each request, enhancing the accuracy and relevance of the responses.
+- **Wiki Page Generation**: Generates dynamic wiki pages based on user queries.
+- **RAG Indexing**: Indexes RAG data for efficient retrieval.
+- **Tool Discovery**: Discovers and lists available tools within the homelab.
 
 ## Deployment/Wiring
 
 ### Ports
 
-- **Router Triage**: Uses port `8080` for HTTP requests.
-- **Wiki & RAG Toolchain**: Uses port `8081` for HTTP requests.
+- **Router Triage**: Listens on port `8080` for incoming requests.
+- **Wiki & RAG Toolchain**: Listens on port `8081` for API calls.
 
 ### Systemd Services
 
-To deploy and manage the Raphael Tool Registry, you can use the following systemd services:
-
-#### Router Triage Service
+To deploy and manage the services, systemd services are used:
 
 ```ini
+# /etc/systemd/system/router_triage.service
 [Unit]
-Description=Raphael Router Triage Service
+Description=Router Triage Service
 After=network.target
 
 [Service]
-User=raphael
-Group=raphael
 ExecStart=/usr/bin/python3 /path/to/router_triage.py
 Restart=always
 
@@ -102,16 +97,13 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-#### Wiki & RAG Toolchain Service
-
 ```ini
+# /etc/systemd/system/wiki_rag_toolchain.service
 [Unit]
-Description=Raphael Wiki & RAG Toolchain Service
+Description=Wiki & RAG Toolchain Service
 After=network.target
 
 [Service]
-User=raphael
-Group=raphael
 ExecStart=/usr/bin/python3 /path/to/wiki_rag_toolchain.py
 Restart=always
 
@@ -121,79 +113,57 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-To automate the deployment and configuration of the Raphael Tool Registry, you can use Ansible playbooks:
-
-#### Router Triage Playbook
+Ansible playbooks are used for deployment and configuration:
 
 ```yaml
+# deploy.yml
 ---
-- name: Deploy Raphael Router Triage
+- name: Deploy Raphael Tool Registry
   hosts: homelab
-  become: yes
   tasks:
-    - name: Install Python dependencies
-      pip:
+    - name: Install dependencies
+      apt:
         name:
-          - urllib
-          - json
+          - python3
+          - python3-pip
         state: present
 
-    - name: Copy router_triage.py to /path/to/
+    - name: Copy router_triage.py
       copy:
-        src: router_triage.py
-        dest: /path/to/router_triage.py
-        owner: raphael
-        group: raphael
+        src: /path/to/router_triage.py
+        dest: /usr/bin/router_triage.py
         mode: '0755'
 
-    - name: Start router_triage service
+    - name: Copy wiki_rag_toolchain.py
+      copy:
+        src: /path/to/wiki_rag_toolchain.py
+        dest: /usr/bin/wiki_rag_toolchain.py
+        mode: '0755'
+
+    - name: Enable and start router_triage service
       systemd:
         name: router_triage
-        state: started
         enabled: yes
-```
+        state: started
 
-#### Wiki & RAG Toolchain Playbook
-
-```yaml
----
-- name: Deploy Raphael Wiki & RAG Toolchain
-  hosts: homelab
-  become: yes
-  tasks:
-    - name: Install Python dependencies
-      pip:
-        name:
-          - urllib
-          - json
-        state: present
-
-    - name: Copy wiki_rag_toolchain.py to /path/to/
-      copy:
-        src: wiki_rag_toolchain.py
-        dest: /path/to/wiki_rag_toolchain.py
-        owner: raphael
-        group: raphael
-        mode: '0755'
-
-    - name: Start wiki_rag_toolchain service
+    - name: Enable and start wiki_rag_toolchain service
       systemd:
         name: wiki_rag_toolchain
-        state: started
         enabled: yes
+        state: started
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **CHAT**: Conversational AI, typically used for simple, multi-step planning.
-- **CODE**: Code-related queries, including single-file scripts, shell commands, and tool lookups.
-- **STRATEGY**: High-level planning and architecture-related queries.
+- **CHAT**: Conversational AI, typically used for simple queries and responses.
+- **CODE**: Code-related queries, often involving scripts, shell commands, and tool lookups.
+- **STRATEGY**: High-level planning and architecture-related queries, typically requiring more complex processing.
 - **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve the quality of responses.
-- **Qwen2.5-3b-Instruct**: A small local model used for ambiguous cases in the router triage.
-- **14B-Class Model**: A powerful model capable of handling complex code-related queries.
-- **32B/35B-Class Model**: A high-capacity model suitable for strategic planning and architecture.
-- **Ansible**: An automation tool used for deploying and managing the Raphael Tool Registry.
-- **Systemd**: A system and service manager used to manage the deployment and configuration of the Raphael Tool Registry.
+- **Qwen2.5-3b-Instruct**: A small local model used for fallback classification in ambiguous cases.
+- **14B-Class Model**: A larger model capable of handling more complex code-related queries.
+- **32B/35B-Class Model**: An even larger model suitable for high-level strategic planning and architecture-related queries.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:36 PM EST.*
