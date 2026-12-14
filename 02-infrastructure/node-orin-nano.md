@@ -39,54 +39,105 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael STT | 8001 | `raphael-stt.service` |
 | Raphael RAG | 8002 | `raphael-rag.service` |
 | Raphael Mapper | 8003 | `raphael-mapper.service` |
+| OtterWiki | 8080 | `otterwiki.service` |
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
-| OtterWiki | 8080 | `otterwiki.service` |
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+### Loaded Models
 
-### Ports
+The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on edge hardware.
 
-| Service | Port | Description |
+### Directory Layout
+
+The deploy playbook establishes the following structure on NVMe storage:
+
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT & TTS sidecars root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS model & voices |
+| `/opt/raphael-rag/` | RAG API root |
+| `/opt/raphael-rag/qdrant_storage/` | Qdrant vector data |
+| `/opt/raphael-rag/cache/` | RAG cache layer |
+
+All directories are owned by user `maynard`.
+
+### Python Environment
+
+An isolated virtualenv at `/opt/raphael-multimodal/venv` hosts the ML inference stack:
+
+- **faster-whisper** — optimized Whisper inference (model: `small.en`, compute type: `int8`)
+- **kokoro-onnx** + **onnxruntime** — Kokoro-82M TTS via ONNX
+- **FastAPI** + **Uvicorn** — async HTTP serving
+- **soundfile**, **numpy** — audio I/O and numerical ops
+
+System dependencies installed via apt: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+
+### TTS DSP Tuning
+
+The Kokoro TTS sidecar uses a custom DSP parameter file (`raphael_dsp.json`) with mathematically fitted values:
+
+| Parameter | Value |
+|---|---|
+| Pitch lift | 1.08 |
+| Pre-emphasis | 0.085 |
+| Stereo width | 6.8 ms |
+| MSE loss | 0.20101 |
+
+Three-tap filter at 8.0, 15.5, and 24.0 ms with gains 0.315, 0.2163, and 0.1275.
+
+## Deployment & Wiring
+
+### Ansible Playbooks
+
+Two primary playbooks target orin-nano:
+
+1. **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG, Qdrant). Installs system packages, creates directory structure, builds the Python venv, copies Kokoro model artifacts from `ai-master`, and writes server scripts.
+
+2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service (port 8003).
+
+Both playbooks run with `become: true` (sudo) and target `hosts: orin-nano`.
+
+### Port Map
+
+| Port | Service | Protocol |
 |---|---|---|
-| NFS Server | 2049 | Network File System (NFS) for file sharing. |
-| Qdrant | 6333 | Vector database for storing and querying embeddings. |
-| Raphael STT | 8001 | Speech-to-Text (STT) service for voice input. |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
-| Raphael Mapper | 8003 | Mapper service for managing and routing requests. |
-| Raphael Router | 8085 | Router service for high-speed routing of requests. |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service for generating voice output. |
-| OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
+| 2049 | NFS | TCP/UDP |
+| 6333 | Qdrant | HTTP |
+| 8001 | Raphael STT | HTTP |
+| 8002 | Raphael RAG | HTTP |
+| 8003 | Raphael Mapper | HTTP |
+| 8080 | OtterWiki | HTTP |
+| 8085 | Raphael Router | HTTP |
+| 8880 | Raphael TTS | HTTP |
 
-### systemd
+### Systemd Units
 
-All services are managed via systemd units. Here are some key units:
+Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-rag.service`, etc.), all in `enabled` state. The node's status block confirms **drift: none** — defined intent matches detected reality exactly.
 
-- `nfs-kernel-server.service`: Manages the NFS server.
-- `qdrant.service`: Manages the Qdrant vector database.
-- `raphael-stt.service`: Manages the Raphael STT service.
-- `raphael-rag.service`: Manages the Raphael RAG service.
-- `raphael-mapper.service`: Manages the Raphael Mapper service.
-- `raphael-router.service`: Manages the Raphael Router service.
-- `raphael-tts.service`: Manages the Raphael TTS service.
-- `otterwiki.service`: Manages the OtterWiki service.
+### Pipeline Position
 
-### Playbooks
+orin-nano is the **entry point** of the Raphael request pipeline:
 
-Playbooks are used for automating the deployment and configuration of services on the orin-nano. Here are some key playbooks:
-
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on the orin-nano.
+1. Voice input arrives → STT (port 8001) transcribes via Whisper-small
+2. Router (port 8085) triages with Qwen2.5-3B for fast intent classification
+3. RAG (port 8002) retrieves context from Qdrant (port 6333)
+4. Heavy reasoning is forwarded to tier-1 (`maynard`) or tier-2 (`agx-orin`)
+5. TTS (port 8880) synthesizes the response via Kokoro-82M
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
-- **Qdrant**: A vector database that allows efficient storage and querying of embeddings.
-- **STT (Speech-to-Text)**: A technology that converts spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generative models to produce context-aware responses.
-- **TTS (Text-to-Speech)**: A technology that converts text into spoken language.
-- **OtterWiki**: A wiki service for documentation and knowledge management.
-- **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
+| Term | Definition |
+|---|---|
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, filters, emphasis) |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
+| **GGUF** | A quantized model file format optimized for llama.cpp inference |
+| **MSE** | Mean Squared Error — a loss metric measuring average squared difference between predicted and actual values |
+| **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
+| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference |
+| **RAG** | Retrieval-Augmented Generation — a technique that fetches relevant context from a vector DB before generating a response |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:54 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 10:47 PM EST.*
