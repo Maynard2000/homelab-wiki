@@ -48,7 +48,7 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Configures DHCP options for PXE boot.
 - Sets TFTP root directory to `/opt/infra/pxe`
 
-**`05-raphael-dns.conf`** — Custom DNS records:
+**`05-raphael-dns.conf`** — Custom DNS records for the Raphael web runner:
 - Maps `raphael.home` to the node's IP address.
 
 ### Caddy Configuration
@@ -75,30 +75,18 @@ An autossh tunnel is set up to provide secure access to the Raphael web runner o
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The main playbook `pihole.yml` is located at `~/homelab-iac/playbooks/pihole.yml`. It includes tasks for installing required packages, configuring DNS, setting up Caddy, and managing the autossh tunnel.
-
-### Example Playbook Task
-
-```yaml
-- name: Install required packages
-  ansible.builtin.apt:
-    name:
-      - autossh
-      - caddy
-      - dnsmasq
-    state: present
-```
+The `pihole.yml` playbook is used to configure the `pihole` node. It includes tasks to install required packages, configure DNS, set up dnsmasq drop-in files, and configure Caddy and autossh.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL**: The Fast Lightweight DNS sinkhole engine used by Pi-hole for ad-blocking.
-- **Caddy**: A modern, open-source web server that automates the setup and management of HTTPS.
+- **Pi-hole FTL**: The Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests.
+- **Caddy**: A modern, open-source web server that simplifies HTTP services.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **autossh**: A utility for automatically restarting SSH sessions and tunnels.
+- **autossh**: A utility that maintains an SSH connection over a potentially unstable network.
 - **FQDN**: Fully Qualified Domain Name, a unique name for a host on the internet.
-- **TFTP**: Trivial File Transfer Protocol, used for transferring files between hosts on a network.
-- **DHCP**: Dynamic Host Configuration Protocol, used to automatically assign IP addresses to devices on a network.
-- **PXE**: Preboot Execution Environment, a standard for booting computers over a network.
+- **TFTP**: Trivial File Transfer Protocol, a simple protocol used for transferring files between hosts on a network.
+- **DHCP**: Dynamic Host Configuration Protocol, a network protocol used to automatically assign IP addresses to devices on a network.
+- **MAC Address**: Media Access Control address, a unique identifier assigned to each network interface controller (NIC) for use as a network address in communications within a network segment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:46 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:27 PM EST.*
