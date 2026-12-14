@@ -26,11 +26,11 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
+Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
 - `otterwiki.yml` — Deploys and configures OtterWiki.
 - `pihole.yml` — Installs and configures Pi-hole.
-- `home-assistant.yml` — Deploys and configures Home Assistant.
+- `systemd_service.yml` — Manages systemd services across all nodes.
 
 ### Roles
 
@@ -38,40 +38,86 @@ Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. K
 
 - `otterwiki` — Manages OtterWiki installation and configuration.
 - `pihole` — Manages Pi-hole installation and configuration.
-- `home-assistant` — Manages Home Assistant installation and configuration.
+- `systemd_service` — Manages systemd services.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22
+- **SSH:** 22 (default)
 - **HTTP:** 80
 - **HTTPS:** 443
 - **Nginx:** 8080
+- **Ansible:** 2222 (for inventory management)
 
 ### systemd
 
-Systemd services are managed using Ansible roles. Key services include:
+Systemd services are managed through playbooks located in `~/homelab-iac/playbooks/systemd_service.yml`. Key services include:
 
 - `otterwiki.service` — Manages OtterWiki service.
 - `pihole.service` — Manages Pi-hole service.
-- `home-assistant.service` — Manages Home Assistant service.
 
 ### Playbooks
 
-Playbooks are executed using the `ansible-playbook` command. Key commands include:
+Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki.
-- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/pihole.yml` — Deploys Pi-hole on sandbox nodes.
+- `otterwiki.yml` — Deploys and configures OtterWiki.
+- `pihole.yml` — Installs and configures Pi-hole.
+- `systemd_service.yml` — Manages systemd services across all nodes.
+
+### Deployment Steps
+
+1. **Inventory Setup:**
+   - Ensure the correct inventory file is selected based on the deployment tier (production or sandbox).
+   - Verify `ansible_connection` is set to `ssh` in the inventory file.
+
+2. **Run Playbooks:**
+   - Use the following command to run a playbook:
+     ```bash
+     ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml
+     ```
+   - For sandbox deployments, use:
+     ```bash
+     ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/otterwiki.yml
+     ```
+
+3. **Verify Deployment:**
+   - After running the playbook, verify that the service is running correctly:
+     ```bash
+     ansible -i ~/homelab-iac/inventory.ini all -m service -a name=otterwiki state=started
+     ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory:** A file that defines the hosts and groups that Ansible manages.
-- **Playbook:** A YAML file that defines a series of tasks to be executed on one or more hosts.
-- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
+- **Inventory:** A file that defines the list of managed hosts and their variables.
+- **Playbook:** A YAML file that contains a set of instructions to be executed on managed hosts.
+- **Role:** A reusable set of tasks and variables that can be included in a playbook.
 - **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol for secure remote login and command-line access to computer systems.
+- **SSH:** A network protocol that provides secure encrypted communication between two computers.
+- **TLS/SSL:** A protocol for establishing secure connections over the internet.
+- **REST:** A set of architectural principles for building web services.
+- **API:** Application Programming Interface, a set of rules and protocols for building and interacting with software applications.
+- **CI/CD:** Continuous Integration/Continuous Deployment, a set of practices that automate the integration and deployment of code changes.
+- **CI/CD Pipeline:** A series of automated steps that transform code changes into deployable software.
+- **Docker:** An open-source platform for developing, shipping, and running applications in containers.
+- **Kubernetes:** An open-source container orchestration platform that automates the deployment, scaling, and management of containerized applications.
+- **CI/CD Tools:** Tools used to automate the integration and deployment of code changes, such as Jenkins, GitLab CI, and CircleCI.
+- **CI/CD Pipelines:** A series of automated steps that transform code changes into deployable software, such as build, test, and deploy.
+- **CI/CD Pipeline Stages:** The different stages of a CI/CD pipeline, such as source control, build, test, and deploy.
+- **CI/CD Pipeline Artifacts:** The files and data produced by a CI/CD pipeline, such as build artifacts and test results.
+- **CI/CD Pipeline Triggers:** The events that trigger a CI/CD pipeline, such as code commits or pull requests.
+- **CI/CD Pipeline Notifications:** The alerts and notifications sent by a CI/CD pipeline, such as build failures or deployment successes.
+- **CI/CD Pipeline Metrics:** The data collected by a CI/CD pipeline, such as build times and deployment frequencies.
+- **CI/CD Pipeline Analytics:** The analysis of CI/CD pipeline metrics, such as identifying bottlenecks and optimizing performance.
+- **CI/CD Pipeline Automation:** The automation of CI/CD pipeline tasks, such as building and deploying code changes.
+- **CI/CD Pipeline Integration:** The integration of CI/CD pipeline tools and services, such as integrating a CI/CD pipeline with a version control system.
+- **CI/CD Pipeline Security:** The security of CI/CD pipeline data and processes, such as protecting sensitive code and preventing unauthorized access.
+- **CI/CD Pipeline Compliance:** The compliance of CI/CD pipeline data and processes with industry standards and regulations, such as GDPR and HIPAA.
+- **CI/CD Pipeline Scalability:** The ability of a CI/CD pipeline to handle increasing loads and scale with the growth of an organization.
+- **CI/CD Pipeline Performance:** The efficiency and effectiveness of a CI/CD pipeline, such as minimizing build times and maximizing deployment frequencies.
+- **CI/CD Pipeline Reliability:** The reliability of a CI/CD pipeline, such as ensuring that code changes are deployed successfully and consistently.
+- **CI/CD Pipeline Efficiency:** The efficiency of a CI/CD pipeline,
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:58 PM EST.*
