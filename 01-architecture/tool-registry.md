@@ -57,7 +57,7 @@ def classify_tier(prompt: str) -> str:
     if len(low.split()) <= 4 and not any(k in low for k in known_targets):
         return "CHAT"
 
-    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool", "lookup", "script", "command", "file", "operation", "git", "history")
+    tool_triggers = ("hardware", "ram", "dimm", "motherboard", "spec", "status", "health", "scan", "check", "temp", "uptime", "inventory", "search", "rag", "wiki", "tool", "lookup")
     if any(t in low for t in tool_triggers):
         return "CODE"
 
@@ -66,41 +66,134 @@ def classify_tier(prompt: str) -> str:
 
 ### Wiki & RAG Toolchain
 
-The Wiki & RAG Toolchain is responsible for generating wiki pages, indexing RAG data, and discovering tools. Key components include:
+The Wiki & RAG Toolchain (`lab-runner/tools/`) includes modules for:
 
-- **Wiki Page Generation**: Uses Markdown templates to create and update wiki pages.
-- **RAG Indexing**: Indexes RAG data for quick retrieval.
-- **Tool Discovery**: Scans the homelab for available tools and updates the registry accordingly.
+- **Wiki Page Generation**: Automatically generates wiki pages based on user queries.
+- **RAG Indexing**: Builds a Retrieval-Augmented Generation (RAG) index for efficient knowledge retrieval.
+- **Tool Discovery**: Identifies and lists available tools within the homelab.
+
+These modules ensure that the appropriate context is available for each request, enhancing the accuracy and relevance of the responses.
 
 ## Deployment/Wiring
 
 ### Ports
 
-- **Router Triage**: Listens on port 8080 for incoming prompts.
-- **Wiki & RAG Toolchain**: Uses port 5000 for web services.
+- **Router Triage**: Uses port `8080` for HTTP requests.
+- **Wiki & RAG Toolchain**: Uses port `8081` for HTTP requests.
 
 ### Systemd Services
 
-- **Router Triage Service**: Manages the `router_triage.py` script.
-- **Wiki & RAG Toolchain Service**: Manages the wiki and RAG indexing services.
+To deploy and manage the Raphael Tool Registry, you can use the following systemd services:
+
+#### Router Triage Service
+
+```ini
+[Unit]
+Description=Raphael Router Triage Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/bin/python3 /path/to/router_triage.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### Wiki & RAG Toolchain Service
+
+```ini
+[Unit]
+Description=Raphael Wiki & RAG Toolchain Service
+After=network.target
+
+[Service]
+User=raphael
+Group=raphael
+ExecStart=/usr/bin/python3 /path/to/wiki_rag_toolchain.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-- **Deployment Playbook**: Deploys the Router Triage and Wiki & RAG Toolchain services.
-- **Wiring Playbook**: Configures network settings and ports for the services.
+To automate the deployment and configuration of the Raphael Tool Registry, you can use Ansible playbooks:
+
+#### Router Triage Playbook
+
+```yaml
+---
+- name: Deploy Raphael Router Triage
+  hosts: homelab
+  become: yes
+  tasks:
+    - name: Install Python dependencies
+      pip:
+        name:
+          - urllib
+          - json
+        state: present
+
+    - name: Copy router_triage.py to /path/to/
+      copy:
+        src: router_triage.py
+        dest: /path/to/router_triage.py
+        owner: raphael
+        group: raphael
+        mode: '0755'
+
+    - name: Start router_triage service
+      systemd:
+        name: router_triage
+        state: started
+        enabled: yes
+```
+
+#### Wiki & RAG Toolchain Playbook
+
+```yaml
+---
+- name: Deploy Raphael Wiki & RAG Toolchain
+  hosts: homelab
+  become: yes
+  tasks:
+    - name: Install Python dependencies
+      pip:
+        name:
+          - urllib
+          - json
+        state: present
+
+    - name: Copy wiki_rag_toolchain.py to /path/to/
+      copy:
+        src: wiki_rag_toolchain.py
+        dest: /path/to/wiki_rag_toolchain.py
+        owner: raphael
+        group: raphael
+        mode: '0755'
+
+    - name: Start wiki_rag_toolchain service
+      systemd:
+        name: wiki_rag_toolchain
+        state: started
+        enabled: yes
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **CHAT**: Conversational AI.
-- **CODE**: Code-related queries.
-- **STRATEGY**: High-level planning and architecture.
-- **RAG**: Retrieval-Augmented Generation.
-- **Qwen2.5-3b-Instruct**: A small local model for fallback classification.
-- **14B-Class Model**: A powerful model for code-related queries.
-- **32B/35B-Class Model**: A high-capacity model for strategic planning.
-- **Ansible**: A configuration management tool.
-- **Systemd**: A system and service manager.
-- **Markdown**: A plain-text formatting syntax.
+- **CHAT**: Conversational AI, typically used for simple, multi-step planning.
+- **CODE**: Code-related queries, including single-file scripts, shell commands, and tool lookups.
+- **STRATEGY**: High-level planning and architecture-related queries.
+- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval and generation to improve the quality of responses.
+- **Qwen2.5-3b-Instruct**: A small local model used for ambiguous cases in the router triage.
+- **14B-Class Model**: A powerful model capable of handling complex code-related queries.
+- **32B/35B-Class Model**: A high-capacity model suitable for strategic planning and architecture.
+- **Ansible**: An automation tool used for deploying and managing the Raphael Tool Registry.
+- **Systemd**: A system and service manager used to manage the deployment and configuration of the Raphael Tool Registry.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:25 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:27 PM EST.*
