@@ -33,15 +33,15 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to run in Docker and listens on port `80`. It routes requests to the correct backend based on the `Host` header. The configuration is managed via an Ansible playbook, which ensures that Caddy is always up-to-date with the latest settings.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and is managed by systemd.
 
 ### Tailscale
 
-Tailscale is used for secure remote access. An **autossh** tunnel is set up to forward port `8090` to the Raphael web runner on ai-master. This allows for secure access to the web runner from anywhere with a Tailscale account.
+Tailscale is used for encrypted mesh networking. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
 
 ### dnsmasq
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that only non-Raspberry Pi devices can boot from the network.
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This is done through drop-ins in the dnsmasq configuration.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -49,26 +49,33 @@ dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excl
 
 - **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
 - **Caddy**: 80 (HTTP)
-- **Tailscale**: 41641 (Tailscale control plane)
+- **Tailscale**: 4164 (Tailscale control plane)
 - **Autossh**: 8090 (forwarded to Raphael web runner)
 
 ### systemd
 
-Systemd services are used to manage the components of the networking stack. For example, the `pihole.service` ensures that Pi-hole is running, and the `caddy.service` ensures that Caddy is running and listening on port `80`.
+- **Pi-hole**: `pihole.service`
+- **Caddy**: `caddy.service`
+- **Tailscale**: `tailscaled.service`
+- **Autossh**: `raphael-tunnel.service`
 
 ### Playbooks
 
-Ansible playbooks are used to deploy and configure the components of the networking stack. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `tailscale.yml` playbook configures Tailscale, and the `autossh.yml` playbook configures the autossh tunnel.
+The deployment is managed using Ansible playbooks. The main playbook is `pihole.yml`, which includes tasks for installing required packages, configuring Pi-hole, setting up Caddy, Tailscale, and autossh tunnels.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **DNS**: Domain Name System — a hierarchical and decentralized naming system for computers, services, or any resource connected to the Internet or a private network.
+- **Pi-hole**: A network-wide ad-blocking DNS sinkhole.
 - **Caddy**: A modern, open-source web server with automatic HTTPS.
-- **Tailscale**: A network tool that provides encrypted mesh networking.
+- **Tailscale**: A private network built on top of UDP.
 - **Autossh**: A utility for automatically restarting SSH sessions and tunnels.
-- **DHCP**: Dynamic Host Configuration Protocol — a network protocol used to assign IP addresses to devices on a network.
-- **PXE**: Preboot Execution Environment — a specification for booting computers over a network.
-- **MAC**: Media Access Control — a unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
+- **DNS**: Domain Name System, translating human-readable domain names into IP addresses.
+- **HTTP**: Hypertext Transfer Protocol, the protocol used for transmitting data on the web.
+- **HTTPS**: Hypertext Transfer Protocol Secure, an extension of HTTP that provides encrypted communication.
+- **MAC**: Media Access Control, a unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
+- **PXE**: Preboot Execution Environment, a network boot protocol that allows a computer to boot from a network server.
+- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access to computers.
+- **TFTP**: Trivial File Transfer Protocol, a simple file transfer protocol used for booting and configuration purposes.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:25 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:06 PM EST.*
