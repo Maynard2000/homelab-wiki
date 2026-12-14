@@ -24,7 +24,7 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Drift Detection Logic
 
-The `lab-runner` tooling reads the cluster state and compares each node's **defined** roles and services against **detected** roles and services. The comparison is straightforward:
+The `lab-runner` tooling reads the cluster node registry and compares each node's **defined** roles and services against their **detected** counterparts. The logic is straightforward:
 
 ```python
 drift = "DRIFT" if (
@@ -39,78 +39,92 @@ Each node produces a status line like:
 - ai-master [SYNCED]: defined_roles=[control-plane], detected_roles=[control-plane], future_roles=[]
 ```
 
-This feeds into the Raphael system prompt via `build_system_prompt()`, giving the AI real-time awareness of cluster state. The `lab-runner` registry (`REGISTRY`) is reloaded on demand via `reload_registry()`, and individual tools can be filtered through the `only_tools` parameter.
+This feeds into the Raphael system prompt builder (`build_system_prompt`), giving the AI real-time awareness of cluster state before executing any provisioning action.
 
-### Key Files
+### Key Configuration Files
 
 | File | Purpose |
 |:---|:---|
-| `inventory.json` | Hostname → IP mapping, connection details |
+| `inventory.json` | Hostname → IP mapping, SSH connection details |
 | `profile_infra.yaml` | Role slots, service assignments, infra profiles |
-| `ARCHITECTURE.md` | Canonical architecture reference |
-| `lab-runner/tools/__init__.py` | Drift detection, system prompt builder |
-| `lab-runner/SKILLS.md` | Skill definitions referencing `profile_infra.yaml` |
+| `ARCHITECTURE.md` | Canonical architecture documentation |
+| `lab-runner/tools/__init__.py` | Drift detection & system prompt builder |
 
-### Dynamic Address Resolution
+### Address Resolution
 
-Addresses are never hardcoded. Playbooks reference variables like `${INVENTORY.ai-master.ip}`, which resolve at runtime from `inventory.json`. This means IP changes (DHCP renewals, re-addressing) require updating only the inventory file — no playbook edits needed.
+All node addresses use variable interpolation rather than hardcoded values. For example:
 
-### Stateless Controller Principle
+- `${INVENTORY.ai-master.ip}` resolves to the control plane's live IP.
+- `${INVENTORY.orin-nano.ip}` resolves to the sensory hub's address.
 
-The `ai-master` node runs `raphael-web` and the Ansible controller but is deliberately kept free of heavy workloads. This separation ensures that provisioning operations are never competing for resources with inference or storage tasks, and that the control plane remains responsive even during large-scale reconfiguration.
+This pattern ensures that IP changes (DHCP renewals, network reconfiguration) propagate automatically without playbook edits.
+
+### Service Assignments by Node
+
+| Hostname | Services |
+|:---|:---|
+| `ai-master` | `raphael-web`, Ansible controller |
+| `orin-nano` | `raphael-router`, `raphael-stt`, `raphael-tts`, `raphael-rag`, Qdrant, OtterWiki, NFS |
+| `maynard-Z170N-Gaming-5` | `llama-server` (fast inference) |
+| `agx-orin` | `llama-server` (deep reasoning), Qdrant/RAG mirror |
 
 ## Deployment & Wiring
 
 ### Ansible Execution Model
 
-All infrastructure changes flow through explicit Ansible playbook runs. The system enforces a **no automatic halt** policy — meaning if a playbook detects an issue mid-run, it does not silently stop. Instead, it surfaces the problem and requires operator intervention or explicit approval to proceed. This prevents partial-state corruption where some nodes are updated and others are left behind.
+The Ansible controller runs exclusively on `ai-master`. Playbooks target remote nodes via SSH using credentials and addresses resolved from `inventory.json`. The execution flow follows a strict approval gate:
 
-### Playbook Flow
+1. **State evaluation** — `lab-runner` reads the node registry, computes drift status.
+2. **Prompt injection** — Drift results are injected into the Raphael system prompt via `build_system_prompt()`.
+3. **Explicit approval** — No playbook executes without human confirmation. The system never auto-halts or auto-applies.
+4. **Playbook run** — Approved playbooks execute against targeted nodes using the resolved inventory.
 
-1. **Inventory load** — Ansible reads `inventory.json` to discover all target hosts and their connection parameters.
-2. **Profile resolution** — `profile_infra.yaml` is parsed to determine which roles and services each node should carry.
-3. **Drift check** — The `lab-runner` comparison logic evaluates defined vs. detected state across all nodes.
-4. **Role application** — Playbooks apply only the deltas needed to move from detected state to defined state.
-5. **Verification** — Post-run, detected state is re-evaluated to confirm `SYNCED` status.
+### Tool Registry
 
-### Service Assignments by Node
+The `lab-runner` maintains a **tool registry** (`REGISTRY`) that maps tool names to metadata and descriptions. The `build_system_prompt()` function accepts an optional `only_tools` filter to restrict which tools are exposed in a given context:
 
-| Hostname | Key Services |
-|:---|:---|
-| `ai-master` | `raphael-web`, Ansible controller |
-| `orin-nano` | `raphael-router`, `raphael-stt`, `raphael-tts`, `raphael-rag`, Qdrant, OtterWiki, NFS |
-| `maynard-Z170N-Gaming-5` | `llama-server` (fast inference) |
-| `agx-orin` | `llama-server` (deep reasoning), Qdrant/RAG mirror, vision/ML |
+```python
+def build_system_prompt(only_tools: list[str] | None = None) -> str:
+    items = sorted((k, v) for k, v in REGISTRY.items() if not only_tools or k in only_tools)
+```
 
-### Integration with Raphael
+This allows selective tool exposure — for example, provisioning tools can be loaded only when infrastructure work is needed, reducing prompt noise during normal operation.
 
-The `lab-runner` tools are registered in a central `REGISTRY` and exposed to the Raphael AI through `build_system_prompt()`. This allows the AI to query cluster state, understand drift conditions, and reason about infrastructure changes — all grounded in the same `inventory.json` and `profile_infra.yaml` that Ansible uses. The `SKILLS.md` file references `profile_infra.yaml` directly, ensuring skill definitions stay in sync with infrastructure profiles.
+### Registry Reload
 
-### Operational Notes
+The `reload_registry()` function is called at module import time, ensuring the tool registry is always current when the `lab-runner` is invoked. This prevents stale tool definitions from persisting across sessions.
 
-- **No hardcoded IPs anywhere.** All references use `${INVENTORY.<hostname>.ip}` variable syntax.
-- **Drift is informational, not blocking.** A `DRIFT` status triggers awareness but does not halt operations.
-- **The `lab-runner` registry reloads on demand**, so tool additions or changes take effect without restarting the control plane.
-- **Future roles** are tracked per node, allowing planned migrations to be encoded before actual service deployment.
+### Profile Infrastructure
+
+The `profile_infra.yaml` file defines the authoritative role-to-node mapping. Each node entry contains:
+
+- **`roles`** — with `defined`, `detected`, and `future` sub-keys.
+- **`services`** — with the same three-state structure.
+
+This structure directly feeds the drift detection logic and ensures that role assignments remain auditable and reversible.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |:---|:---|
-| **Ansible** | An open-source automation tool that configures and manages remote servers using declarative YAML playbooks. |
+| **Ansible** | An open-source automation tool that configures and manages remote servers using declarative YAML playbooks over SSH. |
 | **IaC** | Infrastructure as Code — managing servers and networks through machine-readable definition files rather than manual processes. |
-| **RAG** | Retrieval-Augmented Generation — an AI technique where the model fetches relevant documents before generating a response, improving accuracy. |
-| **NFS** | Network File System — a protocol allowing a machine to access files over a network as if they were local. |
-| **STT** | Speech-to-Text — converting spoken audio into written text. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an AI model fetches relevant documents before answering, improving accuracy. |
+| **NFS** | Network File System — a protocol allowing one machine to share files/directories with other machines over the network. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (e.g., Whisper). |
 | **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, widely used for AI inference. |
-| **ML** | Machine Learning — a subset of AI where systems learn patterns from data rather than following explicit rules. |
-| **DRIFT** | A status flag indicating that a node's defined configuration does not match its actually detected configuration. |
-| **SYNCED** | A status flag indicating that a node's defined and detected configurations match. |
-| **Cluster 3-State Model** | An architecture pattern where each node tracks three states: what roles are *defined* (intended), what roles are *detected* (actual), and what roles are *future* (planned). |
-| **REGISTRY** | A central dictionary in `lab-runner` that maps tool names to their metadata and descriptions, used to build the AI's system prompt. |
-| **Playbook** | An Ansible file (YAML) that defines a set of tasks to execute on target hosts. |
-| **Stateless Controller
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, used here for AI inference. |
+| **SSH** | Secure Shell — a protocol for encrypted remote login and command execution between machines. |
+| **YAML** | Yet Another Markup Language — a human-readable data format used extensively in Ansible playbooks and configs. |
+| **Drift** | A state mismatch where what a node *should* be configured as (defined) differs from what it *actually* is (detected). |
+| **SYNCED** | The opposite of drift — defined and detected states match, meaning the node is in its expected configuration. |
+| **Cluster 3-State Model** | The pattern of tracking each node's `defined`, `detected`, and `future` roles to enable drift-aware provisioning. |
+| **Control Plane** | The node responsible for orchestration and management decisions, as opposed to running user workloads. |
+| **Playbook** | An Ansible file containing a list of tasks/roles to execute on target nodes, written in YAML. |
+| **Registry** | A dictionary mapping tool names to their metadata, used by `lab-runner` to build context-aware AI prompts. |
+| **Variable Interpolation** | Replacing placeholders like `${INVENTORY.host.ip}` with real values at runtime, avoiding hardcoded addresses. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 09:21 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 10:13 AM EST.*
