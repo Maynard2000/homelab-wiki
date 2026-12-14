@@ -96,9 +96,9 @@ The `setup_sandbox_ssd.yml` playbook formats and mounts the USB SSD:
         executable: /bin/bash
 ```
 
-### Services
+### Services & Roles
 
-The `enable_sandbox_services.yml` playbook enables and starts Docker and Samba services:
+The `enable_sandbox_services.yml` playbook enables and starts necessary services:
 
 ```yaml
 - name: Enable Docker & Samba Services Permanently on Sandbox
@@ -137,33 +137,33 @@ The `enable_sandbox_services.yml` playbook enables and starts Docker and Samba s
 ### Ports
 
 - **8088**: Nginx web server
-- **8080**: EE Kanban web service
-- **6333**: Qdrant vector database
-- **8002**: Raphael-RAG service
+- **8002**: Raphael RAG service
+- **6333**: Qdrant service
 
 ### systemd
 
-- `overlayroot.service`: Manages the overlayroot setup
-- `docker.service`: Manages Docker service
-- `smbd.service`: Manages Samba service
-- `ee-kanban-web.service`: Manages the EE Kanban web service
+- `overlayroot.service`: Manages the overlayroot configuration.
+- `docker.service`: Manages Docker service.
+- `smbd.service`: Manages Samba service.
+- `ee-kanban-web.service`: Manages the static web server for Kanban.
 
 ### Playbooks
 
-- `sandbox-immutable.yml`: Configures the immutable root filesystem
-- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD
-- `enable_sandbox_services.yml`: Enables and starts Docker and Samba services
-- `deploy_ee_kanban_sandbox.yml`: Configures authenticated Samba & Web Server
+- `sandbox-immutable.yml`: Configures the immutable root filesystem.
+- `setup_sandbox_ssd.yml`: Formats and mounts the USB SSD.
+- `enable_sandbox_services.yml`: Enables and starts necessary services.
+- `deploy_ee_kanban_sandbox.yml`: Configures authenticated Samba and web server.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **overlayroot**: A tool that creates a writable overlay on top of a read-only root filesystem, allowing for temporary changes that are discarded on reboot.
-- **tmpfs**: A temporary filesystem that resides in volatile memory (RAM), providing fast access but no persistence across reboots.
-- **ext4**: A widely used file system for Linux, known for its reliability, performance, and support for large file sizes.
-- **UUID**: A unique identifier for filesystems, used to specify the filesystem to mount.
-- **Samba**: A software suite that provides file and print services for various operating systems, using the SMB/CIFS networking protocol.
+- **overlayroot**: A tool that creates a writable overlay on top of a read-only base image, allowing for changes without affecting the base image.
+- **tmpfs**: Temporary file storage in memory, which is cleared on reboot.
+- **ext4**: A widely used file system for Linux, known for its reliability and performance.
+- **UUID**: A unique identifier for filesystems, used to mount them.
+- **systemd**: A system and service manager for Linux operating systems.
 - **Docker**: An open-source platform for developing, shipping, and running applications in containers.
-- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background and starts, stops, and manages system services.
+- **Samba**: A software suite that provides seamless file and print sharing between Linux and Windows systems.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:10 PM EST.*
