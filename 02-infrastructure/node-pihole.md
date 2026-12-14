@@ -47,20 +47,20 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via `misc.etc_dnsmas
 
 Two custom configs are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf`** — PXE boot support:
+**`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7, 9`).
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`).
+- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7/9`) clients.
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and excludes them from netboot.xyz.
 - Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-Pi clients.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2`.
 
-**`05-raphael-dns.conf`** — Explicit address mapping:
+**`05-raphael-dns.conf`** — Explicit DNS override:
 
-- `address=/raphael.home/192.168.1.2`
+- `address=/raphael.home/192.168.1.2` — ensures Raphael resolves locally.
 
 ### Installed Packages
 
-The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, `tailscale`.
+The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 
 ### Directory Structure
 
@@ -90,38 +90,36 @@ A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Rap
 
 The node is managed by `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
 
-1. Install packages (`autossh`, `docker.io`, `docker-compose`, `tailscale`)
-2. Enable dnsmasq.d loading via `pihole-FTL --config misc.etc_dnsmasq_d true`
-3. Set upstream DNS via `pihole-FTL --config dns.upstreams`
-4. Deploy dnsmasq drop-in files (notifies handler to restart `pihole-FTL`)
-5. Create `/opt/infra` directory structure
-6. Configure autossh tunnel
+1. **Install packages** — apt with cache refresh.
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
+3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams` with JSON array.
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`.
+5. **Create directory structure** — `/opt/infra` tree owned by `maynard`.
 
-Variables are sourced from `../vars/secrets.yml` and inline playbook vars. The playbook uses `check_mode: false` for Pi-hole CLI commands to ensure idempotent execution.
+Secrets are sourced from `../vars/secrets.yml`.
 
-### Drift Monitoring
+### Profile Registration
 
-The `profile_infra.yaml` tracks three states — `defined` (operator intent), `detected` (observed reality), and `future` (planned). For `pihole`, all three align at `active` with **zero drift**. No future roles or services are planned.
+The node is `registered: true` in `profile_infra.yaml`. All three roles (defined, detected) match with no future roles planned. No drift detected.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **DNS** | Domain Name System — translates human-readable domain names into IP addresses. |
-| **FTL** | Forked The Lightning — Pi-hole's core DNS engine (replaces legacy dnsmasq-only mode). |
-| **PXE** | Preboot Execution Environment — protocol for booting machines over the network without a local OS. |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used by PXE to deliver boot images. |
-| **UEFI** | Unified Extensible Firmware Interface — modern replacement for BIOS; supports larger drives and faster boot. |
-| **BIOS** | Basic Input/Output System — legacy firmware interface for PC hardware initialization. |
-| **MAC** | Media Access Control — unique hardware identifier assigned to network interfaces. |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access and tunneling. |
-| **autossh** | A wrapper around SSH that automatically restarts tunnels if they drop. |
-| **Tailscale** | A mesh VPN that provides private networking between devices without port forwarding. |
-| **Drift** | Discrepancy between declared intent (`defined`) and observed state (`detected`). |
-| **Caddy** | A web server / reverse proxy that handles HTTP routing and TLS automatically. |
-| **Sinkhole** | A DNS server that blocks queries to known ad/tracking domains, returning no answer. |
-| **Drop-in config** | A small config file placed in a directory that a service reads in addition to its main config. |
-| **Idempotent** | An operation that produces the same result whether run once or multiple times. |
+| **FTL** | Forked The Lighttpd — Pi-hole's core DNS engine (single binary handling DNS, DHCP, and web blocking). |
+| **PXE** | Preboot Execution Environment — protocol allowing machines to boot from the network instead of local storage. |
+| **TFTP** | Trivial File Transfer Protocol — simple, low-overhead file transfer used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; the boot standard on most current hardware. |
+| **BIOS** | Basic Input/Output System — legacy firmware interface for hardware initialization before OS boot. |
+| **dnsmasq** | Lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. |
+| **Caddy** | Web server known for automatic HTTPS and simple reverse-proxy configuration. |
+| **autossh** | Wrapper around SSH that automatically reconnects if the tunnel drops — used for persistent port forwarding. |
+| **Tailscale** | Zero-config VPN mesh network built on WireGuard; provides private networking between nodes. |
+| **Drift** | Discrepancy between defined (desired) state and detected (actual) state in the IaC profile. |
+| **Sinkhole** | Network technique where traffic is redirected to a black hole (dropped), used here for ad-blocking. |
+| **MAC prefix** | First half of a MAC address identifying the hardware vendor; used here to detect Raspberry Pi devices. |
+| **netboot.xyz** | Project providing unified network boot menus for multiple OS installers and tools. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 02:53 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 03:35 PM EST.*
