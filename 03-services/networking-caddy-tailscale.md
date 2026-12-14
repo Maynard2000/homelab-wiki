@@ -38,9 +38,9 @@ pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker with its config deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`). The routing table:
+The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` by the `pihole.yml` playbook. It defines host-based routing:
 
-| Host Header | Proxied To | Auth |
+| Hostname | Proxied To | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
 | `jellyfin.home` | `family-apps.home:8096` | None |
@@ -48,24 +48,20 @@ Caddy runs in Docker with its config deployed to `/opt/infra/caddy/Caddyfile` (o
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The catch-all `:80` block also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). Caddy runs as a Docker container with persistent data and config volumes under `/opt/infra/caddy/data` and `/opt/infra/caddy/config`.
 
 ### Autossh Tunnel
 
-An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection from the Pi-hole host to ai-master, forwarding local port `8090` to the Raphael web runner. This is managed as a systemd service under the `maynard` user account.
+An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection from the Pi-hole host to ai-master, forwarding local port `8090` to the Raphael web runner. The tunnel runs under the `maynard` user account. This allows Caddy — which only sees `host.docker.internal:8090` — to reach a service running on a completely different machine without exposing that machine directly to the LAN.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
-Two dnsmasq configuration files are deployed to `/etc/dnsmasq.d/`:
+Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac=set:rpi` tags.
-- **`05-raphael-dns.conf`** — Adds a redundant DNS address entry for `raphael.home` → `192.168.1.2`.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients, and serves `netboot.xyz.kpxe` / `netboot.xyz.efi`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac=set:rpi` tags.
+- **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level.
 
-Pi-hole v6 must have `misc.etc_dnsmasq_d` enabled to load these drop-ins:
-
-```bash
-pihole-FTL --config misc.etc_dnsmasq_d true
-```
+Pi-hole v6 must have `misc.etc_dnsmasq_d` enabled (set via `pihole-FTL --config`) for these drop-ins to load.
 
 ## 3. Deployment & Wiring
 
@@ -88,37 +84,43 @@ The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-c
 
 The playbook ensures the following layout under `/opt/infra`:
 
-| Path | Owner | Purpose |
+```
+/opt/infra/
+├── caddy/
+│   ├── Caddyfile
+│   ├── data/
+│   └── config/
+└── pxe/
+```
+
+All owned by `maynard:maynard` with `0755` permissions.
+
+### Service Order
+
+1. **Pi-hole FTL** is configured first (upstreams, hosts, dnsmasq.d toggle).
+2. **dnsmasq drop-ins** are copied, triggering a `pihole-FTL` restart via handler.
+3. **Caddy** is deployed and started via Docker Compose.
+4. **Autossh tunnel** is established to ai-master on port `8090`.
+5. **Tailscale** is available for mesh VPN access to the node.
+
+### Ports Summary
+
+| Service | Port | Protocol |
 |---|---|---|
-| `/opt/infra` | `maynard` | Root infra directory |
-| `/opt/infra/caddy` | `maynard` | Caddyfile location |
-| `/opt/infra/caddy/data` | `maynard` | Caddy data volume |
-| `/opt/infra/caddy/config` | `maynard` | Caddy config volume |
-| `/opt/infra/pxe` | `maynard` | PXE boot images |
-
-### Secrets
-
-Sensitive values (basic auth credentials, SSH keys) are loaded from `../vars/secrets.yml` via `vars_files`. These are never hardcoded in the playbook.
-
-### Service Dependencies
-
-Pi-hole-FTL restarts automatically when dnsmasq drop-in files change (via Ansible `notify: Restart pihole-FTL`). Caddy and autossh run as persistent services — Caddy in Docker, autossh as a systemd unit — ensuring the proxy and tunnel survive reboots.
-
----
+| Caddy (HTTP) | `80` | TCP |
+| Pi-hole FTL (DNS) | `53` | UDP/TCP |
+| Autossh tunnel | `8090` | TCP |
+| TFTP (PXE) | `69` | UDP |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |---|---|
 | **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — a protocol that lets a machine boot from the network instead of a local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE to download boot images. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used by most current UEFI systems. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs. |
-| **MAC** | Media Access Control address — a unique hardware identifier burned into a network interface. |
-| **SSH** | Secure Shell — an encrypted protocol for remote terminal access and tunneling. |
-| **TLS** | Transport Layer Security — the cryptographic protocol behind HTTPS encryption. |
-| **FT
+| **PXE** | Preboot eXecution Environment — boots a machine over the network instead of from local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple, connectionless protocol used to deliver boot files. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used by UEFI-booted systems. |
+| **BIOS** | Basic Input/Output System
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 04:27 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 05:11 AM EST.*
