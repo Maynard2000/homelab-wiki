@@ -33,14 +33,14 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
+| Memory | `${INVENTORY.worker-01.ram_gb}` GB |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
 ### Network Configuration
 
-The node is configured to boot over the network using PXE. It has the following network settings:
+The node is configured to boot over the network using PXE. It uses the following network settings:
 
 | Property | Value |
 |---|---|
@@ -53,40 +53,38 @@ The node is configured to boot over the network using PXE. It has the following 
 
 The node is currently configured with the following roles:
 
-| Role | State |
+| Role | Description |
 |---|---|
-| diskless-alpine-worker | defined |
-| seaweedfs-volume | future |
+| diskless-alpine-worker | Minimal-footprint, stateless compute node |
 
-### Service Configuration
+### Future Role
 
-The node is currently configured with the following services:
+The node is planned to have the following future role:
 
-| Service | State |
+| Role | Description |
 |---|---|
-| None | defined |
+| seaweedfs-volume | Distributed object storage layer |
 
 ## Deployment/Wiring
 
 ### Ports
 
-The node does not expose any ports as it is a stateless compute node. It relies on remote storage or ephemeral scratch space for any transient data.
+The node does not have any defined services, so there are no specific ports to configure.
 
 ### Systemd
 
-The node uses `systemd` to manage services. However, since there are no defined services, there is no systemd configuration.
+The node uses `systemd` for service management. Since there are no defined services, there are no systemd units to manage.
 
 ### Playbooks
 
-The node is managed using Ansible playbooks. The main playbook for the node is `worker-01.yml`. The playbook is located in the `~/homelab-iac/playbooks` directory.
+The deployment and configuration of the node are managed using Ansible playbooks. The relevant playbook is located at `~/homelab-iac/playbooks/worker-01.yml`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot an operating system from a network server.
-- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to during the operation of a computer.
-- **Drift**: The difference between the defined state of a system and its detected state. Drift indicates that the system has changed in a way that is not aligned with the operator's intent.
-- **Stateless**: A system that does not store any data locally. Any data required by the system is retrieved from a remote source.
-- **Ephemeral**: Data that exists for a short period of time and is not preserved between reboots or restarts.
+- **RAM (Random Access Memory)**: Temporary storage used by a computer to hold data and instructions that are currently being processed.
+- **Drift**: The difference between the defined state of a system and its actual state, indicating that the system has changed from its intended configuration.
+- **Elastic Capacity**: The ability of a system to scale up or down based on demand, without requiring significant changes to its architecture or configuration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:52 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:33 PM EST.*
