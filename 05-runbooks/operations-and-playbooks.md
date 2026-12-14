@@ -1,100 +1,131 @@
 # Ansible Deployment & Operational Runbooks
 
-## 1. Purpose & Architecture
+## Purpose & Architecture
 
-The homelab utilizes **Ansible** as its primary configuration management and deployment engine. Playbooks are stored in `~/homelab-iac/playbooks/` and target a diverse fleet of ARM64 and x86 nodes, including Raspberry Pis and NVIDIA Jetson Orin modules. The architecture follows a **hub-and-spoke** model, with `ai-master` (`192.168.1.102`) serving as the Ansible control node, pushing playbooks over SSH to every managed host.
+Ansible serves as the primary configuration management and deployment engine for the homelab cluster. Playbooks live in `~/homelab-iac/playbooks/` and target nodes defined in `~/homelab-iac/inventory.ini`. The architecture follows a hub-and-spoke model: `ai-master` (`192.168.1.102`) acts as the Ansible control node, pushing configurations over SSH to edge nodes running diverse operating systems — from ARM64 Raspberry Pis to Alpine Linux appliances.
 
-Two deployment tiers are defined:
+The system enforces a **Flux-Resilient Hardware Standard**: mutable hardware state (RAM size, DIMM counts, GPU models, `/dev/sd*` paths, NIC names like `enp9s0`) is never hardcoded in `profile_infra.yaml`, playbooks, or systemd units. The `profile_infra.yaml` file remains declarative for roles and intended services only.
 
-- **Production nodes** — managed via `~/homelab-iac/inventory.ini` with full systemd-based services.
-- **Sandbox nodes** — `sandbox-pi` (`192.168.1.99`) and `appliance-pi` (`192.168.1.167`) use a separate inventory at `~/.hermes/inventories/sandbox/hosts.yml` with stricter constraints (ARM64-only images, Alpine/OpenRC on `appliance-pi`).
+Key playbooks in active use:
 
-A persistent engineering log (`docs/LESSONS.md`) records every deployment mistake and verified fix, creating an institutional memory that prevents repeat failures.
+| Playbook | Purpose |
+|---|---|
+| `setup-agx-orin.yml` | Provision AGX Orin node |
+| `pihole.yml` | Deploy Pi-hole DNS |
+| `sync-network-truth.yml` | Reconcile network state |
+| `otterwiki.yml` | Deploy OtterWiki service |
+| `remove-gpt-sovits.yml` | Tear down GPT-SoVITS |
 
-The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible's reach into code editing. It uses a 3-tier execution model across `orin-nano`, `z170n`, and `agx-orin` to map ASTs, scout minimal edit slices, and generate verified search/replace hunks — all gated behind human approval before any file is touched.
+## Configuration & Components
 
-## 2. Configuration & Components
+### Inventory & Connection Rules
 
-### Inventory Structure
+The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. Stale `host_vars/` files can silently override `hosts.yml` settings and cause playbooks to execute on the wrong machine.
 
-| Inventory | Path | Target Nodes |
-|---|---|---|
-| Production | `~/homelab-iac/inventory.ini` | All homelab hosts |
-| Sandbox | `~/.hermes/inventories/sandbox/hosts.yml` | `.99`, `.167` |
+**Verified inventory path:** `/home/maynard/.hermes/inventories/sandbox/hosts.yml`
 
-The sandbox inventory uses standard YAML hierarchy (`all → children → sandbox / appliance`) with SSH connection via `/home/maynard/.ssh/id_ed25519_homelab`. A critical lesson learned is to always verify `ansible_connection` is SSH (never `local`) before running playbooks against `192.168.1.99`.
+**SSH key:** `/home/maynard/.ssh/id_ed25519_homelab` — deployed via `ssh-copy-id` to all targets.
 
-### Playbooks
+### Node-Specific Constraints
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are designed to handle various tasks such as installing software, configuring services, and deploying applications. Each playbook is associated with a specific role and is executed on the target nodes defined in the inventory files.
+| Node | OS / Notes |
+|---|---|
+| `sandbox-pi` (`192.168.1.99`) | ARM64 Pi, Docker, port 8080 reserved |
+| `appliance-pi` (`192.168.1.167`) | Alpine, `apk` + OpenRC, no systemd |
+| `ai-master` (`192.168.1.102`) | Control node, x86_64 |
+| `orin-nano` (`192.168.1.116`) | AST mapper, port 8003 |
+| `z170n` (`192.168.1.103`) | Scout LLM, port 8080 |
+| `agx-orin` (`192.168.1.128`) | Surgeon LLM, port 8080 |
 
-### Roles
+### Module Standards
 
-Roles are reusable sets of tasks, variables, and files that encapsulate a specific functionality. Roles are stored in `~/homelab-iac/roles/` and are organized into directories with the following structure:
+- Use `community.docker.docker_container` (not `ansible.builtin.docker_container`)
+- Use `community.general.apk` for Alpine package management
+- Use `ansible.builtin.service` for OpenRC services on `appliance-pi`
+- Docker port mappings follow `HOST:CONTAINER` syntax
+- Always check `ss -tulpn` before assigning ports on sandbox nodes
 
-```
-~/homelab-iac/roles/<role_name>/
-├── tasks/
-│   └── main.yml
-├── handlers/
-│   └── main.yml
-├── files/
-├── templates/
-├── vars/
-│   └── main.yml
-└── defaults/
-    └── main.yml
-```
+### Pre-Flight Validation
 
-### Variables
-
-Variables are used to store configuration values that can be reused across playbooks and roles. Variables are defined in the `vars/` directory of each role and can be overridden in the inventory files.
-
-### Handlers
-
-Handlers are tasks that are executed when a change occurs. Handlers are defined in the `handlers/` directory of each role and are triggered by the tasks that modify the system.
-
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
-
-### Ports
-
-Ansible uses SSH to communicate with the target nodes, so the SSH port (default is 22) must be open on all managed hosts. Additionally, some playbooks may require other ports to be open, such as ports for web servers or database services.
-
-### Systemd
-
-Systemd is used to manage services on the target nodes. Playbooks can use the `ansible.builtin.service` module to start, stop, and manage services. For example, to start the `nginx` service on all production nodes, the following playbook can be used:
-
-```yaml
----
-- name: Start Nginx Service
-  hosts: production
-  tasks:
-    - name: Start Nginx
-      ansible.builtin.service:
-        name: nginx
-        state: started
-```
-
-### Playbooks
-
-Playbooks are written in YAML and define the tasks to be executed on the target nodes. Playbooks are stored in `~/homelab-iac/playbooks/` and are associated with specific roles. Playbooks can be executed using the `ansible-playbook` command, specifying the inventory file and playbook file. For example, to run the `nginx` playbook on all production nodes, the following command can be used:
+Before running any new playbook against a target:
 
 ```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml
+ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 ```
+
+This confirms SSH connectivity and correct connection method before any state-changing tasks execute.
+
+## Deployment & Wiring
+
+### Running Playbooks
+
+Standard execution pattern with dry-run validation:
+
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini \
+  ~/homelab-iac/playbooks/<playbook>.yml --check --diff
+```
+
+The `--check --diff` flags provide a safe preview of changes without modifying target state.
+
+### Service Migration (OtterWiki Pattern)
+
+When migrating services between nodes:
+
+1. **Stop** the container: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync** data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. **Update** playbooks: Change `hosts:` in the playbook and upstream IPs in dependent services (e.g., `pihole.yml`)
+4. **Verify**: Confirm `http://wiki.home` loads correctly post-deployment
+
+### Host Key Management
+
+When a node's IP changes or a host key rotates, remove the stale entry from `ai-master`:
+
+```bash
+ssh-keygen -f ~/.ssh/known_hosts -R <ip>
+```
+
+Then verify via `discover_nodes` (which updates `inventory.json`) and commit with `git_sync`.
+
+### Scout & Surgeon Integration
+
+Code edits to `lab-runner` or `homelab-iac` repositories flow through the 3-tier AST pipeline before touching disk:
+
+1. **Map** (`orin-nano:8003`) — packages repo, returns AST/contract map
+2. **Scout** (`z170n:8080`) — identifies minimal target slices
+3. **Surgeon** (`agx-orin:8080`) — generates search/replace hunks
+4. **Verify** (`ai-master`) — applies to temp dir, rejects syntax errors
+5. **Approve** — human gate via web UI before live file modification
+
+### Port Reservation Notes
+
+- **Port 8080** on `sandbox-pi` (`192.168.1.99`) is occupied by a `python3` service — use `8088` or higher for sandbox staging
+- HTTP endpoint verification delegates to `localhost` (`ai-master`) via `delegate_to: localhost` to confirm LAN reachability
+
+### Ticket Hygiene
+
+All resolved tickets must be marked `"status": "closed"` in `tickets.json` to maintain accurate tracking. The `lab-runner` system does not auto-close tickets.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool that simplifies IT infrastructure management.
-- **Inventory**: A file that defines the target nodes and their properties.
-- **Playbook**: A YAML file that defines the tasks to be executed on the target nodes.
-- **Role**: A reusable set of tasks, variables, and files that encapsulate a specific functionality.
-- **Variable**: A value that can be reused across playbooks and roles.
-- **Handler**: A task that is executed when a change occurs.
-- **SSH**: A network protocol that provides secure remote login and remote command execution.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Port**: A communication endpoint on a network device.
-- **Deployment**: The process of installing and configuring software on a target system.
+| Term | Definition |
+|---|---|
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files |
+| **DNS** | Domain Name System — translates domain names to IP addresses; Pi-hole provides network-wide DNS filtering |
+| **YAML** | Yet Another Markup Language — human-readable data serialization format used for Ansible inventories and configs |
+| **AGX Orin** | NVIDIA Jetson AGX Orin — an ARM64 edge AI computer used as a Surgeon LLM node |
+| **OpenRC** | A dependency-based init system used by Alpine Linux (alternative to systemd) |
+| **APK** | Alpine Package Keeper — the package manager for Alpine Linux |
+| **rsync** | Remote Sync — a tool for efficiently transferring and synchronizing files between systems |
+| **Flux-Resilient** | Design principle: never hardcode mutable hardware facts; keep configs declarative and hardware-agnostic |
+| **host_vars** | Ansible variable files scoped to a specific host; can override group-level settings silently |
+| **delegate_to** | Ansible directive that runs a task on a different host than the current play target |
+| **dry-run** | Execution mode (`--check`) that previews changes without applying them |
+| **hub-and-spoke** | Network topology where one central node (hub) manages multiple remote nodes (spokes) |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-13 09:30 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 10:13 PM EST.*
