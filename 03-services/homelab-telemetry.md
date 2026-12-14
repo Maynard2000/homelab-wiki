@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The `homelab-telemetry` project is a lightweight, zero-dependency telemetry pipeline designed for workload correlation and AI right-sizing across a mixed fleet of x86 Ubuntu nodes, NVIDIA Jetson boards, and diskless Alpine Raspberry Pis. It collects hardware metrics, stores them in a SQLite WAL-mode database, and surfaces them through Grafana dashboards accessible at `https://maynard-homelab.dev`.
+The `homelab-telemetry` project is a lightweight, zero-dependency telemetry pipeline built for workload correlation and AI right-sizing across a mixed fleet of x86 Ubuntu nodes, NVIDIA Jetson boards, and diskless Alpine Raspberry Pis. It collects hardware metrics, stores them in a SQLite WAL-mode database, and surfaces them through Grafana dashboards accessible at `https://maynard-homelab.dev`.
 
 ### Architecture Overview
 
@@ -24,14 +24,16 @@ Cluster Nodes ──HTTP POST (30s)──▶ infra-pi-01 :8091 ──▶ telemet
 
 ### Telemetry Agent
 
-Each node runs a lightweight Python agent that samples CPU, memory, disk I/O, network throughput, GPU utilization, VRAM, power draw, and temperature. Samples are collected at 2-second granularity and averaged into 30-second windows before being POSTed to the collector at `/api/ingest`.
+Each node runs a lightweight Python agent that samples CPU, memory, disk I/O, network throughput, GPU utilization, VRAM, power draw, and temperature. Samples are collected at 2-second granularity and averaged into 30-second windows before being POSTed to the collector at `:8091`.
 
-### SQLite Schema (`/mnt/telemetry-data/telemetry.db`)
+### SQLite Schema
+
+The database at `/mnt/telemetry-data/telemetry.db` contains three core tables:
 
 | Table | Purpose |
 |:------|:--------|
-| `node_inventory` | Static hardware specs (DMI, CPU topology, RAM slots, NIC speeds). Upserted on boot and every 6 hours. |
-| `node_metrics` | 30-second rolling averages (`cpu_pct`, `ram_pct`, `disk_iops`, `net_mbps`, `gpu_pct`, `vram_pct`, `gpu_watts`, `temp_c`, `throttled`, `top_cpu_proc`, `top_mem_proc`). |
+| `node_inventory` | Static hardware specs (DMI, CPU topology, RAM slots, block devices, NIC speeds). Upserted on boot and every 6 hours. |
+| `node_metrics` | 30-second rolling averages: `cpu_pct`, `ram_pct`, `disk_iops`, `net_mbps`, `gpu_pct`, `vram_pct`, `gpu_watts`, `temp_c`, `throttled`, `top_cpu_proc`, `top_mem_proc`. |
 | `node_events` | Activity/state-change markers (`ts`, `end_ts`, `event_type`, `label`, `meta_json`) emitted by Raphael workflows and the `homelab-iac` Ansible callback plugin for Grafana annotations. |
 
 ### Collector API (`:8091`)
@@ -39,59 +41,58 @@ Each node runs a lightweight Python agent that samples CPU, memory, disk I/O, ne
 | Method | Path | Purpose |
 |:------|:-----|:--------|
 | `GET` | `/api/health` | Service health check |
-| `GET` | `/api/nodes` | List all enrolled nodes + latest hardware inventory JSON |
-| `GET` | `/api/nodes/<node_id>` | Fetch hardware inventory for a single node |
-| `GET` | `/api/series?mins=60` | Query recent time-series metric rows across all nodes |
-| `POST` | `/api/inventory` | Upsert static hardware inventory for a node |
+| `GET` | `/api/nodes` | List enrolled nodes + latest hardware inventory JSON |
+| `GET` | `/api/nodes/<node_id>` | Fetch inventory for a single node |
+| `GET` | `/api/series?mins=60` | Query recent time-series metric rows |
+| `POST` | `/api/inventory` | Upsert static hardware inventory |
 | `POST` | `/api/ingest` | Insert a 30-second averaged metric sample |
-| `POST` | `/api/events` | Record an activity or state-change annotation span |
+| `POST` | `/api/events` | Record an activity/state-change annotation span |
 
-### Topology & Payload Builder
+### Telemetry Payload Builder (`lab-runner`)
 
-The `lab-runner/telemetry_payload.py` module orchestrates topology-aware telemetry. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `homelab-iac/profile_infra.yaml`, producing a unified view of each node's role badge, purpose, and expected services. The `build_topology_json()` function reads the Ansible inventory (`INV_JSON`), loads scoring thresholds from `telemetry_cfg/thresholds.json`, and optionally collects live utilization probes via `live_util_probe.collect_live_util`.
+The `telemetry_payload.py` module in `lab-runner` orchestrates topology-aware telemetry assembly. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `homelab-iac/profile_infra.yaml`, producing enriched topology JSON. Key imports include:
+
+- **`topology.py`** — reads `INV_JSON` and calls `collect_telemetry()` for live or cached data.
+- **`eval_thresholds.py`** — loads `telemetry_cfg/thresholds.json`, scores metrics, and computes per-node health.
+- **`hw_profile_loader.py`** — loads hardware spec profiles for right-sizing comparisons.
+- **`live_util_probe.py`** — collects live utilization probes on demand.
+
+The `_merged_meta()` function walks `profile_infra.yaml` nodes, extracts defined services (resolving systemd unit names), and appends them to each node's `expected_services` list—ensuring Grafana dashboards and health scoring reflect actual deployed workloads.
 
 ## Deployment & Wiring
 
-### Ports & Network
+### Ports & Services
 
 | Host | Port | Service |
 |:-----|:-----|:--------|
 | `infra-pi-01` (`192.168.1.110`) | `:8091` | Telemetry collector API |
-| `infra-pi-01` (`192.168.1.110`) | `:3000` | Grafana dashboard |
+| `infra-pi-01` (`192.168.1.110`) | `:3000` | Grafana (SQLite read-only) |
 | Caddy (`192.168.1.2`) | `:443` | Reverse proxy → `maynard-homelab.dev` |
 
 ### Hardware & Netboot Notes
 
 - **USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
-- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot artifact, ensuring telemetry state survives reboots on diskless nodes.
+- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot archive, ensuring telemetry survives diskless reboots.
 
-### Key Configuration Files
+### Ansible & Raphael Integration
 
-| File | Role |
-|:-----|:-----|
-| `telemetry_cfg/thresholds.json` | Scoring thresholds for node health evaluation |
-| `telemetry_cfg/node_metadata.json` | Per-node role badges, purpose, expected services |
-| `homelab-iac/profile_infra.yaml` | Infrastructure node definitions and service mappings |
-
----
+The `homelab-iac` Ansible callback plugin emits events to `POST /api/events`, tagging deployment windows and state changes. Raphael consumes the collector API (`GET /api/nodes/<node_id>`) during `REFRESH SPECS` workflows to pull current hardware inventory for AI right-sizing decisions.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |:-----|:-----------|
-| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent reads while a write is in progress, improving performance for read-heavy workloads. |
-| **DMI** | Desktop Management Interface — a standard for hardware identification data (manufacturer, serial, RAM slots) exposed by the BIOS/UEFI. |
-| **UAS** | USB Attached SCSI — a protocol enabling higher USB storage throughput; disabled here via quirks to avoid xHCI controller resets. |
+| **WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes by staging changes in a separate file before committing. |
+| **DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, board info). |
+| **UAS** | USB Attached SCSI — a protocol enabling command queuing over USB for faster storage; disabled here via quirk to avoid xHCI resets. |
 | **xHCI** | eXtensible Host Controller Interface — the modern USB 3.x host controller standard. |
-| **PXE** | Preboot Execution Environment — a protocol for booting machines over the network without local storage. |
-| **LBU** | Alpine Linux's `lbu` (lbu = "Local Backup Utility") — manages the diskless overlay, persisting changes into the boot image. |
+| **PXE** | Preboot Execution Environment — network booting protocol used for diskless node provisioning. |
+| **LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless Alpine installations. |
 | **VRAM** | Video RAM — dedicated memory on a GPU, tracked here for AI workload right-sizing. |
-| **RAG** | Retrieval-Augmented Generation — a technique combining retrieval of relevant documents with LLM generation; referenced in knowledge context. |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation like CPU, RAM, or GPU. |
-| **Caddy** | A web server acting as a reverse proxy, terminating TLS and forwarding requests to Grafana. |
-| **SQLite** | A self-contained, file-based relational database engine requiring no separate server process. |
-| **Grafana** | An open-source dashboard platform for visualizing time-series data. |
-| **frser-sqlite-datasource** | A Grafana plugin enabling direct SQL queries against SQLite databases without an intermediary API. |
+| **IOPS** | Input/Output Operations Per Second — a measure of storage throughput. |
+| **TLA** | Three-Letter Acronym — shorthand abbreviations like WAL, DMI, PXE used throughout infrastructure documentation. |
+| **Hub-and-Spoke** | A network topology where all agents (spokes) report to a central server (hub), simplifying collection and management. |
+| **Rolling Average** | A statistical mean computed over a sliding time window (here, 30 seconds) to smooth out momentary spikes. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 09:23 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 10:16 AM EST.*
