@@ -24,7 +24,7 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here’s an example snippet:
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here is an example snippet:
 
 ```json
 {
@@ -47,7 +47,7 @@ The `inventory.json` file dynamically maps hostnames to IP addresses and connect
 }
 ```
 
-The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here’s an example snippet:
+The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here is an example snippet:
 
 ```yaml
 role_slots:
@@ -69,54 +69,47 @@ services:
 
 ### Playbooks & Roles
 
-Ansible playbooks and roles are organized in the `homelab-iac` repository. Each role is self-contained and includes tasks, handlers, and templates. For example, the `llama-server` role might have the following structure:
+Ansible playbooks and roles are organized in the `homelab-iac` repository. Each role is designed to manage a specific aspect of the infrastructure. For example, the `llama-server` role manages the GPU inference service on the `maynard-Z170N-Gaming-5` node.
+
+Here is an example of a simple role directory structure:
 
 ```
-roles/llama-server/
-├── tasks/
-│   └── main.yml
-├── handlers/
-│   └── restart_llama_server.yml
-├── templates/
-│   └── llama-server.conf.j2
-└── vars/
-    └── main.yml
+homelab-iac/
+├── roles/
+│   ├── llama-server/
+│   │   ├── tasks/
+│   │   │   └── main.yml
+│   │   ├── handlers/
+│   │   │   └── main.yml
+│   │   ├── files/
+│   │   ├── templates/
+│   │   ├── vars/
+│   │   │   └── main.yml
+│   │   └── meta/
+│   │       └── main.yml
+│   └── ...
+├── playbooks/
+│   ├── deploy.yml
+│   ├── update.yml
+│   └── ...
+├── inventory.json
+└── profile_infra.yaml
 ```
 
-The `main.yml` task file might look like this:
-
-```yaml
-- name: Install dependencies
-  apt:
-    name: "{{ item }}"
-    state: present
-  loop:
-    - python3
-    - python3-pip
-
-- name: Install llama-server
-  pip:
-    name: llama-server
-    state: present
-
-- name: Configure llama-server
-  template:
-    src: llama-server.conf.j2
-    dest: /etc/llama-server/llama-server.conf
-```
-
-## Deployment & Wiring (Ports, Systemd, Playbooks)
+## Deployment & Wiring
 
 ### Ports
 
-- **22** — SSH for remote access.
-- **80** — HTTP for web services.
-- **443** — HTTPS for secure web services.
-- **8080** — Additional HTTP service for debugging or secondary applications.
+The following ports are used in the homelab:
+
+- **22** — SSH for remote access
+- **80** — HTTP for web services
+- **443** — HTTPS for secure web services
+- **8080** — Additional web services
 
 ### Systemd
 
-Systemd services are used to manage the lifecycle of services on each node. For example, the `raphael-web` service might be defined in `/etc/systemd/system/raphael-web.service`:
+Systemd services are used to manage the homelab infrastructure. For example, the `raphael-web` service is managed by the following systemd unit file:
 
 ```ini
 [Unit]
@@ -125,7 +118,8 @@ After=network.target
 
 [Service]
 User=admin
-ExecStart=/usr/bin/raphael-web
+Group=admin
+ExecStart=/usr/bin/python3 /opt/raphael-web/raphael-web.py
 Restart=always
 
 [Install]
@@ -134,21 +128,30 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-To deploy and manage the infrastructure, Ansible playbooks are executed from the control plane node. For example, to apply the `llama-server` role to `maynard-Z170N-Gaming-5`, you would run:
+Ansible playbooks are used to deploy and manage the homelab infrastructure. Here is an example of a simple playbook to deploy the `llama-server` role:
 
-```bash
-ansible-playbook -i inventory.json -l maynard-Z170N-Gaming-5 -t llama-server homelab-iac/playbooks/deploy.yml
+```yaml
+---
+- name: Deploy Llama Server
+  hosts: maynard-Z170N-Gaming-5
+  roles:
+    - llama-server
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
-- **Cluster 3-State Model** — A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Cluster 3-State Model** — A model where each node is evaluated for defined roles, detected roles, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
 - **Inventory File** — A file that maps hostnames to IP addresses and connection details.
 - **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
-- **Role** — A self-contained set of tasks, handlers, and templates that encapsulate a specific functionality.
+- **Role** — A self-contained set of tasks and handlers that can be reused across multiple playbooks.
+- **Playbook** — A YAML file that defines a series of tasks to be executed on one or more hosts.
 - **Systemd** — A system and service manager for Linux operating systems.
-- **Playbook** — A script written in YAML that defines a set of tasks to be executed by Ansible.
+- **Port** — A communication endpoint on a network device.
+- **SSH** — A network protocol for secure remote login and command-line access to network devices.
+- **HTTP** — A protocol for transferring data over the World Wide Web.
+- **HTTPS** — A protocol for transferring data over the World Wide Web with security features.
+- **Web Service** — A service that provides data or functionality over the internet using HTTP or HTTPS.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:17 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:08 PM EST.*
