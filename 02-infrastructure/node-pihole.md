@@ -48,7 +48,7 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Configures DHCP options for PXE boot.
 - Sets TFTP root directory to `/opt/infra/pxe`
 
-**`05-raphael-dns.conf`** — Custom DNS records for the Raphael web runner:
+**`05-raphael-dns.conf`** — Custom DNS records for `raphael.home`:
 - Maps `raphael.home` to the node's IP address.
 
 ### Caddy Configuration
@@ -57,7 +57,7 @@ Caddy is configured to handle HTTP traffic on port 80. The configuration file is
 
 ### Autossh Tunnel
 
-An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is configured to start automatically at boot.
+An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is managed by the `autossh` service, which is configured to start automatically at boot.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -75,18 +75,19 @@ An autossh tunnel is set up to provide secure access to the Raphael web runner o
 
 ### Playbooks
 
-The `pihole.yml` playbook is used to configure the `pihole` node. It includes tasks to install required packages, configure DNS, set up dnsmasq drop-in files, and configure Caddy and autossh.
+The `pihole.yml` playbook is used to configure the `pihole` node. It includes tasks to install required packages, configure DNS, set up dnsmasq drop-in files, and configure Caddy. The playbook is executed using Ansible, with the inventory file located at `~/homelab-iac/inventory.json`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL**: The Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests.
-- **Caddy**: A modern, open-source web server that simplifies HTTP services.
+- **Pi-hole FTL**: Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests and blocks unwanted ads.
+- **Caddy**: A modern, open-source web server that is easy to use and configure.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **autossh**: A utility that maintains an SSH connection over a potentially unstable network.
-- **FQDN**: Fully Qualified Domain Name, a unique name for a host on the internet.
-- **TFTP**: Trivial File Transfer Protocol, a simple protocol used for transferring files between hosts on a network.
-- **DHCP**: Dynamic Host Configuration Protocol, a network protocol used to automatically assign IP addresses to devices on a network.
-- **MAC Address**: Media Access Control address, a unique identifier assigned to each network interface controller (NIC) for use as a network address in communications within a network segment.
+- **Autossh**: A utility that automatically restarts SSH sessions and tunnels, ensuring that the connection remains active even if it drops.
+- **FQDN**: Fully Qualified Domain Name, a unique name for a host on a network.
+- **TFTP**: Trivial File Transfer Protocol, a simple file transfer protocol used for booting network devices.
+- **DHCP**: Dynamic Host Configuration Protocol, a network protocol used to assign IP addresses to devices on a network.
+- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two computers.
+- **Ansible**: An open-source automation tool that simplifies the deployment and management of IT infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:07 PM EST.*
