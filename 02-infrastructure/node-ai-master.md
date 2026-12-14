@@ -47,26 +47,27 @@ The single service on this node:
 
 The `ai-master` node runs a single systemd service:
 
-| Service Name | Port | Unit File |
-|---|---|---|
-| `raphael-web.service` | 8090 | `raphael-web.service` |
+| Service Name | Port | Unit File | State |
+|---|---|---|---|
+| `raphael-web.service` | 8090 | raphael-web.service | enabled & running |
 
-### Ansible Playbooks
+### Playbooks
 
-Ansible playbooks are used to manage the configuration and deployment of the `ai-master` node. The primary playbook is `ai-master.yml`, which ensures that the node is properly configured and that the `raphael-web` service is running.
+Ansible playbooks are used to manage the configuration and deployment of services on the `ai-master` node. The primary playbook is `deploy_ai_master.yml`, which ensures that the `raphael-web` service is installed and running.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **x86_64**: A 64-bit version of the x86 instruction set architecture, commonly used in modern computers.
-- **GPU**: Graphics Processing Unit, used for parallel processing and rendering graphics.
-- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and programs that are currently being used.
-- **OS**: Operating System, the software that manages computer hardware and software resources, providing common services for computer programs.
-- **Init system**: The process that starts other processes on a computer when it boots up.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
-- **Ansible**: An automation tool that automates application deployment, configuration management, and application orchestration.
-- **Control plane**: The part of a system that manages and coordinates the other parts of the system.
-- **Orchestrator**: A system or process that coordinates the actions of multiple components or services to achieve a common goal.
-- **Drift**: The difference between the intended state of a system and its actual state.
+- **x86_64**: A 64-bit microprocessor architecture commonly used in servers and workstations.
+- **GPU**: Graphics Processing Unit, used for parallel computing and rendering graphics.
+- **RAM**: Random Access Memory, the temporary storage used by a computer to hold data and instructions.
+- **OS**: Operating System, the software that manages computer hardware and software resources.
+- **Init system**: A system that manages the startup and shutdown of services on a computer.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in lightweight containers.
+- **Ansible**: An automation tool that simplifies the deployment and management of IT infrastructure.
+- **Playbook**: A set of instructions written in YAML that Ansible uses to automate tasks on remote machines.
+- **Service**: A process that runs in the background and provides a specific function or set of functions to other processes or users.
+- **Port**: A communication endpoint on a network device that allows for the transfer of data between devices.
+- **systemd**: A system and service manager for Linux operating systems, providing a system and service manager that runs in the background and starts, stops, and manages system services.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:56 PM EST.*
