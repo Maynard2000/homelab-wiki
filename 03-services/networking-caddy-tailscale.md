@@ -33,49 +33,44 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and is managed by systemd.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and uses a basic authentication gate before forwarding requests to the appropriate backend.
 
 ### Tailscale
 
-Tailscale is used for encrypted mesh networking. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master.
+Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master (`192.168.1.102`).
 
 ### dnsmasq
 
-dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This is done through drop-ins in the dnsmasq configuration.
+dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excluding Raspberry Pi MACs. This ensures that only non-Raspberry Pi devices can boot from the PXE server.
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Pi-hole**: 53 (DNS), 80 (HTTP), 443 (HTTPS)
-- **Caddy**: 80 (HTTP)
-- **Tailscale**: 4164 (Tailscale control plane)
-- **Autossh**: 8090 (forwarded to Raphael web runner)
+- **Pi-hole**: Listens on `53` (DNS) and `80` (HTTP).
+- **Caddy**: Listens on `80` (HTTP).
+- **Tailscale**: Uses dynamic ports for mesh networking.
+- **Autossh**: Forwards port `8090` to `ai-master:8090`.
 
 ### systemd
 
-- **Pi-hole**: `pihole.service`
-- **Caddy**: `caddy.service`
-- **Tailscale**: `tailscaled.service`
-- **Autossh**: `raphael-tunnel.service`
+- **Pi-hole**: Managed by `pihole.service`.
+- **Caddy**: Managed by `caddy.service`.
+- **Autossh**: Managed by `autossh.service`.
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The main playbook is `pihole.yml`, which includes tasks for installing required packages, configuring Pi-hole, setting up Caddy, Tailscale, and autossh tunnels.
+The deployment is managed using Ansible playbooks. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `autossh.yml` playbook sets up the SSH tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole**: A network-wide ad-blocking DNS sinkhole.
+- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
 - **Caddy**: A modern, open-source web server with automatic HTTPS.
-- **Tailscale**: A private network built on top of UDP.
-- **Autossh**: A utility for automatically restarting SSH sessions and tunnels.
-- **DNS**: Domain Name System, translating human-readable domain names into IP addresses.
-- **HTTP**: Hypertext Transfer Protocol, the protocol used for transmitting data on the web.
-- **HTTPS**: Hypertext Transfer Protocol Secure, an extension of HTTP that provides encrypted communication.
-- **MAC**: Media Access Control, a unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
-- **PXE**: Preboot Execution Environment, a network boot protocol that allows a computer to boot from a network server.
-- **SSH**: Secure Shell, a network protocol for secure remote login and command-line access to computers.
-- **TFTP**: Trivial File Transfer Protocol, a simple file transfer protocol used for booting and configuration purposes.
+- **Tailscale**: A network that provides encrypted mesh networking.
+- **Autossh**: A utility that automatically restarts SSH sessions and tunnels.
+- **PXE**: Preboot Execution Environment — A network boot protocol that allows a computer to boot from a network.
+- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
+- **MAC**: Media Access Control — A unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:06 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:47 PM EST.*
