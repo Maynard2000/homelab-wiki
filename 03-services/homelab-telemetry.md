@@ -54,20 +54,27 @@ The Grafana dashboard is a visualization tool that allows users to create custom
 ```yaml
 # /etc/homelab-telemetry/grafana.yaml
 dashboard:
-  url: http://grafana.example.com
-  username: admin
-  password: admin
+  title: Homelab Telemetry
+  panels:
+    - title: CPU Usage
+      type: graph
+      targets:
+        - query: cpu_usage
+    - title: Memory Usage
+      type: graph
+      targets:
+        - query: memory_usage
 ```
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring
 
 ### Ports
 
 - **Telemetry Daemon**: 5000
-- **SQLite Collector API**: 8000
+- **SQLite Collector API**: 8080
 - **Grafana Dashboard**: 3000
 
-### Systemd
+### systemd
 
 The `homelab-telemetry` project includes a systemd service file located at `/etc/systemd/system/homelab-telemetry.service`.
 
@@ -82,7 +89,7 @@ After=network.target
 [Service]
 User=homelab-telemetry
 Group=homelab-telemetry
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon
+ExecStart=/usr/bin/python3 /opt/homelab-telemetry/daemon.py
 Restart=always
 
 [Install]
@@ -91,12 +98,12 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The `homelab-telemetry` project includes a set of Ansible playbooks located in the `playbooks` directory.
+The `homelab-telemetry` project includes Ansible playbooks located in the `/opt/homelab-telemetry/playbooks` directory.
 
 #### Playbook Example
 
 ```yaml
-# playbooks/deploy.yml
+# /opt/homelab-telemetry/playbooks/deploy.yml
 ---
 - name: Deploy homelab-telemetry
   hosts: homelab
@@ -107,12 +114,21 @@ The `homelab-telemetry` project includes a set of Ansible playbooks located in t
         name:
           - python3
           - python3-pip
+          - sqlite3
         state: present
 
     - name: Install homelab-telemetry
       pip:
         name: homelab-telemetry
         state: present
+
+    - name: Configure homelab-telemetry
+      copy:
+        src: /etc/homelab-telemetry/config.yaml
+        dest: /etc/homelab-telemetry/config.yaml
+        owner: homelab-telemetry
+        group: homelab-telemetry
+        mode: '0644'
 
     - name: Start homelab-telemetry service
       systemd:
@@ -124,9 +140,12 @@ The `homelab-telemetry` project includes a set of Ansible playbooks located in t
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability, providing features for creating, managing, and sharing dashboards.
+- **CPU**: Central Processing Unit - The primary component of a computer that executes instructions and performs calculations.
+- **Grafana**: An open-source platform for monitoring and observability, providing tools for creating custom dashboards and visualizations.
+- **HTTP**: Hypertext Transfer Protocol - A protocol for transferring data over the internet.
+- **REST**: Representational State Transfer - A design pattern for building web services that uses standard HTTP methods (GET, POST, PUT, DELETE) to manipulate resources.
 - **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
 - **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:58 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:39 PM EST.*
