@@ -49,68 +49,59 @@ All endpoint values resolve at runtime from `inventory.json`. The node is regist
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is defined as `enabled` in `profile_infra.yaml` and confirmed `running` in the detected state. No other services are defined, detected, or planned for this node.
+This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is defined as `enabled` in intent and confirmed `running` in detection, with no drift.
 
 ### Loaded Models
 
-None. The `loaded_models` list is explicitly empty. This is by design — `ai-master` is not an inference node.
+None. The `loaded_models` list is empty. This node does not host any LLM or inference workloads.
 
 ## Deployment & Wiring
 
 ### Systemd
 
-The sole service on `ai-master` is managed via systemd:
-
-- **Unit**: `raphael-web.service`
-- **Port**: `8090`
-- **State**: `enabled` (starts on boot)
-
-The unit file is expected to be deployed via Ansible playbooks from the `~/homelab-iac` repository. Since `ai-master` is the Ansible orchestrator itself, its own service configuration is likely applied through a bootstrap or self-provisioning playbook.
+The sole service unit is `raphael-web.service`, managed by the system init system (resolved from inventory). It is configured as `enabled`, meaning it starts on boot. The service listens on port **8090**.
 
 ### Ansible Orchestration
 
-As the `ansible-orchestrator`, `ai-master` hosts the IaC repository at `~/homelab-iac`. Key files:
+As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, with the inventory source at `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file serves as the declarative state manifest — it defines what each node *should* look like (defined), what it *actually* looks like (detected), and what is *planned* (future). Drift is computed by comparing defined vs. detected.
 
-- **`profile_infra.yaml`** — declarative state manifest defining all nodes, their roles, services, and drift expectations
-- **`inventory.json`** — live inventory with IP addresses, SSH ports, FQDNs, and hardware specs
-- **`ARCHITECTURE.md`** — high-level architecture documentation
+### Fleet Position
 
-The node drives configuration across the fleet by executing playbooks against registered nodes. It reads `profile_infra.yaml` as the authoritative source of intent and compares it against detected reality to compute drift.
+| Node | Role | GPU |
+|---|---|---|
+| `ai-master` | control-plane, orchestrator | none |
+| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | GTX 1080 Ti |
+| `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) |
 
-### Network Wiring
+`ai-master` sits above the inference tier. It does not serve tokens or embeddings — it ensures the nodes that do are correctly configured, monitored, and kept in sync with declared intent.
 
-| Target | Port | Protocol | Purpose |
+### Drift & Health
+
+| Dimension | Defined | Detected | Drift |
 |---|---|---|---|
-| Local | `8090` | HTTP | Raphael web UI |
-| Fleet nodes | `${ssh_port}` | SSH | Ansible orchestration |
+| Status | active | active | none |
+| Roles | 2 | 2 | none |
+| Services | 1 | 1 | none |
 
-Outbound SSH connections to all registered nodes use the ports defined in `inventory.json`. Inbound traffic is limited to the Raphael web UI on port `8090` and SSH for administrative access.
-
-### Drift Monitoring
-
-The `profile_infra.yaml` state semantics define three dimensions:
-
-- **defined** — operator-authored intent (authoritative)
-- **detected** — machine-observed reality (read-only, refreshed by discovery)
-- **future** — planned work (excluded from drift calculations)
-
-For `ai-master`, all three dimensions align: status is `active` across defined, detected, and future. Drift is `none`. This means the node is operating exactly as intended with no configuration divergence.
+Zero drift across all dimensions. The node is fully converged.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files rather than manual setup |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer between machines |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a specific machine (e.g., `ai-master.home.local`) |
-| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`); drift means something has changed without authorization |
-| **Systemd** | The init system and service manager on most modern Linux distributions; manages how services start, stop, and restart |
-| **Ansible** | An automation tool that uses YAML playbooks to configure and manage multiple machines over SSH without requiring agents on target nodes |
-| **Control plane** | The management layer of a system — the node that makes decisions and coordinates work, as opposed to worker nodes that execute tasks |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference workloads |
-| **Raphael** | The operator-facing web dashboard for this homelab, served by `raphael-web.service` on port `8090` |
-| **Playbook** | An Ansible file containing ordered tasks that automate configuration changes across the fleet |
-| **Inventory** | The structured record (`inventory.json`) of all known nodes, their addresses, hardware specs, and connection details |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled files rather than manual configuration. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `ai-master.home.local`). |
+| **GPU** | Graphics Processing Unit — a hardware accelerator used for parallel workloads like AI inference. |
+| **LLM** | Large Language Model — a neural network trained on text, used for generation and reasoning tasks. |
+| **RAM** | Random Access Memory — volatile working memory; capacity affects how many models/services can run concurrently. |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
+| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`). Zero drift means the system matches its blueprint. |
+| **Orchestrator** | The node or tool responsible for coordinating configuration and deployment actions across multiple machines. |
+| **Playbook** | An Ansible file containing a list of tasks/roles to execute on target nodes. |
+| **Inventory** | A JSON/YAML file listing all managed nodes, their addresses, and metadata. |
+| **Systemd** | The default init system and service manager on most modern Linux distributions. |
+| **Control Plane** | The management layer that oversees and configures other nodes, as opposed to running primary workloads itself. |
+| **Tier-1 / Tier-2** | Inference hierarchy: Tier-1 nodes handle fast, low-latency tasks; Tier-2 nodes handle deeper, more complex reasoning. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 05:03 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 06:31 PM EST.*
