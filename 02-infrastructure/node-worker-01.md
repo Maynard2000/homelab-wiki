@@ -28,7 +28,7 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs or hardware details into the declarative manifest.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs or hardware details.
 
 | Spec | Source Template |
 |---|---|
@@ -42,76 +42,80 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 | Field | Template |
 |---|---|
-| IP address | `${INVENTORY.worker-01.ip}` |
+| Address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Roles
+### Registration State
 
-| State | Roles |
-|---|---|
-| Defined | `diskless-alpine-worker` |
-| Detected | *(none)* |
-| Future | `seaweedfs-volume` |
-
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work, not a current obligation.
+The node is marked `registered: false` in `profile_infra.yaml`. This means it has not yet been formally onboarded into the cluster's discovery and management pipeline. Contrast this with nodes like `maynard-Z170N-Gaming-5` and `orin-nano`, which are `registered: true` and actively reporting.
 
 ### Services
 
-No services are defined, detected, or planned in the current manifest. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. This contrasts with peer nodes like `agx-orin` (which runs `qdrant`, `raphael-rag`, and `llama-server`) or `maynard-Z170N-Gaming-5` (which runs `llama-server` on port 8080).
+No services are defined, detected, or planned in the current profile. The `services` block is empty across all three tiers:
 
-### Registration
+- **defined:** `[]`
+- **detected:** `[]`
+- **future:** `[]`
 
-The node is **not registered** (`registered: false`). This means it is declared in the profile but has not yet completed the registration handshake with the cluster's discovery or telemetry layer. Until registration completes, the node will not appear in live telemetry collected by `lab-runner/telemetry_payload.py`.
+When services are eventually added, they will follow the homelab convention seen on other nodes: each service entry specifies a `name`, `port`, `unit` (systemd unit file), and `state` (`enabled` or `on-demand`). The telemetry pipeline (`lab-runner/telemetry_payload.py`) will automatically pick up any new service definitions and include them in topology reports.
+
+### Role Roadmap
+
+| Tier | Role | Notes |
+|---|---|---|
+| Defined | diskless-alpine-worker | Current intent |
+| Detected | *(none)* | Node unreachable |
+| Future | seaweedfs-volume | Planned S3 storage |
+
+The `seaweedfs-volume` future role would transform this node from a generic compute worker into a dedicated distributed storage node. SeaweedFS provides S3-compatible object storage with erasure coding and replication — a natural fit for a diskless node that could mount remote volumes or use RAM-backed storage tiers.
 
 ## Deployment & Wiring
 
-### Telemetry Integration
+### Network Boot & Provisioning
 
-The `lab-runner/telemetry_payload.py` script builds a topology JSON from `inventory.json` and merges metadata from a defaults file. For `worker-01`, the default metadata assigns:
+As a diskless node, `worker-01` relies on network boot (PXE/iPXE) to load its Alpine Linux image into RAM. The provisioning flow:
 
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** *(empty list)*
+1. **PXE boot** — the node's NIC requests an IP via DHCP and fetches a boot image from the PXE server.
+2. **Initramfs load** — Alpine's minimal initramfs loads into RAM; no local disk is touched.
+3. **Service registration** — once booted, the node should register with the cluster's discovery system. Currently this step has not completed (`registered: false`, `detected: unreachable`).
 
-The script iterates over `services.defined` entries, extracting `unit` or `name` fields to populate `expected_services`. Since `worker-01` has no defined services, this list remains empty.
+### Resolving Drift
 
-### Drift Detection
+The drift between `defined: active` and `detected: unreachable` needs resolution. Steps:
 
-Drift is computed by comparing `status.defined` against `status.detected`. For `worker-01`:
+1. **Verify network connectivity** — confirm the node can reach the PXE server and cluster network.
+2. **Complete registration** — set `registered: true` in `profile_infra.yaml` once the node is operational.
+3. **Confirm discovery** — ensure the telemetry collector can reach the node's SSH endpoint (`${INVENTORY.worker-01.ssh_port}`).
+4. **Re-run discovery** — the `detected` fields should populate on the next discovery cycle.
 
-- **Defined:** `active` — the operator intends this node to be running.
-- **Detected:** `unreachable` — discovery cannot reach the node.
-- **Drift:** `present` — the mismatch triggers a drift flag.
+### Ports & systemd
 
-This drift signal would surface in any dashboard or alerting pipeline that reads the `status.drift` field from `profile_infra.yaml`.
+No ports or systemd units are currently configured. When services are added, they will be defined in `profile_infra.yaml` under the node's `services.defined` block with explicit `port` and `unit` fields, following the pattern used by `agx-orin` (e.g., `qdrant.service` on port `6333`, `llama-server.service` on port `8080`).
 
-### Bringing the Node Online
+### Playbooks & Automation
 
-To resolve drift and bring `worker-01` into alignment:
+The node's configuration is managed through `~/homelab-iac/`. Any Ansible playbooks or automation targeting `worker-01` will reference its endpoint via the templated variables. The telemetry system (`lab-runner/telemetry_payload.py`) assigns a default role badge of `WORKER` with purpose `"Cluster node."` and expects no services — consistent with the current empty service list.
 
-1. **Verify network boot** — confirm PXE/DHCP is serving the Alpine diskless image to the node's MAC address.
-2. **Check inventory values** — ensure `~/homelab-iac/inventory.json` contains valid `ip`, `ssh_port`, and `fqdn` entries for `worker-01`.
-3. **Set `registered: true`** — once the node is reachable and telemetry is flowing, update the profile to mark it registered.
-4. **Re-run discovery** — confirm `status.detected` transitions from `unreachable` to `active`, clearing the drift flag.
+### Integration with Cluster Topology
 
-### Future: SeaweedFS Volume
-
-When the `seaweedfs-volume` role is activated, expect new entries in `services.defined` with a SeaweedFS volume server unit and port. This would transform `worker-01` from a bare compute node into a distributed storage participant, complementing the cluster's existing services.
+The `build_topology_json()` function in the telemetry pipeline reads `inventory.json` and merges node metadata. Until `worker-01` is reachable, it will appear in topology reports as unreachable with no detected roles or services. Once online, it will contribute to the cluster's capacity picture.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network without a local disk. |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed storage systems. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to an IP address (e.g., `worker-01.homelab.local`). |
-| **Drift** | A mismatch between operator-defined intent (`defined`) and machine-observed reality (`detected`). |
-| **RAM disk** | A portion of RAM treated as a block device, used here as the root filesystem for a diskless node. |
-| **SeaweedFS** | An open-source distributed object store providing S3-compatible APIs with horizontal scalability. |
-| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled manifests rather than manual configuration. |
-| **Telemetry** | Automated collection of runtime data (status, services, models) from cluster nodes for monitoring and drift detection. |
-| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox, commonly used in containerized and diskless deployments. |
+| **PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from a network interface instead of a local storage device. |
+| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object storage systems. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `worker-01.homelab.local`). |
+| **Drift** | A mismatch between the operator-defined intent (`defined`) and the machine-observed reality (`detected`). Indicates configuration divergence. |
+| **Diskless** | A node with no local storage for the OS; it boots entirely over the network and runs in RAM. |
+| **SeaweedFS** | An open-source distributed object storage system designed for high performance and horizontal scalability, with S3-compatible API support. |
+| **systemd unit** | A service definition file used by systemd (the init system on most Linux distros) to manage processes, e.g., `qdrant.service`. |
+| **Init system** | The first process started at boot that manages all other processes. Common options: systemd, OpenRC (used by Alpine), sysvinit. |
+| **IaC** | Infrastructure as Code — managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **Telemetry** | Automated collection and reporting of node status, services, and metrics for monitoring and drift detection. |
+| **RAM-backed** | Data stored in volatile memory (
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 03:29 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 04:12 AM EST.*
