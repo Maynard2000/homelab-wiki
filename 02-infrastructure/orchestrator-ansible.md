@@ -24,90 +24,131 @@ This dynamic resolution means no hardcoded IPs or stale references exist in play
 
 ### Inventory & Profile Files
 
-The `inventory.json` file dynamically maps hostnames to IP addresses and connection details, ensuring that all nodes are correctly identified and configured. The `profile_infra.yaml` file defines the role slots, service assignments, and infrastructure profiles, providing a clear blueprint for the system's architecture.
+The `inventory.json` file dynamically maps hostnames to IP addresses and connection details. Here’s an example snippet:
+
+```json
+{
+  "ai-master": {
+    "ansible_host": "192.168.1.100",
+    "ansible_user": "admin"
+  },
+  "orin-nano": {
+    "ansible_host": "192.168.1.101",
+    "ansible_user": "admin"
+  },
+  "maynard-Z170N-Gaming-5": {
+    "ansible_host": "192.168.1.102",
+    "ansible_user": "admin"
+  },
+  "agx-orin": {
+    "ansible_host": "192.168.1.103",
+    "ansible_user": "admin"
+  }
+}
+```
+
+The `profile_infra.yaml` file defines role slots, service assignments, and infrastructure profiles. Here’s an example snippet:
+
+```yaml
+role_slots:
+  control_plane: ai-master
+  sensory_rag_hub: orin-nano
+  tier1_fast_tactician: maynard-Z170N-Gaming-5
+  tier2_deep_strategist: agx-orin
+
+services:
+  raphael_web: ai-master
+  raphael_router: orin-nano
+  llama_server: maynard-Z170N-Gaming-5
+  qdrant: orin-nano
+  nfs: orin-nano
+  deep_reasoning: agx-orin
+  rag_mirror: agx-orin
+  vision_ml_offload: agx-orin
+```
 
 ### Playbooks & Roles
 
-Ansible playbooks are organized into roles, each responsible for a specific aspect of the system. For example, the `llama-server` role is responsible for setting up the bare-metal GPU inference server, while the `raphael-router` role configures the router.
+Ansible playbooks and roles are organized in the `homelab-iac` repository. Each role is self-contained and includes tasks, handlers, and templates. For example, the `llama-server` role might have the following structure:
 
-### Example Playbook
-
-Here is an example of a simple Ansible playbook that sets up a basic web server:
-
-```yaml
----
-- name: Set up a basic web server
-  hosts: webservers
-  roles:
-    - webserver
+```
+roles/llama-server/
+├── tasks/
+│   └── main.yml
+├── handlers/
+│   └── restart_llama_server.yml
+├── templates/
+│   └── llama-server.conf.j2
+└── vars/
+    └── main.yml
 ```
 
-### Example Role
-
-Here is an example of an Ansible role that sets up a basic web server:
+The `main.yml` task file might look like this:
 
 ```yaml
----
-- name: Install Apache
+- name: Install dependencies
   apt:
-    name: apache2
+    name: "{{ item }}"
+    state: present
+  loop:
+    - python3
+    - python3-pip
+
+- name: Install llama-server
+  pip:
+    name: llama-server
     state: present
 
-- name: Start Apache
-  service:
-    name: apache2
-    state: started
-    enabled: yes
+- name: Configure llama-server
+  template:
+    src: llama-server.conf.j2
+    dest: /etc/llama-server/llama-server.conf
 ```
 
-## Deployment & Wiring
+## Deployment & Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-The following ports are used in the homelab:
+- **22** — SSH for remote access.
+- **80** — HTTP for web services.
+- **443** — HTTPS for secure web services.
+- **8080** — Additional HTTP service for debugging or secondary applications.
 
-| Port | Description |
-|:---|:---|
-| 22 | SSH |
-| 80 | HTTP |
-| 443 | HTTPS |
-| 8080 | Custom application |
+### Systemd
 
-### Systemd Services
+Systemd services are used to manage the lifecycle of services on each node. For example, the `raphael-web` service might be defined in `/etc/systemd/system/raphael-web.service`:
 
-The following systemd services are used in the homelab:
+```ini
+[Unit]
+Description=Raphael Web Service
+After=network.target
 
-| Service | Description |
-|:---|:---|
-| raphael-web | The Raphael control plane web interface |
-| raphael-router | The router service |
-| llama-server | The bare-metal GPU inference server |
+[Service]
+User=admin
+ExecStart=/usr/bin/raphael-web
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ### Playbooks
 
-The following Ansible playbooks are used in the homelab:
+To deploy and manage the infrastructure, Ansible playbooks are executed from the control plane node. For example, to apply the `llama-server` role to `maynard-Z170N-Gaming-5`, you would run:
 
-| Playbook | Description |
-|:---|:---|
-| setup-infra | Sets up the infrastructure |
-| deploy-webserver | Deploys a web server |
-| deploy-gpu-server | Deploys a GPU server |
+```bash
+ansible-playbook -i inventory.json -l maynard-Z170N-Gaming-5 -t llama-server homelab-iac/playbooks/deploy.yml
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: A configuration management and automation tool.
-- **Cluster 3-State Model**: A model where each node is evaluated for defined, detected, and future roles.
-- **DRIFT**: A state where the defined and detected states of a node diverge.
-- **SYNCED**: A state where the defined and detected states of a node match.
-- **Inventory**: A list of managed hosts and their attributes.
-- **Profile**: A configuration file that defines the role slots, service assignments, and infrastructure profiles.
-- **Role**: A self-contained set of tasks that can be reused in multiple playbooks.
-- **Playbook**: A set of instructions that tell Ansible what to do.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **SSH**: A network protocol that provides secure remote login and other network services over an insecure network.
-- **HTTP**: A protocol for transferring data on the World Wide Web.
-- **HTTPS**: A protocol for transferring data on the World Wide Web securely.
-- **Custom Application**: A software application that is not part of the standard set of applications provided by the operating system.
+- **Ansible** — An open-source automation tool for configuration management, application deployment, and task automation.
+- **Cluster 3-State Model** — A model where each node is evaluated for defined, detected, and future roles, with drift flagged as `DRIFT` or `SYNCED`.
+- **Inventory File** — A file that maps hostnames to IP addresses and connection details.
+- **Profile File** — A file that defines role slots, service assignments, and infrastructure profiles.
+- **Role** — A self-contained set of tasks, handlers, and templates that encapsulate a specific functionality.
+- **Systemd** — A system and service manager for Linux operating systems.
+- **Playbook** — A script written in YAML that defines a set of tasks to be executed by Ansible.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:37 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:17 PM EST.*
