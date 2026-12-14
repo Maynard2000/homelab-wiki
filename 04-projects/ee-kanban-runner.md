@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The **EE Kanban + Agnostic AI Runner** is a self-contained engineering workflow platform for hardware development cycles spanning EVT, DVT, and PVT phases. It pairs a visual Kanban board with an autonomous AI task runner enforcing a strict three-stage decomposition pipeline:
+The **EE Kanban + Agnostic AI Runner** is a self-contained engineering workflow platform for hardware development cycles spanning **EVT**, **DVT**, and **PVT** phases. It pairs a visual Kanban board with an autonomous AI task runner enforcing a strict three-stage decomposition pipeline:
 
 1. **Architect** — High-level design phase where the LLM reasons about system structure.
 2. **Gate** — A validation checkpoint that must pass before implementation begins.
@@ -33,8 +33,8 @@ The platform separates responsibilities across two planes with DNS-level ingress
 ┌───────────────────────────────────────────────────┐
 │  Staging & Runtime Plane                         │
 │  `sandbox.home` (`:8095`)                       │
-│  Live prototype server, sandbox QA               │
-│  Artifacts at /mnt/ssd/ee-sandbox/<PROJECT_ID>  │
+│  Live prototype preview, detached HTTP server   │
+│  Artifacts in /mnt/ssd/ee-sandbox/<PROJECT_ID>  │
 └───────────────────────────────────────────────────┘
 ```
 
@@ -51,76 +51,77 @@ The platform separates responsibilities across two planes with DNS-level ingress
 | Service | OpenRC (`ee-kanban`) |
 | Install path | `/opt/ee-kanban-runner` |
 | Persistence | `infra-pi-01.apkovl.tar.gz` on `pihole.home` |
-| State root | `/mnt/telemetry-data/kanban` (USB mSATA) |
+| State root | `/mnt/telemetry-data/kanban` (USB mSATA SSD) |
 
-The control plane runs as an **OpenRC service** on a diskless Alpine PXE-booted Raspberry Pi. Because the OS is ephemeral, all persistent state lives on the USB mSATA SSD. The `apkovl` overlay archive stored on `pihole.home` ensures the service and its dependencies survive every PXE boot cycle.
+The control plane runs as a diskless Alpine PXE boot node. All mutable state is persisted on the USB mSATA SSD so that the board survives reboots and PXE re-imaging. Key state files:
 
-**Key state files:**
-
-- `.board_state.json` — Kanban board task data
-- `config.json` — LLM endpoint, project settings
-- `archive/` — Timestamped project snapshots
-- `projects/<PROJECT_ID>` — Per-project Git repositories
+| Path | Purpose |
+|------|---------|
+| `.board_state.json` | Kanban board task state |
+| `config.json` | Runtime & LLM endpoint config |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
 ### Staging Plane — `sandbox.home`
 
-Receives project artifacts over SSH using `tar --exclude=.git` into `/mnt/ssd/ee-sandbox/<PROJECT_ID>`. Serves live prototypes on port `8095` via a detached HTTP server.
+| Item | Detail |
+|------|--------|
+| Port | `8095` |
+| Artifact root | `/mnt/ssd/ee-sandbox/<PROJECT_ID>` |
+| Sync method | SSH `tar --exclude=.git` |
+| Server | Detached preview HTTP server |
 
-### API Endpoints
+Project files are synced from the control plane via SSH tar, excluding `.git` history. The sandbox serves live prototypes on port `8095` for real-time QA review.
 
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/api/projects` | GET | List active projects & archives |
-| `/api/project/archive` | POST | Snapshot tasks, artifacts, Git repo |
-| `/api/project/restore` | POST | Restore from archive snapshot |
-| `/api/project/archive/delete` | POST | Permanently remove archive |
-| `/api/project/deploy-sandbox` | POST | Sync to `sandbox.home`, restart `:8095` |
+### Key API Endpoints
 
-### Key Features
+| Endpoint | Method | Function |
+|----------|--------|----------|
+| `/api/projects` | `GET` | List active projects & archives |
+| `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git repo |
+| `/api/project/restore` | `POST` | Restore from archive snapshot |
+| `/api/project/archive/delete` | `POST` | Permanently remove an archive |
+| `/api/project/deploy-sandbox` | `POST` | Sync to sandbox & restart `:8095` |
 
-- **Multi-Project & Archive Manager** — Snapshots and restores full project state including Git history.
-- **Real-Time Live Preview** — Docked split-pane drawer with live `srcdoc` rendering, `</> Code` toggle, and auto-refresh on AI-Dev file writes/patches.
-- **Sandbox Deployment** — One-click sync to `sandbox.home` with automatic HTTP server restart.
+### UI Features
+
+- **Multi-Project & Archive Manager** (`📁 Projects & Archives`) — Browse, snapshot, restore, and delete project archives.
+- **Real-Time Live Preview** (`🖥️ Live Preview`) — Docked split-pane drawer with live local browser `srcdoc` rendering, `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
+- **Sandbox Deployment** (`🚀 Sandbox`) — One-click sync of project files to `sandbox.home` and restart of the detached preview HTTP server.
 
 ---
 
 ## Deployment & Wiring
 
-### Ports & DNS
+### Ansible Playbook
 
-| Host | Port | Role |
-|------|------|------|
-| `infra-pi-01.home` | `8088` | Kanban API & board UI |
-| `sandbox.home` | `8095` | Live prototype server |
-| `pihole.home` | `53` | Split-DNS resolution |
-
-### Service Management
-
-The `ee-kanban` service is managed via OpenRC on `infra-pi-01`:
-
-```bash
-rc-service ee-kanban start
-rc-service ee-kanban stop
-rc-service ee-kanban restart
-```
-
-### Deploying Updates
-
-Updates are pushed from the homelab IaC repository using Ansible:
+Updates are deployed via the homelab IaC repository:
 
 ```bash
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook syncs the latest application code to `/opt/ee-kanban-runner` on `infra-pi-01` and restarts the OpenRC service.
+This playbook pushes the latest application code to `/opt/ee-kanban-runner` on `infra-pi-01` and restarts the OpenRC service.
+
+### Port Summary
+
+| Host | Port | Role |
+|------|------|------|
+| `infra-pi-01.home` | `8088` | Kanban API & board UI |
+| `sandbox.home` | `8095` | Live prototype preview |
+| `pihole.home` | `80/443` | DNS ingress & redirect |
+
+### Persistence & Boot
+
+Because `infra-pi-01` is a diskless PXE node, the OpenRC service definition and any boot-time configuration are baked into the Alpine overlay archive (`infra-pi-01.apkovl.tar.gz`) hosted on `pihole.home`. On each boot, the overlay is fetched, the service starts automatically, and the application reads its state from the USB mSATA SSD mount at `/mnt/telemetry-data/kanban`.
 
 ### Sandbox Sync Flow
 
-When triggered via the UI or `POST /api/project/deploy-sandbox`, the control plane:
-
-1. Archives project files with `tar --exclude=.git`
-2. Transfers over SSH to `sandbox.home:/mnt/ssd/ee-sandbox/<PROJECT_ID>`
-3. Restarts the detached HTTP server on port `8095`
+1. User clicks **🚀 Sandbox** in the Kanban UI.
+2. Control plane calls `POST /api/project/deploy-sandbox`.
+3. Files are tarred (excluding `.git`) and piped over SSH to `sandbox.home:/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
+4. The detached HTTP server on `:8095` is restarted, serving the updated prototype.
+5. The Kanban UI embeds the sandbox URL in an `<iframe>` for inline QA review.
 
 ---
 
@@ -128,26 +129,15 @@ When triggered via the UI or `POST /api/project/deploy-sandbox`, the control pla
 
 | Term | Definition |
 |------|------------|
-| **EVT** | Engineering Validation Test — first hardware build phase to verify design intent |
-| **DVT** | Design Validation Test — second phase confirming manufacturability and reliability |
-| **PVT** | Production Validation Test — final phase validating production-line readiness |
-| **Kanban** | Visual task management board with columns representing workflow stages |
-| **LLM** | Large Language Model — AI model used for code generation and design reasoning |
-| **OpenRC** | Lightweight init system used by Alpine Linux for service management |
-| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **apkovl** | Alpine Package Overlay — archive preserving packages/config across PXE reboots |
-| **mSATA** | Mini-SATA SSD form factor used for compact persistent storage |
-| **DNS** | Domain Name System — resolves hostnames to IP addresses |
-| **Split-DNS** | Internal DNS zone serving private hostnames (e.g., `.home`) |
-| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
-| **DNS-01** | Certificate challenge method proving domain ownership via DNS record |
-| **Caddy** | Web server handling TLS termination and reverse proxying |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **Ansible** | Automation tool for provisioning and deploying services |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution |
-| **API** | Application Programming Interface — HTTP endpoints for programmatic access |
-| **QA** | Quality Assurance — automated testing and validation layer |
-| **srcdoc** | HTML iframe attribute for inline document rendering |
+| **EVT** | *Engineering Validation Test* — First hardware build phase to validate design feasibility. |
+| **DVT** | *Design Validation Test* — Second phase confirming the design meets specifications under real conditions. |
+| **PVT** | *Production Validation Test* — Final phase verifying the design works in a production-quality manufacturing process. |
+| **LLM** | *Large Language Model* — AI model (e.g., GPT, Llama) used for code generation and task decomposition. |
+| **PXE** | *Preboot Execution Environment* — Network boot protocol allowing diskless machines to load an OS image. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux (alternative to systemd). |
+| **APK/OVL** | *Alpine Package Keeper overlay* — A tarball preserving Alpine Linux packages, config, and services across boots. |
+| **DNS** | *Domain Name System* — Translates hostnames (e.g., `kanban.home`) to IP addresses. |
+| **TLS** | *Transport Layer Security* — Encrypts HTTP traffic (HTTPS); here via Cloudflare DNS-0
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 08:32 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 09:19 AM EST.*
