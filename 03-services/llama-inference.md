@@ -23,20 +23,20 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-**Classification heuristics (in priority order):**
+**Classification heuristics in detail:**
 
-| Priority | Rule | Result |
-|----------|------|--------|
-| 1 | `@router` or `@3b` mention | `CHAT` |
-| 2 | `@14b` or `@tactician` mention | `CODE` |
-| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
-| 4 | Strategy keywords (architect, refactor, playbook…) | `STRATEGY` |
-| 5 | ≤4 words with no known target | `CHAT` |
-| 6 | Tool keywords (status, deploy, git, gpu…) | `CODE` |
-| 7 | Fallback: 3B model classification call | Model decides |
-| 8 | Default fallback | `CODE` |
+| Trigger Type | Examples | Result |
+|---|---|---|
+| `@`-mentions | `@router`, `@3b` | `CHAT` |
+| `@`-mentions | `@14b`, `@tactician` | `CODE` |
+| `@`-mentions | `@32b`, `@35b`, `@strategist`, `@think` | `STRATEGY` |
+| Length ≥ 601 chars | — | `STRATEGY` |
+| Strategy keywords | architect, refactor, playbook, systemd | `STRATEGY` |
+| Tool keywords | hardware, status, deploy, git, rag | `CODE` |
+| Short + no targets | ≤ 4 words, no known hostnames | `CHAT` |
+| Fallback | 3B model single-word classification | varies |
 
----
+If the 3B fallback times out or fails, the router defaults to `STRATEGY` if strategy keywords are present, otherwise `CODE`.
 
 ## 2. Configuration & Components
 
@@ -45,7 +45,7 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 All model identifiers and host URLs are centralized in `config.py` and overridable via `.env`:
 
 | Variable | Default Value |
-|----------|---------------|
+|---|---|
 | `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` |
 | `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
@@ -53,29 +53,35 @@ All model identifiers and host URLs are centralized in `config.py` and overridab
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
 | `Z170N_LLM_URL` | `http://z170n.home` |
 
-Additional service endpoints on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). On `agx-orin`, the RAG service listens on `:8002` and a vision endpoint (on-demand `Qwen2.5-VL-7B`) on `:8082`.
+Additional service URLs configured in `config.py`:
 
-### Hardware Profiles
+| Service | URL |
+|---|---|
+| Vision (on-demand) | `http://agx-orin.home:8082/v1/chat/completions` |
+| STT (speech-to-text) | `http://orin-nano.home:8001/v1/audio/transcriptions` |
+| TTS (text-to-speech) | `http://orin-nano.home:8880/v1/audio/speech` |
+| RAG | `http://agx-orin.home:8002` |
+| Mapper | `http://orin-nano.home:8003` |
 
-| Host | CPU / SoC | GPU / Accelerator |
-|------|-----------|-------------------|
-| `orin-nano` | ARM SoC (Jetson Nano class) | Integrated nvgpu |
-| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | NVIDIA GTX 1080 Ti (11 GB) |
-| `agx-orin` | NVIDIA Jetson AGX Orin (aarch64) | Orin nvgpu, 32 GB unified |
+The `get_extra_llm_nodes()` function parses an `EXTRA_LLM_NODES` JSON environment variable, allowing dynamic addition of inference nodes at runtime without config changes.
 
-The `profile_infra.yaml` file tracks each node's defined roles, detected state, and drift. For example, `agx-orin` is defined as `tier-2-deep-strategist` with `llama-server` on port `8080` serving the 35B model, while `maynard-Z170N-Gaming-5` is defined as `tier-1-fast-tactician` running `qwen2.5-coder-7b` on port `8080`.
+### Hardware Profiles (`profile_infra.yaml`)
 
-### Extra LLM Nodes
+Each node's inference role is declared in `profile_infra.yaml` with defined, detected, and future states:
 
-The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference backends without code changes.
+| Node | Defined Role | Detected Role | Drift |
+|---|---|---|---|
+| `orin-nano` | tier-0-router | tier-0-router | none |
+| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | tier-1-fast-tactician | none |
+| `agx-orin` | tier-2-deep-strategist | — | present (unreachable) |
 
----
+The `agx-orin` node shows drift: its defined state is `active` but detected state is `unreachable`. Its loaded model is confirmed as `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` on port `8080`.
 
 ## 3. Deployment & Wiring
 
 ### systemd Service Unit (Tier-1 Example)
 
-The Ansible playbook `tune-z170n-coder.yml` manages the `llama-server` systemd unit on the 1080 Ti node. Key flags from the template:
+The `llama-server` on `maynard-Z170N-Gaming-5` is managed via a systemd service deployed through the `tune-z170n-coder.yml` Ansible playbook. The unit configuration:
 
 ```ini
 [Service]
@@ -96,23 +102,19 @@ ExecStart={{ llama_bin }} \
   --alias qwen2.5-coder-14b
 Restart=always
 RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-**Critical flags explained:**
+Key flags explained:
 
-- `--n-gpu-layers 99` — offloads all layers to GPU (VRAM permitting).
-- `--ctx-size` — context window; set to `24,576` tokens per the homelab-iac README.
-- `--cache-type-k q8_0` / `--cache-type-v q8_0` — quantized KV cache to reduce VRAM pressure.
-- `-fa on` — enables Flash Attention for faster inference.
-- `--parallel 1` — single concurrent request to avoid VRAM contention.
-- `--jinja` + `--chat-template-file` — applies the correct chat template for the model.
-
-### Port Map
-
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8
+- **`--n-gpu-layers 99`**: Offloads all layers to GPU (effectively unlimited).
+- **`--ctx-size`**: Context window size (24,576 tokens per homelab-iac README).
+- **`--cache-type-k q8_0` / `--cache-type-v q8_0`**: Quantized KV cache at 8-bit to reduce VRAM usage.
+- **`-fa on`**: Enables Flash Attention for faster inference.
+- **`--parallel 1`**: Single concurrent request to avoid VRAM contention.
+- **`--jinja`**: Uses Jinja2 chat template for proper
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 01:00 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 01:55 PM EST.*
