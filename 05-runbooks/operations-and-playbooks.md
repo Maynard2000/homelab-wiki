@@ -26,80 +26,54 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are located in `~/homelab-iac/playbooks/` and are used to automate the deployment and configuration of various services and applications. Some key playbooks include:
+Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
-- `deploy_ee_kanban_docker.yml`: Deploys Docker containers for the Kanban board.
-- `deploy_ee_kanban_lint_and_log.yml`: Lints and logs the Kanban board application.
-- `deploy_ee_kanban_sandbox.yml`: Deploys the sandbox environment.
-- `deploy_ee_kanban_ssd.yml`: Deploys SSD-based storage solutions.
-- `deploy_ee_kanban_sync_api.yml`: Synchronizes API services.
-- `enable_sandbox_services.yml`: Enables services in the sandbox environment.
-- `fix_sandbox_usb_quirk.yml`: Fixes USB quirks in the sandbox environment.
-- `fix_ssd_systemd_mount.yml`: Fixes systemd mount issues on SSDs.
-- `setup_sandbox_ssd.yml`: Sets up SSDs for the sandbox environment.
+- `otterwiki.yml` — Manages the OtterWiki installation.
+- `pihole.yml` — Configures Pi-hole DNS sinkhole.
+- `home-assistant.yml` — Deploys Home Assistant.
 
-### Components
+### Roles
 
-- **Ansible Control Node (`ai-master`):** The central node that runs Ansible playbooks.
-- **Managed Nodes:** The nodes that are managed by Ansible, including production and sandbox nodes.
-- **Inventory Files:** YAML files that define the managed nodes and their properties.
-- **Playbooks:** YAML files that define the tasks to be executed on the managed nodes.
-- **Roles:** Reusable sets of tasks and variables that can be included in playbooks.
-- **Handlers:** Tasks that are triggered by other tasks when certain conditions are met.
-- **Templates:** Jinja2 templates that can be used to generate configuration files.
+Roles are used to encapsulate reusable configurations. Key roles include:
 
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
+- `common` — Base configurations shared across all nodes.
+- `services` — Manages systemd services.
+- `docker` — Installs and configures Docker.
+
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **SSH:** 22 (default)
-- **HTTP:** 80
-- **HTTPS:** 443
-- **Docker:** 2375 (TCP), 2376 (TLS)
-- **Nginx:** 8080
-- **Kanban Board:** 5000
+- **SSH** (`22`) — Used for remote management.
+- **HTTP/HTTPS** (`80`, `443`) — Used by web services.
+- **Docker Registry** (`5000`) — Used for private Docker images.
 
-### Systemd
+### systemd
 
-Systemd services are used to manage the deployment and operation of various services on the managed nodes. Some key systemd services include:
+Systemd services are managed through Ansible roles. Key services include:
 
-- `docker.service`: Manages Docker containers.
-- `nginx.service`: Manages the Nginx web server.
-- `kanban-board.service`: Manages the Kanban board application.
-- `ssd-storage.service`: Manages SSD-based storage solutions.
+- `docker.service` — Manages Docker daemon.
+- `nginx.service` — Manages Nginx web server.
+- `pihole-FTL.service` — Manages Pi-hole DNS sinkhole.
 
 ### Playbooks
 
-Playbooks are used to automate the deployment and configuration of various services and applications. Some key playbooks include:
+Playbooks are executed using the `ansible-playbook` command. Key commands include:
 
-- `deploy_ee_kanban_docker.yml`: Deploys Docker containers for the Kanban board.
-- `deploy_ee_kanban_lint_and_log.yml`: Lints and logs the Kanban board application.
-- `deploy_ee_kanban_sandbox.yml`: Deploys the sandbox environment.
-- `deploy_ee_kanban_ssd.yml`: Deploys SSD-based storage solutions.
-- `deploy_ee_kanban_sync_api.yml`: Synchronizes API services.
-- `enable_sandbox_services.yml`: Enables services in the sandbox environment.
-- `fix_sandbox_usb_quirk.yml`: Fixes USB quirks in the sandbox environment.
-- `fix_ssd_systemd_mount.yml`: Fixes systemd mount issues on SSDs.
-- `setup_sandbox_ssd.yml`: Sets up SSDs for the sandbox environment.
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki.
+- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/pihole.yml` — Configures Pi-hole on sandbox nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible:** An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
-- **Inventory:** A file that defines the managed nodes and their properties.
-- **Playbook:** A file that defines the tasks to be executed on the managed nodes.
-- **Role:** A reusable set of tasks and variables that can be included in playbooks.
-- **Handler:** A task that is triggered by other tasks when certain conditions are met.
-- **Template:** A Jinja2 template that can be used to generate configuration files.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **SSH:** A network protocol that provides secure encrypted communication between two networked computers.
-- **Docker:** An open-source platform that automates the deployment, scaling, and management of applications using containers.
-- **Nginx:** An open-source web server and reverse proxy server.
-- **Kanban Board:** A visual tool used to manage work items and track progress.
-- **SSD:** A solid-state drive, a type of storage device that uses NAND flash memory to store data.
-- **USB Quirk:** A hardware-specific issue that requires special handling.
-- **Systemd Mount:** A systemd unit that mounts a filesystem.
-- **Sandbox Environment:** A controlled environment used for testing and development.
-- **Scout & Surgeon:** A pipeline that extends Ansible's reach into code editing, using a 3-tier execution model to map ASTs, scout minimal edit slices, and generate verified search/replace hunks.
+- **Ansible** — Open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory** — File that defines the list of managed hosts and their properties.
+- **Playbook** — YAML file that defines a series of tasks to be executed on managed hosts.
+- **Role** — Collection of tasks, variables, and files that encapsulate a specific functionality.
+- **Systemd** — System and service manager for Linux operating systems.
+- **SSH** — Secure Shell protocol for secure remote login and command execution.
+- **Docker** — Platform for building, shipping, and running containerized applications.
+- **Pi-hole** — DNS sinkhole that blocks ads and trackers.
+- **Scout & Surgeon** — Pipeline for safe code editing with deterministic syntax and cross-file contract verification.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:48 PM EST.*
