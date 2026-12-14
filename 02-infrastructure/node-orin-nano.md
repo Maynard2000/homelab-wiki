@@ -49,18 +49,18 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System (NFS) for shared storage. |
-| Qdrant | 6333 | Vector Database for storing and querying embeddings. |
-| Raphael STT | 8001 | Speech-to-Text (STT) service. |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service. |
-| Raphael Mapper | 8003 | Mapping service for routing and data management. |
-| Raphael Router | 8085 | Fast routing service using Qwen2.5-3B model. |
-| Raphael TTS | 8880 | Text-to-Speech (TTS) service. |
+| NFS Server | 2049 | Network File System server for shared storage. |
+| Qdrant | 6333 | Vector database for storing and querying embeddings. |
+| Raphael STT | 8001 | Speech-to-Text service for voice input. |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation service for context-aware responses. |
+| Raphael Mapper | 8003 | Service for mapping and routing requests. |
+| Raphael Router | 8085 | Fast-triage router for handling incoming requests. |
+| Raphael TTS | 8880 | Text-to-Speech service for generating audio output. |
 | OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
 
 ### systemd
 
-All services are managed via systemd units. Here are some key units:
+All services are managed by systemd units. Here are some key units:
 
 - `nfs-kernel-server.service`: Manages the NFS server.
 - `qdrant.service`: Manages the Qdrant vector database.
@@ -73,24 +73,21 @@ All services are managed via systemd units. Here are some key units:
 
 ### Playbooks
 
-Ansible playbooks are used for deployment and configuration. Key playbooks include:
+The deployment and configuration of orin-nano are automated using Ansible playbooks. Here are some key playbooks:
 
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 services (STT, TTS, RAG) on the orin-nano.
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on orin-nano.
+- `profile_infra.yaml`: Manages the inventory and configuration of the homelab infrastructure.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
-- **Qdrant**: An open-source vector database designed for efficient similarity search and clustering of dense vectors.
-- **STT (Speech-to-Text)**: The process of converting spoken language into text.
-- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generation-based models to improve the quality of generated text.
-- **TTS (Text-to-Speech)**: The process of converting text into spoken language.
-- **OTTERWIKI**: A wiki service for documentation and knowledge management.
-- **Qwen2.5-3B**: A large language model used for routing and fast inference tasks.
-- **Whisper-small**: A smaller model for speech recognition.
-- **Kokoro-82M**: A model for text-to-speech synthesis.
-- **NVIDIA Jetson Orin Nano**: An ARM-based edge computing platform with an onboard GPU.
+- **NFS**: Network File System — A distributed file system protocol that allows users to access files over a network.
+- **Qdrant**: A vector database designed for efficient similarity search and clustering of dense vectors.
+- **STT**: Speech-to-Text — The process of converting spoken language into text.
+- **RAG**: Retrieval-Augmented Generation — A technique that combines the strengths of retrieval-based and generative models to produce more accurate and contextually relevant responses.
+- **TTS**: Text-to-Speech — The process of converting text into spoken language.
+- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
+- **Ansible**: An open-source automation tool that automates configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:04 PM EST.*
