@@ -33,11 +33,11 @@ All resolve to `192.168.1.2` because Caddy — running on the same host — acts
 
 ### Caddy
 
-Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is deployed as a Docker container and uses a basic authentication gate before forwarding requests to the appropriate backend.
+Caddy is configured to listen on port `80` and route requests based on the `Host` header. It is set up as a reverse proxy to the correct backend services. The configuration is managed through an Ansible playbook, ensuring that any changes are applied consistently across the homelab.
 
 ### Tailscale
 
-Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master (`192.168.1.102`).
+Tailscale is used for secure remote access. An `autossh` tunnel is set up to forward port `8090` to the Raphael web runner on ai-master. This allows for secure access to the web runner from anywhere, as long as the Tailscale network is reachable.
 
 ### dnsmasq
 
@@ -47,30 +47,32 @@ dnsmasq is configured to serve netboot.xyz images for BIOS and EFI clients, excl
 
 ### Ports
 
-- **Pi-hole**: Listens on `53` (DNS) and `80` (HTTP).
-- **Caddy**: Listens on `80` (HTTP).
-- **Tailscale**: Uses dynamic ports for mesh networking.
-- **Autossh**: Forwards port `8090` to `ai-master:8090`.
+- **Pi-hole**: 53 (DNS), 80 (HTTP)
+- **Caddy**: 80 (HTTP)
+- **Tailscale**: 4164 (Tailscale control plane)
+- **SSH**: 22 (SSH)
+- **PXE**: 67 (DHCP), 69 (TFTP)
 
 ### systemd
 
-- **Pi-hole**: Managed by `pihole.service`.
-- **Caddy**: Managed by `caddy.service`.
-- **Autossh**: Managed by `autossh.service`.
+Systemd services are used to manage the components of the networking stack. For example, the `pihole.service` manages the Pi-hole daemon, and the `caddy.service` manages the Caddy server.
 
 ### Playbooks
 
-The deployment is managed using Ansible playbooks. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `autossh.yml` playbook sets up the SSH tunnel.
+Ansible playbooks are used to automate the deployment and configuration of the networking stack. The `pihole.yml` playbook configures Pi-hole, Caddy, and dnsmasq. The `tailscale.yml` playbook configures Tailscale, and the `autossh.yml` playbook configures the `autossh` tunnel.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **DNS**: Domain Name System — Translates human-readable domain names into IP addresses.
-- **Caddy**: A modern, open-source web server with automatic HTTPS.
-- **Tailscale**: A network that provides encrypted mesh networking.
-- **Autossh**: A utility that automatically restarts SSH sessions and tunnels.
-- **PXE**: Preboot Execution Environment — A network boot protocol that allows a computer to boot from a network.
-- **DHCP**: Dynamic Host Configuration Protocol — Assigns IP addresses to devices on a network.
-- **MAC**: Media Access Control — A unique identifier assigned to network interfaces for communications at the data link layer of a network segment.
+- **DNS**: Domain Name System - Translates human-readable domain names into IP addresses.
+- **Caddy**: A modern, open-source web server that is easy to use and configure.
+- **Tailscale**: A network that provides secure, encrypted mesh networking.
+- **DHCP**: Dynamic Host Configuration Protocol - Assigns IP addresses to devices on a network.
+- **TFTP**: Trivial File Transfer Protocol - A simple file transfer protocol used for booting devices.
+- **PXE**: Preboot Execution Environment - A standard for booting computers over a network.
+- **SSH**: Secure Shell - A network protocol that provides secure communication over an insecure network.
+- **autossh**: A utility that automatically restarts SSH sessions and tunnels.
+
+These components work together to create a robust and secure networking stack for the homelab.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:47 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:29 PM EST.*
