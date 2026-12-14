@@ -54,33 +54,33 @@ The Grafana dashboard is a visualization tool that allows users to create custom
 ```yaml
 # /etc/homelab-telemetry/grafana.yaml
 datasources:
-  - name: frser-sqlite-datasource
-    type: sqlite
+  - name: SQLite
+    type: sqlite3
     url: file:///var/lib/homelab-telemetry/telemetry.db
 ```
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **Telemetry Daemon**: 8091 (HTTP)
-- **Grafana Dashboard**: 3000 (HTTP)
-- **Caddy Reverse Proxy**: 80 (HTTP), 443 (HTTPS)
+- **Telemetry Daemon**: Listens on `localhost:8090`
+- **SQLite Collector API**: Listens on `localhost:8091`
+- **Grafana Dashboard**: Listens on `localhost:3000`
 
-### systemd Services
+### Systemd
 
 #### Telemetry Daemon
 
 ```ini
 # /etc/systemd/system/telemetry.service
 [Unit]
-Description=Telemetry Daemon
+Description=Homelab Telemetry Daemon
 After=network.target
 
 [Service]
 User=homelab
 Group=homelab
-ExecStart=/usr/bin/python3 /usr/local/bin/telemetry.py --config /etc/homelab-telemetry/config.yaml
+ExecStart=/usr/bin/python3 /usr/local/bin/telemetry-daemon.py
 Restart=always
 
 [Install]
@@ -90,15 +90,15 @@ WantedBy=multi-user.target
 #### SQLite Collector API
 
 ```ini
-# /etc/systemd/system/sqlite-api.service
+# /etc/systemd/system/sqlite-collector.service
 [Unit]
-Description=SQLite Collector API
+Description=Homelab SQLite Collector API
 After=network.target
 
 [Service]
 User=homelab
 Group=homelab
-ExecStart=/usr/bin/python3 /usr/local/bin/sqlite-api.py --config /etc/homelab-telemetry/api.yaml
+ExecStart=/usr/bin/python3 /usr/local/bin/sqlite-collector.py
 Restart=always
 
 [Install]
@@ -110,13 +110,13 @@ WantedBy=multi-user.target
 ```ini
 # /etc/systemd/system/grafana.service
 [Unit]
-Description=Grafana Dashboard
+Description=Grafana Server
 After=network.target
 
 [Service]
 User=grafana
 Group=grafana
-ExecStart=/usr/sbin/grafana-server --config-file=/etc/grafana/grafana.ini
+ExecStart=/usr/sbin/grafana-server -config=/etc/grafana/grafana.ini
 Restart=always
 
 [Install]
@@ -125,85 +125,84 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-#### Ansible Playbook for Deployment
+#### Telemetry Daemon
 
 ```yaml
-# deploy.yml
----
-- name: Deploy homelab-telemetry
-  hosts: homelab
-  become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - python3
-          - python3-pip
-          - sqlite3
-          - grafana
-        state: present
+# /usr/local/share/ansible/roles/telemetry_daemon/tasks/main.yml
+- name: Install Python dependencies
+  pip:
+    name:
+      - psutil
+      - requests
+    state: present
 
-    - name: Copy configuration files
-      copy:
-        src: files/config.yaml
-        dest: /etc/homelab-telemetry/config.yaml
-      notify: Restart Telemetry Daemon
+- name: Copy telemetry daemon script
+  copy:
+    src: /usr/local/share/ansible/roles/telemetry_daemon/files/telemetry-daemon.py
+    dest: /usr/local/bin/telemetry-daemon.py
+    mode: '0755'
 
-    - name: Copy SQLite API configuration
-      copy:
-        src: files/api.yaml
-        dest: /etc/homelab-telemetry/api.yaml
-      notify: Restart SQLite Collector API
+- name: Enable and start telemetry daemon
+  systemd:
+    name: telemetry
+    enabled: yes
+    state: started
+```
 
-    - name: Copy Grafana configuration
-      copy:
-        src: files/grafana.yaml
-        dest: /etc/grafana/grafana.ini
-      notify: Restart Grafana Dashboard
+#### SQLite Collector API
 
-    - name: Install Python packages
-      pip:
-        name:
-          - requests
-          - flask
-          - sqlite3
-        state: present
+```yaml
+# /usr/local/share/ansible/roles/sqlite_collector/tasks/main.yml
+- name: Install Python dependencies
+  pip:
+    name:
+      - flask
+      - sqlite3
+    state: present
 
-    - name: Start and enable services
-      systemd:
-        name: "{{ item }}"
-        state: started
-        enabled: yes
-      loop:
-        - telemetry
-        - sqlite-api
-        - grafana
+- name: Copy SQLite collector script
+  copy:
+    src: /usr/local/share/ansible/roles/sqlite_collector/files/sqlite-collector.py
+    dest: /usr/local/bin/sqlite-collector.py
+    mode: '0755'
 
-  handlers:
-    - name: Restart Telemetry Daemon
-      systemd:
-        name: telemetry
-        state: restarted
+- name: Enable and start SQLite collector API
+  systemd:
+    name: sqlite-collector
+    enabled: yes
+    state: started
+```
 
-    - name: Restart SQLite Collector API
-      systemd:
-        name: sqlite-api
-        state: restarted
+#### Grafana Dashboard
 
-    - name: Restart Grafana Dashboard
-      systemd:
-        name: grafana
-        state: restarted
+```yaml
+# /usr/local/share/ansible/roles/grafana_dashboard/tasks/main.yml
+- name: Install Grafana
+  apt:
+    name: grafana
+    state: present
+
+- name: Enable and start Grafana
+  systemd:
+    name: grafana-server
+    enabled: yes
+    state: started
+
+- name: Configure Grafana data source
+  copy:
+    src: /usr/local/share/ansible/roles/grafana_dashboard/files/grafana.yaml
+    dest: /etc/grafana/grafana.ini
+    owner: grafana
+    group: grafana
+    mode: '0644'
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Caddy**: A web server with automatic HTTPS - A simple, efficient, and secure web server that supports automatic HTTPS.
-- **Grafana**: An open-source platform for monitoring and observability - A tool for creating custom dashboards to visualize and analyze data.
-- **HTTP**: Hypertext Transfer Protocol - A protocol for transferring data over the web.
-- **SQLite**: A C-language library that implements a small, fast, self-contained, high-reliability, full-featured, SQL database engine - A lightweight database that stores data in a single file.
-- **Telemetry**: The collection and analysis of data about the performance and behavior of a system - A process for monitoring and collecting data about a system's performance and behavior.
+- **Grafana**: An open-source platform for monitoring and observability, including dashboards, alerts, and logging.
+- **SQLite**: A C-language library that implements a small, fast, self-contained, high-reliability, full-featured, public-domain SQL database engine.
+- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:33 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:10 PM EST.*
