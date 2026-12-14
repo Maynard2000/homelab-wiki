@@ -33,58 +33,62 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb}` GB |
+| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init System | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
 ### Network Configuration
 
-The node is configured to boot over the network using PXE. It uses the following network settings:
+The node is configured to boot over the network using PXE. The network settings are defined in the inventory file and injected into the node's configuration at runtime.
 
-| Property | Value |
+| Property | Source |
 |---|---|
 | IP Address | `${INVENTORY.worker-01.ip}` |
-| Subnet Mask | `${INVENTORY.worker-01.subnet_mask}` |
+| Subnet Mask | `${INVENTORY.worker-01.subnet}` |
 | Gateway | `${INVENTORY.worker-01.gateway}` |
-| DNS Servers | `${INVENTORY.worker-01.dns_servers}` |
+| DNS Servers | `${INVENTORY.worker-01.dns}` |
 
-### Role Configuration
+### Roles & Services
 
-The node is currently configured with the following roles:
+The node is currently configured with the following roles and services:
 
-| Role | Description |
+#### Roles
+
+| Role | Status |
 |---|---|
-| diskless-alpine-worker | Minimal-footprint, stateless compute node |
+| diskless-alpine-worker | Defined |
+| seaweedfs-volume | Future |
 
-### Future Role
+#### Services
 
-The node is planned to have the following future role:
+| Service | Port | Unit | State |
+|---|---|---|---|
+| *(none)* | *(none)* | *(none)* | *(none)* |
 
-| Role | Description |
-|---|---|
-| seaweedfs-volume | Distributed object storage layer |
-
-## Deployment/Wiring
+## Deployment & Wiring
 
 ### Ports
 
-The node does not have any defined services, so there are no specific ports to configure.
+The node does not expose any ports directly. All communication is handled through the network and managed by the cluster's orchestration layer.
 
 ### Systemd
 
-The node uses `systemd` for service management. Since there are no defined services, there are no systemd units to manage.
+The node uses `systemd` for service management. The `systemd` configuration is managed through the `profile_infra.yaml` file and injected into the node at runtime.
 
 ### Playbooks
 
-The deployment and configuration of the node are managed using Ansible playbooks. The relevant playbook is located at `~/homelab-iac/playbooks/worker-01.yml`.
+The node's configuration is managed using Ansible playbooks. The playbooks are located in the `~/homelab-iac/playbooks` directory and are executed using the `ansible-playbook` command.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network boot protocol that allows a computer to boot an operating system from a network server.
-- **RAM (Random Access Memory)**: Temporary storage used by a computer to hold data and instructions that are currently being processed.
-- **Drift**: The difference between the defined state of a system and its actual state, indicating that the system has changed from its intended configuration.
-- **Elastic Capacity**: The ability of a system to scale up or down based on demand, without requiring significant changes to its architecture or configuration.
+- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot its operating system from a network server.
+- **RAM (Random Access Memory)**: A type of computer memory that can be read and written to quickly.
+- **Drift**: The difference between the defined state of a system and its actual state, which can indicate issues with configuration or maintenance.
+- **Elastic Capacity**: The ability of a system to scale up or down based on demand, without requiring significant changes to its architecture.
+- **Diskless**: A system that does not use local storage, relying instead on remote storage or ephemeral storage for data.
+- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
+- **Ansible**: An automation tool that simplifies the management of IT infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:33 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:13 PM EST.*
