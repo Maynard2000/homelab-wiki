@@ -31,9 +31,9 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
 
 ### Components
 
-- **Qdrant**: A vector similarity search engine.
+- **Qdrant**: A vector similarity search engine that stores document embeddings.
 - **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **sync_rag.py**: A Python script that collects documents from specified sources, hashes them, and updates the Qdrant database with new or changed documents.
+- **sync_rag.py**: A Python script that runs on the **lab-runner** node, collects documents from specified sources, and updates the Qdrant index.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -44,7 +44,7 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
   - **6333**: Qdrant DB
 
 - **lab-runner**:
-  - **N/A**: No specific ports exposed; runs `sync_rag.py` to interact with raphael-rag.
+  - **N/A**: Runs `sync_rag.py` to update the Qdrant index.
 
 ### systemd
 
@@ -52,11 +52,12 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
 
 ```ini
 [Unit]
-Description=raphael-rag service
+Description=raphael-rag Service
 After=network.target
 
 [Service]
 User=ubuntu
+Group=ubuntu
 WorkingDirectory=/opt/raphael-rag
 ExecStart=/usr/bin/python3 -m uvicorn raphael_rag.main:app --host 0.0.0.0 --port 8002
 Restart=always
@@ -65,17 +66,18 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-#### qdrant.service
+#### sync_rag.service
 
 ```ini
 [Unit]
-Description=Qdrant service
+Description=sync_rag Service
 After=network.target
 
 [Service]
 User=ubuntu
-WorkingDirectory=/opt/qdrant
-ExecStart=/usr/bin/qdrant --config /opt/qdrant/config.yaml
+Group=ubuntu
+WorkingDirectory=/opt/raphael-rag
+ExecStart=/usr/bin/python3 sync_rag.py
 Restart=always
 
 [Install]
@@ -84,33 +86,52 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-#### sync_rag.yml
+#### Deploy Playbook
 
 ```yaml
 ---
-- name: Sync documents to raphael-rag
-  hosts: lab-runner
+- name: Deploy raphael-rag and sync_rag
+  hosts: orin, lab-runner
+  become: yes
   tasks:
-    - name: Ensure raphael-rag is running
-      systemd:
-        name: raphael-rag
-        state: started
-        enabled: yes
+    - name: Install dependencies
+      apt:
+        name:
+          - python3
+          - python3-pip
+        state: present
 
-    - name: Collect documents from repositories
-      command: python3 /opt/raphael-rag/sync_rag.py
-      args:
-        chdir: /opt/raphael-rag
+    - name: Install raphael-rag
+      pip:
+        name: raphael-rag
+        state: present
+
+    - name: Copy configuration files
+      copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+      loop:
+        - { src: "config.py", dest: "/opt/raphael-rag/config.py" }
+        - { src: "sync_rag.py", dest: "/opt/raphael-rag/sync_rag.py" }
+
+    - name: Enable and start services
+      systemd:
+        name: "{{ item }}"
+        enabled: yes
+        state: started
+      loop:
+        - raphael-rag
+        - sync_rag
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **Qdrant**: A vector similarity search engine used for efficient document retrieval.
 - **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **BAAI/bge-small-en-v1.5**: A pre-trained embedding model used by raphael-rag to generate document embeddings.
+- **sync_rag.py**: A Python script that runs on the **lab-runner** node to update the Qdrant index.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Playbook**: A script that automates the deployment and management of applications and services.
+- **UVicorn**: An ASGI server for Python web applications, including FastAPI applications.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:27 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:08 PM EST.*
