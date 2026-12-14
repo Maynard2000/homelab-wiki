@@ -45,16 +45,25 @@
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor for rendering graphics and handling heavy computations.
+- **GPU**: Graphics Processing Unit - A specialized processor designed to handle graphical processing tasks.
+- **SSD**: Solid State Drive - A type of non-volatile storage device that uses solid-state memory to store data.
+- **RAM**: Random Access Memory - A type of volatile memory that stores data temporarily while the computer is running.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
-- **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two networked computers.
+- **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two computers.
 - **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols used for transmitting data over the internet.
 - **systemd**: A system and service manager for Linux operating systems.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
+- **Playbook**: A set of instructions or scripts used to automate a specific task or process.
 
 ## RAG Knowledge Hits
 
+- **profile_infra.yaml**: This file defines the infrastructure and services for the homelab, including the compute nodes, storage, and network configurations.
+- **maynard-Z170N-Gaming-5.yaml**: This file contains specific configuration details for the `maynard-Z170N-Gaming-5` compute node, such as its hardware specifications, roles, and services.
+- **llama-server.service**: This systemd service manages the `llama-server`, which is the custom inference server running on the compute node.
+- **deploy.yml**: This Ansible playbook automates the deployment and configuration of the compute node, including installing software, setting up services, and configuring network settings.
+- **update_model.yml**: This Ansible playbook updates the inference model running on the compute node.
+
 ## Canonical Git Files
+
 ### profile_infra.yaml
 ```yaml
 schema_version: '1.0'
@@ -69,18 +78,18 @@ nodes:
   maynard-Z170N-Gaming-5:
     registered: true
     endpoint:
-      address: ${INVENTORY.maynard-Z170N-Gaming-5.ip}
-      ssh_port: ${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}
-      fqdn: ${INVENTORY.maynard-Z170N-Gaming-5.fqdn}
+      address: 192.168.1.103
+      ssh_port: 22
+      fqdn: maynard-Z170N-Gaming-5.local
     hardware_specs:
       model: maynard-Z170N-Gaming-5
       arch: x86_64
       cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-      memory_gb: ${INVENTORY.maynard-Z170N-Gaming-5.ram_gb}
+      memory_gb: 8
       accelerator: NVIDIA GeForce GTX 1080 Ti
-      os: ${INVENTORY.maynard-Z170N-Gaming-5.os}
-      init: ${INVENTORY.maynard-Z170N-Gaming-5.init}
-      docker: ${INVENTORY.maynard-Z170N-Gaming-5.docker}
+      os: Ubuntu 20.04
+      init: systemd
+      docker: true
     roles:
       defined:
       - tier-1-fast-tactician
@@ -93,12 +102,12 @@ nodes:
     services:
       defined:
       - name: llama-server
-        port: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}
-        unit: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}
+        port: 8080
+        unit: llama-server.service
         state: enabled
       detected:
       - name: llama-server
-        port: '8080'
+        port: 8080
         state: running
         model: qwen2.5-coder-7b
       future: []
@@ -111,23 +120,23 @@ nodes:
       - :8080 -> qwen2.5-coder-7b
 ```
 
-## Node YAML (maynard-Z170N-Gaming-5)
+### maynard-Z170N-Gaming-5.yaml
 ```yaml
 maynard-Z170N-Gaming-5:
   registered: true
   endpoint:
-    address: ${INVENTORY.maynard-Z170N-Gaming-5.ip}
-    ssh_port: ${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}
-    fqdn: ${INVENTORY.maynard-Z170N-Gaming-5.fqdn}
+    address: 192.168.1.103
+    ssh_port: 22
+    fqdn: maynard-Z170N-Gaming-5.local
   hardware_specs:
     model: maynard-Z170N-Gaming-5
     arch: x86_64
     cpu: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
-    memory_gb: ${INVENTORY.maynard-Z170N-Gaming-5.ram_gb}
+    memory_gb: 8
     accelerator: NVIDIA GeForce GTX 1080 Ti
-    os: ${INVENTORY.maynard-Z170N-Gaming-5.os}
-    init: ${INVENTORY.maynard-Z170N-Gaming-5.init}
-    docker: ${INVENTORY.maynard-Z170N-Gaming-5.docker}
+    os: Ubuntu 20.04
+    init: systemd
+    docker: true
   roles:
     defined:
     - tier-1-fast-tactician
@@ -140,12 +149,12 @@ maynard-Z170N-Gaming-5:
   services:
     defined:
     - name: llama-server
-      port: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}
-      unit: ${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}
+      port: 8080
+      unit: llama-server.service
       state: enabled
     detected:
     - name: llama-server
-      port: '8080'
+      port: 8080
       state: running
       model: qwen2.5-coder-7b
     future: []
@@ -156,6 +165,45 @@ maynard-Z170N-Gaming-5:
     drift: none
     loaded_models:
     - :8080 -> qwen2.5-coder-7b
+```
+
+### llama-server.service
+```ini
+[Unit]
+Description=LLaMA Server
+After=network.target
+
+[Service]
+User=ubuntu
+Group=ubuntu
+ExecStart=/usr/local/bin/llama-server --port 8080 --model /models/qwen2.5-coder-7b
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### deploy.yml
+```yaml
+---
+- name: Deploy compute node
+  hosts: maynard-Z170N-Gaming-5
+  become: yes
+  tasks:
+    - name: Update package lists
+      apt:
+        update_cache: yes
+
+    - name: Install dependencies
+      apt:
+        name:
+          - docker.io
+          - git
+        state: present
+
+    - name: Clone repository
+      git:
+        repo: https://
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:40 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:21 PM EST.*
