@@ -45,9 +45,9 @@ pihole-FTL --config misc.etc_dnsmasq_d true
 
 ### Caddy Reverse Proxy
 
-The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by `maynard`). It defines host-based routing:
+The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by `maynard`) and runs inside a Docker container. Routing rules:
 
-| Hostname | Proxied To | Auth |
+| Hostname | Backend | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
 | `jellyfin.home` | `family-apps.home:8096` | None |
@@ -55,24 +55,45 @@ The Caddyfile is deployed to `/opt/infra/caddy/Caddyfile` (owned by `maynard`). 
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `:80` catch-all block also proxies to `host.docker.internal:8080`. The `raphael.home` route is the only one gated by `basic_auth`, using credentials from `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
+The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
 
 ### PXE Boot (dnsmasq Drop-ins)
 
-Two drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` and `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`.
-- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` override.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86-64 (`client-arch 7,9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` and `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`.
+- **`05-raphael-dns.conf`** — Adds a static DNS override: `address=/raphael.home/192.168.1.2`.
 
 ### Autossh Tunnel
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` through Tailscale to the Raphael web runner on `ai-master.home`. The tunnel runs as user `maynard` and is managed as a systemd service.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs as user `maynard` and is managed via systemd.
 
 ## 3. Deployment & Wiring
 
-### Ansible Playbook
+### Packages
 
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Key variables:
+The `pihole.yml` playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+
+### Directory Structure
+
+The playbook ensures `/opt/infra` exists with subdirectories:
+
+| Path | Purpose |
+|---|---|
+| `/opt/infra` | Root infra directory |
+| `/opt/infra/caddy` | Caddyfile and config |
+| `/opt/infra/caddy/data` | Caddy persistent data |
+| `/opt/infra/pxe` | TFTP root for PXE images |
+
+### Playbook Execution
+
+The entire stack is provisioned via a single Ansible playbook:
+
+```bash
+ansible-playbook playbooks/pihole.yml
+```
+
+Key variables from `pihole.yml`:
 
 | Variable | Value |
 |---|---|
@@ -81,48 +102,36 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-### Package Dependencies
+Secrets (basic auth credentials) are loaded from `../vars/secrets.yml`.
 
-The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
-
-### Directory Structure
-
-The playbook ensures `/opt/infra/` exists with subdirectories:
-
-- `/opt/infra/caddy/` — Caddyfile and config
-- `/opt/infra/caddy/data/` — Caddy persistent data
-- `/opt/infra/pxe/` — TFTP boot images
-
-All owned by `maynard:maynard`, mode `0755`.
-
-### Port Summary
+### Port Map
 
 | Service | Port | Protocol |
 |---|---|---|
 | Caddy (reverse proxy) | `80` | HTTP |
 | Pi-hole admin | `8080` | HTTP |
 | Raphael tunnel | `8090` | HTTP |
-| TFTP (PXE boot) | `69` | TFTP |
-| DNS | `53` | UDP/TCP |
+| Jellyfin (family-apps) | `8096` | HTTP |
+| Immich (family-apps) | `2283` | HTTP |
+| Wiki (192.168.1.116) | `8080` | HTTP |
+| TFTP (PXE) | `69` | TFTP |
 
-### Handlers
+### Tailscale Integration
 
-Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler, ensuring DNS configuration changes take effect immediately after playbook runs.
+Tailscale is installed on the Pi-hole node to provide mesh VPN access. This allows remote devices to reach `.home` services without exposing them to the public internet. The autossh tunnel leverages this mesh for secure transport to ai-master.
 
-### Secrets
-
-Sensitive values (basic auth credentials, SSH keys) are loaded from `../vars/secrets.yml` via `vars_files`. The playbook references `raphael_auth_user` and `raphael_auth_hash` for the Caddy basic auth gate.
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses that machines use to connect. |
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk, used here to serve netboot.xyz installer images. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE clients to download boot images; runs on port 69. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; EFI clients need a different boot file (`netboot.xyz.efi`) than legacy BIOS clients. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface on older PCs; BIOS clients use `netboot.xyz.kpxe`. |
-| **Caddy** | A web server that doubles
+| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple, low-overhead protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used by most current UEFI systems. |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs. |
+| **Caddy** | A web server that acts as a reverse proxy, automatically handling TLS
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 03:12 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 03:56 PM EST.*
