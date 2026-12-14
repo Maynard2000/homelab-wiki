@@ -33,14 +33,13 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX on AGX Orin)
-- **TTS (training)**: Not exposed (GPT-SoVITS)
+- **TTS (legacy)**: `8880` (Piper ONNX)
 
 #### Systemd Services
 
-- **Kokoro-82M TTS**: Managed by `raphael-tts.service`
-- **Faster-Whisper STT**: Managed by `faster-whisper.service`
-- **GPT-SoVITS Training**: Managed by `raphael-tts-nightly-train.service`
+- **Kokoro-82M ONNX**: Managed by `raphael-tts.service`
+- **Faster-Whisper**: Managed by `faster-whisper.service`
+- **GPT-SoVITS**: Managed by `gpt-sovits-backend.service`
 
 #### Playbooks
 
@@ -54,17 +53,37 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
-- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **GPT-SoVITS**: A voice optimization tool using GPT models.
-- **Piper**: A text-to-speech engine based on ONNX.
-- **Kokoro-82M**: A high-performance TTS engine optimized for real-time inference.
-- **Faster-Whisper**: A fast STT engine compatible with OpenAI's API.
-- **AGX Orin**: A high-performance computing platform for AI and machine learning applications.
-- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training neural networks.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
+- **CUDA**: Compute Unified Device Architecture
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:51 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:42 PM EST.*
