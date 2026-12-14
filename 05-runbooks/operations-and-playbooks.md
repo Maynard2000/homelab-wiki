@@ -26,54 +26,75 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are located in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
-
-- `otterwiki.yml` — Manages the OtterWiki installation.
-- `pihole.yml` — Configures Pi-hole DNS sinkhole.
-- `home-assistant.yml` — Deploys Home Assistant.
+Playbooks are stored in `~/homelab-iac/playbooks/` and are designed to handle various tasks such as installing software, configuring services, and deploying applications. Each playbook is associated with a specific role and is executed on the target nodes defined in the inventory files.
 
 ### Roles
 
-Roles are used to encapsulate reusable configurations. Key roles include:
+Roles are reusable sets of tasks, variables, and files that encapsulate a specific functionality. Roles are stored in `~/homelab-iac/roles/` and are organized into directories with the following structure:
 
-- `common` — Base configurations shared across all nodes.
-- `services` — Manages systemd services.
-- `docker` — Installs and configures Docker.
+```
+~/homelab-iac/roles/<role_name>/
+├── tasks/
+│   └── main.yml
+├── handlers/
+│   └── main.yml
+├── files/
+├── templates/
+├── vars/
+│   └── main.yml
+└── defaults/
+    └── main.yml
+```
 
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+### Variables
+
+Variables are used to store configuration values that can be reused across playbooks and roles. Variables are defined in the `vars/` directory of each role and can be overridden in the inventory files.
+
+### Handlers
+
+Handlers are tasks that are executed when a change occurs. Handlers are defined in the `handlers/` directory of each role and are triggered by the tasks that modify the system.
+
+## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **SSH** (`22`) — Used for remote management.
-- **HTTP/HTTPS** (`80`, `443`) — Used by web services.
-- **Docker Registry** (`5000`) — Used for private Docker images.
+Ansible uses SSH to communicate with the target nodes, so the SSH port (default is 22) must be open on all managed hosts. Additionally, some playbooks may require other ports to be open, such as ports for web servers or database services.
 
-### systemd
+### Systemd
 
-Systemd services are managed through Ansible roles. Key services include:
+Systemd is used to manage services on the target nodes. Playbooks can use the `ansible.builtin.service` module to start, stop, and manage services. For example, to start the `nginx` service on all production nodes, the following playbook can be used:
 
-- `docker.service` — Manages Docker daemon.
-- `nginx.service` — Manages Nginx web server.
-- `pihole-FTL.service` — Manages Pi-hole DNS sinkhole.
+```yaml
+---
+- name: Start Nginx Service
+  hosts: production
+  tasks:
+    - name: Start Nginx
+      ansible.builtin.service:
+        name: nginx
+        state: started
+```
 
 ### Playbooks
 
-Playbooks are executed using the `ansible-playbook` command. Key commands include:
+Playbooks are written in YAML and define the tasks to be executed on the target nodes. Playbooks are stored in `~/homelab-iac/playbooks/` and are associated with specific roles. Playbooks can be executed using the `ansible-playbook` command, specifying the inventory file and playbook file. For example, to run the `nginx` playbook on all production nodes, the following command can be used:
 
-- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki.
-- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/pihole.yml` — Configures Pi-hole on sandbox nodes.
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/nginx.yml
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible** — Open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory** — File that defines the list of managed hosts and their properties.
-- **Playbook** — YAML file that defines a series of tasks to be executed on managed hosts.
-- **Role** — Collection of tasks, variables, and files that encapsulate a specific functionality.
-- **Systemd** — System and service manager for Linux operating systems.
-- **SSH** — Secure Shell protocol for secure remote login and command execution.
-- **Docker** — Platform for building, shipping, and running containerized applications.
-- **Pi-hole** — DNS sinkhole that blocks ads and trackers.
-- **Scout & Surgeon** — Pipeline for safe code editing with deterministic syntax and cross-file contract verification.
+- **Ansible**: An open-source automation tool that simplifies IT infrastructure management.
+- **Inventory**: A file that defines the target nodes and their properties.
+- **Playbook**: A YAML file that defines the tasks to be executed on the target nodes.
+- **Role**: A reusable set of tasks, variables, and files that encapsulate a specific functionality.
+- **Variable**: A value that can be reused across playbooks and roles.
+- **Handler**: A task that is executed when a change occurs.
+- **SSH**: A network protocol that provides secure remote login and remote command execution.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Port**: A communication endpoint on a network device.
+- **Deployment**: The process of installing and configuring software on a target system.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:48 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 09:30 PM EST.*
