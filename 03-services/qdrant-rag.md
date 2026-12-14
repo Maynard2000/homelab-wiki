@@ -27,13 +27,13 @@ The sync pipeline (`sync_rag.py`) runs on the **lab-runner** node. It collects d
 
 ### Embedding Model
 
-raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` library. This produces embeddings for documents, which are then stored in Qdrant for efficient similarity search.
+raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` library. This produces embeddings for the documents, which are then stored in Qdrant for efficient similarity search.
 
 ### Components
 
-- **Qdrant**: A vector similarity search engine that stores document embeddings.
-- **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **sync_rag.py**: A Python script that runs on the **lab-runner** node, collects documents from specified sources, and updates the Qdrant index.
+- **Qdrant**: A vector similarity search engine.
+- **raphael-rag**: A FastAPI application for document ingestion, embedding generation, and semantic search.
+- **sync_rag.py**: A script that runs on the **lab-runner** node to collect documents, hash them, and push changes to raphael-rag.
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -44,7 +44,7 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
   - **6333**: Qdrant DB
 
 - **lab-runner**:
-  - **N/A**: Runs `sync_rag.py` to update the Qdrant index.
+  - **8002**: sync_rag.py (for local testing)
 
 ### systemd
 
@@ -52,12 +52,11 @@ raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` librar
 
 ```ini
 [Unit]
-Description=raphael-rag Service
+Description=raphael-rag service
 After=network.target
 
 [Service]
 User=ubuntu
-Group=ubuntu
 WorkingDirectory=/opt/raphael-rag
 ExecStart=/usr/bin/python3 -m uvicorn raphael_rag.main:app --host 0.0.0.0 --port 8002
 Restart=always
@@ -66,18 +65,17 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-#### sync_rag.service
+#### qdrant.service
 
 ```ini
 [Unit]
-Description=sync_rag Service
+Description=Qdrant service
 After=network.target
 
 [Service]
 User=ubuntu
-Group=ubuntu
-WorkingDirectory=/opt/raphael-rag
-ExecStart=/usr/bin/python3 sync_rag.py
+WorkingDirectory=/opt/qdrant
+ExecStart=/usr/bin/qdrant --config /opt/qdrant/config.yaml
 Restart=always
 
 [Install]
@@ -86,52 +84,27 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-#### Deploy Playbook
+#### sync_rag.yml
 
 ```yaml
 ---
-- name: Deploy raphael-rag and sync_rag
-  hosts: orin, lab-runner
-  become: yes
+- name: Sync documents to raphael-rag
+  hosts: lab-runner
   tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - python3
-          - python3-pip
-        state: present
-
-    - name: Install raphael-rag
-      pip:
-        name: raphael-rag
-        state: present
-
-    - name: Copy configuration files
-      copy:
-        src: "{{ item.src }}"
-        dest: "{{ item.dest }}"
-      loop:
-        - { src: "config.py", dest: "/opt/raphael-rag/config.py" }
-        - { src: "sync_rag.py", dest: "/opt/raphael-rag/sync_rag.py" }
-
-    - name: Enable and start services
-      systemd:
-        name: "{{ item }}"
-        enabled: yes
-        state: started
-      loop:
-        - raphael-rag
-        - sync_rag
+    - name: Collect documents
+      command: python3 /opt/raphael-rag/sync_rag.py
+      args:
+        chdir: /opt/raphael-rag
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Qdrant**: A vector similarity search engine used for efficient document retrieval.
+- **Qdrant**: A vector similarity search engine used for efficient retrieval of documents based on their embeddings.
 - **raphael-rag**: A FastAPI application that handles document ingestion, embedding generation, and semantic search.
-- **sync_rag.py**: A Python script that runs on the **lab-runner** node to update the Qdrant index.
+- **BAAI/bge-small-en-v1.5**: A pre-trained embedding model used to generate embeddings for documents.
 - **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
 - **systemd**: A system and service manager for Linux operating systems.
-- **UVicorn**: An ASGI server for Python web applications, including FastAPI applications.
+- **Playbooks**: Automation scripts used to manage and configure infrastructure, often written in YAML and executed by tools like Ansible.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:08 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:49 PM EST.*
