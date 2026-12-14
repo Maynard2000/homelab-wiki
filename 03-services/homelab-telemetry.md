@@ -53,79 +53,70 @@ The Grafana dashboard is a visualization tool that allows users to create custom
 
 ```yaml
 # /etc/homelab-telemetry/grafana.yaml
-dashboard:
-  title: Homelab Telemetry
-  panels:
-    - title: CPU Usage
-      type: graph
-      targets:
-        - query: cpu_usage
-    - title: Memory Usage
-      type: graph
-      targets:
-        - query: memory_usage
+datasources:
+  - name: frser-sqlite-datasource
+    type: sqlite
+    url: file:///var/lib/homelab-telemetry/telemetry.db
 ```
 
 ## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **Telemetry Daemon**: 5000
-- **SQLite Collector API**: 8080
-- **Grafana Dashboard**: 3000
+- **Telemetry Daemon**: 8091 (HTTP)
+- **Grafana Dashboard**: 3000 (HTTP)
+- **Caddy Reverse Proxy**: 80 (HTTP), 443 (HTTPS)
 
-### systemd
+### systemd Services
 
-The `homelab-telemetry` components are managed using systemd services.
-
-#### Telemetry Daemon Service
+#### Telemetry Daemon
 
 ```ini
-# /etc/systemd/system/homelab-telemetry.service
+# /etc/systemd/system/telemetry.service
 [Unit]
-Description=Homelab Telemetry Daemon
+Description=Telemetry Daemon
 After=network.target
 
 [Service]
-User=homelab-telemetry
-Group=homelab-telemetry
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-daemon.py
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/python3 /usr/local/bin/telemetry.py --config /etc/homelab-telemetry/config.yaml
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-#### SQLite Collector API Service
+#### SQLite Collector API
 
 ```ini
-# /etc/systemd/system/homelab-telemetry-api.service
+# /etc/systemd/system/sqlite-api.service
 [Unit]
-Description=Homelab Telemetry API
+Description=SQLite Collector API
 After=network.target
 
 [Service]
-User=homelab-telemetry
-Group=homelab-telemetry
-ExecStart=/usr/bin/python3 /usr/local/bin/homelab-telemetry-api.py
+User=homelab
+Group=homelab
+ExecStart=/usr/bin/python3 /usr/local/bin/sqlite-api.py --config /etc/homelab-telemetry/api.yaml
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-#### Grafana Dashboard Service
+#### Grafana Dashboard
 
 ```ini
-# /etc/systemd/system/homelab-telemetry-grafana.service
+# /etc/systemd/system/grafana.service
 [Unit]
-Description=Homelab Telemetry Grafana Dashboard
+Description=Grafana Dashboard
 After=network.target
 
 [Service]
-User=homelab-telemetry
-Group=homelab-telemetry
-ExecStart=/usr/bin/grafana-server --config=/etc/grafana/grafana.ini
+User=grafana
+Group=grafana
+ExecStart=/usr/sbin/grafana-server --config-file=/etc/grafana/grafana.ini
 Restart=always
 
 [Install]
@@ -134,14 +125,12 @@ WantedBy=multi-user.target
 
 ### Playbooks
 
-The deployment of the `homelab-telemetry` components can be automated using Ansible playbooks.
-
-#### Example Playbook
+#### Ansible Playbook for Deployment
 
 ```yaml
-# deploy_homelab_telemetry.yml
+# deploy.yml
 ---
-- name: Deploy Homelab Telemetry
+- name: Deploy homelab-telemetry
   hosts: homelab
   become: yes
   tasks:
@@ -156,17 +145,28 @@ The deployment of the `homelab-telemetry` components can be automated using Ansi
 
     - name: Copy configuration files
       copy:
-        src: /path/to/config.yaml
+        src: files/config.yaml
         dest: /etc/homelab-telemetry/config.yaml
-        owner: homelab-telemetry
-        group: homelab-telemetry
-        mode: '0644'
+      notify: Restart Telemetry Daemon
+
+    - name: Copy SQLite API configuration
+      copy:
+        src: files/api.yaml
+        dest: /etc/homelab-telemetry/api.yaml
+      notify: Restart SQLite Collector API
+
+    - name: Copy Grafana configuration
+      copy:
+        src: files/grafana.yaml
+        dest: /etc/grafana/grafana.ini
+      notify: Restart Grafana Dashboard
 
     - name: Install Python packages
       pip:
         name:
-          - homelab-telemetry-daemon
-          - homelab-telemetry-api
+          - requests
+          - flask
+          - sqlite3
         state: present
 
     - name: Start and enable services
@@ -175,17 +175,35 @@ The deployment of the `homelab-telemetry` components can be automated using Ansi
         state: started
         enabled: yes
       loop:
-        - homelab-telemetry
-        - homelab-telemetry-api
-        - homelab-telemetry-grafana
+        - telemetry
+        - sqlite-api
+        - grafana
+
+  handlers:
+    - name: Restart Telemetry Daemon
+      systemd:
+        name: telemetry
+        state: restarted
+
+    - name: Restart SQLite Collector API
+      systemd:
+        name: sqlite-api
+        state: restarted
+
+    - name: Restart Grafana Dashboard
+      systemd:
+        name: grafana
+        state: restarted
 ```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **API**: Application Programming Interface - A set of rules and protocols for building and interacting with software applications.
-- **Grafana**: An open-source platform for monitoring and observability, providing a unified interface for querying, visualizing, and alerting on metrics, logs, and traces.
-- **SQLite**: A C-language library that provides a lightweight disk-based database that doesn’t require a separate server process and allows accessing the database using a nonstandard variant of the SQL query language.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
+- **Caddy**: A web server with automatic HTTPS - A simple, efficient, and secure web server that supports automatic HTTPS.
+- **Grafana**: An open-source platform for monitoring and observability - A tool for creating custom dashboards to visualize and analyze data.
+- **HTTP**: Hypertext Transfer Protocol - A protocol for transferring data over the web.
+- **SQLite**: A C-language library that implements a small, fast, self-contained, high-reliability, full-featured, SQL database engine - A lightweight database that stores data in a single file.
+- **Telemetry**: The collection and analysis of data about the performance and behavior of a system - A process for monitoring and collecting data about a system's performance and behavior.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:19 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:33 PM EST.*
