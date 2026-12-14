@@ -39,25 +39,30 @@ Three services are defined and enabled on `agx-orin`:
 
 | Service | Port | Unit | Purpose |
 |---|---|---|---|
-| llama-server | 8080 | `llama-server.service` | LLM inference (Qwen4-35B) |
-| raphael-rag | 8002 | `raphael-rag.service` | RAG API backend |
-| qdrant | 6333 | `qdrant.service` | Vector database |
+| qdrant | 6333 | `qdrant.service` | Vector database for RAG |
+| raphael-rag | 8002 | `raphael-rag.service` | RAG API layer |
+| llama-server | 8080 | `llama-server.service` | LLM inference (CUDA) |
 
-A future **vision-model** service is planned (on-demand, port TBD).
+A future on-demand service `vision-model` is planned but not yet provisioned.
 
 ### Loaded Model
 
 The `llama-server` instance serves:
 
 ```
-Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+:8080 → Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
 
-This is a quantized (IQ4_XS) split-GGUF variant of the Qwen4-35B-A3B model, configured at **65 536 tokens** of context via the `tune-agx-architect.yml` playbook.
+This is a **quantized** (IQ4_XS) variant of the Qwen4-35B-A3B model, split across two GGUF shards. The model path on disk is `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`.
 
-### Power & Performance Tuning
+### Power & Clock Configuration
 
-The node is locked to **MAXN power mode** (mode 0) with `jetson_clocks` applied at boot. A dedicated `jetson-clocks.service` systemd unit ensures maximum CPU/GPU clock speeds persist across reboots:
+The node runs at **maximum performance** via two mechanisms:
+
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU/GPU cores at full frequency.
+2. **`jetson_clocks`** — locks CPU, GPU, and memory clocks to their maximum supported frequencies, preventing dynamic downclocking.
+
+A dedicated systemd unit (`jetson-clocks.service`) ensures clock locking persists across reboots:
 
 ```ini
 [Unit]
@@ -73,49 +78,62 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 ```
 
+### CUDA Environment
+
+CUDA paths are configured globally via `/etc/profile.d/cuda.sh`:
+
+```bash
+export PATH=/usr/local/cuda/bin${PATH:+:${PATH}}
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
+```
+
 ---
 
 ## Deployment & Wiring
 
 ### Baseline Setup Playbook (`setup-agx-orin.yml`)
 
-The initial provisioning playbook configures the node from a fresh state:
+The initial provisioning playbook performs these steps in order:
 
-| Task | Detail |
-|---|---|
-| Passwordless sudo | `/etc/sudoers.d/maynard` for user `maynard` |
-| Network | Ethernet `eno1` via `nmcli`, DHCP reservation |
-| Packages | curl, git, htop, tmux, cmake, build-essential, python3-venv |
-| CUDA env | `/etc/profile.d/cuda.sh` sets PATH + LD_LIBRARY_PATH |
-| Power mode | `nvpmodel -m 0` (MAXN) |
-| Clock lock | `jetson-clocks.service` oneshot at boot |
-| Docker | Started and enabled |
+1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
+2. **Network configuration** — sets `Wired connection 1` on interface `eno1` to DHCP (auto) for Pi-hole DNS reservation
+3. **System updates** — `apt update` + safe upgrades
+4. **Package install** — `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+5. **CUDA PATH** — writes `/etc/profile.d/cuda.sh`
+6. **Power mode** — `nvpmodel -m 0` (MAXN)
+7. **Clock lock service** — deploys and enables `jetson-clocks.service`
+8. **Docker** — ensures Docker daemon is started and enabled
 
 ### Architect Tuning Playbook (`tune-agx-architect.yml`)
 
-This playbook reconfigures `llama-server` specifically for the tier-2 deep-strategist role:
+This playbook reconfigures `llama-server` specifically for the Architect (tier-2 deep strategist) role:
 
 | Variable | Value |
 |---|---|
-| Binary | `/opt/llama.cpp/build/bin/llama-server` |
-| Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| Bind | `0.0.0.0:8080` |
-| Context size | 65 536 |
 | Service user | `maynard` |
+| Binary | `/opt/llama.cpp/build/bin/llama-server` |
+| Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-...gguf` |
+| Bind | `0.0.0.0:8080` |
+| Context size | 65536 tokens |
 
-The playbook also re-applies `nvpmodel -m 0` and `jetson_clocks` to guarantee peak performance before deploying the updated systemd unit.
+Key tasks:
+
+1. **Lock power/clocks** — runs `nvpmodel -m 0` and `jetson_clocks` before deploying the service
+2. **Deploy systemd unit** — writes `/etc/systemd/system/llama-server.service` with the Architect-specific configuration (CUDA inference, Qwen4-35B model, 65K context)
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | qdrant | HTTP (vector DB) |
+| 6333 | Qdrant | HTTP (vector DB) |
 | 8002 | raphael-rag | HTTP (API) |
 | 8080 | llama-server | HTTP (OpenAI-compat) |
 
-### Drift & Registration
+### Connectivity Notes
 
-The node is currently **not registered** (`registered: false`) in the IaC inventory and reports **unreachable** during discovery. This means Ansible playbooks targeting `agx-orin` will fail until the node is powered on and reachable over SSH. Once online, re-running discovery will populate detected roles and services, and drift should resolve to `none` if the live state matches defined intent.
+- SSH access is managed via the inventory endpoint (address, port, FQDN from `inventory.json`)
+- The node is **not registered** (`registered: false`) in the current profile snapshot, meaning it may be offline or recently decommissioned from active discovery
+- Ethernet interface is `eno1`, managed by NetworkManager (`nmcli`)
 
 ---
 
@@ -123,20 +141,13 @@ The node is currently **not registered** (`registered: false`) in the IaC invent
 
 | Term | Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM queries a vector database for relevant context before generating a response, improving factual accuracy. |
-| **SoC** | System on a Chip — an integrated circuit combining CPU, GPU, memory controller, and I/O on a single board. |
-| **GPU** | Graphics Processing Unit — a parallel processor optimized for math-heavy workloads like neural network inference. |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's platform and API for general-purpose GPU computing. |
-| **GGUF** | GPT-Generated Unified Format — a file format for storing quantized language models used by llama.cpp. |
-| **IQ4_XS** | A specific quantization scheme (4-bit extra-small) that reduces model size at the cost of minor precision loss. |
-| **MAXN** | Maximum Performance power mode on Jetson devices — unlocks all CPU/GPU cores at maximum clock speed. |
-| **nvpmodel** | NVIDIA power-model utility — switches the Jetson between predefined power/performance profiles. |
-| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to their maximum frequencies for consistent peak performance. |
-| **systemd** | The init system and service manager on Linux — handles boot, service lifecycle, and dependencies. |
-| **Docker** | A container platform that packages applications with their dependencies into portable, isolated containers. |
-| **nmcli** | Network Manager command-line interface — used to configure network connections on Linux. |
-| **Drift** | A mismatch between defined intent (what the config says should exist) and detected reality (what's actually running). |
-| **Tier-2 deep strategist** | The homelab's role designation for the node handling complex,
+| **AGX** | NVIDIA's "Automotive/GX" product line designation for Jetson modules targeting high-compute edge AI |
+| **ARM64 / aarch64** | 64-bit ARM processor architecture; the instruction set used by the Jetson's CPU |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU acceleration |
+| **Docker** | Container runtime that packages applications with dependencies into isolated containers |
+| **GGUF** | GPT-Generated Unified Format — a file format for storing quantized LLM weights used by llama.cpp |
+| **IQ4_XS** | A quantization scheme (4-bit, extra-small) that reduces model size at the cost of minor precision loss |
+| **LLM** | Large Language Model — a neural network trained on text for generation and reasoning tasks |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 03:26 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 04:10 PM EST.*
