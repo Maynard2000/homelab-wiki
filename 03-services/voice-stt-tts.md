@@ -1,4 +1,4 @@
-# Page: Speech-to-Text (STT) & Text-to-Speech (TTS)
+# Speech-to-Text (STT) & Text-to-Speech (TTS)
 
 ## Purpose & Architecture
 
@@ -25,153 +25,45 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Contains configuration settings for the Kokoro TTS engine, including model paths, API URLs, and other parameters.
+- **config.py**: Contains configuration settings for the TTS and STT services, including model paths, URLs, and environment variables.
 
-### Deployment
+### Deployment & Wiring
 
-#### Deploying on Orin Nano
-
-1. **Install Dependencies**: Ensure the necessary dependencies are installed on the Orin Nano.
-   ```bash
-   sudo apt update
-   sudo apt install ffmpeg yt-dlp python3 python3-venv python3-pip espeak-ng curl bash
-   ```
-
-2. **Create Directory Structure**:
-   ```bash
-   mkdir -p /opt/raphael-tts/models /opt/raphael-tts/refs /opt/raphael-tts/output /opt/raphael-tts/scripts
-   ```
-
-3. **Install Python Dependencies**:
-   ```bash
-   python3 -m venv /opt/raphael-tts/venv
-   source /opt/raphael-tts/venv/bin/activate
-   pip install numpy onnxruntime-gpu
-   ```
-
-4. **Clone and Configure Kokoro Repository**:
-   ```bash
-   git clone https://github.com/raphael-multimodal/kokoro.git /opt/raphael-tts/kokoro
-   cd /opt/raphael-tts/kokoro
-   cp config.py.example config.py
-   # Edit config.py to set the correct paths and parameters
-   ```
-
-5. **Start the Kokoro Service**:
-   ```bash
-   python3 kokoro.py
-   ```
-
-#### Deploying on AGX Orin
-
-1. **Install Dependencies**: Ensure the necessary dependencies are installed on the AGX Orin.
-   ```bash
-   sudo apt update
-   sudo apt install ffmpeg yt-dlp python3 python3-venv python3-pip espeak-ng curl bash
-   ```
-
-2. **Create Directory Structure**:
-   ```bash
-   mkdir -p /opt/piper/voices /opt/piper/models
-   ```
-
-3. **Install Python Dependencies**:
-   ```bash
-   python3 -m venv /opt/piper/venv
-   source /opt/piper/venv/bin/activate
-   pip install numpy onnxruntime-gpu
-   ```
-
-4. **Clone and Configure Piper Repository**:
-   ```bash
-   git clone https://github.com/raphael-multimodal/piper.git /opt/piper
-   cd /opt/piper
-   cp config.py.example config.py
-   # Edit config.py to set the correct paths and parameters
-   ```
-
-5. **Start the Piper Service**:
-   ```bash
-   python3 piper.py
-   ```
-
-## Deployment/wiring (ports, systemd, playbooks)
-
-### Ports
+#### Ports
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
 - **TTS (legacy)**: `8880` (Piper ONNX)
 
-### Systemd Services
+#### Systemd Services
 
-#### Kokoro TTS Service
+- **Kokoro-82M TTS**: Managed by `raphael-tts.service`
+- **Faster-Whisper STT**: Managed by `faster-whisper-stt.service`
+- **GPT-SoVITS Training**: Managed by `gpt-sovits-backend.service`
 
-Create a systemd service file `/etc/systemd/system/raphael-tts.service`:
-```ini
-[Unit]
-Description=Raphael TTS Service
-After=network.target
+#### Playbooks
 
-[Service]
-Type=simple
-User=maynard
-WorkingDirectory=/opt/raphael-tts/kokoro
-ExecStart=/opt/raphael-tts/venv/bin/python3 kokoro.py
-Restart=on-failure
+- **Deploy TTS on Orin Nano**: `deploy_raphael_tts_alpine.yml`
+- **Deploy TTS on Ubuntu Node**: `deploy_raphael_tts_ubuntu.yml`
+- **Migrate Fine-Tuned Voice Model**: `migrate-raphael-voice.yml`
+- **Nightly TTS Training**: `nightly-tts-train.yml`
 
-[Install]
-WantedBy=multi-user.target
-```
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-Enable and start the service:
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable raphael-tts
-sudo systemctl start raphael-tts
-```
-
-#### GPT-SoVITS Training Service
-
-Create a systemd service file `/etc/systemd/system/raphael-tts-nightly-train.service`:
-```ini
-[Unit]
-Description=Autonomous Voice & Delivery Optimizer (Orin Nano)
-After=network.target
-
-[Service]
-Type=oneshot
-User=maynard
-WorkingDirectory=/opt/raphael-tts-dataset/train_sage
-ExecStart=/opt/gpt-sovits/venv/bin/python3 autonomous_voice_optimizer.py
-Restart=no
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start the service:
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable raphael-tts-nightly-train
-sudo systemctl start raphael-tts-nightly-train
-```
-
-### Playbooks
-
-#### Deploying on Orin Nano
-
-```yaml
----
-- name: Deploy Native Alpine ONNX Raphael TTS & Audio Extractor on Worker Nodes
-  hosts: "{{ target_worker | default('worker-01') }}"
-  become: true
-  vars:
-    raphael_user: "{{ ansible_user | default('maynard') }}"
-    raphael_dir: "/opt/raphael-tts"
-    voice_model: "en_US-amy-medium"
-    onnx_url_b64: "aHR0cHM6Ly9odWdnaW5nZmFjZS5jby9yaGFzc3B5L3BpcGVyLXZvaWNlcy9yZXNvbHZlL3YxLjAuMC9lbi9lbl9VUy9hbXkvbWVkaXVtL2VuX1VTLWFteS1tZWRpdW0ub25ueA=="
-    json_url_b64: "aHR0cHM6Ly9odWdnaW5nZmFjZS5jby9yaGFzc3B5L3BpcGVyLXZvaWNlcy9yZXNvbHZlL3YxLjAuMC9lbi9lbl9VUy9hbXkvbWVkaXVtL2VuX1VTLWFteS1tZWRpdW0ub2
+- **STT**: Speech-to-Text
+- **TTS**: Text-to-Speech
+- **ONNX**: Open Neural Network Exchange
+- **CUDA**: Compute Unified Device Architecture
+- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **FastAPI App**: A web application built using the FastAPI framework.
+- **Quantized Model**: A machine learning model that has been reduced in size by quantizing the weights and activations to lower precision, typically using integer arithmetic instead of floating-point arithmetic.
+- **DSP**: Digital Signal Processing
+- **FastAPI Endpoint**: A specific URL path that can be accessed to perform a specific action, such as transcribing audio or generating speech.
+- **Systemd Service**: A unit file that defines a service to be managed by the systemd system and service manager.
+- **Ansible Playbook**: A YAML file that defines a set of tasks to be executed on one or more hosts.
+- **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training neural networks.
+- **Lightning Checkpoint**: A saved state of a PyTorch Lightning model, including the model's parameters, optimizer state, and training state.
+- **GPT-SoVITS**: A neural network architecture for text-to-speech synthesis that uses a combination of GPT and SoVITS models.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:29 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:10 PM EST.*
