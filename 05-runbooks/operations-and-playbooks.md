@@ -26,98 +26,52 @@ The sandbox inventory uses standard YAML hierarchy (`all → children → sandbo
 
 ### Playbooks
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are executed using the `ansible-playbook` command. For example, to deploy a new service to production nodes, you would run:
+Playbooks are stored in `~/homelab-iac/playbooks/` and are organized by functionality. Key playbooks include:
 
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/deploy_service.yml
-```
+- `otterwiki.yml` — Deploys and configures OtterWiki.
+- `pihole.yml` — Installs and configures Pi-hole.
+- `home-assistant.yml` — Deploys and configures Home Assistant.
 
-For sandbox nodes, you would use:
+### Roles
 
-```bash
-ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/deploy_service.yml
-```
+Roles are stored in `~/homelab-iac/roles/` and are organized by functionality. Key roles include:
 
-### Systemd Services
+- `otterwiki` — Manages OtterWiki installation and configuration.
+- `pihole` — Manages Pi-hole installation and configuration.
+- `home-assistant` — Manages Home Assistant installation and configuration.
 
-Systemd services are managed using the `ansible.builtin.service` module. For example, to start and enable a service on production nodes, you would add the following task to your playbook:
-
-```yaml
-- name: Start and enable the service
-  ansible.builtin.service:
-    name: my_service
-    state: started
-    enabled: yes
-```
-
-For sandbox nodes, you would use the same task, but with the appropriate inventory file.
-
-## 3. Deployment/Wiring (Ports, Systemd, Playbooks)
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-Ports are managed using the `ansible.builtin.port` module. For example, to open port 8080 on production nodes, you would add the following task to your playbook:
+- **SSH:** 22
+- **HTTP:** 80
+- **HTTPS:** 443
+- **Nginx:** 8080
 
-```yaml
-- name: Open port 8080
-  ansible.builtin.port:
-    port: 8080
-    state: present
-```
+### systemd
 
-For sandbox nodes, you would use the same task, but with the appropriate inventory file.
+Systemd services are managed using Ansible roles. Key services include:
 
-### Systemd
-
-Systemd services are managed using the `ansible.builtin.service` module. For example, to start and enable a service on production nodes, you would add the following task to your playbook:
-
-```yaml
-- name: Start and enable the service
-  ansible.builtin.service:
-    name: my_service
-    state: started
-    enabled: yes
-```
-
-For sandbox nodes, you would use the same task, but with the appropriate inventory file.
+- `otterwiki.service` — Manages OtterWiki service.
+- `pihole.service` — Manages Pi-hole service.
+- `home-assistant.service` — Manages Home Assistant service.
 
 ### Playbooks
 
-Playbooks are stored in `~/homelab-iac/playbooks/` and are executed using the `ansible-playbook` command. For example, to deploy a new service to production nodes, you would run:
+Playbooks are executed using the `ansible-playbook` command. Key commands include:
 
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/deploy_service.yml
-```
-
-For sandbox nodes, you would use:
-
-```bash
-ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/deploy_service.yml
-```
+- `ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml` — Deploys OtterWiki.
+- `ansible-playbook -i ~/.hermes/inventories/sandbox/hosts.yml ~/homelab-iac/playbooks/pihole.yml` — Deploys Pi-hole on sandbox nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Ansible**: An open-source automation tool for configuration management, application deployment, and task automation.
-- **Inventory**: A file that defines the hosts and groups that Ansible will manage.
-- **Playbook**: A YAML file that contains a series of tasks to be executed on one or more hosts.
-- **Systemd**: A system and service manager for Linux operating systems.
-- **SSH**: A network protocol that provides secure, encrypted communication between two computers.
-- **Inventory Structure**: A hierarchical structure that defines the hosts and groups that Ansible will manage.
-- **Playbooks**: A series of tasks to be executed on one or more hosts.
-- **Systemd Services**: Services managed by the systemd system and service manager.
-- **Ports**: Network ports that are used to communicate between different applications and services.
-- **Inventory File**: A file that defines the hosts and groups that Ansible will manage.
-- **Playbook Execution**: The process of running a playbook to execute a series of tasks on one or more hosts.
-- **Systemd Service Management**: The process of starting, stopping, and enabling services managed by the systemd system and service manager.
-- **Port Management**: The process of opening, closing, and managing network ports used to communicate between different applications and services.
-- **Inventory Structure**: A hierarchical structure that defines the hosts and groups that Ansible will manage.
-- **Playbooks**: A series of tasks to be executed on one or more hosts.
-- **Systemd Services**: Services managed by the systemd system and service manager.
-- **Ports**: Network ports that are used to communicate between different applications and services.
-- **Inventory File**: A file that defines the hosts and groups that Ansible will manage.
-- **Playbook Execution**: The process of running a playbook to execute a series of tasks on one or more hosts.
-- **Systemd Service Management**: The process of starting, stopping, and enabling services managed by the systemd system and service manager.
-- **Port Management**: The process of opening, closing, and managing network ports used to communicate between different applications and services.
+- **Ansible:** An open-source automation tool for configuration management, application deployment, and task automation.
+- **Inventory:** A file that defines the hosts and groups that Ansible manages.
+- **Playbook:** A YAML file that defines a series of tasks to be executed on one or more hosts.
+- **Role:** A reusable set of tasks, variables, and files that can be included in a playbook.
+- **Systemd:** A system and service manager for Linux operating systems.
+- **SSH:** A network protocol for secure remote login and command-line access to computer systems.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:36 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:17 PM EST.*
