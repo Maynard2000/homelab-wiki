@@ -23,74 +23,84 @@ Both services run on `orin-nano` and are managed via Ansible playbooks with syst
 
 - **Web Interface:** Serves Markdown pages at `http://wiki.home` on port `8080`
 - **Git Backend:** Pages stored in a Git repository (`WIKI_REPO`) and served via OtterWiki's built-in web server
-- **Curate Wiki Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
+- **Curate Tool:** Discovers new subjects from Git diffs and RAG hits, synthesizes content using an LLM, and publishes pages via `wiki_write` over SSH
 
 ### Raphael Mapper Components
 
-- **FastAPI Microservice:** Parses source repositories into AST, Web Contract Maps, and Config Key Maps
-- **Code-Editing Pipeline:** Enables code inspection using ~1.5k–3k tokens instead of reading entire files
-- **Imports, Classes, Functions, Call Graphs:** Produces structured representations of Python source code
+- **FastAPI Service:** Runs on port `8003` and parses source repositories into AST, Web Contract Maps, and Config Key Maps
+- **Python AST Parsing:** Uses the stdlib `ast` module to produce structured representations of Python source code
 
-## Deployment/Wiring (Ports, Systemd, Playbooks)
+## Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
 - **OtterWiki:** Port `8080`
 - **Raphael Mapper:** Port `8003`
 
-### Systemd Units
+### systemd Units
 
 - **OtterWiki:** `otterwiki.service`
 - **Raphael Mapper:** `raphael-mapper.service`
 
 ### Ansible Playbooks
 
-OtterWiki and `raphael-mapper` are deployed using Ansible playbooks. The playbooks ensure that the services are installed, configured, and running on `orin-nano`.
+OtterWiki and `raphael-mapper` are deployed using Ansible playbooks. The playbooks handle the installation, configuration, and management of the services.
 
-#### Example Playbook Snippet
+#### Example Playbook Snippets
+
+**OtterWiki Playbook:**
 
 ```yaml
----
-- name: Deploy OtterWiki and Raphael Mapper
+- name: Install OtterWiki
   hosts: orin-nano
-  become: yes
   tasks:
-    - name: Install dependencies
+    - name: Ensure OtterWiki is installed
       apt:
-        name:
-          - python3-pip
-          - git
-        state: present
-
-    - name: Install OtterWiki
-      pip:
         name: otterwiki
-        state: present
-
-    - name: Install Raphael Mapper
-      pip:
-        name: raphael-mapper
         state: present
 
     - name: Configure OtterWiki
       template:
         src: otterwiki.conf.j2
         dest: /etc/otterwiki/otterwiki.conf
+        owner: otterwiki
+        group: otterwiki
+        mode: '0644'
+
+    - name: Start and enable OtterWiki service
+      systemd:
+        name: otterwiki
+        state: started
+        enabled: yes
+```
+
+**Raphael Mapper Playbook:**
+
+```yaml
+- name: Install Raphael Mapper
+  hosts: orin-nano
+  tasks:
+    - name: Ensure FastAPI is installed
+      pip:
+        name: fastapi
+        state: present
+
+    - name: Ensure uvicorn is installed
+      pip:
+        name: uvicorn
+        state: present
 
     - name: Configure Raphael Mapper
       template:
         src: raphael-mapper.conf.j2
         dest: /etc/raphael-mapper/raphael-mapper.conf
+        owner: raphael-mapper
+        group: raphael-mapper
+        mode: '0644'
 
-    - name: Start and enable OtterWiki
+    - name: Start and enable Raphael Mapper service
       systemd:
-        name: otterwiki.service
-        state: started
-        enabled: yes
-
-    - name: Start and enable Raphael Mapper
-      systemd:
-        name: raphael-mapper.service
+        name: raphael-mapper
         state: started
         enabled: yes
 ```
@@ -98,13 +108,14 @@ OtterWiki and `raphael-mapper` are deployed using Ansible playbooks. The playboo
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **OtterWiki:** A human-readable documentation hub accessible via a web interface.
-- **AST:** Abstract Syntax Tree, a tree representation of the abstract syntactic structure of source code written in a programming language.
-- **RAG:** Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
-- **LLM:** Large Language Model, a type of deep learning model that has been trained on a large corpus of text to understand and generate human-like text.
-- **Scout & Surgeon:** A code-editing pipeline that enables efficient code inspection and analysis.
+- **AST:** Abstract Syntax Tree, a tree representation of the syntactic structure of source code.
+- **LLM:** Large Language Model, a type of deep learning model designed to understand and generate human-like text.
+- **RAG:** Retrieval-Augmented Generation, a method that combines retrieval-based and generation-based approaches to improve the quality of generated text.
+- **Scout & Surgeon:** A code-editing pipeline designed to inspect multi-file projects efficiently.
 - **FastAPI:** A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **Systemd:** A system and service manager for Linux operating systems.
-- **Ansible:** An open-source automation tool that automates configuration management, application deployment, and task automation.
+- **uvicorn:** An ASGI server implementation for Python, used to run FastAPI applications.
+- **systemd:** A system and service manager for Linux operating systems.
+- **Ansible:** An automation tool for configuration management, application deployment, and task automation.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:43 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 09:26 PM EST.*
