@@ -49,15 +49,7 @@ Two custom configs are deployed to `/etc/dnsmasq.d/`:
 - Sets TFTP root directory to `/opt/infra/pxe`
 
 **`05-raphael-dns.conf`** — Custom DNS records for `raphael.home`:
-- Maps `raphael.home` to the node's IP address.
-
-### Caddy Configuration
-
-Caddy is configured to handle HTTP traffic on port 80. The configuration file is located at `/etc/caddy/Caddyfile` and includes routes for various services running on the node.
-
-### Autossh Tunnel
-
-An autossh tunnel is set up to provide secure access to the Raphael web runner on `ai-master` (`192.168.1.102`) via port 8090. The tunnel is managed by the `autossh` service, which is configured to start automatically at boot.
+- Maps `raphael.home` to the pihole node's IP (`192.168.1.2`)
 
 ## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
@@ -67,27 +59,29 @@ An autossh tunnel is set up to provide secure access to the Raphael web runner o
 - **80** — Caddy (HTTP)
 - **8090** — Autossh tunnel to Raphael web runner on `ai-master`
 
-### systemd Services
+### systemd
 
-- **pihole-FTL.service** — Pi-hole FTL service
-- **caddy.service** — Caddy service
-- **autossh.service** — Autossh tunnel service
+- **pihole-FTL.service** — Manages Pi-hole FTL service
+- **caddy.service** — Manages Caddy service
+- **autossh.service** — Manages autossh tunnel to Raphael web runner
 
 ### Playbooks
 
-The `pihole.yml` playbook is used to configure the `pihole` node. It includes tasks to install required packages, configure DNS, set up dnsmasq drop-in files, and configure Caddy. The playbook is executed using Ansible, with the inventory file located at `~/homelab-iac/inventory.json`.
+The `pihole.yml` playbook configures the pihole node:
+
+- **Install required packages** — Installs autossh
+- **Configure Pi-hole** — Sets upstream DNS and local hosts
+- **Configure dnsmasq** — Deploys custom configs for PXE boot and custom DNS records
+- **Configure autossh tunnel** — Sets up SSH tunnel to Raphael web runner
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **Pi-hole FTL**: Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests and blocks unwanted ads.
-- **Caddy**: A modern, open-source web server that is easy to use and configure.
+- **Pi-hole FTL**: Fast Lightweight DNS sinkhole, a component of Pi-hole that handles DNS requests.
+- **Caddy**: A modern, open-source web server that simplifies HTTP services.
 - **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **Autossh**: A utility that automatically restarts SSH sessions and tunnels, ensuring that the connection remains active even if it drops.
-- **FQDN**: Fully Qualified Domain Name, a unique name for a host on a network.
-- **TFTP**: Trivial File Transfer Protocol, a simple file transfer protocol used for booting network devices.
-- **DHCP**: Dynamic Host Configuration Protocol, a network protocol used to assign IP addresses to devices on a network.
-- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two computers.
-- **Ansible**: An open-source automation tool that simplifies the deployment and management of IT infrastructure.
+- **TFTP**: Trivial File Transfer Protocol, used for booting computers over a network.
+- **Autossh**: A utility for automatically restarting SSH sessions and tunnels.
+- **FQDN**: Fully Qualified Domain Name, the complete domain name of a host on the internet.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:07 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:58 PM EST.*
