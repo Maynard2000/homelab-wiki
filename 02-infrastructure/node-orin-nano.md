@@ -49,18 +49,18 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 | Service | Port | Description |
 |---|---|---|
-| NFS Server | 2049 | Network File System server for shared storage. |
+| NFS Server | 2049 | Network File System (NFS) for file sharing. |
 | Qdrant | 6333 | Vector database for storing and querying embeddings. |
-| Raphael STT | 8001 | Speech-to-Text service for voice input. |
-| Raphael RAG | 8002 | Retrieval-Augmented Generation service for context-aware responses. |
-| Raphael Mapper | 8003 | Service for mapping and routing requests. |
-| Raphael Router | 8085 | Fast-triage router for handling incoming requests. |
-| Raphael TTS | 8880 | Text-to-Speech service for generating audio output. |
+| Raphael STT | 8001 | Speech-to-Text (STT) service for voice input. |
+| Raphael RAG | 8002 | Retrieval-Augmented Generation (RAG) service for context-aware responses. |
+| Raphael Mapper | 8003 | Mapper service for managing and routing requests. |
+| Raphael Router | 8085 | Router service for high-speed routing of requests. |
+| Raphael TTS | 8880 | Text-to-Speech (TTS) service for generating voice output. |
 | OtterWiki | 8080 | Wiki service for documentation and knowledge management. |
 
 ### systemd
 
-All services are managed by systemd units. Here are some key units:
+All services are managed via systemd units. Here are some key units:
 
 - `nfs-kernel-server.service`: Manages the NFS server.
 - `qdrant.service`: Manages the Qdrant vector database.
@@ -73,21 +73,20 @@ All services are managed by systemd units. Here are some key units:
 
 ### Playbooks
 
-The deployment and configuration of orin-nano are automated using Ansible playbooks. Here are some key playbooks:
+Playbooks are used for automating the deployment and configuration of services on the orin-nano. Here are some key playbooks:
 
-- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on orin-nano.
-- `profile_infra.yaml`: Manages the inventory and configuration of the homelab infrastructure.
+- `migrate-tier0-to-orin-nano.yml`: Deploys Tier-0 sensory, voice, and RAG sidecars on the orin-nano.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **NFS**: Network File System — A distributed file system protocol that allows users to access files over a network.
-- **Qdrant**: A vector database designed for efficient similarity search and clustering of dense vectors.
-- **STT**: Speech-to-Text — The process of converting spoken language into text.
-- **RAG**: Retrieval-Augmented Generation — A technique that combines the strengths of retrieval-based and generative models to produce more accurate and contextually relevant responses.
-- **TTS**: Text-to-Speech — The process of converting text into spoken language.
-- **Docker**: A platform that uses OS-level virtualization to package and run applications in software containers.
+- **NFS (Network File System)**: A protocol for sharing files between computers on a network.
+- **Qdrant**: A vector database that allows efficient storage and querying of embeddings.
+- **STT (Speech-to-Text)**: A technology that converts spoken language into text.
+- **RAG (Retrieval-Augmented Generation)**: A technique that combines retrieval-based and generative models to produce context-aware responses.
+- **TTS (Text-to-Speech)**: A technology that converts text into spoken language.
+- **OtterWiki**: A wiki service for documentation and knowledge management.
 - **systemd**: A system and service manager for Linux operating systems.
-- **Ansible**: An open-source automation tool that automates configuration management, application deployment, and task automation.
+- **Docker**: A platform for developing, shipping, and running applications in containers.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:04 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:54 PM EST.*
