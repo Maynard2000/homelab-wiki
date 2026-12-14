@@ -39,57 +39,42 @@ This script determines the appropriate tools and whether the prompt requires con
 
 - **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
 - **Tool Matching** — Selects tools from the `REGISTRY` based on the prompt's intent.
-- **Context History** — Decides whether to include context history in the prompt.
 
 ### history_budget.py — Context Window Management
 
-This script manages the context window size, ensuring that the prompt does not exceed the model's VRAM limits:
-
-- **Window Size** — Adjusts the context window size based on the prompt's complexity.
-- **Token Count** — Counts the number of tokens in the prompt and context history.
-- **Trimming** — Trims the context history if it exceeds the token limit.
+This script manages the context window size, ensuring that the model does not exceed the available VRAM.
 
 ### runner.py — Prompt Dispatch
 
-This script dispatches the prompt to the appropriate model or tool:
+This script dispatches the prompt to the appropriate model or tool based on the classification and tool selection.
 
-- **Model Selection** — Routes the prompt to the 3B router model for triage or the appropriate large model for reasoning.
-- **Tool Execution** — Executes the selected tools and combines their outputs.
-
-## 3. Deployment/Wiring (Ports, systemd, Playbooks)
+## 3. Deployment & Wiring
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for querying the 3B router model, typically accessible via `http://router-host:8080`.
-- **RAG_URL** — The endpoint for accessing the Qdrant RAG index, typically accessible via `http://rag-host:6333`.
+- **ROUTER_URL** — The endpoint for the 3B router model, compatible with OpenAI's API.
+- **RAG_URL** — The endpoint for the Qdrant vector index.
 
-### systemd
+### Systemd Services
 
-- **router_triage.service** — Manages the `router_triage.py` script, ensuring it runs continuously.
-- **capability_gate.service** — Manages the `capability_gate.py` script, ensuring it runs continuously.
-- **history_budget.service** — Manages the `history_budget.py` script, ensuring it runs continuously.
-- **runner.service** — Manages the `runner.py` script, ensuring it runs continuously.
-- **sync_rag.service** — Manages the `sync_rag.py` script, ensuring it runs continuously.
+- **router_triage.service** — Runs `router_triage.py` to classify user prompts.
+- **capability_gate.service** — Runs `capability_gate.py` to determine tools and context requirements.
+- **history_budget.service** — Runs `history_budget.py` to manage context window size.
+- **runner.service** — Runs `runner.py` to dispatch prompts to appropriate models or tools.
+- **sync_rag.service** — Runs `sync_rag.py` to update the Qdrant vector index.
 
 ### Playbooks
 
-- **deploy.yml** — Deploys the Capability Gate subsystem and RAG pipeline to the homelab.
-- **update.yml** — Updates the Capability Gate subsystem and RAG pipeline to the latest version.
-- **rollback.yml** — Rolls back the Capability Gate subsystem and RAG pipeline to a previous version.
+- **deploy.yml** — Deploys the Capability Gate and RAG pipeline components.
+- **update.yml** — Updates the Qdrant vector index.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used to store images and other graphical data in a computer's video card.
-- **Qdrant** — An open-source vector search engine designed for efficient similarity search and clustering of large datasets.
-- **CHAT** — Short for "chatbot," a type of artificial intelligence designed to simulate human conversation.
-- **CODE** — Short for "coding," the process of writing computer programs.
-- **STRATEGY** — A plan or approach for achieving a specific goal.
-- **REASONING** — The process of using logic and facts to draw conclusions.
-- **ACTION_AVAILABLE** — A request that can be fulfilled by the available tools.
-- **ACTION_MISSING** — A request that cannot be fulfilled by the available tools.
-- **TOOL_REGISTRY** — A list of available tools that can be used to fulfill user requests.
-- **CONTEXT_HISTORY** — A record of previous interactions between the user and the system, used to provide context for the current prompt.
-- **TOKEN_COUNT** — The number of tokens in a prompt, used to determine the appropriate context window size.
+- **VRAM** — Video RAM, a type of memory used to store images and other data for display on a computer screen.
+- **Qdrant** — A vector database designed for efficient similarity search and clustering of large datasets.
+- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models and other services.
+- **Systemd** — A system and service manager for Linux operating systems.
+- **Playbook** — A script or set of instructions used to automate the deployment and management of software and infrastructure.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:02 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:43 PM EST.*
