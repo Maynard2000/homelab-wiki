@@ -49,23 +49,17 @@ All endpoint values resolve at runtime from `inventory.json`. The node is regist
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the operator-facing web dashboard for the Raphael system. No other services are defined, detected, or planned for this node.
+This is the Raphael web UI — the operator-facing dashboard for the homelab. It is the only service on this node, consistent with its orchestration-only role. No inference engines (`llama-server`), vector databases (`qdrant`), or RAG services (`raphael-rag`) are deployed here; those run on the edge and inference nodes.
 
-### Loaded Models
+### Model Workloads
 
-None. The `loaded_models` array is empty. This is by design — `ai-master` is an orchestration node, not an inference node.
+`loaded_models: []` — no models are loaded. This is by design. The node's `future` array is also empty, confirming no plans to add model-serving workloads.
 
 ## Deployment & Wiring
 
 ### Systemd
 
-The sole service on `ai-master` is managed via a systemd unit:
-
-- **Unit:** `raphael-web.service`
-- **Port:** `8090`
-- **State:** `enabled` (starts on boot) and confirmed `running` at detection time
-
-No other systemd units are declared in `profile_infra.yaml` for this node.
+The `raphael-web` service is managed as a systemd unit (`raphael-web.service`) in the `enabled` state, meaning it starts automatically on boot. The detected state confirms it is currently `running` on port `8090`.
 
 ### Ansible Orchestration
 
@@ -73,45 +67,39 @@ As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbo
 
 State semantics follow a three-tier model:
 
-| Tier | Meaning |
-|---|---|
-| `defined` | Operator-authored intent; authoritative |
-| `detected` | Machine-observed reality; read-only |
-| `future` | Planned work; excluded from drift |
+- **defined** — operator-authored intent; authoritative
+- **detected** — machine-observed reality; read-only, refreshed by discovery
+- **future** — planned work; excluded from drift calculations
 
-Drift is calculated by comparing `defined` against `detected`. For `ai-master`, drift is **none** — all three dimensions (status, roles, services) are in alignment.
+### Drift & Health
 
-### Network Exposure
+All three status dimensions (`defined`, `detected`, `future`) report `active`, and drift is `none`. This means the node is fully aligned: what the operator intends matches what the machine is actually doing.
 
-The only network-exposed service is `raphael-web` on port `8090`. SSH access is available on `${INVENTORY.ai-master.ssh_port}` for Ansible and administrative use. No inference ports (e.g., `8080` for llama-server, `6333` for Qdrant) are present on this node.
+### Fleet Context
 
-### Relationship to Other Nodes
-
-| Node | Role | Relationship to ai-master |
+| Node | Role | Accelerator |
 |---|---|---|
-| `agx-orin` | edge-ai-worker | Managed by ai-master; currently unreachable (drift: present) |
-| `maynard-Z170N-Gaming-5` | bare-metal-inference | Managed by ai-master; active, running qwen2.5-coder-7b |
-| `pihole` | DNS | Managed by ai-master |
+| `ai-master` | control-plane, orchestrator | none |
+| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | GTX 1080 Ti |
+| `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) |
 
-`ai-master` does not host inference services itself but orchestrates their deployment and monitors their state through the `profile_infra.yaml` manifest and Ansible discovery runs.
+`ai-master` sits above the inference tier — it does not serve requests directly but manages the nodes that do.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **Ansible** | An open-source automation tool for configuring and managing remote systems via YAML-based playbooks. |
-| **Control plane** | The management layer that orchestrates, configures, and monitors other nodes without running primary workloads itself. |
-| **Drift** | The difference between `defined` (intended) state and `detected` (actual) state. Zero drift means the system matches its desired configuration. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host (e.g., `ai-master.home.local`). |
-| **GPU** | Graphics Processing Unit — a hardware accelerator used for parallel computation, especially AI inference. |
-| **IaC** | Infrastructure as Code — the practice of managing infrastructure through machine-readable definition files rather than manual processes. |
-| **Inventory** | In Ansible, a structured list of managed nodes and their connection details. Here, `inventory.json` holds live addresses and specs. |
-| **Orchestrator** | A system or role that coordinates and automates the deployment and lifecycle of services across multiple nodes. |
-| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target nodes. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **Systemd** | The default init system and service manager on most modern Linux distributions; manages daemons via unit files. |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation formed from initial letters (e.g., IaC, FQDN). |
-| **Unit file** | A systemd configuration file (`.service`, `.timer`, etc.) that defines how a service starts, stops, and behaves. |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files rather than manual setup. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `host.lan`) that uniquely identifies a machine on the network. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector store before generating a response, improving factual accuracy. |
+| **Drift** | The difference between *defined* intent (what the operator wants) and *detected* reality (what the machine is actually doing). Zero drift means perfect alignment. |
+| **Control plane** | The management layer of a system — the node or service responsible for configuring, monitoring, and coordinating other nodes rather than doing direct work. |
+| **Ansible orchestrator** | The node from which Ansible playbooks are run to configure and manage other machines in the fleet. |
+| **Systemd unit** | A service definition file used by `systemd` (the Linux init system) to start, stop, and monitor daemons. `enabled` means it starts on boot. |
+| **GPU / nvgpu** | Graphics Processing Unit — a hardware accelerator optimized for parallel math, used for AI inference. NVIDIA GPUs use the `nvgpu` kernel driver. |
+| **Vector store / Qdrant** | A database optimized for storing and searching high-dimensional embeddings. Qdrant is the specific vector database used in this homelab for RAG retrieval. |
+| **Playbook** | An Ansible YAML file containing a list of tasks to automate configuration on target nodes. |
+| **Inventory** | The `inventory.json` file that defines all nodes, their addresses, hardware specs, and connection details — the single source of truth for the fleet. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 05:31 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 06:14 AM EST.*
