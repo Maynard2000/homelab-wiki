@@ -22,87 +22,91 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 ### Inventory & Connection Rules
 
-The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. Stale `host_vars/` files can silently override `hosts.yml` settings and cause playbooks to execute locally on `ai-master` instead of reaching the intended remote node.
+The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be `local` only on the control node itself — never on remote targets. A stale `host_vars/sandbox-pi.yml` override once caused playbooks to execute locally on `ai-master` instead of SSH-ing to the target.
 
-**Verified connection pattern:** Always run `ansible -i <inventory> <group> -m ping` before executing new staging playbooks.
+| Node | Role | OS / Notes |
+|---|---|---|
+| `ai-master` (`192.168.1.102`) | Control node | Ansible hub |
+| `sandbox-pi` (`192.168.1.99`) | Staging | ARM64 Raspberry Pi |
+| `appliance-pi` (`192.168.1.167`) | Edge | Alpine Linux, OpenRC |
 
-### Node-Specific Constraints
+SSH key used across all nodes: `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are active on both Pi nodes.
 
-| Node | OS / Quirk |
-|---|---|
-| `sandbox-pi` (`192.168.1.99`) | ARM64 Pi; verify `linux/arm64` images |
-| `appliance-pi` (`192.168.1.167`) | Alpine; `apk` + OpenRC, no `systemd` |
-| `ai-master` (`192.168.1.102`) | Control node; SSH key source |
+### Platform-Specific Modules
 
-For Alpine nodes, use `community.general.apk` and `ansible.builtin.service` (not `systemd` modules). Docker tasks require `community.docker.docker_container` — the `ansible.builtin.docker_container` module does not exist.
+Different operating systems require different Ansible modules:
 
-### SSH Key Management
+- **Alpine Linux** (`appliance-pi`): Use `community.general.apk` for packages and `ansible.builtin.service` for OpenRC services. No `systemd` is available.
+- **ARM64 Raspberry Pi** (`sandbox-pi`): Always verify container images support `linux/arm64`. Use `community.docker.docker_container` (not `ansible.builtin.docker_container`, which is invalid).
+- **Docker port mappings**: Must follow `HOST:CONTAINER` syntax. Avoid port `8080` on `sandbox-pi` — a `python3` service already binds `0.0.0.0:8080`. Use `8088:80` instead.
 
-The homelab SSH key pair (`/home/maynard/.ssh/id_ed25519_homelab`) is distributed to all target nodes via `ssh-copy-id`. Passwordless `sudo` and Docker access are confirmed on `sandbox-pi` and `appliance-pi`. When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
+### Profile Infrastructure
 
-### Port Assignments & Gotchas
-
-Port `8080` on `sandbox-pi` is occupied by an existing `python3` service. Use `8088` for sandbox staging. Docker port mappings follow `HOST:CONTAINER` syntax. Always check `ss -tulpn` before assigning new ports.
-
-### Pi-hole DNS Configuration
-
-Pi-hole v6's `dns.hosts` format prints unquoted bracketed items that break `json.loads()`. The fix: strip `[`/`]`, split on `,`, and write back via `pihole-FTL --config dns.hosts '<json_array>'`. Keep `playbooks/pihole.yml` as the source of truth for DNS entries.
-
-### Caddy & Jinja2 Conflicts
-
-Passing `redir https://...{uri}` inside `ansible -m shell -a` triggers Jinja2 template syntax errors. Use `ansible -m script` or `ansible.builtin.blockinfile` in playbooks instead of inline `-a` strings containing `{uri}`.
+`profile_infra.yaml` is parsed by `_wiki_planner.py` to enumerate nodes and generate per-host wiki pages. The file is kept declarative — roles and intended services only — with no mutable hardware facts.
 
 ## Deployment & Wiring
 
-### Running Playbooks
+### Pre-Flight Checks
 
-Execute against a target group with dry-run verification:
+Before running any playbook against a new target:
+
+1. **Ping test**: `ansible -i <inventory> <group> -m ping` — confirms SSH connectivity.
+2. **Port audit**: Run `ss -tulpn` on the target to identify occupied ports.
+3. **Host vars audit**: Check for stale `host_vars/` overrides that may set `ansible_connection: local`.
+
+### Dry Runs & Verification
+
+Always validate with `--check --diff` before applying:
 
 ```bash
 ansible-playbook -i ~/homelab-iac/inventory.ini \
   ~/homelab-iac/playbooks/otterwiki.yml --check --diff
 ```
 
+HTTP endpoint checks are delegated to `localhost` (`ai-master`) via `delegate_to: localhost` to verify end-to-end LAN reachability from the control node.
+
+### Known Hosts & SSH Key Management
+
+When a node's IP changes, remove the stale entry on `ai-master`:
+
+```bash
+ssh-keygen -f ~/.ssh/known_hosts -R <ip>
+```
+
+Then verify via `discover_nodes` (which updates `inventory.json`) and commit with `git_sync`.
+
 ### OtterWiki Migration Procedure
 
-1. Stop container on source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+1. Stop container: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
 2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
 3. Update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
-4. Verify with `--check --diff`, then apply. Confirm `http://wiki.home` loads correctly.
+4. Verify `http://wiki.home` loads correctly, then decommission old host
 
-### EE Kanban Deployment
+### EE Kanban Deployment Gotchas
 
-Deploys onto diskless Alpine (`infra-pi-01.home:8088`) backed by `/mnt/telemetry-data/kanban`. SSH prototype staging targets `sandbox.home:8095`. The Alpine `apkovl` overlay persists on `pihole.home`. DNS routes `kanban.home` → `https://maynard-homelab.dev`.
-
-**Diskless Alpine gotcha:** OpenRC background processes fail with `exit status 255` because `HOME` is unset. Store deploy keys on the persistent mSATA mount and pass `-o StrictHostKeyChecking=no` explicitly.
-
-**Git directory copying:** `scp -r` fails on subsequent deploys due to read-only `.git/objects/*` files. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **Diskless Alpine OpenRC**: Background processes fail with `exit status 255` because `HOME` is unset. Store deploy keys on the persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass explicit `StrictHostKeyChecking` options.
+- **Git directory copying**: `scp -r` fails on read-only `.git/objects/*` files. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **`pkill -f` self-termination**: Remote `pkill -f` can match its own SSH shell. Use a Python snippet that filters `int(p) != os.getpid()` and launches via `subprocess.Popen(..., start_new_session=True)`.
+- **Caddy `{uri}` in Ansible**: Inline `-a` strings containing `{uri}` trigger Jinja2 errors. Use `ansible -m script` or `blockinfile` instead.
 
 ### Scout & Surgeon Workflow
 
-Invoke via `scout_and_surgery(repo="...", task="<clear spec>")`. The pipeline produces a unified diff staged for human approval (`Approve & Apply Patch`) — no file is modified without explicit sign-off. This prevents accidental breakage during multi-file AST edits across the cluster.
-
-### Ticket Lifecycle
-
-Resolved tickets must be marked `"closed"` in `tickets.json` to maintain accurate status tracking. This is enforced as a guardrail in the `lab-runner` tooling.
-
----
+For code or UI edits in `lab-runner` or `homelab-iac`, invoke `scout_and_surgery(repo="...", task="<spec>")`. The pipeline maps contracts on `orin-nano`, scouts on `z170n`, drafts on `agx-orin`, and presents a unified diff for human approval (`Approve & Apply Patch`) before any file is modified.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
 | **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files |
 | **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
-| **DNS** | Domain Name System — translates human-readable hostnames to IP addresses |
-| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files |
-| **YAML** | Yet Another Markup Language — human-readable data format used for Ansible inventories and configs |
-| **Jinja2** | Templating engine used by Ansible to interpolate variables into playbooks and configs |
-| **OpenRC** | Init system used by Alpine Linux (alternative to `systemd`) |
-| **apkovl** | Alpine Package Overlay — a persistent layer storing packages/configs on diskless Alpine installs |
-| **rsync** | Remote Sync — efficiently transfers and synchronizes files between hosts, preserving permissions |
-| **Hub-and-spoke** | Network topology where one central node (hub) manages all connections to peripheral nodes (spokes) |
-| **Flux-Resilient** | Design principle: never hardcode hardware details that can change; discover them at
+| **DNS** | Domain Name System — translates domain names (e.g., `wiki.home`) to IP addresses |
+| **NIC** | Network Interface Card — physical or virtual network hardware (e.g., `enp9s0`) |
+| **OpenRC** | A dependency-based init system used by Alpine Linux as a lightweight alternative to `systemd` |
+| **`apkovl`** | Alpine Package Overlay — a tarball that persists customizations on diskless Alpine installations |
+| **`rsync`** | Remote Sync — a tool that efficiently transfers and synchronizes files between hosts, preserving permissions |
+| **`host_vars`** | Ansible directory for per-host variable overrides; highest precedence in variable resolution |
+| **`--check --diff`** | Ansible flags
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 12:14 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 12:59 AM EST.*
