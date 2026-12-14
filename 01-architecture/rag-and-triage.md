@@ -35,28 +35,34 @@ This script classifies user prompts into one of three tiers:
 
 ### capability_gate.py — Intent & Tool Matching
 
-This script determines the appropriate tools and whether the prompt requires context history. It uses the 3B router model to classify the intent and then matches it with available tools.
+This script determines the appropriate tools and whether the prompt requires context history:
 
-### history_budget.py — Context Management
+- **Intent** — Classifies the prompt as **REASONING**, **ACTION_AVAILABLE**, or **ACTION_MISSING**.
+- **Tool Matching** — Selects tools from the `REGISTRY` based on the prompt's intent.
+- **Context History** — Decides whether to include context history in the prompt.
 
-This script manages the context window size, ensuring that the model does not exceed its VRAM limits by maintaining a manageable amount of historical context.
+### history_budget.py — Context Window Management
 
-### runner.py — Dispatch
+This script manages the context window size to ensure that the model does not exceed its VRAM limits:
 
-This script dispatches the prompt to the appropriate model or tool based on the classification and tool matching results.
+- **Window Size** — Adjusts the context window size based on the prompt's complexity and the available VRAM.
+- **Token Count** — Counts the number of tokens in the context window to ensure it does not exceed the model's capacity.
 
-### sync_rag.py — RAG Pipeline
+### runner.py — Prompt Dispatch
 
-This script maintains a vector index of homelab documentation, wiki pages, and repo files, enabling efficient retrieval of grounded answers.
+This script dispatches the prompt to the appropriate model or tool:
 
-## 3. Deployment & Wiring
+- **Model Selection** — Routes the prompt to the 3B router model for triage or the appropriate 14B/32B+ model for reasoning.
+- **Tool Execution** — Executes the selected tools and combines their outputs to form the final response.
+
+## 3. Deployment/Wiring (Ports, systemd, Playbooks)
 
 ### Ports
 
-- **ROUTER_URL** — The endpoint for the 3B router model, typically accessible via OpenAI's API.
-- **RAG_URL** — The endpoint for the Qdrant vector index, used for efficient document retrieval.
+- **Router Model** — Exposes the `ROUTER_URL` endpoint on port 8080.
+- **RAG Index** — Exposes the Qdrant RAG index on port 6333.
 
-### Systemd
+### systemd
 
 - **router_triage.service** — Manages the `router_triage.py` script.
 - **capability_gate.service** — Manages the `capability_gate.py` script.
@@ -66,16 +72,23 @@ This script maintains a vector index of homelab documentation, wiki pages, and r
 
 ### Playbooks
 
-- **deploy.yml** — Deploys all the necessary components and services.
-- **update.yml** — Updates the components and services to the latest version.
+- **deploy.yml** — Deploys the Capability Gate subsystem and the RAG pipeline.
+- **update.yml** — Updates the Capability Gate subsystem and the RAG pipeline.
+- **rollback.yml** — Rolls back the Capability Gate subsystem and the RAG pipeline.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **VRAM** — Video RAM, a type of memory used for storing graphics data in a computer's video card.
-- **Qdrant** — A vector database used for efficient similarity search and clustering of large datasets.
-- **OpenAI API** — A set of APIs provided by OpenAI for interacting with their language models.
-- **systemd** — A system and service manager for Linux operating systems.
-- **Ansible** — An automation tool for configuration management, application deployment, and task automation.
+- **VRAM** — Video RAM, a type of memory used in graphics processing units (GPUs) to store data that is currently being used by the GPU.
+- **Qdrant** — A vector search engine that allows for efficient similarity search and retrieval of data.
+- **CHAT** — A tier of user prompts that are classified as conversational and do not require tools or multi-step planning.
+- **CODE** — A tier of user prompts that are classified as requiring tools or multi-step planning.
+- **STRATEGY** — A tier of user prompts that are classified as requiring complex planning and decision-making.
+- **REGISTRY** — A list of available tools that can be selected based on the user prompt's intent.
+- **ROUTER_URL** — The endpoint used to query the 3B router model for triage.
+- **RAG_INDEX_URL** — The endpoint used to access the Qdrant RAG index.
+- **HASH_CACHE** — A cache of file hashes used to determine which files have changed and need to be updated in the RAG index.
+- **SKIP_PARTS** — A list of file and directory names that should be skipped when collecting documentation for the RAG index.
+- **ALLOWED_EXTS** — A list of file extensions that are allowed when collecting documentation for the RAG index.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:23 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:14 PM EST.*
