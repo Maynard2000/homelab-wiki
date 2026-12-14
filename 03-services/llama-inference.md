@@ -31,98 +31,75 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 | 2 | `@14b` or `@tactician` mention | `CODE` |
 | 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
 | 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
-| 5 | ≤4 words with no known targets | `CHAT` |
-| 6 | Tool keywords (hardware, status, deploy…) | `CODE` |
+| 5 | ≤4 words and no known targets | `CHAT` |
+| 6 | Tool keywords (hardware, deploy, git…) | `CODE` |
 | 7 | Fallback: 3B model classification call | Model decides |
-| 8 | Default on timeout/error | `CODE` |
-
----
+| 8 | Default fallback | `CODE` |
 
 ## 2. Configuration & Components
 
-### Environment Variables (`config.py`)
+### Model Paths & Environment Variables
 
-All host/port/model paths are driven by environment variables with sensible defaults:
+All model identifiers and host addresses are managed through `config.py` with `.env` overrides:
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 coder endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 strategist endpoint |
-| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model (on-demand) |
-| `LLM_MODEL` | `qwen2.5-coder-14b` | Default model alias |
+| Variable | Default Value |
+|----------|---------------|
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` |
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
+| `Z170N_LLM_URL` | `http://z170n.home` |
 
-Additional services on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). The `agx-orin` node also runs Qdrant (`:6333`) and Raphael-RAG (`:8002`).
+Additional service URLs are also defined: `VISION_URL` (port `8082` on `agx-orin`), `STT_URL` (port `8001` on `orin-nano`), `TTS_URL` (port `8880` on `orin-nano`), `RAG_URL` (port `8002` on `agx-orin`), and `MAPPER_URL` (port `8003` on `orin-nano`).
 
-### Model Files
+### Hardware Profiles
 
-| Host | Model Path | Format |
-|------|-----------|--------|
-| `orin-nano` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | GGUF Q4_K_M |
-| `maynard-Z170N-Gaming-5` | `qwen2.5-coder-7b` (alias) | GGUF |
-| `agx-orin` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | GGUF IQ4_XS |
+Each node's hardware and role is declared in `profile_infra.yaml`:
 
-The `agx-orin` model is a multi-part GGUF (2 shards) using Unsloth Dynamic quantization at IQ4_XS precision.
+| Node | Hardware | Role |
+|------|----------|------|
+| `orin-nano` | Jetson (aarch64) | Tier-0 triage, STT/TTS |
+| `maynard-Z170N-Gaming-5` | i7-6700K + GTX 1080 Ti | Tier-1 fast tactician |
+| `agx-orin` | Jetson AGX Orin (32 GB) | Tier-2 deep strategist |
 
-### Extra LLM Nodes
+The `agx-orin` also runs `qdrant` (port `6333`) and `raphael-rag` (port `8002`) as supporting services.
 
-The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference backends without code changes.
+### llama-server Flags (Tier-1 Example)
 
----
+From the Ansible playbook (`tune-z170n-coder.yml`), the systemd unit for the Z170N coder server uses these key flags:
+
+- `--n-gpu-layers 99` — offload all layers to GPU
+- `--ctx-size {{ ctx_size }}` — configurable context window
+- `--parallel 1` — single concurrent request
+- `--jinja` — enable Jinja chat template engine
+- `--chat-template-file {{ template_path }}` — custom template
+- `--cache-type-k q8_0 --cache-type-v q8_0` — quantized KV cache
+- `-fa on` — Flash Attention enabled
+- `--alias qwen2.5-coder-14b` — model alias for API calls
 
 ## 3. Deployment & Wiring
 
-### systemd Service (Tier-1: `maynard-Z170N-Gaming-5`)
-
-The Z170N runs `llama-server` via a systemd unit managed by the Ansible playbook `tune-z170n-coder.yml`:
-
-```ini
-[Service]
-Type=simple
-User={{ service_user }}
-ExecStart={{ llama_bin }} \
-  -m {{ model_path }} \
-  --host {{ bind_host }} \
-  --port {{ bind_port }} \
-  --n-gpu-layers 99 \
-  --ctx-size {{ ctx_size }} \
-  --parallel 1 \
-  --jinja \
-  --chat-template-file {{ template_path }} \
-  --cache-type-k q8_0 \
-  --cache-type-v q8_0 \
-  -fa on \
-  --alias qwen2.5-coder-14b
-Restart=always
-RestartSec=5
-```
-
-Key flags:
-
-| Flag | Value | Effect |
-|------|-------|--------|
-| `--n-gpu-layers` | `99` | Offload all layers to GPU |
-| `--ctx-size` | `24,576` | Context window size |
-| `--cache-type-k/v` | `q8_0` | Quantized KV cache (saves VRAM) |
-| `-fa on` | enabled | Flash Attention for speed |
-| `--parallel` | `1` | Single concurrent request |
-| `--jinja` | enabled | Jinja2 chat template support |
-
-### Ansible Playbooks
-
-| Playbook | Target | Purpose |
-|----------|--------|---------|
-| `tune-z170n-coder.yml` | `maynard-Z170N-Gaming-5` | Deploy/configure Tier-1 llama-server |
-| `z170n.yml` | `maynard-Z170N-Gaming-5` | General Z170N provisioning |
-
-Both playbooks use a `Restart llama-server` handler that performs `daemon_reload` and service restart on config changes.
-
-### Port Map
+### Ports & Endpoints
 
 | Host | Port | Service |
 |------|------|---------|
 | `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `
+| `orin-nano` | `8001` | STT (speech-to-text) |
+| `orin-nano` | `8880` | TTS (text-to-speech) |
+| `orin-nano` | `8003` | Mapper |
+| `maynard-Z170N-Gaming-5` | `8080` | llama-server (Tier-1) |
+| `agx-orin` | `8080` | llama-server (Tier-2) |
+| `agx-orin` | `8082` | Vision model (on-demand) |
+| `agx-orin` | `6333` | Qdrant vector DB |
+| `agx-orin` | `8002` | Raphael RAG |
+
+### Systemd & Ansible
+
+Each `llama-server` instance runs as a systemd service (`llama-server.service`) with `Restart=always` and `RestartSec=5`. Deployment is managed via Ansible playbooks:
+
+- **`z170n.yml`** — configures the Tier-1 server on `maynard-Z170N-Gaming-5`
+- **`tune-z170n-coder.yml`** — tunes and deploys the coder model with a handler that triggers
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 03:53 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 04:36 AM EST.*
