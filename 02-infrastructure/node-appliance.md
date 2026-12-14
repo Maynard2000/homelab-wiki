@@ -53,15 +53,18 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs)
 
-- **OpenRC**: Open-RC is a service management system for Unix-like operating systems, similar to systemd but with a different approach and configuration syntax.
-- **dnsmasq**: dnsmasq is a lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: iptables is a packet filtering framework for the Linux kernel, used for configuring network traffic rules.
+- **Alpine Linux**: A lightweight Linux distribution known for its small footprint and simplicity.
+- **OpenRC**: An init system for Unix-like operating systems, designed to be lightweight and flexible.
+- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two networked computers.
+- **dnsmasq**: A lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **iptables**: A powerful firewall utility for Linux systems, used to configure network traffic rules.
+- **SeaweedFS**: A distributed file system designed for simplicity and performance, suitable for large-scale storage needs.
 
 ## RAG Knowledge Hits
 
-- **RAG**: RAG stands for Remote Access Gateway, which is a system that allows remote access to a network or device.
-- **Inventory**: Inventory refers to the list of all the resources or assets in a system, such as servers, network devices, and storage systems.
-- **Drift**: Drift refers to the difference between the intended state of a system and its actual state, which can indicate issues or misconfigurations.
+- **RAG**: Represents the three pillars of Reliable, Available, and Geographically Diverse infrastructure.
+- **Inventory**: A list of all the resources in a system, including hardware, software, and network devices.
+- **IAC**: Infrastructure as Code, a practice of managing and provisioning infrastructure through code, typically using configuration management tools like Ansible.
 
 ## Canonical Git Files
 
@@ -202,4 +205,4 @@ appliance:
     loaded_models: []
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:31 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:12 PM EST.*
