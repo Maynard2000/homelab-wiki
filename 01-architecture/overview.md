@@ -21,10 +21,9 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ## Configuration & Components
 
-### Configuration Files
+### Inventory Management
 
-#### `inventory.json`
-This file defines the inventory of nodes in the homelab. Each node has details such as hostname, IP, OS, hardware, and more.
+The inventory is managed using a JSON file (`inventory.json`) that lists all nodes in the homelab. Each node has details such as hostname, IP, OS, hardware, and resource specifications.
 
 ```json
 {
@@ -57,19 +56,6 @@ This file defines the inventory of nodes in the homelab. Each node has details s
       "last_seen_utc": "2026-12-13T15:21:53Z"
     },
     {
-      "hostname": "agx-orin",
-      "ip": "192.168.1.128",
-      "os": "Ubuntu 26.04.1 LTS",
-      "init": "systemd",
-      "arch": "aarch64",
-      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
-      "ram_gb": 30.0,
-      "gpu": "Orin (nvgpu)",
-      "docker": true,
-      "status": "online",
-      "last_seen_utc": "2026-12-13T15:21:53Z"
-    },
-    {
       "hostname": "ai-master",
       "ip": "192.168.1.102",
       "os": "Ubuntu 26.04.1 LTS",
@@ -86,8 +72,9 @@ This file defines the inventory of nodes in the homelab. Each node has details s
 }
 ```
 
-#### `profile_infra.yaml`
-This file defines the infrastructure profile for each node, including roles, services, and hardware specifications.
+### Configuration Files
+
+The configuration for the homelab is managed using a YAML file (`profile_infra.yaml`). This file defines the roles, services, and hardware specifications for each node.
 
 ```yaml
 schema_version: '1.0'
@@ -99,21 +86,21 @@ state_semantics:
   detected: Machine-observed reality; read-only, refreshed by discovery.
   future: Planned work; excluded from drift calculations.
 nodes:
-  agx-orin:
+  orin-nano:
     registered: false
     endpoint:
-      address: ${INVENTORY.agx-orin.ip}
-      ssh_port: ${INVENTORY.agx-orin.ssh_port}
-      fqdn: ${INVENTORY.agx-orin.fqdn}
+      address: ${INVENTORY.orin-nano.ip}
+      ssh_port: ${INVENTORY.orin-nano.ssh_port}
+      fqdn: ${INVENTORY.orin-nano.fqdn}
     hardware_specs:
       model: NVIDIA Jetson AGX Orin Developer Kit
       arch: aarch64
       soc: NVIDIA Jetson AGX Orin
-      memory_gb: ${INVENTORY.agx-orin.ram_gb}
+      memory_gb: ${INVENTORY.orin-nano.ram_gb}
       accelerator: Orin (nvgpu)
-      os: ${INVENTORY.agx-orin.os}
-      init: ${INVENTORY.agx-orin.init}
-      docker: ${INVENTORY.agx-orin.docker}
+      os: ${INVENTORY.orin-nano.os}
+      init: ${INVENTORY.orin-nano.init}
+      docker: ${INVENTORY.orin-nano.docker}
     roles:
       defined:
       - tier-2-deep-strategist
@@ -139,8 +126,8 @@ nodes:
       detected: []
       future:
       - name: vision-model
-        port: ${INVENTORY.agx-orin.services.vision.port}
-        unit: ${INVENTORY.agx-orin.services.vision.unit}
+        port: ${INVENTORY.orin-nano.services.vision.port}
+        unit: ${INVENTORY.orin-nano.services.vision.unit}
         state: on-demand
     status:
       defined: active
@@ -148,8 +135,9 @@ nodes:
       future:
 ```
 
-#### `config.py`
-This file contains configuration settings for the AI inference system, including model paths, URLs, and SSH details.
+### Configuration Script
+
+The configuration script (`config.py`) loads environment variables and sets up the configuration for the homelab. This script defines the host, port, and model details for each inference server.
 
 ```python
 import os
@@ -161,7 +149,16 @@ load_dotenv(BASE_DIR / ".env")
 
 LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
 LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
-API_URL = f"http://{LLM_HOST}:{LLM_PORT
+API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
+MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
+
+# Actual model identifiers reported by each inference server.
+ORIN_NANO_MODEL = os.getenv(
+    "ORIN_NANO_MODEL",
+    "/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+)
+Z170N_MODEL = os.getenv("Z170N_MODEL", "qwen2.5-coder-7b")
+ORIN_MODEL = os.getenv(
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:00 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:41 PM EST.*
