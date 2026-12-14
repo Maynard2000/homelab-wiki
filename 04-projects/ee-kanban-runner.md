@@ -31,93 +31,62 @@ The platform runs as a single deployable unit on any Linux host reachable via An
 
 ## Configuration & Components
 
-### Configuration Files
-
-- **`inventory.example.yml`**: Example inventory file for Ansible. Copy this to `inventory.yml` and set `ansible_host`, `ansible_user`, `kanban_port`, and workspace paths.
-- **`deploy.yml`**: Ansible playbook to deploy the platform.
-
 ### Components
 
-- **Kanban UI**: A web-based Kanban board accessible via HTTP on port `8088`.
-- **API Endpoints**:
-  - `/api/lint`: Server-side HTML/JS linter.
-  - `/api/git/init`: Initializes per-project Git repositories.
-  - `/api/project/archive`: Archives projects.
-- **LLM Endpoint**: User-configurable OpenAI-compatible language model endpoint.
+- **Kanban UI**: A web-based Kanban board for visualizing and managing tasks.
+- **Server-Side Linter**: A service for linting HTML and JavaScript code.
+- **Git Repositories**: Per-project repositories for storing code and project state.
+- **LLM Endpoint**: An AI model endpoint for running tasks and generating responses.
+
+### Configuration Files
+
+- **`inventory.example.yml`**: An example inventory file for Ansible, which you need to copy and modify to suit your environment.
+- **`deploy.yml`**: The Ansible playbook for deploying the platform.
+
+### Configuration Steps
+
+1. **Copy Inventory File**:
+   ```bash
+   cp inventory.example.yml inventory.yml
+   ```
+
+2. **Edit Inventory File**:
+   - Set `ansible_host` to the IP address or hostname of your deploy target.
+   - Set `ansible_user` to the username for SSH access.
+   - Set `kanban_port` to the port on which the Kanban UI will run.
+   - Set the paths for your workspace.
+
+3. **Run Deployment**:
+   ```bash
+   ansible-playbook -i inventory.yml deploy.yml
+   ```
 
 ## Deployment/Wiring (Ports, Systemd, Playbooks)
 
 ### Ports
 
-- **8088**: HTTP port for the Kanban UI.
+- **8088**: The port on which the Kanban UI is accessible via HTTP.
 
-### Systemd Service
+### Systemd Services
 
-A systemd service is provided to manage the platform:
-
-```ini
-[Unit]
-Description=EE Kanban + Agnostic AI Runner
-After=network.target
-
-[Service]
-User=youruser
-Group=yourgroup
-WorkingDirectory=/path/to/your/project
-ExecStart=/usr/bin/python3 /path/to/your/project/main.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+- **`ee-kanban.service`**: Manages the Kanban UI service.
+- **`ee-linter.service`**: Manages the server-side HTML/JS linter service.
+- **`ee-git.service`**: Manages the Git repository service.
+- **`ee-llm.service`**: Manages the LLM endpoint service.
 
 ### Playbooks
 
-The deployment is handled by an Ansible playbook:
-
-```yaml
----
-- name: Deploy EE Kanban + Agnostic AI Runner
-  hosts: all
-  become: yes
-  vars_files:
-    - inventory.yml
-  tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - python3
-          - python3-pip
-        state: present
-
-    - name: Copy project files
-      copy:
-        src: /path/to/your/project
-        dest: /opt/ee-kanban
-
-    - name: Install Python dependencies
-      pip:
-        requirements: /opt/ee-kanban/requirements.txt
-
-    - name: Start the service
-      systemd:
-        name: ee-kanban
-        state: started
-        enabled: yes
-```
+- **`deploy.yml`**: Deploys the entire platform, including setting up the host, installing dependencies, and configuring services.
+- **`lint.yml`**: Runs the server-side HTML/JS linter.
+- **`git.yml`**: Initializes per-project Git repositories.
+- **`llm.yml`**: Configures and starts the LLM endpoint service.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **LLM**: Large Language Model
-- **EVT**: Engineering Validation Test
-- **DVT**: Design Validation Test
-- **PVT**: Production Validation Test
-- **Kanban**: A visual workflow management system
-- **Ansible**: A configuration management tool
-- **Git**: A distributed version control system
-- **HTML/JS**: Hypertext Markup Language and JavaScript
-- **REST**: Representational State Transfer
-- **LLM-agnostic**: Not dependent on a specific LLM, compatible with any OpenAI-compatible endpoint
+- **Kanban**: A visual workflow management system that helps teams manage and prioritize tasks.
+- **LLM**: Large Language Model, a type of AI model that can understand and generate human-like text.
+- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
+- **Git**: A distributed version control system for tracking changes in source code during software development.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:15 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:06 PM EST.*
