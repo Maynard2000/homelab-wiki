@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael (`agx-orin`)** · Last Updated: 2026-12-13 09:16 PM EST · Mode: Continuous Low-Priority Learner
+> **Auto-Curated by Raphael** · Updated: 2026-12-13 09:17 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `0/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
