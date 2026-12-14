@@ -17,106 +17,151 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 - **Capability gating** (`capability_gate.py`): determines whether a request needs escalation beyond Tier-0.
 - **Router triage** (`router_triage.py`): classifies incoming prompts and dispatches to the correct inference backend.
 - **History budget** (`history_budget.py`): manages context window allocation across tiers.
-- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant database.
+- **RAG pipeline** (`raphael-rag` on `agx-orin` port 8002): retrieves relevant context from a Qdrant vector database.
 
 ## Configuration & Components
 
-### Configuration Files
+### Inventory Management
 
-#### `inventory.json`
-This file defines the inventory of nodes in the homelab. Each node has details such as hostname, IP, OS, architecture, hardware, RAM, GPU, and Docker status.
+The inventory is managed using a JSON file (`inventory.json`) and a YAML file (`profile_infra.yaml`). These files define the hardware specifications, roles, and services for each node.
 
-#### `profile_infra.yaml`
-This file defines the infrastructure profile for each node. It includes roles, services, and their states.
+#### inventory.json
 
-#### `config.py`
-This file contains configuration settings for the AI inference system. It includes details such as model paths, URLs, and SSH credentials.
-
-### Components
-
-- **Tier-0 (Fast Triage)**: Runs on `orin-nano` with Qwen2.5-3B-Instruct model. Handles lightweight tasks.
-- **Tier-1 (Fast Tactician)**: Runs on `maynard-Z170N-Gaming-5` with Qwen2.5-Coder-7B model. Handles mid-range tasks.
-- **Tier-2 (Deep Strategist)**: Runs on `agx-orin` with Qwen4-35B-A3B model. Handles complex tasks.
-- **Control Plane (`lab-runner`)**: Runs on `ai-master`. Orchestrates requests to the appropriate tier.
-
-## Deployment/Wiring (Ports, Systemd, Playbooks)
-
-### Ports
-
-- **Tier-0**: 8080 (LLM)
-- **Tier-1**: 8080 (LLM)
-- **Tier-2**: 8080 (LLM), 8002 (RAG)
-- **Control Plane (`lab-runner`)**: 8085 (Router Triage), 8001 (STT), 8880 (TTS)
-
-### Systemd Services
-
-#### `lab-runner`
-- **Service Name**: `lab-runner.service`
-- **Description**: Orchestrates requests to the appropriate inference backend.
-- **Command**: `/usr/bin/python3 /path/to/lab-runner.py`
-
-#### `qdrant`
-- **Service Name**: `qdrant.service`
-- **Description**: Retrieves relevant context from a Qdrant database.
-- **Command**: `/usr/bin/qdrant --port 6333`
-
-#### `raphael-rag`
-- **Service Name**: `raphael-rag.service`
-- **Description**: Manages context window allocation across tiers.
-- **Command**: `/usr/bin/raphael-rag --port 8002`
-
-### Playbooks
-
-#### `deploy.yml`
-This playbook deploys the AI inference system to the homelab. It includes tasks such as installing dependencies, configuring services, and starting the control plane.
-
-```yaml
----
-- name: Deploy AI Inference System
-  hosts: all
-  become: yes
-  tasks:
-    - name: Install dependencies
-      apt:
-        name:
-          - python3
-          - python3-pip
-        state: present
-
-    - name: Install Python packages
-      pip:
-        name:
-          - requests
-          - flask
-        state: present
-
-    - name: Start lab-runner service
-      systemd:
-        name: lab-runner.service
-        state: started
-        enabled: yes
-
-    - name: Start qdrant service
-      systemd:
-        name: qdrant.service
-        state: started
-        enabled: yes
-
-    - name: Start raphael-rag service
-      systemd:
-        name: raphael-rag.service
-        state: started
-        enabled: yes
+```json
+{
+  "updated_utc": "2026-12-13T15:21:53Z",
+  "nodes": [
+    {
+      "hostname": "orin-nano",
+      "ip": "192.168.1.116",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "maynard-Z170N-Gaming-5",
+      "ip": "192.168.1.103",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+      "ram_gb": 15.1,
+      "gpu": "NVIDIA GeForce GTX 1080 Ti",
+      "docker": false,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "agx-orin",
+      "ip": "192.168.1.128",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "ai-master",
+      "ip": "192.168.1.102",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
+      "ram_gb": 15.0,
+      "gpu": "none",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    }
+  ]
+}
 ```
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+#### profile_infra.yaml
 
-- **VRAM**: Video RAM, a type of RAM used in graphics processing units (GPUs) to store image data.
-- **Qwen**: A family of AI models developed by Alibaba Cloud.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based models to improve performance.
-- **Qdrant**: An open-source vector search engine that can be used to store and retrieve relevant context for AI models.
-- **PXE**: Preboot Execution Environment, a network boot protocol that allows a computer to boot from a network instead of a local hard drive.
-- **SSH**: Secure Shell, a network protocol that provides secure encrypted communication between two computers.
+```yaml
+schema_version: '1.0'
+inventory_source: ~/homelab-iac/inventory.json
+iac_repo: ~/homelab-iac
+inventory_snapshot: '2026-12-03T13:50:21Z'
+state_semantics:
+  defined: Operator-authored intent; authoritative.
+  detected: Machine-observed reality; read-only, refreshed by discovery.
+  future: Planned work; excluded from drift calculations.
+nodes:
+  orin-nano:
+    registered: false
+    endpoint:
+      address: ${INVENTORY.orin-nano.ip}
+      ssh_port: ${INVENTORY.orin-nano.ssh_port}
+      fqdn: ${INVENTORY.orin-nano.fqdn}
+    hardware_specs:
+      model: NVIDIA Jetson AGX Orin Developer Kit
+      arch: aarch64
+      soc: NVIDIA Jetson AGX Orin
+      memory_gb: ${INVENTORY.orin-nano.ram_gb}
+      accelerator: Orin (nvgpu)
+      os: ${INVENTORY.orin-nano.os}
+      init: ${INVENTORY.orin-nano.init}
+      docker: ${INVENTORY.orin-nano.docker}
+    roles:
+      defined:
+      - tier-0-fast-triage
+      - edge-ai-worker
+      detected: []
+      future:
+      - vision-inference
+      - ml-offload
+    services:
+      defined:
+      - name: qwen2.5-3b-instruct
+        port: '8080'
+        unit: qwen2.5-3b-instruct.service
+        state: enabled
+      detected: []
+      future:
+      - name: vision-model
+        port: ${INVENTORY.orin-nano.services.vision.port}
+        unit: ${INVENTORY.orin-nano.services.vision.unit}
+        state: on-demand
+    status:
+      defined: active
+      detected: unreachable
+      future:
+```
+
+### Configuration Files
+
+The configuration is managed using a Python script (`config.py`), which loads environment variables and sets up the necessary URLs and paths.
+
+#### config.py
+
+```python
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
+LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
+API_URL = f"http://{LLM_HOST}:{LLM_PORT}/" + "v1"
+MODEL = os.getenv("LLM_MODEL", "qwen2.5-coder-14b")
+
+# Actual model identifiers reported by each inference server.
+ORIN_NANO_MODEL = os.getenv(
+    "ORIN_NANO
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:39 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:12 PM EST.*
