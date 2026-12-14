@@ -53,19 +53,15 @@ The `appliance` node does not use systemd. Instead, it uses OpenRC for service m
 
 ## Learning Corner: Acronyms (TLAs)
 
-- **OpenRC**: Open Run Control - A system and service manager for Unix-like operating systems, primarily used in Alpine Linux.
-- **dnsmasq**: Domain Name System and Message Query protocol daemon - A lightweight, easy-to-configure DNS forwarder and DHCP server.
-- **iptables**: IP Tables - A table-based firewall and network traffic control utility for Linux.
-- **SSH**: Secure Shell - A network protocol for secure remote login and other secure network services.
-- **APK**: Alpine Package Keeper - The package manager for Alpine Linux, similar to `apt` or `yum` in other distributions.
-- **Ansible**: An automation tool for configuration management, application deployment, and task automation.
-- **YAML**: YAML Ain't Markup Language - A human-readable data serialization standard for all programming languages.
+- **OpenRC**: Open-RC is a service management system for Unix-like operating systems, similar to systemd but with a different approach and configuration syntax.
+- **dnsmasq**: dnsmasq is a lightweight, easy-to-configure DNS forwarder and DHCP server.
+- **iptables**: iptables is a packet filtering framework for the Linux kernel, used for configuring network traffic rules.
 
 ## RAG Knowledge Hits
 
-- **RAG**: Rapid Application Growth - A strategy for rapidly developing and deploying applications.
-- **Inventory**: A list of all the resources in a system, including hardware, software, and network devices.
-- **IAC**: Infrastructure as Code - The practice of managing infrastructure through code, allowing for automation and version control.
+- **RAG**: RAG stands for Remote Access Gateway, which is a system that allows remote access to a network or device.
+- **Inventory**: Inventory refers to the list of all the resources or assets in a system, such as servers, network devices, and storage systems.
+- **Drift**: Drift refers to the difference between the intended state of a system and its actual state, which can indicate issues or misconfigurations.
 
 ## Canonical Git Files
 
@@ -204,9 +200,6 @@ appliance:
     future: active
     drift: none
     loaded_models: []
-```
-
-This document provides a comprehensive overview of the `appliance` node in the homelab cluster, detailing its purpose, architecture, configuration, and deployment.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:50 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:31 PM EST.*
