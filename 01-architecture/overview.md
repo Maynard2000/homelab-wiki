@@ -21,43 +21,147 @@ The control plane — `lab-runner` — sits logically on `ai-master` (`192.168.1
 
 ## Configuration & Components
 
-### Inventory Management
-
-The inventory is managed using a JSON file (`inventory.json`) which details the configuration of each node in the homelab. This file is used by the infrastructure as code (IaC) repository to manage and deploy services across the nodes.
-
 ### Configuration Files
 
-#### `profile_infra.yaml`
+#### `inventory.json`
+This file defines the inventory of nodes in the homelab. Each node has details such as hostname, IP, OS, hardware, and more.
 
-This YAML file defines the configuration for each node, including hardware specifications, roles, and services. It is used by the IaC repository to ensure that each node is correctly configured and provisioned.
+```json
+{
+  "updated_utc": "2026-12-13T15:21:53Z",
+  "nodes": [
+    {
+      "hostname": "orin-nano",
+      "ip": "192.168.1.116",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "maynard-Z170N-Gaming-5",
+      "ip": "192.168.1.103",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+      "ram_gb": 15.1,
+      "gpu": "NVIDIA GeForce GTX 1080 Ti",
+      "docker": false,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "agx-orin",
+      "ip": "192.168.1.128",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "aarch64",
+      "hardware": "NVIDIA Jetson AGX Orin Developer Kit",
+      "ram_gb": 30.0,
+      "gpu": "Orin (nvgpu)",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    },
+    {
+      "hostname": "ai-master",
+      "ip": "192.168.1.102",
+      "os": "Ubuntu 26.04.1 LTS",
+      "init": "systemd",
+      "arch": "x86_64",
+      "hardware": "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz",
+      "ram_gb": 15.0,
+      "gpu": "none",
+      "docker": true,
+      "status": "online",
+      "last_seen_utc": "2026-12-13T15:21:53Z"
+    }
+  ]
+}
+```
+
+#### `profile_infra.yaml`
+This file defines the infrastructure profile for each node, including roles, services, and hardware specifications.
+
+```yaml
+schema_version: '1.0'
+inventory_source: ~/homelab-iac/inventory.json
+iac_repo: ~/homelab-iac
+inventory_snapshot: '2026-12-03T13:50:21Z'
+state_semantics:
+  defined: Operator-authored intent; authoritative.
+  detected: Machine-observed reality; read-only, refreshed by discovery.
+  future: Planned work; excluded from drift calculations.
+nodes:
+  agx-orin:
+    registered: false
+    endpoint:
+      address: ${INVENTORY.agx-orin.ip}
+      ssh_port: ${INVENTORY.agx-orin.ssh_port}
+      fqdn: ${INVENTORY.agx-orin.fqdn}
+    hardware_specs:
+      model: NVIDIA Jetson AGX Orin Developer Kit
+      arch: aarch64
+      soc: NVIDIA Jetson AGX Orin
+      memory_gb: ${INVENTORY.agx-orin.ram_gb}
+      accelerator: Orin (nvgpu)
+      os: ${INVENTORY.agx-orin.os}
+      init: ${INVENTORY.agx-orin.init}
+      docker: ${INVENTORY.agx-orin.docker}
+    roles:
+      defined:
+      - tier-2-deep-strategist
+      - edge-ai-worker
+      detected: []
+      future:
+      - vision-inference
+      - ml-offload
+    services:
+      defined:
+      - name: qdrant
+        port: '6333'
+        unit: qdrant.service
+        state: enabled
+      - name: raphael-rag
+        port: '8002'
+        unit: raphael-rag.service
+        state: enabled
+      - name: llama-server
+        port: '8080'
+        unit: llama-server.service
+        state: enabled
+      detected: []
+      future:
+      - name: vision-model
+        port: ${INVENTORY.agx-orin.services.vision.port}
+        unit: ${INVENTORY.agx-orin.services.vision.unit}
+        state: on-demand
+    status:
+      defined: active
+      detected: unreachable
+      future:
+```
 
 #### `config.py`
+This file contains configuration settings for the AI inference system, including model paths, URLs, and SSH details.
 
-This Python script loads configuration settings from environment variables and provides a centralized location for accessing these settings. It includes details about the models, hosts, and URLs for each inference tier.
+```python
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 
-## Deployment/Wiring (Ports, systemd, Playbooks)
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
-### Ports
-
-- **Tier-0 (`orin-nano`)**: Port 8080 for Qwen2.5-3B-Instruct model.
-- **Tier-1 (`maynard-Z170N-Gaming-5`)**: Port 8080 for Qwen2.5-Coder-7B model.
-- **Tier-2 (`agx-orin`)**: Port 8002 for RAG pipeline, Port 8080 for Qwen4-35B-A3B model.
-
-### systemd Services
-
-Each node runs several systemd services to manage its components. For example, the `agx-orin` node runs services for Qdrant, RAG pipeline, and LLaMA server.
-
-### Playbooks
-
-Playbooks are used to automate the deployment and configuration of services across the nodes. These playbooks are stored in the IaC repository and are executed using Ansible or another automation tool.
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-- **VRAM**: Video RAM, a type of memory used in graphics processing units (GPUs) to store images and other graphical data.
-- **Qwen**: A family of AI models developed by Alibaba Cloud.
-- **RAG**: Retrieval-Augmented Generation, a technique that combines retrieval-based and generation-based approaches to improve the quality of generated text.
-- **Qdrant**: An open-source vector database that allows for efficient storage and retrieval of high-dimensional vectors.
-- **systemd**: A system and service manager for Linux operating systems, used to manage the startup and running of services on the system.
+LLM_HOST = os.getenv("LLM_HOST", "127.0.0.1")
+LLM_PORT = int(os.getenv("LLM_PORT", "8080"))
+API_URL = f"http://{LLM_HOST}:{LLM_PORT
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 06:19 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:00 PM EST.*
