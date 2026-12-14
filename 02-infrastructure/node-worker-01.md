@@ -20,9 +20,9 @@ The node currently runs **no defined services** (`services.defined: []`, `servic
 | Drift | present |
 | Loaded models | *(none)* |
 | Role (defined) | diskless-alpine-worker |
-| Role (detected) | diskless-alpine-worker |
+| Role (detected) | *(none)* |
 
-Defined and detected states are out of alignment — drift is present.
+Defined and detected states are out of alignment — drift is present. The node is not currently reachable by discovery, and no roles have been observed at runtime.
 
 ## Configuration & Components
 
@@ -33,78 +33,85 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Property | Source |
 |---|---|
 | Hardware model | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb} GB` |
+| Memory | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
-| Init System | `${INVENTORY.worker-01.init}` |
+| Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Network Configuration
+### Endpoint
 
-`worker-01` is configured to boot over the network using PXE. It has the following network settings:
-
-| Property | Value |
+| Field | Value |
 |---|---|
-| IP Address | `${INVENTORY.worker-01.ip}` |
-| Subnet Mask | `${INVENTORY.worker-01.subnet}` |
-| Gateway | `${INVENTORY.worker-01.gateway}` |
-| DNS Servers | `${INVENTORY.worker-01.dns}` |
+| Address | `${INVENTORY.worker-01.ip}` |
+| SSH port | `${INVENTORY.worker-01.ssh_port}` |
+| FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Role Configuration
+### Registration State
 
-The node is currently configured with the following roles:
+The node is marked `registered: false` in `profile_infra.yaml`. This means it has not yet been fully onboarded into the cluster's active management plane — it exists in the inventory definition but is not yet under automated provisioning or monitoring.
 
-| Role | Status |
+### Roles
+
+| Category | Roles |
 |---|---|
-| diskless-alpine-worker | Defined |
-| seaweedfs-volume | Future |
+| Defined | `diskless-alpine-worker` |
+| Detected | *(none)* |
+| Future | `seaweedfs-volume` |
 
-### Service Configuration
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work, not current intent.
 
-The node is currently configured with no defined services. Future services include:
+### Services
 
-| Service | Port | Unit |
-|---|---|---|
-| seaweedfs-volume | 8080 | seaweedfs-volume.service |
+No services are defined, detected, or planned for this node at present. The telemetry pipeline (`lab-runner/telemetry_payload.py`) will collect any services that appear at runtime and merge them into the expected-services list, but currently the node is a blank slate.
 
-## Deployment/Wiring
+## Deployment & Wiring
 
-### Ports
+### Network Boot & Diskless Operation
 
-| Port | Purpose |
-|---|---|
-| 6333 | Qdrant service |
-| 8002 | Raphael-RAG service |
-| 8080 | SeaweedFS Volume service |
+As a diskless Alpine node, `worker-01` relies on network boot (PXE/iPXE) to load its kernel and initramfs. The root filesystem is mounted as a RAM disk (tmpfs), meaning all state is ephemeral. Any persistent data must be provided via:
 
-### Systemd
+- **Network-attached storage** (NFS, iSCSI, or SeaweedFS once the `seaweedfs-volume` role is activated)
+- **Ephemeral scratch space** in RAM, lost on reboot
 
-The node uses systemd to manage services. The following services are managed by systemd:
+### Ports & Connectivity
 
-| Service | Unit |
-|---|---|
-| qdrant | qdrant.service |
-| raphael-rag | raphael-rag.service |
-| llama-server | llama-server.service |
+No service ports are currently defined. When the `seaweedfs-volume` role is activated, the node will need:
 
-### Playbooks
+- **SeaweedFS volume server port** (typically 8080 for the volume server)
+- **SSH access** on `${INVENTORY.worker-01.ssh_port}` for management
 
-The deployment of `worker-01` is managed using Ansible playbooks. The following playbooks are used:
+### Systemd & Init
 
-| Playbook | Purpose |
-|---|---|
-| deploy-worker-01.yml | Deploys the worker-01 node |
-| configure-worker-01.yml | Configures the worker-01 node |
+The init system is templated (`${INVENTORY.worker-01.init}`). For a diskless Alpine node, this is typically **OpenRC** or a minimal **systemd** profile. Any services brought online would require corresponding unit files injected at boot via the provisioning pipeline.
+
+### Playbooks & Automation
+
+Since `registered: false`, no Ansible playbooks or automated bringup procedures are currently wired for this node. To activate it:
+
+1. Set `registered: true` in `profile_infra.yaml`
+2. Populate `inventory.json` with concrete IP, SSH port, and FQDN values
+3. Define services under `services.defined` with unit names and ports
+4. Run the discovery pipeline to confirm `detected` state aligns with `defined`
+
+### Drift Resolution
+
+The current drift (`defined: active` vs. `detected: unreachable`) indicates the node is either powered off, network-disconnected, or not yet PXE-booted. Bringing it online and confirming SSH reachability will allow the discovery pipeline to update the `detected` state and clear drift.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **PXE (Preboot Execution Environment)**: A network protocol that allows a computer to boot from a network instead of a local hard drive.
-- **RAM (Random Access Memory)**: Temporary storage used by a computer to hold data and programs that are currently being used.
-- **Drift**: The difference between the defined state of a system and its detected state, indicating that the system has changed in an unexpected way.
-- **Diskless**: A system that does not have a local hard drive, relying instead on network storage or ephemeral storage.
-- **Alpine Linux**: A lightweight Linux distribution designed for resource-constrained environments.
-- **SeaweedFS**: An open-source, distributed file system designed to be simple, scalable, and highly available.
-- **S3 (Simple Storage Service)**: A web service offered by Amazon Web Services (AWS) for storing and retrieving any amount of data at any time, from anywhere on the web.
-- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application orchestration.
+| Term | Definition |
+|---|---|
+| **PXE** | Preboot Execution Environment — a protocol for booting a computer over the network without a local OS or disk. |
+| **tmpfs** | A temporary filesystem that resides in RAM. Data is lost on reboot. |
+| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object stores. |
+| **SeaweedFS** | An open-source distributed object storage system designed for high performance and horizontal scalability. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `worker-01.homelab.local`). |
+| **Drift** | A mismatch between the operator-defined intent (`defined`) and the machine-observed reality (`detected`). |
+| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
+| **RAM disk** | A block of RAM treated as a disk drive; used here as the root filesystem for diskless operation. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux as an alternative to systemd. |
+| **NFS** | Network File System — a protocol allowing a machine to access files over a network as if they were local. |
+| **iSCSI** | Internet Small Computer Systems Interface — a protocol for transporting SCSI commands over IP networks, enabling block-level remote storage. |
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 09:04 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 11:00 PM EST.*
