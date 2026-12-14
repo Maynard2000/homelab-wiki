@@ -27,50 +27,34 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 - **`@`-mention overrides** — explicit user intent always wins. `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
 - **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `service` route to CODE.
-- **Short-prompt fallback** — prompts ≤4 words with no known target names default to CHAT.
-- **LLM fallback** — if no heuristic fires, the 3B model is queried with a strict one-word system prompt. On timeout or error, the default is CODE (with a secondary strategy-keyword check).
+- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `log` route to CODE.
+- **Short-prompt heuristic** — prompts ≤4 words with no known target names default to CHAT.
+- **Fallback** — if all heuristics are inconclusive, the 3B model is queried with a strict system prompt requiring a single-word answer.
 
 ## 2. Configuration & Components
 
-### Model Paths & Aliases
+### Model Paths & Environment Variables
 
-| Host | Model File / Alias | Context | KV Cache |
-|------|--------------------|---------|----------|
-| `orin-nano` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | default | default |
-| `maynard-Z170N-Gaming-5` | `qwen2.5-coder-7b` | 24,576 | `q8_0` |
-| `agx-orin` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | 24,576 | `q8_0` |
+All model identifiers and host URLs are managed through `config.py` with `.env` overrides:
 
-The Z170N also has a **future/alternate** configuration for `Qwen2.5-Coder-14B-Instruct` (per `homelab-iac/README.md`), which would use the same 24,576 context and `q8_0` KV cache but with `--parallel 1` and Flash Attention enabled.
+| Variable | Default Value |
+|----------|---------------|
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` |
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
+| `Z170N_LLM_URL` | `http://z170n.home` |
 
-### `config.py` — Central Endpoint Registry
+Additional service URLs are also defined: `VISION_URL` (port `8082` on `agx-orin`), `STT_URL` (port `8001` on `orin-nano`), `TTS_URL` (port `8880` on `orin-nano`), `RAG_URL` (port `8002` on `agx-orin`), and `MAPPER_URL` (port `8003` on `orin-nano`).
 
-All service URLs are defined in `config.py` and overridable via `.env`:
+### Tier-1: Z170N Coder Server
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 LLM |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 LLM |
-| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model |
-| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
-| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG service |
-| `MAPPER_URL` | `http://orin-nano.home:8003` | Infra mapper |
-
-An `EXTRA_LLM_NODES` env var accepts a JSON array of `{id, url}` dicts for additional backends beyond the core three.
-
-### `profile_infra.yaml` — Declared State
-
-The infrastructure profile tracks each node's **defined** (operator intent), **detected** (machine-observed), and **future** (planned) roles and services. Drift is calculated by comparing defined vs. detected. For example, `agx-orin` is currently showing drift: its status is `defined: active` but `detected: unreachable`.
-
-## 3. Deployment & Wiring
-
-### systemd Service (Z170N — `tune-z170n-coder.yml`)
-
-The Ansible playbook `lab-runner/playbooks/tune-z170n-coder.yml` manages the llama-server systemd unit on the Z170N. Key flags:
+The `maynard-Z170N-Gaming-5` runs an Intel i7-6700K with an NVIDIA GTX 1080 Ti (11 GB VRAM). The `llama-server` systemd unit is managed via the `tune-z170n-coder.yml` Ansible playbook:
 
 ```ini
+[Service]
+Type=simple
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -88,13 +72,29 @@ Restart=always
 RestartSec=5
 ```
 
-- **`--n-gpu-layers 99`** — offload all layers to GPU (1080 Ti has 11 GB VRAM).
-- **`--jinja`** — use Jinja2 chat template for proper tool-calling format.
-- **`--cache-type-k/v q8_0`** — quantized KV cache to fit larger context in VRAM.
-- **`-fa on`** — Flash Attention enabled for faster inference.
-- **`Restart=always` / `RestartSec=5`** — auto-recovery on crash.
+Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `--cache-type-k/v q8_0` uses 8-bit quantized KV cache to fit within VRAM, `-fa on` enables Flash Attention, and `--parallel 1` restricts to a single concurrent request.
 
-The playbook uses a handler (`Restart llama-server`) that triggers `daemon_reload` and `
+### Tier-2: AGX Orin Deep Strategist
+
+The `agx-orin` (NVIDIA Jetson AGX Orin, 32 GB unified RAM) runs the larger Qwen4-35B-A3B model on port `8080`. Per `profile_infra.yaml`, it also hosts `qdrant` (port `6333`) and `raphael-rag` (port `8002`). An on-demand vision model (`Qwen2.5-VL-7B`) is available on port `8082` via a systemd socket.
+
+### Tier-0: Orin Nano Router
+
+The `orin-nano` runs the lightweight Qwen2.5-3B-Instruct model and hosts the triage router on port `8085`. It also serves STT, TTS, and mapper services.
+
+## 3. Deployment & Wiring
+
+### Port Map
+
+| Host | Port | Service |
+|------|------|---------|
+| `orin-nano` | `8085` | Triage router / 3B LLM |
+| `orin-nano` | `8001` | STT (speech-to-text) |
+| `orin-nano` | `8880` | TTS (text-to-speech) |
+| `orin-nano` | `8003` | Mapper |
+| `maynard-Z170N-Gaming-5` | `8080` | Coder LLM (7B) |
+| `agx-orin` | `8080` | Strategist LLM (35B) |
+| `agx
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 02:39 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 03:21 PM EST.*
