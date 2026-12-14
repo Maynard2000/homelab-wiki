@@ -25,7 +25,7 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 ### Configuration Files
 
-- **config.py**: Contains configuration settings for the TTS and STT services, including model paths, URLs, and environment variables.
+- **config.py**: Contains configuration settings for the Kokoro TTS engine, including model paths, URLs, and environment variables.
 
 ### Deployment & Wiring
 
@@ -33,13 +33,14 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 
 - **STT**: `8001` (Faster-Whisper)
 - **TTS (primary)**: `8880` (Kokoro-82M ONNX)
-- **TTS (legacy)**: `8880` (Piper ONNX)
+- **TTS (legacy)**: `8880` (Piper ONNX on AGX Orin)
+- **TTS (training)**: Not exposed (GPT-SoVITS)
 
 #### Systemd Services
 
 - **Kokoro-82M TTS**: Managed by `raphael-tts.service`
-- **Faster-Whisper STT**: Managed by `faster-whisper-stt.service`
-- **GPT-SoVITS Training**: Managed by `gpt-sovits-backend.service`
+- **Faster-Whisper STT**: Managed by `faster-whisper.service`
+- **GPT-SoVITS Training**: Managed by `raphael-tts-nightly-train.service`
 
 #### Playbooks
 
@@ -53,17 +54,17 @@ The Kokoro server lives at `/opt/raphael-multimodal/tts`.
 - **STT**: Speech-to-Text
 - **TTS**: Text-to-Speech
 - **ONNX**: Open Neural Network Exchange
-- **CUDA**: Compute Unified Device Architecture
-- **FastAPI**: A modern, fast (high-performance) web framework for building APIs with Python 3.7+ based on standard Python type hints.
-- **FastAPI App**: A web application built using the FastAPI framework.
-- **Quantized Model**: A machine learning model that has been reduced in size by quantizing the weights and activations to lower precision, typically using integer arithmetic instead of floating-point arithmetic.
-- **DSP**: Digital Signal Processing
-- **FastAPI Endpoint**: A specific URL path that can be accessed to perform a specific action, such as transcribing audio or generating speech.
-- **Systemd Service**: A unit file that defines a service to be managed by the systemd system and service manager.
-- **Ansible Playbook**: A YAML file that defines a set of tasks to be executed on one or more hosts.
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **CUDA**: Compute Unified Device Architecture, a parallel computing platform and application programming interface (API) model created by NVIDIA.
+- **FastAPI**: A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints.
+- **GPT-SoVITS**: A voice optimization tool using GPT models.
+- **Piper**: A text-to-speech engine based on ONNX.
+- **Kokoro-82M**: A high-performance TTS engine optimized for real-time inference.
+- **Faster-Whisper**: A fast STT engine compatible with OpenAI's API.
+- **AGX Orin**: A high-performance computing platform for AI and machine learning applications.
 - **PyTorch Lightning**: A lightweight wrapper around PyTorch that simplifies the process of building and training neural networks.
-- **Lightning Checkpoint**: A saved state of a PyTorch Lightning model, including the model's parameters, optimizer state, and training state.
-- **GPT-SoVITS**: A neural network architecture for text-to-speech synthesis that uses a combination of GPT and SoVITS models.
+- **Systemd**: A system and service manager for Linux operating systems.
+- **Ansible**: An open-source automation tool that automates application deployment, configuration management, and application Orchestration.
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:10 PM EST.*
+*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 07:51 PM EST.*
