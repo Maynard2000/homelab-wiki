@@ -45,7 +45,7 @@
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 - **CPU**: Central Processing Unit - The brain of the computer.
-- **GPU**: Graphics Processing Unit - A specialized processor that can perform complex calculations in parallel.
+- **GPU**: Graphics Processing Unit - A specialized processor for rendering graphics and performing complex calculations.
 - **Docker**: A platform that uses OS-level virtualization to package and run applications inside software containers.
 - **SSH**: Secure Shell - A network protocol that provides secure encrypted communication between two networked computers.
 - **HTTP/HTTPS**: Hypertext Transfer Protocol/Secure - Protocols used for transmitting data over the internet.
@@ -54,11 +54,11 @@
 
 ## RAG Knowledge Hits
 
-- **`profile_infra.yaml`**: Defines the infrastructure and services for the homelab.
-- **`maynard-Z170N-Gaming-5.yaml`**: Specific configuration for the `maynard-Z170N-Gaming-5` node.
-- **`llama-server.service`**: systemd service that manages the inference server.
-- **`deploy.yml`**: Ansible playbook for automating the deployment and configuration of the node.
-- **`update_model.yml`**: Ansible playbook for updating the inference model.
+- **profile_infra.yaml**: This file defines the infrastructure and services for the homelab, including the compute nodes, storage, and network settings.
+- **maynard-Z170N-Gaming-5.yaml**: This file contains specific configuration details for the `maynard-Z170N-Gaming-5` compute node, such as its hardware specifications, roles, and services.
+- **llama-server.service**: This systemd service manages the `llama-server`, which is the custom inference server used for code generation and completion tasks.
+- **deploy.yml**: This Ansible playbook automates the deployment and configuration of the compute node, including installing software, setting up services, and configuring network settings.
+- **update_model.yml**: This Ansible playbook updates the inference model used by the `llama-server` to ensure it is running the latest version.
 
 ## Canonical Git Files
 
@@ -105,7 +105,7 @@ nodes:
         state: enabled
       detected:
       - name: llama-server
-        port: '8080'
+        port: 8080
         state: running
         model: qwen2.5-coder-7b
       future: []
@@ -152,7 +152,7 @@ maynard-Z170N-Gaming-5:
       state: enabled
     detected:
     - name: llama-server
-      port: '8080'
+      port: 8080
       state: running
       model: qwen2.5-coder-7b
     future: []
@@ -174,8 +174,7 @@ After=network.target
 [Service]
 User=ubuntu
 Group=ubuntu
-WorkingDirectory=/home/ubuntu/llama-server
-ExecStart=/usr/bin/python3 -m llama_server
+ExecStart=/usr/bin/docker run -d --name llama-server -p 8080:8080 -v /home/ubuntu/models:/models llama-server:latest
 Restart=always
 
 [Install]
@@ -185,39 +184,28 @@ WantedBy=multi-user.target
 ### deploy.yml
 ```yaml
 ---
-- name: Deploy and configure maynard-Z170N-Gaming-5
+- name: Deploy compute node
   hosts: maynard-Z170N-Gaming-5
   become: yes
   tasks:
-    - name: Update package lists
+    - name: Update package list
       apt:
         update_cache: yes
 
-    - name: Install dependencies
+    - name: Install Docker
       apt:
-        name:
-          - python3
-          - python3-pip
-          - docker.io
+        name: docker.io
         state: present
 
-    - name: Clone llama-server repository
-      git:
-        repo: https://github.com/your-repo/llama-server.git
-        dest: /home/ubuntu/llama-server
-
-    - name: Start and enable llama-server service
-      systemd:
-        name: llama-server.service
+    - name: Start and enable Docker service
+      service:
+        name: docker
         state: started
         enabled: yes
-```
 
-### update_model.yml
-```yaml
----
-- name: Update model on maynard-Z170N-Gaming-5
-  hosts
+    - name: Pull LLaMA Server Docker image
+      docker_image:
+        name
 
 ---
-*Curated by Raphael (`agx-orin`) from Git + RAG on 2026-12-13 08:52 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-13 09:35 PM EST.*
