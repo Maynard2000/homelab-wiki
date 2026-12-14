@@ -26,13 +26,12 @@ The inventory uses standard YAML structure (`all → children → groups`) with 
 
 **Verified connection pattern:**
 
-| Node | Role | Connection |
+| Node | Connection | Key |
 |---|---|---|
-| `ai-master` (`192.168.1.102`) | Control node | `local` |
-| `sandbox-pi` (`192.168.1.99`) | ARM64 test target | SSH |
-| `appliance-pi` (`192.168.1.167`) | Alpine appliance | SSH |
+| `sandbox-pi` (`192.168.1.99`) | SSH | `id_ed25519_homelab` |
+| `appliance-pi` (`192.168.1.167`) | SSH | `id_ed25519_homelab` |
 
-SSH keys use `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are active on sandbox targets. Always verify connectivity before running playbooks:
+Always run a connectivity check before executing playbooks:
 
 ```bash
 ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
@@ -40,88 +39,71 @@ ansible -i /home/maynard/.hermes/inventories/sandbox/hosts.yml sandbox -m ping
 
 ### Node-Specific Constraints
 
-- **`sandbox-pi` (`192.168.1.99`):** ARM64 — always verify container images support `linux/arm64`. Port `8080` is reserved (occupied by a `python3` service); use `8088` or higher for staging.
+- **`sandbox-pi` (`192.168.1.99`):** ARM64 Raspberry Pi. Always verify container images support `linux/arm64`. Port `8080` is occupied by an existing `python3` service — use `8088` or higher for sandbox staging.
 - **`appliance-pi` (`192.168.1.167`):** Alpine Linux with `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` for packages and `ansible.builtin.service` for service management.
-- **Diskless Alpine nodes:** OpenRC background processes lack `HOME`; store deploy keys on persistent mounts (e.g., `/mnt/telemetry-data/`) and pass explicit `-o StrictHostKeyChecking` flags.
 
 ### Module Gotchas
 
-- Docker containers require `community.docker.docker_container` (not `ansible.builtin.docker_container`).
+- Use `community.docker.docker_container` (not `ansible.builtin.docker_container`).
 - Docker port mappings follow `HOST:CONTAINER` order.
-- Caddy `{uri}` inside `ansible -m shell -a` triggers Jinja2 errors — use `ansible -m script` or `blockinfile` instead.
-- Pi-hole v6 `dns.hosts` output is unquoted bracketed syntax; strip brackets and split on commas before JSON parsing.
+- Verify HTTP endpoints from `ai-master` via `delegate_to: localhost` when testing LAN reachability.
+- Check `ss -tulpn` before assigning sandbox ports to avoid conflicts.
+
+### SSH Key Management
+
+If a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
 ## Deployment & Wiring
 
-### Playbook Execution
+### Running Playbooks
 
-Run playbooks from `ai-master` against the inventory:
-
-```bash
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/<playbook>.yml
-```
-
-Use `--check --diff` for dry-run validation before applying changes (especially for migrations like OtterWiki).
-
-### Service Migration Pattern (OtterWiki Example)
-
-1. Stop container on source: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
-2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
-3. Update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
-4. Validate with `--check --diff`, then apply
-5. Verify `http://wiki.home` loads correctly
-
-### Project Deployment via `tar` Over SSH
-
-For git-initialized projects, avoid `scp -r` (fails on read-only `.git/objects`). Stream instead:
+Execute playbooks with dry-run validation first:
 
 ```bash
-tar --exclude=.git -cf - -C <src> . | ssh <target> tar -xf - -C <dst>
+ansible-playbook -i ~/homelab-iac/inventory.ini \
+  ~/homelab-iac/playbooks/otterwiki.yml --check --diff
 ```
 
-### HTTP Verification
+### OtterWiki Migration Runbook
 
-Delegate HTTP checks to `localhost` (`ai-master`) to verify end-to-end LAN reachability:
+1. **Stop container on source:** `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. **Sync data:** `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. **Update playbooks:** Change `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
+4. **Verify:** Confirm `http://wiki.home` loads pages and logins correctly
 
-```yaml
-- name: Verify endpoint
-  ansible.builtin.uri:
-    url: "http://{{ target_ip }}:{{ port }}"
-  delegate_to: localhost
-```
+### EE Kanban Deployment
 
-### Known Hosts Maintenance
+Deploys `ee-kanban` onto diskless Alpine (`infra-pi-01.home:8088`) backed by `/mnt/telemetry-data/kanban`. Key operational lessons:
 
-When a node's IP changes, remove the stale entry on `ai-master`:
+- **Diskless Alpine OpenRC:** Store deploy keys on persistent mSATA mount (`/mnt/telemetry-data/kanban/.ssh/id_ed25519`) and pass `-o StrictHostKeyChecking` flags since `HOME` is unset for background processes.
+- **Git directory copying:** Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` to avoid read-only `.git/objects` permission errors.
+- **`pkill -f` self-termination:** Pass a Python snippet via stdin that filters `int(p) != os.getpid()` and launches with `subprocess.Popen(..., start_new_session=True)`.
+- **Caddy `{uri}` in Ansible:** Use `ansible -m script` or `blockinfile` instead of inline `-a` strings containing `{uri}` (Jinja2 conflict).
 
-```bash
-ssh-keygen -f ~/.ssh/known_hosts -R <ip>
-```
+### Pi-hole v6 Configuration
 
-Then verify via `discover_nodes` (updating `inventory.json`) and commit with `git_sync`.
+The `pihole-FTL --config dns.hosts` output uses unquoted bracketed format. Parse by stripping `[`/`]`, splitting on `,`, and writing back via `pihole-FTL --config dns.hosts '<json_array>'`. Keep `playbooks/pihole.yml` as the source of truth.
 
-### Ticket Hygiene
+### Flux-Resilient Standard (Enforcement)
 
-All resolved tickets must be marked `"closed"` in `tickets.json` to maintain accurate status tracking.
+Never hardcode mutable hardware state in any playbook, `profile_infra.yaml`, or systemd unit. This includes RAM size, DIMM counts, GPU model, `/dev/sd*`/`/dev/nvme*` paths, or NIC names like `enp9s0`/`eth0`. Hardware discovery is handled dynamically at runtime.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic editing |
-| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled definitions |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files |
 | **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
-| **YAML** | YAML Ain't Markup Language — human-readable data format used for inventories and configs |
-| **Jinja2** | Templating engine used by Ansible for dynamic variable interpolation in playbooks |
-| **OpenRC** | Lightweight init system used by Alpine Linux (alternative to systemd) |
-| **APK** | Alpine Package Keeper — package manager for Alpine Linux |
-| **rsync** | Remote sync tool that efficiently transfers files preserving permissions and attributes |
-| **hub-and-spoke** | Architecture where one central node (hub) manages all remote nodes (spokes) |
-| **Flux-Resilient Standard** | Design principle: never hardcode mutable hardware facts; keep configs declarative |
-| **Scout & Surgeon** | Multi-node AST editing pipeline: scout targets, draft edits, stage diffs for approval |
-| **`--check --diff`** | Ansible dry-run flags that show what would change without applying anything |
-| **`delegate_to: localhost`** | Ansible directive to run a task on the control node instead of the target |
-| **`host_vars`** | Per-host variable files that override group-level settings (can cause precedence bugs) |
+| **YAML** | YAML Ain't Markup Language — human-readable data serialization format used for Ansible inventories and configs |
+| **OpenRC** | Dependency-based init system used by Alpine Linux (replaces `systemd`) |
+| **APK** | Alpine Package Keeper — the package manager for Alpine Linux |
+| **rsync** | Remote Synchronize — tool for efficient file transfer with delta encoding |
+| **Jinja2** | Template engine used by Ansible for dynamic content generation in playbooks |
+| **Flux-Resilient** | Design principle: never hardcode mutable hardware facts; discover them at runtime |
+| **Hub-and-spoke** | Network topology where one central node (hub) manages multiple edge nodes (spokes) |
+| **`host_vars`** | Ansible variable files scoped to a specific host; override group/inventory-level settings |
+| **`delegate_to`** | Ansible directive to run a task on a different host
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 01:46 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 02:28 AM EST.*
