@@ -30,19 +30,21 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments — no hardcoded IPs, hostnames, or RAM sizes in the profile itself.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments — the YAML declares *what* a node has, while `inventory.json` supplies *which specific hardware* fills those slots.
 
-| Spec | Source Template |
+| Spec Key | Source Template |
 |---|---|
-| Model / hardware | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb}` |
+| Model | `${INVENTORY.worker-01.hardware}` |
+| RAM | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Endpoint
+Because the node is diskless, the `os` field will reference an Alpine Linux netboot image. The `init` field likely points to `busybox` init or `openrc`, consistent with Alpine's minimal design. Docker availability is declared but no containers are currently defined.
 
-The node's network identity is also fully templated:
+### Endpoint & Network Identity
+
+The node's network identity is fully templated:
 
 | Field | Template |
 |---|---|
@@ -50,52 +52,60 @@ The node's network identity is also fully templated:
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Registration State
+The `registered: false` flag means this node has **not yet been onboarded** into the live discovery/telemetry pipeline. It exists in the IaC profile as a declaration of intent but is not yet visible to the monitoring stack.
 
-`worker-01` is marked `registered: false` in `profile_infra.yaml`. This means the node has not yet completed its onboarding handshake with the cluster's discovery and telemetry pipeline. Compare this with `maynard-Z170N-Gaming-5` and `orin-nano`, both of which are `registered: true` and reporting detected roles and services.
+### Role Definitions
+
+| Category | Roles |
+|---|---|
+| Defined (intent) | `diskless-alpine-worker` |
+| Detected (observed) | *(none)* |
+| Future (planned) | `seaweedfs-volume` |
+
+The `diskless-alpine-worker` role is the current mandate: a lightweight, ephemeral compute node. The `seaweedfs-volume` future role signals a planned transition into **SeaweedFS** — a distributed, S3-compatible object store. When activated, this node would host SeaweedFS volume servers, contributing disk capacity (likely via attached or network-mounted storage) to the cluster's object-storage tier.
 
 ### Services
 
-The services arrays are empty across all three states:
-
-- **Defined:** `[]` — no operator-authored service intent.
-- **Detected:** `[]` — no runtime services observed (consistent with unreachable status).
-- **Future:** `[]` — no planned services yet, though the `seaweedfs-volume` role hints at future SeaweedFS volume server deployment.
-
-### Telemetry Integration
-
-The telemetry pipeline (`lab-runner/telemetry_payload.py`) assigns a default role badge of `WORKER` and purpose of `"Cluster node."` to any node not explicitly overridden. The `build_topology_json()` function reads `inventory.json`, merges metadata, and collects live telemetry when available. Because `worker-01` is unreachable, it will appear in topology output with stale or missing telemetry data.
+No services are defined, detected, or planned at this time. The empty `services.defined`, `services.detected`, and `services.future` arrays confirm this is a blank-slate node. Compare this with `agx-orin`, which runs `qdrant` (port 6333), `raphael-rag` (port 8002), and `llama-server` (port 8080).
 
 ---
 
 ## Deployment & Wiring
 
-### Network Boot & Diskless Setup
+### Telemetry & Discovery
 
-As a diskless Alpine node, `worker-01` relies on network boot (PXE/iPXE) to load its kernel and initramfs into RAM. The actual boot configuration — DHCP relay, TFTP root, NFS root path — is managed outside `profile_infra.yaml` and lives in the network infrastructure layer (router DHCP config, PXE server, or equivalent).
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) builds a topology JSON from `inventory.json`. Each node's metadata is merged via `_merged_meta()`, which reads `expected_services` from the node's `services.defined` list. For `worker-01`, this produces an empty service list — the node contributes topology presence but no service endpoints.
 
-### Bringing the Node Online
+Because `registered: false`, the node is excluded from live telemetry collection. The `build_topology_json()` function will include it in the static topology but will not attempt live health checks or service probing.
 
-To resolve the current drift (defined: `active`, detected: `unreachable`):
+### Drift Resolution
 
-1. **Verify physical/network connectivity** — confirm the node is powered on and has a valid DHCP lease.
-2. **Complete registration** — set `registered: true` in `profile_infra.yaml` once the node is reachable and has been provisioned.
-3. **Confirm discovery** — ensure the telemetry collector can reach the node's SSH endpoint (`${INVENTORY.worker-01.ip}:${INVENTORY.worker-01.ssh_port}`) so that detected state populates.
-4. **Re-run discovery** — the next telemetry cycle should flip `detected` status to `active` and populate `roles.detected` with `diskless-alpine-worker`.
+Drift is currently `present` because the defined state says `active` while the detected state says `unreachable`. This is expected for an unregistered node — discovery cannot reach it. To resolve drift:
+
+1. **Register the node** — set `registered: true` in `profile_infra.yaml` once the node is physically deployed and network-reachable.
+2. **Populate `inventory.json`** — fill in the `${INVENTORY.worker-01.*}` template variables with actual IP, SSH port, FQDN, hardware model, RAM, OS, init, and Docker values.
+3. **Verify discovery** — run the telemetry collector in live mode (`build_topology_json(live=True)`) and confirm the node transitions from `unreachable` to `active`.
 
 ### Future: SeaweedFS Volume Server
 
-When the `seaweedfs-volume` role is activated, expect a new entry in `services.defined` with a SeaweedFS volume server unit (e.g., `seaweedfs-volume.service`) and a designated port. This would transform `worker-01` from a bare compute node into a distributed storage participant, complementing the cluster's existing service topology on `agx-orin` (Qdrant on `6333`, Raphael-RAG on `8002`, llama-server on `8080`) and `maynard-Z170N-Gaming-5` (llama-server on `8080`).
+When the `seaweedfs-volume` role is activated, the node will need:
 
-### Drift Remediation Checklist
+- A SeaweedFS volume server binary or container
+- Network-attached or ephemeral storage for volume data
+- A systemd unit (or equivalent) to manage the volume server process
+- Port declarations added to `services.defined` in `profile_infra.yaml`
 
-| Step | Action |
-|---|---|
-| 1 | Power-cycle or PXE-boot the node |
-| 2 | Verify IP assignment matches inventory |
-| 3 | SSH reachability test |
-| 4 | Set `registered: true` in profile |
-| 5 | Confirm telemetry pickup |
+This would follow the same pattern used by other cluster nodes — define the service in the profile, deploy via the IaC pipeline, and let discovery confirm the detected state matches.
+
+### Comparison with Cluster Peers
+
+| Node | Role | Services | Drift |
+|---|---|---|---|
+| `agx-orin` | edge-ai-worker | 3 (qdrant, rag, llama) | present |
+| `maynard-Z170N-Gaming-5` | bare-metal-inference | 1 (llama-server) | none |
+| `worker-01` | diskless-alpine-worker | 0 | present |
+
+`worker-01` is the lightest node in the cluster by design — no services, no models, no persistent state. It exists as a flexible compute slot ready to be shaped by future cluster needs.
 
 ---
 
@@ -103,16 +113,14 @@ When the `seaweedfs-volume` role is activated, expect a new entry in `services.d
 
 | Term | Plain-English Definition |
 |---|---|
+| **IaC** | Infrastructure as Code — managing servers and networks through machine-readable config files instead of manual setup. |
 | **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.lab.local`) that uniquely identifies a host on the network. |
-| **S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard for distributed, HTTP-based storage. |
-| **Drift** | A mismatch between what the operator *defined* (intent) and what the machine *actually* reports (reality). |
-| **Telemetry** | Automated collection of runtime metrics and state from nodes, used for monitoring and topology mapping. |
-| **Init** | The first process started at boot (e.g., systemd, OpenRC) that manages all other services. |
-| **RAM disk** | A portion of RAM used as if it were a block device — fast, but volatile (lost on reboot). |
-| **SeaweedFS** | An open-source distributed file system optimized for storing large numbers of small files, with an S3-compatible API. |
-| **IaC** | Infrastructure as Code — managing servers and networks through machine-readable config files rather than manual setup. |
-| **TLA** | Three-Letter Acronym — a shorthand term made from the initial letters of each word (like "PXE" or "IaC"). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name for a specific machine (e.g., `worker-01.homelab.local`). |
+| **Drift** | A mismatch between what the config *says* should be running and what is *actually* observed on the machine. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a standard for distributed storage systems. |
+| **SeaweedFS** | An open-source, horizontally-scalable distributed object store that is S3-compatible. |
+| **RAM** | Random Access Memory — volatile memory; data is lost on reboot, which suits diskless/ephemeral designs. |
+| **Systemd** | The init system and service manager used by most modern Linux distributions to
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 10:52 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 11:35 AM EST.*
