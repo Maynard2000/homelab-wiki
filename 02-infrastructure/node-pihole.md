@@ -47,14 +47,15 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via `misc.etc_dnsmas
 
 Two custom configs are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf`** — PXE boot support:
+**`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (arch 0) and EFI x86_64 (arch 7, 9) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them separately.
+- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7` and `9`) clients.
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them as `rpi`.
 - Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` for BIOS and `netboot.xyz.efi` for EFI clients (excluding RPi).
+- Serves `netboot.xyz.kpxe` for BIOS and `netboot.xyz.efi` for EFI clients (excluding Raspberry Pis).
+- Logs DHCP activity.
 
-**`05-raphael-dns.conf`** — Explicit DNS override:
+**`05-raphael-dns.conf`** — Explicit address mapping:
 
 - Pins `raphael.home` to `192.168.1.2`.
 
@@ -64,7 +65,7 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 ### Directory Structure
 
-The playbook creates `/opt/infra/` with subdirectories for `caddy`, `caddy/data`, and `pxe`, owned by user `maynard`.
+The playbook ensures `/opt/infra` exists with subdirectories for Caddy (`/opt/infra/caddy`, `/opt/infra/caddy/data`), owned by user `maynard`.
 
 ## 3. Deployment & Wiring
 
@@ -79,42 +80,41 @@ The playbook creates `/opt/infra/` with subdirectories for `caddy`, `caddy/data`
 
 The node is managed by `pihole.yml`, which targets `hosts: pihole` with `become: true`. It loads secrets from `../vars/secrets.yml` and performs:
 
-1. Package installation (apt).
-2. Pi-hole v6 config via `pihole-FTL --config` commands.
-3. dnsmasq drop-in deployment with handler-triggered restart.
-4. Directory scaffolding under `/opt/infra/`.
-5. Autossh tunnel setup for Raphael web runner access on port 8090.
+1. **Package installation** — apt with cache refresh (3600s TTL).
+2. **Pi-hole v6 config** — enables `/etc/dnsmasq.d` loading and sets upstream DNS via `pihole-FTL --config`.
+3. **dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
+4. **Directory scaffolding** — creates `/opt/infra` tree for Caddy and tunnel data.
 
-### Key Variables
+### Autossh Tunnel
 
-| Variable | Value |
-|----------|-------|
-| `pihole_ip` | `192.168.1.2` |
-| `ai_master_ip` | `ai-master.home` |
-| `tunnel_user` | `maynard` |
-| `tunnel_port` | `8090` |
+A tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, using user `maynard`. This provides the homelab's AI interface with a path through the DNS gateway.
 
-### Drift Monitoring
+### Node Profile Summary
 
-The profile tracks three states — `defined`, `detected`, and `future` — for roles, services, and overall status. All three currently report `active` with no drift, meaning the machine's observed reality matches operator-authored intent exactly.
+| Attribute | Value |
+|-----------|-------|
+| Registered | `true` |
+| Roles (defined) | `dns-sinkhole`, `reverse-proxy`, `pxe-boot-server` |
+| Roles (detected) | All three confirmed |
+| Drift | `none` |
+| Future roles | None planned |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **DNS** | Domain Name System — translates human-readable domain names into IP addresses. |
-| **FTL** | Fast Telephony Layer — the core engine of Pi-hole that handles DNS query processing, blocking, and caching. |
+| **DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. |
+| **FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering, DHCP, and TFTP in a single binary. |
 | **PXE** | Preboot Execution Environment — a protocol allowing machines to boot from the network instead of local storage. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE to deliver boot images. |
+| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE clients to download boot images. |
 | **dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. |
-| **Caddy** | A web server that functions as a reverse proxy, routing HTTP requests to backend services. |
-| **autossh** | A program that wraps SSH to automatically reconnect if the tunnel drops. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; supports larger boot partitions and secure boot. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC hardware initialization. |
-| **drift** | The difference between declared intent (`defined`) and observed reality (`detected`); zero drift means perfect alignment. |
-| **sinkhole** | A DNS technique where blocked domains resolve to a non-routable address, preventing ad/tracker connections. |
-| **MAC** | Media Access Control — a unique hardware identifier burned into a network interface card. |
-| **RAG** | Retrieval-Augmented Generation — an AI pattern that fetches relevant documents before generating a response. |
+| **Caddy** | A web server that functions as a reverse proxy, forwarding HTTP requests to backend services. |
+| **autossh** | A program that monitors and automatically restarts SSH tunnels if they drop. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 clients use `option:client-arch,7` or `9`. |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses and network configuration to devices joining the network. |
+| **Drift** | The difference between defined (intended) state and detected (actual) state in the homelab IaC model. |
+| **Sinkhole** | A DNS technique where blocked domains resolve to `0.0.0.0` or a null address, preventing ad/tracker connections. |
+| **netboot.xyz** | A PXE boot menu that lets you choose from many OS installers and tools over the network. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 10:33 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 11:25 PM EST.*
