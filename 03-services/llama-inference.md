@@ -23,97 +23,94 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-**Classification heuristics in detail:**
+**Classification heuristics (in priority order):**
 
-- **`@`-mention overrides** — explicit routing: `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-- **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-- **Short-prompt CHAT gate** — prompts ≤4 words with no known target host or file extension default to CHAT.
-- **Tool triggers** — keywords like `hardware`, `status`, `health`, `deploy`, `git`, `restart`, `wiki`, `log` route to CODE.
-- **Fallback** — if the 3B model call times out or fails, the router re-checks strategy triggers; otherwise defaults to CODE.
+| Priority | Rule | Result |
+|----------|------|--------|
+| 1 | `@router` or `@3b` mention | `CHAT` |
+| 2 | `@14b` or `@tactician` mention | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 5 | ≤4 words with no known targets | `CHAT` |
+| 6 | Tool keywords (hardware, status, deploy…) | `CODE` |
+| 7 | Fallback: 3B model classification call | Model decides |
+
+If the model call times out or fails, the router defaults to `STRATEGY` if strategy keywords are present, otherwise `CODE`.
 
 ## 2. Configuration & Components
 
 ### Model Paths & Aliases
 
-| Host | Model Identifier | Alias / Path |
-|------|------------------|--------------|
-| `orin-nano` | Qwen2.5-3B-Instruct | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| `maynard-Z170N-Gaming-5` | Qwen2.5-Coder-7B | `qwen2.5-coder-7b` |
-| `agx-orin` | Qwen4-35B-A3B-UD-IQ4_XS | `/opt/models/UD-IQ4_XS/…-00001-of-00002.gguf` |
+Each backend serves a specific GGUF model identified in `config.py`:
 
-All model paths are configurable via environment variables in `config.py` (`ORIN_NANO_MODEL`, `Z170N_MODEL`, `ORIN_MODEL`).
+| Host | Model Identifier | Alias |
+|------|-----------------|-------|
+| `orin-nano` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | `qwen2.5-3b-instruct` |
+| `maynard-Z170N-Gaming-5` | `qwen2.5-coder-7b` | `qwen2.5-coder-14b` |
+| `agx-orin` | `UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | — |
 
-### Key `llama-server` Flags (Tier-1 reference)
+The `Z170N_MODEL` config defaults to `qwen2.5-coder-7b`, while the systemd unit on the 1080 Ti uses `--alias qwen2.5-coder-14b`—reflecting a model upgrade path where the alias remains stable even as the underlying GGUF changes.
 
-The Ansible playbook (`tune-z170n-coder.yml`) reveals the canonical flag set used across tiers:
+### llama-server Flags (Tier-1 Reference)
 
-| Flag | Value | Purpose |
-|------|-------|---------|
-| `--n-gpu-layers` | `99` | Offload all layers to GPU |
-| `--ctx-size` | `24576` | Context window (24K tokens) |
-| `--parallel` | `1` | Single concurrent request |
-| `--jinja` | — | Enable Jinja chat template |
-| `--cache-type-k` | `q8_0` | 8-bit quantized KV cache (key) |
-| `--cache-type-v` | `q8_0` | 8-bit quantized KV cache (value) |
-| `-fa on` | — | Flash Attention enabled |
+The Ansible playbook `tune-z170n-coder.yml` defines the canonical systemd unit for the 1080 Ti node:
 
-The `q8_0` KV cache quantization is critical on VRAM-constrained hardware (e.g., the 1080 Ti's 11 GB), allowing the full 24K context window to fit in memory.
+```
+--n-gpu-layers 99        # offload all layers to GPU
+--ctx-size {{ ctx_size }}  # context window (24,576 per README)
+--parallel 1             # single concurrent request
+--jinja                  # enable Jinja chat template
+--chat-template-file     # explicit template path
+--cache-type-k q8_0      # KV cache quantization (K)
+--cache-type-v q8_0      # KV cache quantization (V)
+-fa on                   # Flash Attention enabled
+```
 
-### Service URLs (from `config.py`)
+These flags balance throughput and VRAM usage on the GTX 1080 Ti's 11 GB frame buffer. The `q8_0` KV cache halves memory versus `f16` while maintaining quality.
+
+### Service Endpoints
 
 | Service | URL Pattern |
 |---------|-------------|
-| Router (Tier-0) | `http://orin-nano.home:8085/v1` |
-| Tier-1 LLM | `http://z170n.home` (port `8080`) |
+| Router (triage) | `http://orin-nano.home:8085/v1` |
 | Tier-2 LLM | `http://agx-orin.home:8080/v1` |
+| Tier-1 LLM | `http://z170n.home:8080` |
 | Vision (on-demand) | `http://agx-orin.home:8082/v1/chat/completions` |
-| STT | `http://orin-nano.home:8001/v1/audio/transcriptions` |
-| TTS | `http://orin-nano.home:8880/v1/audio/speech` |
-| RAG | `http://agx-orin.home:8002` |
+
+The `config.py` also supports `EXTRA_LLM_NODES`—a JSON-encoded environment variable allowing additional inference endpoints to be registered dynamically without code changes.
 
 ## 3. Deployment & Wiring
 
-### Systemd Service Unit
+### Systemd Unit Template
 
-Each `llama-server` instance runs as a systemd service (`llama-server.service`). The unit template from the Ansible playbook:
+Each `llama-server` instance runs as a systemd service (`llama-server.service`) with:
 
-```ini
-[Unit]
-After=network.target
+- **Type:** `simple`
+- **User:** templated via `{{ service_user }}`
+- **Restart:** `always` with 5-second delay
+- **WantedBy:** `multi-user.target`
+- **Dependency:** `After=network.target`
 
-[Service]
-Type=simple
-User={{ service_user }}
-ExecStart={{ llama_bin }} \
-  -m {{ model_path }} \
-  --host {{ bind_host }} \
-  --port {{ bind_port }} \
-  --n-gpu-layers 99 \
-  --ctx-size {{ ctx_size }} \
-  --parallel 1 \
-  --jinja \
-  --chat-template-file {{ template_path }} \
-  --cache-type-k q8_0 \
-  --cache-type-v q8_0 \
-  -fa on \
-  --alias {{ alias }}
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Key behaviors: `Restart=always` with a 5-second delay ensures resilience. The `WantedBy=multi-user.target` binding starts the service at boot.
+The Ansible handler `Restart llama-server` triggers `daemon_reload: true` followed by `state: restarted` whenever the unit file or model path changes.
 
 ### Ansible Playbooks
 
 | Playbook | Target | Purpose |
 |----------|--------|---------|
-| `tune-z170n-coder.yml` | `maynard-Z170N-Gaming-5` | Deploy/update Tier-1 llama-server |
-| `z170n.yml` | `maynard-Z170N-Gaming-5` | Full Z170N provisioning |
+| `z170n.yml` | `maynard-Z170N-Gaming-5` | Deploy Tier-1 coder server |
+| `tune-z170n-coder.yml` | `maynard-Z170N-Gaming-5` | Tune flags, KV cache, context |
 
-Playbooks use Jinja2 templating for host-specific variables (`model_path`, `bind_port`, `ctx
+Both playbooks use Jinja2 variables (`{{ llama_bin }}`, `{{ model_path }}`, `{{ bind_host }}`, `{{ bind_port }}`, `{{ ctx_size }}`, `{{ template_path }}`) sourced from inventory and group vars.
+
+### Port Map
+
+| Port | Host | Service |
+|------|------|---------|
+| `8080` | `orin-nano` | Tier-0 triage LLM |
+| `8080` | `maynard-Z170N-Gaming-5` | Tier-1 coder LLM |
+| `8080` | `agx-orin` | Tier-2 strategist LLM |
+| `8082` | `agx-orin` | Vision model (on-demand) |
+| `8085` | `orin-nano` | T
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 11:14 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 11:59 AM EST.*
