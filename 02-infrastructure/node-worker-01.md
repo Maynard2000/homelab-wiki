@@ -28,17 +28,17 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions into the manifest.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs or hardware details into the declarative manifest.
 
 | Spec | Source Template |
 |---|---|
-| Model / hardware | `${INVENTORY.worker-01.hardware}` |
-| Memory | `${INVENTORY.worker-01.ram_gb}` |
+| Model | `${INVENTORY.worker-01.hardware}` |
+| RAM | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-Because the node is diskless, the `init` and `docker` fields are especially important — they define how the root filesystem is assembled at boot (e.g., initramfs tooling) and whether container runtimes are available in the ephemeral image.
+Because `worker-01` is diskless, the `init` and `docker` fields are especially important — they define how the node bootstraps its runtime environment from a network-served root filesystem. Alpine Linux typically uses OpenRC or BusyBox init, and a diskless setup means the init system must mount an initramfs or NFS root before any services can start.
 
 ### Endpoint & Registration
 
@@ -49,9 +49,9 @@ Because the node is diskless, the `init` and `docker` fields are especially impo
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 | Registered | `false` |
 
-The node is **not registered** in the cluster registry. This means it has not completed the onboarding handshake — it won't appear in service discovery, telemetry collection, or automated orchestration until registration is performed.
+The node is **not registered** in the cluster's active registry. This aligns with its `unreachable` detected status — discovery tooling cannot confirm its presence because it either hasn't been provisioned yet or is currently offline. Registration would flip to `true` once the node successfully completes its first boot and reports in.
 
-### Role Definitions
+### Roles
 
 | State | Roles |
 |---|---|
@@ -59,44 +59,59 @@ The node is **not registered** in the cluster registry. This means it has not co
 | Detected | *(none)* |
 | Future | `seaweedfs-volume` |
 
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`. When activated, this node would host SeaweedFS volume servers, contributing distributed, S3-compatible object storage to the cluster.
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`. When activated, this node would run a SeaweedFS volume server, contributing distributed, S3-compatible object storage to the cluster. This is a natural fit for a diskless node — SeaweedFS volumes can be backed by remote or ephemeral storage, and the node's stateless nature means volume data can be replicated or rebuilt without concern for local persistence.
+
+### Services
+
+No services are defined, detected, or planned in the current profile. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. This is consistent with the node's role as a bare compute resource — it provides raw capacity without pre-assigned workloads.
 
 ## Deployment & Wiring
 
+### Network Boot & Provisioning
+
+As a diskless node, `worker-01` relies on network boot infrastructure. The typical flow:
+
+1. **PXE boot** — the node's NIC requests an IP via DHCP and downloads a bootloader.
+2. **Initramfs / NFS root** — a minimal Alpine image is loaded into RAM, either via TFTP or an NFS-mounted root filesystem.
+3. **Registration** — once booted, the node would register itself in the cluster inventory, flipping `registered` to `true`.
+
 ### Telemetry & Discovery
 
-The telemetry pipeline (`lab-runner/telemetry_payload.py`) assigns a default role badge of `WORKER` and purpose of `"Cluster node."` to any node without explicit metadata. It also merges `expected_services` from the node's `services.defined` list — currently empty for `worker-01`. Until the node becomes reachable, no telemetry is collected, and the topology JSON will reflect it as unreachable.
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node metadata and merges it with live telemetry. For `worker-01`, the default metadata assigns `role_badge: "WORKER"` and `purpose: "Cluster node."` with an empty `expected_services` list. The telemetry collector reads `inventory.json` and `profile_infra.yaml` to build a topology map — but since `worker-01` is unreachable, it will appear in the topology with no live telemetry data.
 
-### Bringing the Node Online
+### Drift Resolution
 
-To resolve the current drift and bring `worker-01` into alignment:
+The current drift (`defined: active` vs. `detected: unreachable`) needs resolution. Possible causes:
 
-1. **Network boot** — Ensure PXE/DHCP infrastructure is serving the Alpine diskless image to the node's MAC address.
-2. **Registration** — Once booted, register the node in the cluster so it transitions from `registered: false` to `registered: true`.
-3. **Discovery sync** — Run the discovery pass to populate `roles.detected` and `services.detected`, clearing drift.
-4. **Service bringup** — Follow the `service-bringup-sop.md` runbook if deploying services (e.g., SeaweedFS volume server) onto the node.
+- **Node not yet provisioned** — hardware exists in inventory but hasn't been racked/powered on.
+- **Network issue** — the node is running but unreachable due to DHCP, DNS, or routing problems.
+- **Decommissioned** — the node was removed but the inventory entry wasn't cleaned up.
 
-### Ports & Services
+To resolve: verify physical power and network connectivity, confirm DHCP lease assignment, and check that the PXE boot server is serving the correct Alpine image. Once the node is reachable, discovery should detect the `diskless-alpine-worker` role and clear the drift flag.
 
-No ports are currently defined or detected. When the `seaweedfs-volume` role is activated, expect new service entries with associated ports and systemd units to be added to `profile_infra.yaml` under `worker-01.services.defined`.
+### Future: SeaweedFS Volume Server
 
-### Systemd & Playbooks
+When the `seaweedfs-volume` role is activated, the deployment will require:
 
-Since the node is diskless and Alpine-based, service management relies on the ephemeral init system defined in `${INVENTORY.worker-01.init}`. Any Ansible playbooks or systemd units deployed to this node must account for the stateless nature — configuration should be injected at boot (via network config, cloud-init equivalent, or a provisioning script) rather than persisted locally.
+- A SeaweedFS volume server binary or container in the boot image.
+- Configuration for volume data directory (ephemeral or remote-backed).
+- A service unit (systemd or OpenRC) to manage the SeaweedFS process.
+- Port exposure for the volume server (default: 8080 for volume, 9333 for master).
+
+This would be added to `services.defined` in `profile_infra.yaml` with the appropriate `name`, `port`, `unit`, and `state` fields.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
-| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a standard for distributed storage systems. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.lab.local`) that uniquely identifies a host on the network. |
-| **Drift** | A mismatch between the operator-defined desired state and the machine-observed actual state. |
-| **SeaweedFS** | An open-source distributed storage system providing S3-compatible object storage with horizontal scalability. |
-| **Init** | The first process started at boot (PID 1); determines how services are managed on the system. |
-| **RAM disk** | A portion of volatile memory used as if it were a disk drive — data is lost on reboot. |
-| **Telemetry** | Automated collection of runtime metrics and status from nodes for monitoring and topology mapping. |
-| **IaC** | Infrastructure as Code — managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from a network interface instead of a local storage device. Used here for diskless provisioning. |
+| **NFS** | Network File System — a protocol allowing a machine to access files over a network as if they were locally attached. Often used as a root filesystem for diskless nodes. |
+| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard. SeaweedFS provides an S3-compatible interface. |
+| **DHCP** | Dynamic Host Configuration Protocol — the network protocol that assigns IP addresses to devices automatically when they join a network. |
+| **TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used during PXE boot to download bootloaders and kernel images. |
+| **Drift** | The mismatch between `defined` (operator-authored intent) and `detected` (machine-observed reality) states. Drift signals that a node isn't running as expected. |
+| **Initramfs** | Initial RAM filesystem — a temporary root filesystem loaded into memory during boot, used to mount the real root filesystem or run entirely in RAM for diskless setups. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux as an alternative to systemd. Man
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 09:52 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 10:40 PM EST.*
