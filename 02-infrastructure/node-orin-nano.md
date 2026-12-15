@@ -55,24 +55,39 @@ The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` prec
 
 The TTS sidecar uses **Kokoro-82M** via ONNX runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
 
-The RAG stack is anchored by **Qdrant** as the vector database, with a dedicated `raphael-rag` API service and a `raphael-mapper` service for AST repo and web contract mapping.
+The RAG stack uses **Qdrant** as the vector database with local storage at `/opt/raphael-rag/qdrant_storage`.
 
 ## Deployment & Wiring
+
+### Directory Layout
+
+All Tier-0 services are deployed under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Isolated Python virtualenv
+/opt/raphael-rag/
+├── qdrant_storage/
+├── cache/
+```
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-**`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory, voice, and RAG sidecar stack. It:
-- Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`)
-- Creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`
-- Builds an isolated Python venv with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI
-- Copies pre-staged Kokoro-82M ONNX model and voices bundle
-- Writes DSP configuration and server scripts
+- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1, python3-venv), creates the directory structure, builds the Python venv, installs faster-whisper/kokoro-onnx/FastAPI packages, copies the Kokoro model bundle, and writes the STT/TTS server scripts.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service (port 8003).
 
-**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper specifically to orin-nano.
+Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
 
-### Port Map
+### Systemd Units
+
+Each service runs as an independent systemd unit (`raphael-stt.service`, `raphael-rag.service`, `raphael-tts.service`, `raphael-router.service`, `raphael-mapper.service`, `qdrant.service`, `otterwiki.service`, `nfs-kernel-server.service`). All are set to `enabled` state, ensuring they start on boot.
+
+### Network Ports Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -85,39 +100,27 @@ Two primary playbooks manage orin-nano:
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### Systemd Units
+### Drift Status
 
-All eight services run as systemd units with `state: enabled`, ensuring they start on boot. The node reports **zero drift** — every defined service is detected and running, confirming healthy convergence between declared intent and observed reality.
-
-### Directory Layout
-
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal` | STT & TTS root |
-| `/opt/raphael-multimodal/stt` | Whisper server |
-| `/opt/raphael-multimodal/tts/kokoro` | Kokoro model & voices |
-| `/opt/raphael-multimodal/venv` | Python virtualenv |
-| `/opt/raphael-rag` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage` | Vector DB data |
-| `/opt/raphael-rag/cache` | RAG cache |
+Current status: **zero drift**. All defined services are detected as running. The `tier-0-fast-triage-router` role is listed as future/planned and excluded from drift calculations.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis). |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
-| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
-| **NFS** | Network File System — a protocol allowing remote filesystem access over the network. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models. |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents/vectors. |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
-| **STT** | Speech-to-Text — converting spoken audio into written text (Whisper does this). |
-| **TTS** | Text-to-Speech — synthesizing spoken audio from written text (Kokoro does this). |
-| **Tier-0** | The fastest, lowest-latency layer in the Raphael pipeline — handles routing and sensory I/O. |
-| **Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system conflicts. |
-| **Zero drift** | Perfect alignment between declared configuration (defined) and observed state (detected). |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and mapping |
+| **DSP** | Digital Signal Processing — audio manipulation (pitch, reverb, emphasis) applied to TTS output |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference |
+| **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference |
+| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **STT** | Speech-to-Text — converting audio input into written text (handled by Whisper here) |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output (handled by Kokoro here) |
+| **Uvicorn** | A fast ASGI server for Python, used to serve FastAPI applications |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts |
+| **Vector DB** | Vector Database (Qdrant) — stores embeddings for semantic similarity search, enabling RAG retrieval |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 08:13 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 08:58 AM EST.*
