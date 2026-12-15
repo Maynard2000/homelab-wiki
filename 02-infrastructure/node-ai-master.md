@@ -38,72 +38,79 @@ Hardware model, RAM, OS, init system, and Docker availability are dynamically re
 | Address | `${INVENTORY.ai-master.ip}` |
 | SSH port | `${INVENTORY.ai-master.ssh_port}` |
 | FQDN | `${INVENTORY.ai-master.fqdn}` |
+| Registered | `true` |
 
-The node is **registered** (`registered: true`) in the inventory, meaning it is actively tracked by discovery and Ansible.
+All address and identity fields resolve at render time from `inventory.json`. The node is fully registered in the inventory and reachable by the orchestrator.
 
 ### Services
 
-`ai-master` runs a single managed service:
+`ai-master` runs a single defined service:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is defined as `enabled` in the profile and confirmed `running` by detection. No other services are defined, detected, or planned for this node.
+This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is the only service declared on this node, reinforcing its role as a lightweight management endpoint rather than a workload host.
 
 ### Model Workloads
 
-`loaded_models: []` — this node hosts **zero models**. All LLM inference is delegated to:
+`loaded_models: []` — no models are loaded. This is by design. The node's `accelerator: none` field confirms it lacks GPU hardware for inference. All LLM and embedding workloads are delegated to:
 
-- `agx-orin` → `Qwen4-35B-A3B-UD-IQ4_XS` (port `8080`)
-- `maynard-Z170N-Gaming-5` → `qwen2.5-coder-7b` (port `8080`)
+- **`agx-orin`** — runs `llama-server` on port `8080` with `Qwen4-35B-A3B-UD-IQ4_XS` (currently unreachable; drift present)
+- **`maynard-Z170N-Gaming-5`** — runs `llama-server` on port `8080` with `qwen2.5-coder-7b` (active, no drift)
 
 ## Deployment & Wiring
 
-### Systemd
+### Systemd Unit
 
-The sole service unit is `raphael-web.service`, managed by the node's init system (resolved dynamically from inventory). The unit is set to `enabled`, ensuring it starts on boot. No additional systemd units, timers, or socket-activation configs are declared for this node.
+The `raphael-web` service is managed as a systemd unit (`raphael-web.service`) with `state: enabled`, meaning it starts on boot. The detected state confirms it is currently `running` on port `8090`.
 
-### Ports
+### Ansible Orchestration
 
-| Port | Service | Direction |
-|---|---|---|
-| `8090` | `raphael-web` | Inbound (HTTP) |
-| `${INVENTORY.ai-master.ssh_port}` | SSH | Inbound (admin) |
+As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac` and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file (schema version `1.0`) serves as the authoritative state manifest, with a snapshot timestamp of `2026-12-03T13:50:21Z`.
 
-Port `8090` is the only application-level port. SSH access is managed via the standard inventory-resolved port.
+### State Semantics
 
-### Ansible & Playbooks
+The homelab uses a three-state model across all nodes:
 
-As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are executed against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file (schema version `1.0`) serves as the authoritative state document, with a snapshot timestamp of `2026-12-03T13:50:21Z`.
+| State | Meaning |
+|---|---|
+| `defined` | Operator-authored intent; authoritative |
+| `detected` | Machine-observed reality; read-only |
+| `future` | Planned work; excluded from drift |
 
-State semantics follow a three-tier model:
+For `ai-master`, all three states align — `defined: active`, `detected: active`, `future: active` — yielding `drift: none`. This is the cleanest state in the fleet and contrasts with `agx-orin`, which shows `drift: present` (defined as active but detected as unreachable).
 
-- **defined** — operator-authored intent (authoritative)
-- **detected** — machine-observed reality (read-only, refreshed by discovery)
-- **future** — planned work (excluded from drift calculations)
+### Network Topology
 
-### Drift
+`ai-master` communicates with the fleet over SSH. Its own SSH port is resolved from inventory. It does not expose inference ports (no `8080` llama-server, no `6333` Qdrant, no `8002` Raphael RAG). The only inbound service port is `8090` for the web UI.
 
-Drift is **none**. Both defined and detected states agree on roles (`control-plane`, `ansible-orchestrator`), services (`raphael-web` on `8090`), and status (`active`). No remediation playbooks are needed.
+### Drift Monitoring
+
+Drift is calculated by comparing `defined` vs. `detected` states. The `future` state is explicitly excluded from drift calculations. For `ai-master`, the absence of drift means the node is operating exactly as declared — no rogue services, no missing roles, no unexpected state changes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `ai-master.home.lan`) |
-| **SSH** | Secure Shell — encrypted remote terminal protocol used for admin access |
-| **LLM** | Large Language Model — AI models like Qwen that generate text and code |
-| **GPU** | Graphics Processing Unit — specialized hardware for parallel compute, used for AI inference |
-| **Drift** | Mismatch between declared intent (`defined`) and actual observed state (`detected`) |
-| **Orchestrator** | The node or tool that coordinates and automates tasks across other machines |
-| **Control Plane** | The management layer that configures and monitors other nodes, as opposed to running workloads |
-| **Systemd** | The init system and service manager on most modern Linux distributions |
-| **RAG** | Retrieval-Augmented Generation — technique where an LLM pulls in external knowledge before answering |
-| **Inventory** | The JSON file (`inventory.json`) that lists all nodes, their IPs, specs, and connection details |
-| **Playbook** | An Ansible YAML file containing a set of tasks to automate configuration on target nodes |
-| **Schema version** | A version tag (`1.0`) on `profile_infra.yaml` ensuring structural compatibility |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `ai-master.home.lan`) |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference |
+| **LLM** | Large Language Model — AI models trained on massive text corpora to generate and reason about language |
+| **RAG** | Retrieval-Augmented Generation — technique where an LLM fetches relevant documents before answering, improving accuracy |
+| **Drift** | Mismatch between declared intent (`defined`) and observed reality (`detected`) — signals misconfiguration or failure |
+| **Systemd** | The init system and service manager on most modern Linux distributions; manages how services start, stop, and restart |
+| **Ansible** | An automation tool that uses YAML playbooks to configure and manage multiple machines from a central control node |
+| **Control Plane** | The management layer that orchestrates and monitors other nodes, as opposed to running user workloads |
+| **Orchestrator** | The role responsible for coordinating deployment and configuration across a fleet of machines |
+| **Inventory** | A structured record (typically JSON) of all known hosts, their addresses, specs, and roles |
+| **Schema** | A formal structure defining what fields a file must contain and their expected types |
+| **Port** | A numbered network endpoint (e.g., `8090`) where a service listens for incoming connections |
+| **UD** | Unsloth Dynamic — a quantization method that selectively compresses model layers for efficiency |
+| **IQ4_XS** | A specific quantization format (4-bit, extra-small) that reduces model size at the cost of some precision |
+| **GGUF** | A file format for storing quantized LLM weights, commonly used with llama.cpp-based servers |
+| **Qdrant** | A vector database used to store and search embeddings for RAG pipelines |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 04:03 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 04:46 AM EST.*
