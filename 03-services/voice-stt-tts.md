@@ -23,75 +23,76 @@ The **voice evolution** tells the story: the lab started with **Piper** (a light
 
 The Kokoro server lives at `/opt/raphael-multimodal/tts`. It's a FastAPI application with lazy-loaded globals:
 
-- **`MODEL_PATH`** → `kokoro-v1.0.onnx` — the quantized Kokoro-82M model
-- **`VOICES_PATH`** → `voices-v1.0.bin` — pre-built voice embeddings
-- **`DSP_PATH`** → `raphael_dsp.json` — custom post-processing config (EQ, normalization, etc.)
+- **Model**: `kokoro-v1.0.onnx` — the quantized Kokoro-82M ONNX graph.
+- **Voices**: `voices-v1.0.bin` — pre-trained voice embeddings.
+- **DSP**: `raphael_dsp.json` — custom post-processing config (EQ, normalization, etc.) applied via `apply_raphael_dsp()`.
 
-The `get_engine()` function instantiates `Kokoro(MODEL_PATH, VOICES_PATH)` on first call. The `apply_raphael_dsp()` function reads the DSP config and processes raw audio arrays before encoding to bytes. The endpoint is exposed at `TTS_URL` (`http://orin-nano:8880/v1/audio/speech`).
+The `get_engine()` and `get_dsp()` functions use a singleton pattern — the model and DSP config are loaded once on first request and cached in module-level globals (`_kokoro`, `_dsp`). This avoids holding GPU memory during idle periods.
+
+The TTS endpoint is exposed at `TTS_URL` (`http://orin-nano:8880/v1/audio/speech`), following the OpenAI-compatible speech API convention.
 
 ### Faster-Whisper STT
 
-Faster-Whisper runs on `orin-nano` port `8001`, exposing an OpenAI-compatible `/v1/audio/transcriptions` endpoint. The URL is configured via `STT_URL` in `config.py` and defaults to `http://orin-nano.home:8001/v1/audio/transcriptions`.
+Faster-Whisper runs on `orin-nano` port `8001`, exposing `/v1/audio/transcriptions`. The URL is configured via the `STT_URL` environment variable in `config.py`, defaulting to `http://orin-nano.home:8001/v1/audio/transcriptions`.
 
 ### Legacy Piper TTS
 
-The original Piper deployment used `en_US-amy-medium` as a base voice. Two Ansible playbooks handled deployment:
-
-- **`deploy_raphael_tts_ubuntu.yml`** — targets Ubuntu nodes (default: `thinkpad-p53`). Installs `onnxruntime-gpu`, creates a venv at `/opt/piper/venv`, downloads the ONNX model, and deploys a `server.py` that uses `CUDAExecutionProvider` for GPU-accelerated inference.
-- **`deploy_raphael_tts_alpine.yml`** — targets Alpine-based worker nodes (default: `worker-01`). Uses `apk` packages (`py3-onnxruntime`, `py3-numpy`, `espeak-ng`) for zero-compilation deployment to `/opt/raphael-tts`.
-
-Both playbooks deploy a reference audio extractor script (`extract_ref.sh`) that pulls a YouTube clip via `yt-dlp`, applies highpass/lowpass filtering and loudness normalization via `ffmpeg`, and saves a clean reference WAV.
-
-### Fine-Tuned Raphael Voice Migration
-
-The `migrate-raphael-voice.yml` playbook handles the full voice migration pipeline:
-
-1. **Export** — finds the latest PyTorch Lightning `.ckpt` on `thinkpad-p53`, exports it to `raphael.onnx` via `piper.train.export_onnx`
-2. **Deploy** — copies `raphael.onnx` + `raphael.onnx.json` to `agx-orin` at `/opt/raphael-multimodal/tts/voices/`, restarts `raphael-tts`, and verifies health at `http://localhost:8880/health`
-3. **Retire** — stops and disables legacy `raphael-tts` on `worker-01`
+The original Piper deployment used `en_US-amy-medium` as the base voice model. A fine-tuned "Raphael" voice was trained on the ThinkPad P53 using PyTorch Lightning, exported to ONNX via `migrate-raphael-voice.yml`, and deployed to `agx-orin` at `/opt/raphael-multimodal/tts/voices/raphael.onnx`. The legacy `raphael-tts` systemd service on `agx-orin` has been stopped and disabled. Legacy services on `worker-01` and `thinkpad-p53` were also retired.
 
 ### GPT-SoVITS Nightly Training
 
-The `nightly-tts-train.yml` playbook configures autonomous voice optimization on `orin-nano`:
-
-- Deploys `autonomous_voice_optimizer.py` to `/opt/raphael-tts-dataset/train_sage/`
-- Creates a systemd oneshot service (`raphael-tts-nightly-train.service`) with CUDA library paths configured via `LD_LIBRARY_PATH`
-- Activates a daily timer at **03:00 AM**
-- Grants `maynard` passwordless `systemctl` control for `gpt-sovits-backend` and `raphael-tts` services only (via `/etc/sudoers.d/raphael-tts-train`)
+An autonomous voice optimizer runs nightly on `orin-nano` via the `raphael-tts-nightly-train` systemd oneshot service, triggered by a timer at **03:00 AM daily**. It executes `autonomous_voice_optimizer.py` from `/opt/raphael-tts-dataset/train_sage/` using the GPT-SoVITS virtual environment at `/opt/gpt-sovits/venv`. The service requires CUDA library paths for the ARM aarch64 platform and has passwordless sudo access scoped to only `gpt-sovits-backend` and `raphael-tts` systemctl commands.
 
 ## Deployment & Wiring
 
-### Ports & Endpoints
+### Port Map
 
-| Service | Port | Endpoint | Host |
-|---|---|---|---|
-| STT (Whisper) | `8001` | `/v1/audio/transcriptions` | `orin-nano` |
-| TTS (Kokoro) | `8880` | `/v1/audio/speech` | `orin-nano` |
-| TTS (legacy) | `8880` | `/health` | `agx-orin` |
+| Port | Service | Protocol |
+|---|---|---|
+| `8001` | Faster-Whisper STT | HTTP |
+| `8880` | Kokoro TTS (primary) | HTTP |
 
-### Key Paths
+### Key Environment Variables (config.py)
 
-| Path | Purpose |
+| Variable | Default |
 |---|---|
-| `/opt/raphael-multimodal/tts` | Kokoro sidecar root |
-| `/opt/raphael-tts` | Legacy TTS root |
-| `/opt/piper` | Piper venv + models |
-| `/opt/gpt-sovits/venv` | GPT-SoVITS Python env |
-| `/opt/raphael-tts-dataset/train_sage` | Nightly training dir |
+| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` |
+| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` |
 
 ### Systemd Services
 
-- **`raphael-tts`** — the TTS HTTP server (runs on `orin-nano` and legacy `agx-orin`)
-- **`raphael-tts-nightly-train.service`** — oneshot training job on `orin-nano`, triggered by `raphael-tts-nightly-train.timer` at 03:00 daily
-- **`gpt-sovits-backend`** — GPT-SoVITS backend service, controllable by the optimizer script
+| Service | Host | Type | Trigger |
+|---|---|---|---|
+| `raphael-tts-nightly-train` | `orin-nano` | oneshot | 03:00 timer |
+| `raphael-tts` | `agx-orin` | (legacy) | disabled |
 
 ### Ansible Playbooks
 
-| Playbook | Target | Purpose |
-|---|---|---|
-| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | Legacy Piper TTS on Ubuntu |
-| `deploy_raphael_tts_alpine.yml` | `worker-01` | Legacy Piper TTS on Alpine |
-| `migrate-raphael-voice.yml` | `thinkpad-p53`,
+| Playbook | Purpose |
+|---|---|
+| `deploy_raphael_tts_ubuntu.yml` | Initial Piper TTS on Ubuntu nodes |
+| `deploy_raphael_tts_alpine.yml` | Native Alpine ONNX Piper TTS |
+| `migrate-raphael-voice.yml` | Export fine-tuned voice, deploy to AGX Orin |
+| `nightly-tts-train.yml` | GPT-SoVITS nightly optimizer on Orin Nano |
+| `deploy-orin-kokoro.yml` | Kokoro-82M sidecar deployment |
+
+The `migrate-raphael-voice.yml` playbook is a three-stage pipeline: it finds the latest Lightning checkpoint on `thinkpad-p53`, exports it to ONNX, fetches artifacts to `ai-master` staging, then copies them to `agx-orin` and restarts the TTS service with a health check at `http://localhost:8880/health`.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 12:38 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Plain-English Definition |
+|---|---|
+| **STT** | Speech-to-Text — converting spoken audio into written text. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference without framework dependencies. |
+| **DSP** | Digital Signal Processing — post-processing audio (e.g., equalization, normalization) to improve quality. |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's platform for GPU-accelerated computing. |
+| **ARM** | A processor architecture (unlike x86) used in embedded and mobile devices; the Orin Nano uses ARM. |
+| **FastAPI** | A modern Python web framework for building APIs, used here to serve TTS over HTTP. |
+| **Singleton** | A design pattern where a resource (like a model) is created once and reused, avoiding redundant loading. |
+| **Lazy Loading** | Deferring initialization of a resource until it's actually needed, reducing startup
+
+---
+*Curated by Raphael from Git + RAG on 2026-12-15 01:27 PM EST.*
