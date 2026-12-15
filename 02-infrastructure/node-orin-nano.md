@@ -49,90 +49,78 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Drift Status
+### Key Software Stack
 
-| Defined | Detected | Drift |
-|---|---|---|
-| active | active | **none** |
+The STT sidecar uses **faster-whisper** running the `small.en` model at `int8` precision with `device="auto"` for GPU acceleration. It exposes a FastAPI endpoint at `/v1/audio/transcriptions` and includes a homelab vocabulary prompt to improve recognition of domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
+
+The TTS sidecar uses **Kokoro-82M** via `kokoro-onnx` with ONNX Runtime. A custom DSP profile (`raphael_dsp.json`) applies pitch lift, pre-emphasis, and multi-tap reverb to shape the voice output.
+
+The RAG stack runs **Qdrant** as the vector database with a dedicated Raphael RAG API service. The Raphael Mapper service provides AST (Abstract Syntax Tree) repository and web contract mapping.
 
 ## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks target orin-nano:
+Two primary playbooks manage orin-nano:
 
-**`migrate-tier0-to-orin-nano.yml`** — Deploys the Tier-0 sensory, voice, and RAG sidecars. Key variables:
+**`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack:
 
-| Variable | Value |
-|---|---|
-| `multimodal_root` | `/opt/raphael-multimodal` |
-| `rag_root` | `/opt/raphael-rag` |
-| `stt_port` | 8001 |
-| `tts_port` | 8880 |
-| `qdrant_port` | 6333 |
-| `rag_api_port` | 8002 |
+- Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`, `curl`)
+- Creates directory structure under `/opt/raphael-multimodal` (STT, TTS, Kokoro) and `/opt/raphael-rag` (Qdrant storage, cache)
+- Builds an isolated Python venv at `/opt/raphael-multimodal/venv`
+- Installs pip packages: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`
+- Copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`)
+- Writes DSP parameters and FastAPI server scripts for both STT and TTS
 
-Tasks include: installing system audio and Python dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creating the directory structure on NVMe, building an isolated Python venv, installing `faster-whisper`, `kokoro-onnx`, and FastAPI server packages, copying the pre-staged Kokoro-82M ONNX model and voices bundle, and writing DSP parameters and server scripts.
+**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano with `become: true` (root privileges).
 
-**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (service on port 8003).
+### Port Map
+
+| Port | Service | Protocol |
+|---|---|---|
+| 2049 | NFS | TCP/UDP |
+| 6333 | Qdrant | HTTP |
+| 8001 | Raphael STT | HTTP |
+| 8002 | Raphael RAG | HTTP |
+| 8003 | Raphael Mapper | HTTP |
+| 8080 | OtterWiki | HTTP |
+| 8085 | Raphael Router | HTTP |
+| 8880 | Raphael TTS | HTTP |
+
+### Systemd Units
+
+All eight services run as systemd units with `state: enabled`, ensuring they start on boot. The drift status is **none** — every defined service is detected and running, confirming clean operational parity between declared intent and machine reality.
 
 ### Directory Layout
 
-```
-/opt/raphael-multimodal/
-├── stt/          # faster-whisper STT server
-├── tts/
-│   └── kokoro/   # Kokoro-82M ONNX model + voices
-├── venv/         # Isolated Python virtualenv
-/opt/raphael-rag/
-├── qdrant_storage/
-└── cache/
-```
-
-### STT Server Details
-
-The STT sidecar runs `faster-whisper` with model `small.en` at `int8` compute type on device `auto` (GPU when available). It exposes:
-
-- `GET /health` — health check
-- `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint
-
-A homelab vocabulary prompt primes Whisper with domain-specific terms (Raphael, SeaweedFS, Tailscale, Qdrant, etc.) to improve recognition accuracy.
-
-### TTS Server Details
-
-The TTS sidecar uses **Kokoro-82M** via `kokoro-onnx` with custom DSP parameters written by the playbook:
-
-| Parameter | Value |
+| Path | Purpose |
 |---|---|
-| `pitch_lift` | 1.08 |
-| `pre_emphasis` | 0.085 |
-| `mse_loss` | 0.20101 |
+| `/opt/raphael-multimodal/` | STT & TTS root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + DSP |
+| `/opt/raphael-multimodal/venv/` | Python virtualenv |
+| `/opt/raphael-rag/` | RAG API root |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+| `/opt/raphael-rag/cache/` | RAG cache |
 
-These are described as "mathematically fitted Great Sage DSP parameters" — tuned for the Raphael voice character.
-
-### Network & Access
-
-The node is registered with SSH access via its configured IP, SSH port, and FQDN from the inventory. NFS is exported on port 2049 for file sharing with other homelab nodes. All Raphael services bind to their respective ports and are managed as systemd units with `state: enabled` ensuring persistence across reboots.
+All directories are owned by user `maynard` with mode `0755` (directories) or `0644` (files).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — techniques to modify audio characteristics (pitch, emphasis, reverb). |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.local`). |
+| **AST** | Abstract Syntax Tree — a tree-structured representation of source code used for static analysis and mapping. |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.home.local`). |
 | **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
-| **NFS** | Network File System — a protocol for sharing files over a network (port 2049). |
+| **NFS** | Network File System — a protocol allowing remote file access over the network (port 2049). |
 | **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, improving factual accuracy. |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output (here, via Kokoro-82M). |
-| **TLA** | Three-Letter Acronym — the shorthand abbreviations used throughout infrastructure documentation. |
-| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory tasks before escalating to heavier tiers. |
-| **Tier-1** | Mid-tier compute node (`maynard-Z170N-Gaming-5`) for fast tactical inference with larger models. |
-| **Tier-2** | Deep strategic tier (`agx-orin`) for the heaviest reasoning workloads and large-model inference. |
-| **Vector DB** | A database optimized for storing and querying high-dimensional vector embeddings — the core of RAG retrieval. |
+| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (here, via Whisper). |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from written text (here, via Kokoro-82M). |
+| **Tier-0** | The fastest, lowest-latency inference tier — handles quick routing and sensory tasks before escalating to heavier tiers. |
 | **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
+| **Drift** | The difference between declared configuration (defined) and actual machine state (detected). Zero drift means perfect alignment. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 11:24 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 12:08 PM EST.*
