@@ -23,92 +23,87 @@ The architecture is intentionally minimal on the routing side—no external depe
 
 The `classify_tier()` function follows a strict waterfall:
 
-1. **Explicit `@mention` overrides** — `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompts ≥ 601 characters → STRATEGY.
-2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` force STRATEGY.
-3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it defaults to CHAT.
-4. **Tool keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `log`, `restart` route to CODE.
-5. **LLM fallback** — A JSON payload is sent to the local `qwen2.5-3b-instruct` endpoint (`ROUTER_URL/chat/completions`) with `max_tokens: 6`, `temperature: 0.0`, and a system prompt instructing single-word classification. Timeout is 2.5 seconds.
-6. **Final fallback** — If the LLM call fails or returns an unparseable response, the function re-checks strategy triggers and defaults to CODE.
+1. **Explicit `@mention` override** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` or prompt length ≥ 601 chars → STRATEGY.
+2. **Strategy keyword scan** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
+3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it's classified CHAT.
+4. **Tool keyword scan** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `restart` route to CODE.
+5. **LLM fallback** — A JSON payload is POSTed to the local inference endpoint (`ROUTER_URL/chat/completions`) using `qwen2.5-3b-instruct` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Hard fallback** — If the LLM call fails or returns an unparseable response, the function re-checks strategy triggers and defaults to CODE.
 
 ## Configuration & Components
 
 ### Router Triage Configuration
 
-The triage module imports its inference endpoint from `config.py` via `ROUTER_URL`. Key parameters baked into the LLM fallback call:
+The triage module imports `ROUTER_URL` from a `config` module, pointing to the local inference server's OpenAI-compatible endpoint. The system prompt (`TRIAGE_SYSTEM`) instructs the model to reply with exactly one word: CHAT, CODE, or STRATEGY.
 
-| Parameter | Value | Purpose |
-|-----------|-------|---------|
-| `model` | `qwen2.5-3b-instruct` | Lightweight classifier |
-| `max_tokens` | `6` | Single-word output only |
-| `temperature` | `0.0` | Deterministic classification |
-| `timeout` | `2.5s` | Latency guard on edge HW |
-| `prompt truncation` | `p[:500]` | Caps input to 500 chars |
+Key design choices:
+- **Prompt truncation** — Only the first 500 characters of the user prompt are sent to the fallback model, keeping token usage minimal.
+- **Zero temperature** — Ensures deterministic classification on every run.
+- **2.5-second timeout** — Prevents triage from becoming a bottleneck if the inference server is under load.
 
 ### Kanban Tool Modules
 
-These modules live under `ee-kanban-runner/app/tools/` and are invoked by AI agents post-routing:
+These modules live under `ee-kanban-runner/app/tools/` and are invoked by AI agents after routing:
 
-- **`file_ops.py`** — Read, write, and manipulate files on target hosts.
-- **`git_ops.py`** — Clone, commit, push, and manage repositories.
-- **`rca_ops.py`** — Root-cause analysis workflows for incident diagnosis.
-- **`dom_verify.py`** — Domain and DNS verification checks.
-- **`replay_gate.py`** — Prevents duplicate or replayed actions.
-- **`state_lock.py`** — Ensures exclusive state access during multi-step operations.
+| Module | Purpose |
+|--------|---------|
+| `file_ops.py` | Read, write, and manage files on target hosts |
+| `git_ops.py` | Git clone, pull, commit, and diff operations |
+| `rca_ops.py` | Root-cause analysis and diagnostic workflows |
+| `dom_verify.py` | Domain and DNS verification checks |
+| `replay_gate.py` | Replay protection and idempotency gating |
+| `state_lock.py` | State locking to prevent concurrent mutations |
 
-### Known Host Targets
+### Deployment Playbooks
 
-The triage classifier recognizes these hostnames and file extensions as signals that a prompt is operational (CODE/STRATEGY) rather than conversational:
+The registry's supporting services are deployed via Ansible playbooks from the `homelab-iac` repository:
 
-`ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, `all`, plus extensions `.py`, `.yml`, `.md`, `.json`, `.js`, `.html`.
+| Playbook | Target Host | Service | Port |
+|----------|-------------|---------|------|
+| `deploy_mapper.yml` | `orin-nano` | raphael-mapper | 8003 |
+| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` | raphael-tts | — |
+| `deploy_ai_master.yml` | (varies) | ai-master | — |
+
+The **Raphael AST Repo & Web Contract Mapper** (`deploy_mapper.yml`) runs on `orin-nano` under a dedicated system user `raphael` with `/usr/sbin/nologin` shell. It installs to `/opt/raphael-mapper` with its own Python virtual environment.
+
+The **Raphael TTS Server** (`deploy_raphael_tts_ubuntu.yml`) deploys to `thinkpad-p53` (configurable via `target_worker`), installing dependencies including `ffmpeg`, `yt-dlp`, `espeak-ng`, and the Piper voice model `en_US-amy-medium`. It runs under the `maynard` user at `/opt/raphael-tts` with a separate `/opt/piper` directory for the voice engine.
 
 ## Deployment & Wiring
 
-### Raphael AST Repo & Web Contract Mapper
+### Ports & Endpoints
 
-Deployed to `orin-nano` via the `deploy_mapper.yml` Ansible playbook:
+| Service | Host | Port |
+|---------|------|------|
+| Raphael Mapper | `orin-nano` | 8003 |
+| Inference (triage) | local | via `ROUTER_URL` |
 
-| Setting | Value |
-|---------|-------|
-| Host | `orin-nano` |
-| Service user | `raphael` (system, nologin) |
-| Install dir | `/opt/raphael-mapper` |
-| Service port | `8003` |
-| Python env | venv at `/opt/raphael-mapper/venv` |
+### Systemd & Service Management
 
-The playbook creates a dedicated system user, sets up a Python virtual environment, and installs mapper dependencies.
+Services are managed via systemd units deployed by Ansible. The `deploy_ai_master.yml` playbook copies systemd unit files to the target host. The `deploy_mapper.yml` playbook creates the service user, install directory, and Python venv before deploying the application.
 
-### Raphael TTS Server & Pipeline
+### Ansible Playbook Patterns
 
-Deployed via `deploy_raphael_tts_ubuntu.yml` to a configurable Ubuntu compute node (defaults to `thinkpad-p53`):
+All deployment playbooks follow a consistent pattern:
+- **`become: true`** — Privilege escalation for system-level tasks.
+- **Idempotent venv creation** — Uses `creates:` guard to skip if venv already exists.
+- **Variable-driven targets** — Hosts are parameterized (e.g., `target_worker | default('thinkpad-p53')`) for flexible deployment.
+- **Base64-encoded URLs** — The TTS playbook uses base64-encoded Hugging Face URLs for voice model downloads, avoiding plaintext URL exposure in playbook output.
 
-| Setting | Value |
-|---------|-------|
-| Host | `thinkpad-p53` (default) |
-| User | `maynard` (or `ansible_user`) |
-| Install dir | `/opt/raphael-tts` |
-| Piper dir | `/opt/piper` |
-| Voice model | `en_US-amy-medium` |
+### Guardrails Summary
 
-System dependencies installed via apt: `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`. Voice model ONNX weights and JSON config are fetched from HuggingFace via base64-encoded URLs.
-
-### AI Master Deployment
-
-The `deploy_ai_master.yml` playbook handles systemd unit creation and service registration for the primary AI orchestration node, ensuring the router triage endpoint is available at boot.
+The registry enforces guardrails at multiple levels:
+- **Routing guardrails** — Tier classification prevents low-complexity prompts from consuming expensive 32B/35B model resources.
+- **Tool guardrails** — `replay_gate.py` and `state_lock.py` prevent duplicate executions and concurrent state mutations.
+- **Deployment guardrails** — Ansible playbooks use idempotent tasks, dedicated service accounts, and isolated virtual environments to maintain host integrity.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **RAG** | Retrieval-Augmented Generation — augmenting LLM prompts with fetched context from external knowledge sources. |
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing trained machine learning models. |
-| **LLM** | Large Language Model — a neural network trained on text to generate and classify language. |
-| **HW** | Hardware — physical computing components (CPU, RAM, GPU, etc.). |
-| **DNS** | Domain Name System — the service translating domain names to IP addresses. |
-| **venv** | Python Virtual Environment — an isolated Python installation preventing dependency conflicts. |
-| **systemd** | The init system and service manager on Linux; manages daemons, boot processes, and unit files. |
-| **Kanban** | A workflow management method; here refers to the task runner that executes AI-dispatched tool actions
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and mapping. |
+| **DNS** | Domain Name System — the internet's phonebook translating domain names to IP addresses. |
+| **GPU** | Graphics Processing Unit — a specialized processor used for AI inference acceleration. |
+| **JSON** | JavaScript Object Notation — a lightweight
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 06:53 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 07:46 PM EST.*
