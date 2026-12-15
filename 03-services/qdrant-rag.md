@@ -27,94 +27,93 @@ The sync pipeline (`sync_rag.py`) runs on the **lab-runner** node. It collects d
 
 ### Embedding Model
 
-raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` library. This produces **384-dimensional** vectors using cosine distance. The model cache is stored at `/opt/raphael-rag/cache` (set via `FASTEMBED_CACHE_PATH`). A query prefix (`"Represent this sentence for searching relevant passages: "`) is prepended to search queries for improved retrieval accuracy — a best practice for BGE models.
+raphael-rag uses the **BAAI/bge-small-en-v1.5** model via the `fastembed` library. This produces **384-dimensional** vectors using cosine distance. The model cache is stored at `/opt/raphael-rag/cache` (set via the `FASTEMBED_CACHE_PATH` environment variable). A query prefix — `"Represent this sentence for searching relevant passages: "` — is prepended to search queries to improve retrieval quality, following the BGE model's recommended usage.
 
 ### Qdrant Collection
 
-The single collection is named `homelab_knowledge`. It is created automatically on startup if it does not already exist:
+The single collection is named `homelab_knowledge`. It is created on first startup if it does not already exist, configured with:
 
-```python
-qdrant.create_collection(
-    "homelab_knowledge",
-    vectors_config=VectorParams(size=384, distance=Distance.COSINE)
-)
-```
+| Setting | Value |
+|---|---|
+| Vector size | 384 |
+| Distance metric | Cosine |
+| Collection name | `homelab_knowledge` |
 
 ### API Endpoints
 
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/index` | POST | Ingest documents (with optional `reset`) |
-| `/search` | POST | Semantic similarity search |
+The FastAPI app exposes two primary endpoints:
 
-The `/index` endpoint accepts a JSON body containing a list of `DocItem` objects, each with `source`, `path`, and `text` fields. A `reset: bool` flag allows a full re-index by clearing the collection first.
+- **`/index`** — accepts a JSON payload of `DocItem` objects (each with `source`, `path`, `text` fields) plus an optional `reset` flag. When `reset` is true, the entire collection is wiped before re-indexing.
+- **`/search`** — accepts a `SearchReq` payload for semantic queries against the indexed documents.
 
-### Document Sources
+### Document Sources & Sync Pipeline
 
-`sync_rag.py` collects documents from three origins:
+`sync_rag.py` orchestrates incremental indexing from three sources:
 
-| Source | Location | File Types |
-|--------|----------|------------|
-| homelab-iac | `~/homelab-iac` | `.md`, `.yaml`, `.yml`, `.py` |
-| lab-runner | `~/lab-runner` | `.md`, `.yaml`, `.yml`, `.py` |
-| OtterWiki | `wiki.home` (SSH) | `.md` |
+| Source | Location | Method |
+|---|---|---|
+| homelab-iac | `~/homelab-iac` | Local filesystem scan |
+| lab-runner | `~/lab-runner` | Local filesystem scan |
+| OtterWiki | `/opt/otterwiki/app-data/repository` | SSH to `WIKI_HOST` |
 
-Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` are skipped. The file `inventory.json` and `static/sw.js` are explicitly excluded. All document text is passed through `redact_text()` before indexing to strip secrets.
+Only files with extensions `.md`, `.yaml`, `.yml`, and `.py` are collected. Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` are skipped. Specific files like `inventory.json` and `static/sw.js` are also excluded.
 
-### Incremental Sync & Hash Cache
+Each document's text is passed through `redact_text()` before indexing to strip sensitive content. A SHA-256 hash cache (`~/.cache/raphael_rag_hashes.json`) tracks document digests so only changed or new files are re-indexed. Deleted documents are detected by comparing previous hashes against the current set and removed from the Qdrant collection via `FilterSelector`.
 
-Each document is hashed with SHA-256 (truncated to 16 hex characters). Hashes are persisted to `~/.cache/raphael_rag_hashes.json`. On subsequent runs, only documents whose hash has changed are re-indexed. Stale entries (files deleted since last sync) are detected and removed from Qdrant via `FilterSelector` with `FieldCondition` match filters. A `reset=True` flag forces a full rebuild.
+### Key Configuration Variables
 
-### Wiki Collection
-
-OtterWiki documents are fetched over SSH from `wiki.home` (configured via `WIKI_HOST`, defaulting to `orin-nano.home`). The script runs a remote Python one-liner that walks `/opt/otterwiki/app-data/repository` for `.md` files, serializes them as JSON, and returns them to the lab-runner for redaction and indexing.
+| Variable | Default | Purpose |
+|---|---|---|
+| `RAG_URL` | `http://agx-orin.home:8002` | raphael-rag API endpoint |
+| `WIKI_HOST` | `orin-nano.home` | OtterWiki host for SSH doc pull |
+| `SSH_USER` | `$USER` or `ubuntu` | SSH user for wiki sync |
 
 ## Deployment & Wiring
 
 ### Ports
 
 | Service | Port | Protocol |
-|---------|------|----------|
+|---|---|---|
+| raphael-rag API | 8002 | HTTP |
 | Qdrant | 6333 | HTTP (localhost only) |
-| raphael-rag | 8002 | HTTP |
-
-### Environment Variables
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `RAG_URL` | `http://agx-orin.home:8002` | raphael-rag endpoint |
-| `ORIN_HOST` | `agx-orin.home` | Orin hostname |
-| `WIKI_HOST` | `orin-nano.home` | Wiki SSH target |
 
 ### Ansible Playbooks
 
-Deployment is handled by `deploy-orin-rag.yml`, which templates the `server.py` file onto the Orin host with the correct Qdrant port and RAG root path. The playbook also handles the migration path from older hosts via `migrate-tier0-to-orin-nano.yml`, which rewrites the same server configuration for the Orin Nano environment.
+Deployment is handled by the **`deploy-orin-rag.yml`** playbook in the `homelab-iac` repository. This playbook templates the `server.py` file onto the Orin host, substituting variables like `{{ rag_root }}` for the cache path and `{{ qdrant_port }}` for the Qdrant connection port. The playbook also handles the initial setup of the raphael-rag environment.
 
-### Key Dependencies
+A migration playbook, **`migrate-tier0-to-orin-nano.yml`**, contains a similar templated `server.py` and was used during the migration of services to the Orin Nano tier.
 
-- **FastAPI** — web framework for the sidecar API
-- **fastembed** — lightweight embedding library (ONNX-based, no PyTorch)
-- **qdrant-client** — Python client for Qdrant operations
-- **pydantic** — request/response schema validation
+### Running the Sync
 
-The service is designed as a lightweight sidecar: no GPU is required for embedding generation, and the entire model footprint is small (bge-small-en-v1.5 is ~33 MB). This makes it suitable for resource-constrained edge devices like the Orin.
+The sync tool is invoked as a lab-runner tool named `sync_rag`. It can be called with a `reset=True` flag for a full rebuild or without arguments for an incremental update. The tool resolves the RAG node label from `inventory.json` for logging purposes, then POSTs the batch of changed documents to `{RAG_URL}/index`.
+
+### Dependencies
+
+raphael-rag requires:
+
+- **FastAPI** — web framework for the API
+- **fastembed** — embedding model runtime (downloads BAAI/bge-small-en-v1.5 on first use)
+- **qdrant-client** — Python client for Qdrant
+- **pydantic** — request/response model validation
+
+Qdrant itself runs as a standalone service on the Orin host, listening on port 6333. The raphael-rag application connects to it via `QdrantClient(url="http://localhost:6333")` at startup.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
-|------|------------|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM is given relevant documents retrieved from a knowledge base before generating a response, reducing hallucinations. |
-| **Qdrant** | An open-source vector similarity search engine. Stores embeddings and finds the most similar vectors to a query. |
-| **FastAPI** | A modern Python web framework for building APIs, known for speed and automatic documentation. |
-| **fastembed** | A lightweight Python library for generating text embeddings using ONNX models without heavy dependencies like PyTorch. |
-| **BGE** | "BAAI General Embedding" — a family of embedding models from the Beijing Academy of Artificial Intelligence. |
-| **bge-small-en-v1.5** | A compact English embedding model (384 dimensions) optimized for speed on CPU/edge hardware. |
-| **Cosine distance** | A similarity metric measuring the angle between two vectors; 0 = identical direction, 1 = orthogonal. |
-| **Embedding** | A fixed-length numerical vector representation of text that captures semantic meaning. |
-| **Sidecar** | A lightweight companion service running alongside another application, providing supplementary functionality. |
-| **SHA-256** | A cryptographic hash function producing a 256-bit (64 hex character) fingerprint of data. |
-| **FilterSelector** | A Qdrant API construct for targeting specific points (documents) by metadata field conditions. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling fast inference across platforms
+|---|---|
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM's response is grounded in retrieved documents rather than relying solely on training data. |
+| **API** | Application Programming Interface — a set of endpoints that allow programs to communicate over HTTP. |
+| **SSH** | Secure Shell — a protocol for encrypted remote command execution, used here to pull wiki documents. |
+| **SHA-256** | Secure Hash Algorithm 256-bit — a cryptographic hash function used to detect file changes. |
+| **BGE** | BAAI General Embeddings — a family of embedding models from the Beijing Academy of AI. |
+| **Cosine distance** | A similarity metric measuring the angle between two vectors; 0 means identical direction. |
+| **FastAPI** | A modern Python web framework for building APIs, chosen for its speed and automatic docs. |
+| **fastembed** | A lightweight Python library for running embedding models locally without heavy dependencies. |
+| **qdrant-client** | The official Python SDK for interacting with a Qdrant vector database instance. |
+| **Pydantic** | A Python data validation library used to define and validate API request/response schemas. |
+| **Sidecar** | A companion service deployed alongside a main application to extend its capabilities. |
+| **Vector embedding** | A numerical representation (array
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 10:58 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 11:53 PM EST.*
