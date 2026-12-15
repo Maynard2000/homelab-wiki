@@ -35,62 +35,41 @@ All model paths, host addresses, and service URLs are centralized in `lab-runner
 
 The config also supports `EXTRA_LLM_NODES` — a JSON-encoded list of additional inference endpoints (each requiring `id` and `url` keys) — parsed by `get_extra_llm_nodes()`. This allows dynamic scaling without code changes.
 
-### Infrastructure Profile (`profile_infra.yaml`)
-
-The `homelab-iac` repo maintains a declarative profile for each AI node. It tracks three state dimensions:
-
-- **Defined**: operator-authored intent (authoritative).
-- **Detected**: machine-observed reality (read-only, refreshed by discovery).
-- **Future**: planned work (excluded from drift calculations).
-
-Each node entry specifies its `roles.defined` (e.g., `tier-2-deep-strategist`, `tier-1-fast-tactician`), hardware specs pulled from `inventory.json` via variable interpolation (`${INVENTORY.agx-orin.ram_gb}`), and a `services` list with port, systemd unit name, and desired state.
-
-### Node Inventory
-
-| Node | Hardware | RAM | GPU |
-|------|----------|-----|-----|
-| `ai-master` (`192.168.1.20`) | i5-8500T | 15 GB | none |
-| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin (nvgpu) |
-| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | i7-6700K | 15.1 GB | GTX 1080 Ti |
-| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin (nvgpu) |
+Infrastructure intent is declared in `profile_infra.yaml` (in `homelab-iac`), which defines each node's **roles**, **services**, and **drift status**. The three-state model (`defined` / `detected` / `future`) tracks operator intent versus observed reality. For example, `agx-orin` currently shows drift: its defined status is `active` but detected status is `unreachable`.
 
 ## Deployment & Wiring
 
-### Ports & Services
-
-Each inference node runs `llama-server` as a systemd service. The full service map:
+Each inference tier runs `llama-server` as a systemd unit. The service map across the three GPU nodes:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `orin-nano` | router | 8085 | — |
-| `orin-nano` | STT | 8001 | — |
-| `orin-nano` | TTS | 8880 | — |
-| `orin-nano` | mapper | 8003 | — |
-| `maynard-Z170N-Gaming-5` | llama-server | 8080 | — |
+| `orin-nano` (`192.168.1.41`) | llama-server (router) | 8085 | llama-server.service |
+| `orin-nano` (`192.168.1.41`) | STT | 8001 | — |
+| `orin-nano` (`192.168.1.41`) | TTS | 8880 | — |
+| `orin-nano` (`192.168.1.41`) | Mapper | 8003 | — |
+| `maynard-Z170N` (`192.168.1.40`) | llama-server | 8080 | llama-server.service |
+| `agx-orin` (`192.168.1.42`) | llama-server | 8080 | llama-server.service |
+| `agx-orin` (`192.168.1.42`) | Qdrant | 6333 | qdrant.service |
+| `agx-orin` (`192.168.1.42`) | raphael-rag | 8002 | raphael-rag.service |
 
-All inference endpoints expose an OpenAI-compatible `/v1/chat/completions` API, allowing `lab-runner` to treat them interchangeably via the `router_triage.py` dispatcher.
+All three GPU nodes use `systemd` for service management. The `orin-nano` and `agx-orin` run Ubuntu 22.04.5 LTS on aarch64; `maynard-Z170N-Gaming-5` runs Ubuntu 26.04.1 LTS on x86_64. Docker is enabled on both Jetsons but disabled on the Z170N desktop (bare-metal inference).
 
-### Systemd & State
+The `ai-master` node (`192.168.1.20`) hosts the `lab-runner` control plane and connects to all tiers via HTTP. It has no GPU and does not run inference directly — it is purely an orchestrator. SSH access uses a configurable `SSH_USER` and key path defined in `config.py`.
 
-Services are managed via **systemd** on all three GPU nodes (Ubuntu 22.04/26.04). The `profile_infra.yaml` declares each service's desired `state: enabled`. Drift detection compares defined state against detected state — for example, `agx-orin` currently shows `drift: present` (status defined as `active` but detected as `unreachable`), while `maynard-Z170N-Gaming-5` shows `drift: none`.
-
-### Request Flow
-
-1. A prompt arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` assesses complexity.
-3. `router_triage.py` selects the appropriate tier endpoint.
-4. `history_budget.py` trims context to fit the target model's window.
-5. The request is forwarded to the chosen `llama-server` (or RAG-augmented via `raphael-rag` → Qdrant).
-6. The response returns through `lab-runner` to the caller.
-
-### Playbooks & IaC
-
-The `homelab-iac` repo (at `~/homelab-iac`) contains `profile_infra.yaml` and `inventory.json` as the source of truth. The wiki planner (`_wiki_planner.py`) watches key files (`config.py`, `profile_infra.yaml`, `profile_user.yaml`) and triggers documentation updates when changes are detected, keeping wiki pages in sync with live infrastructure state.
+The `profile_infra.yaml` file also declares future roles for `agx-orin` including `vision-inference` and `ml-offload`, with a planned `vision-model` service on-demand. The `VISION_URL` in config already points to `agx-orin.home:8082`, indicating the vision endpoint is pre-wired but not yet active.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
+| Term | Definition |
+|------|------------|
+| **VRAM** | Video Random-Access Memory — dedicated memory on a GPU. Limited and non-expandable on most consumer cards, making it the primary constraint for model size. |
+| **Asymmetric architecture** | A design where each tier has a different capacity/role rather than identical replicas. Here, tiers differ in model size and hardware capability. |
+| **Control plane** | The orchestration layer that decides which node handles a request. In this homelab, `lab-runner` on `ai-master` is the control plane. |
+| **Capability gating** | A decision step that evaluates whether a prompt is simple enough for Tier-0 or needs escalation to a larger model. |
+| **Router triage** | Classifying incoming prompts by complexity and dispatching them to the appropriate inference backend. |
+| **History budget** | Managing how much conversation context (token history) is allocated per tier, preventing context overflow on smaller models. |
+| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt to ground the model's response in known facts. |
+| **Qdrant** | An open-source vector database used here to store embeddings for the R
+
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 01:16 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 02:08 PM EST.*
