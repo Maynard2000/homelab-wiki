@@ -59,66 +59,80 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Ansible Playbooks
 
-Two primary playbooks manage orin-nano:
+Two primary playbooks target orin-nano:
 
-**`migrate-tier0-to-orin-nano.yml`** — Deploys the Tier-0 sensory, voice, and RAG sidecars. It:
+**`migrate-tier0-to-orin-nano.yml`** — Deploys the Tier-0 sensory, voice, and RAG sidecars. Key variables:
 
-1. Installs system dependencies (`python3-venv`, `ffmpeg`, `libsndfile1`, `curl`).
-2. Creates the directory tree under `/opt/raphael-multimodal` (STT, TTS, Kokoro) and `/opt/raphael-rag` (Qdrant storage, cache).
-3. Builds an isolated Python venv and installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, and `uvicorn`.
-4. Copies the pre-staged **Kokoro-82M** ONNX model and voices bundle from ai-master.
-5. Writes a DSP parameter file (`raphael_dsp.json`) with mathematically fitted pitch-lift, pre-emphasis, and reverb tap settings.
-6. Deploys the **faster-whisper STT server** using the `small.en` model at int8 precision, seeded with a homelab vocabulary prompt for domain-specific transcription accuracy.
+| Variable | Value |
+|---|---|
+| `multimodal_root` | `/opt/raphael-multimodal` |
+| `rag_root` | `/opt/raphael-rag` |
+| `stt_port` | 8001 |
+| `tts_port` | 8880 |
+| `qdrant_port` | 6333 |
+| `rag_api_port` | 8002 |
 
-**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (port 8003).
+Tasks include: installing system audio and Python dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creating the directory structure on NVMe, building an isolated Python venv, installing `faster-whisper`, `kokoro-onnx`, and FastAPI server packages, copying the pre-staged Kokoro-82M ONNX model and voices bundle, and writing DSP parameters and server scripts.
 
-### Key Ports & Endpoints
+**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (service on port 8003).
 
-| Port | Service | Protocol |
-|---|---|---|
-| 2049 | NFS | TCP/UDP |
-| 6333 | Qdrant | HTTP |
-| 8001 | Raphael STT | HTTP |
-| 8002 | Raphael RAG | HTTP |
-| 8003 | Raphael Mapper | HTTP |
-| 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router | HTTP |
-| 8880 | Raphael TTS | HTTP |
+### Directory Layout
 
-### Systemd Units
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper STT server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Isolated Python virtualenv
+/opt/raphael-rag/
+├── qdrant_storage/
+└── cache/
+```
 
-Every service runs as a dedicated systemd unit (`.service`), all set to `enabled` state. This ensures automatic restart on failure and boot-time activation. The STT server runs via Uvicorn inside the Python venv at `/opt/raphael-multimodal/venv`.
+### STT Server Details
 
-### Pipeline Position
+The STT sidecar runs `faster-whisper` with model `small.en` at `int8` compute type on device `auto` (GPU when available). It exposes:
 
-orin-nano is the **entry point** of the Raphael request pipeline:
+- `GET /health` — health check
+- `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint
 
-1. **Voice input** arrives → STT (port 8001) transcribes via Whisper-small.
-2. **Triage** → Router (port 8085) classifies intent using Qwen2.5-3B.
-3. **RAG lookup** → RAG service (port 8002) queries Qdrant (port 6333) for context.
-4. **Response synthesis** → forwarded to tier-1 (`maynard`) or tier-2 (`agx-orin`) for deep reasoning.
-5. **Voice output** → TTS (port 8880) synthesizes speech via Kokoro-82M.
+A homelab vocabulary prompt primes Whisper with domain-specific terms (Raphael, SeaweedFS, Tailscale, Qdrant, etc.) to improve recognition accuracy.
+
+### TTS Server Details
+
+The TTS sidecar uses **Kokoro-82M** via `kokoro-onnx` with custom DSP parameters written by the playbook:
+
+| Parameter | Value |
+|---|---|
+| `pitch_lift` | 1.08 |
+| `pre_emphasis` | 0.085 |
+| `mse_loss` | 0.20101 |
+
+These are described as "mathematically fitted Great Sage DSP parameters" — tuned for the Raphael voice character.
+
+### Network & Access
+
+The node is registered with SSH access via its configured IP, SSH port, and FQDN from the inventory. NFS is exported on port 2049 for file sharing with other homelab nodes. All Raphael services bind to their respective ports and are managed as systemd units with `state: enabled` ensuring persistence across reboots.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis). |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference. |
+| **DSP** | Digital Signal Processing — techniques to modify audio characteristics (pitch, emphasis, reverb). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.local`). |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
 | **NFS** | Network File System — a protocol for sharing files over a network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models. |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents/vectors. |
-| **SSH** | Secure Shell — encrypted remote terminal access protocol. |
-| **STT** | Speech-to-Text — converting spoken audio into written text (Whisper model). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (Kokoro model). |
-| **Uvicorn** | A fast ASGI server for running Python web applications (FastAPI). |
-| **Venv** | Python virtual environment — an isolated directory for Python packages. |
-| **Drift** | The difference between defined (intended) state and detected (actual) state. |
-| **Tier-0** | The fastest, lowest-latency processing layer — fast triage and routing. |
-| **Tier-1** | Mid-weight inference node for tactical reasoning. |
-| **Tier-2** | Deep strategic reasoning node for complex, large-model workloads. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, improving factual accuracy. |
+| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper). |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output (here, via Kokoro-82M). |
+| **TLA** | Three-Letter Acronym — the shorthand abbreviations used throughout infrastructure documentation. |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory tasks before escalating to heavier tiers. |
+| **Tier-1** | Mid-tier compute node (`maynard-Z170N-Gaming-5`) for fast tactical inference with larger models. |
+| **Tier-2** | Deep strategic tier (`agx-orin`) for the heaviest reasoning workloads and large-model inference. |
+| **Vector DB** | A database optimized for storing and querying high-dimensional vector embeddings — the core of RAG retrieval. |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 10:39 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 11:24 AM EST.*
