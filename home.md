@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-15 01:43 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `17/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-15 01:45 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `18/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -35,7 +35,7 @@
 | Qdrant Vector DB & raphael-rag | [`03-services/qdrant-rag`](/03-services/qdrant-rag) | 2026-12-15 12:54 AM EST |
 | Speech-to-Text (STT) & Text-to-Speech (TTS) | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) | 2026-12-15 01:41 AM EST |
 | OtterWiki & AST Repo Mapper | [`03-services/otterwiki-and-mapper`](/03-services/otterwiki-and-mapper) | 2026-12-15 01:43 AM EST |
-| 3-Tier llama-server Inference Backends | [`03-services/llama-inference`](/03-services/llama-inference) | 2026-12-15 01:00 AM EST |
+| 3-Tier llama-server Inference Backends | [`03-services/llama-inference`](/03-services/llama-inference) | 2026-12-15 01:45 AM EST |
 | Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-15 01:27 AM EST |
 
 ## 04 — Engineering & Future Projects
