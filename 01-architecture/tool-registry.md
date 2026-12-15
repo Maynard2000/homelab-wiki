@@ -17,82 +17,60 @@ The architecture is intentionally minimal on the routing side—no external depe
 |------|-----------------|--------------|
 | CHAT | Greetings, `@router`, `@3b` | qwen2.5-3b-instruct |
 | CODE | `@14b`, `@tactician`, tool lookups, git ops | 14B-class model |
-| STRATEGY | `@32b`, `@35b`, `@strategist`, `@think`, architecture, Ansible | 32B+ model |
-
-### Routing Decision Flow
-
-The classifier follows a strict priority cascade:
-
-1. **Explicit `@mention` override** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-2. **Length heuristic** — Prompts ≥ 601 characters auto-escalate to STRATEGY.
-3. **Strategy keyword scan** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` force STRATEGY.
-4. **Short-prompt CHAT guard** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it's classified CHAT.
-5. **Tool keyword scan** — Words like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `log`, `restart` route to CODE.
-6. **LLM fallback** — A JSON payload is POSTed to the local inference endpoint (`ROUTER_URL/chat/completions`) using `qwen2.5-3b-instruct` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
-7. **Hard fallback** — If the LLM call fails or returns an unparseable response, the classifier re-checks strategy triggers; if none match, it defaults to CODE.
+| STRATEGY | `@32b`, `@strategist`, architecture, Ansible | 32B+ model |
 
 ## Configuration & Components
 
-### Router Triage Configuration
+### Router Triage Decision Flow
 
-The triage module imports `ROUTER_URL` from a `config` module, pointing to the local inference server's OpenAI-compatible endpoint. The system prompt (`TRIAGE_SYSTEM`) instructs the model to reply with exactly one word. The prompt is truncated to 500 characters before submission to keep inference fast.
+The `classify_tier()` function in `router_triage.py` follows a strict priority cascade:
+
+1. **Explicit `@mention` overrides** — `@router` or `@3b` forces CHAT; `@14b` or `@tactician` forces CODE; `@32b`, `@35b`, `@strategist`, or `@think` forces STRATEGY. Prompts ≥ 601 characters also auto-escalate to STRATEGY.
+2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, and `systemd` immediately route to STRATEGY.
+3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it defaults to CHAT.
+4. **Tool-trigger CODE match** — Keywords like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `log`, `restart`, `wiki`, `rag`, and `search` route to CODE.
+5. **Local model fallback** — For anything still ambiguous, the router sends a JSON payload to `ROUTER_URL/chat/completions` using `qwen2.5-3b-instruct` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Final fallback** — If the model call fails or returns nothing parseable, the function re-checks strategy triggers; if none match, it defaults to CODE.
 
 ### Kanban Tool Modules
 
-Each tool module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions that AI agents call during task execution:
+Each module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions the AI agent can invoke. Recent changes to `trace_ops.py` indicate active development on trace-level observability tooling. The modules cover the full operational surface: file CRUD, git workflows, root-cause analysis, domain verification, replay gating, state locking, architecture planning, and contract enforcement.
 
-| Module | Responsibility |
-|--------|---------------|
-| `file_ops.py` | File read/write/edit operations |
-| `git_ops.py` | Git clone, commit, push, diff |
-| `rca_ops.py` | Root-cause analysis workflows |
-| `trace_ops.py` | Trace capture and replay |
-| `dom_verify.py` | Domain and DNS verification |
-| `replay_gate.py` | Replay gating and safety checks |
-| `state_lock.py` | State locking for concurrent tasks |
-| `architect_ops.py` | Architecture planning operations |
-| `contract_ops.py` | Contract validation and enforcement |
+### Key Configuration Values
 
-### Guardrails
-
-- **No external dependencies** in triage — only `json` and `urllib.request` from the standard library.
-- **Timeout enforcement** — The LLM fallback call has a hard 2.5-second timeout.
-- **Deterministic fallback** — On failure, the system never blocks; it resolves to STRATEGY or CODE based on keyword re-check.
-- **Prompt truncation** — Input is capped at 500 characters for the LLM call to prevent token blowout.
+| Setting | Value | Purpose |
+|---------|-------|---------|
+| `ROUTER_URL` | From `config.py` | Local inference endpoint |
+| Triage model | `qwen2.5-3b-instruct` | Lightweight classifier |
+| Timeout | 2.5 seconds | Max triage latency |
+| Max tokens | 6 | Single-word tier response |
+| Temperature | 0.0 | Deterministic classification |
 
 ## Deployment & Wiring
 
-### Service Deployment
+### Service Deployment via Ansible
 
-The Raphael ecosystem deploys across multiple nodes via Ansible playbooks:
+Raphael services are deployed across multiple hosts using dedicated Ansible playbooks:
 
-| Service | Host | Port | Install Dir |
-|---------|------|------|-------------|
-| Raphael AST Mapper | `orin-nano` | 8003 | `/opt/raphael-mapper` |
-| Raphael TTS Server | `thinkpad-p53` | — | `/opt/raphael-tts` |
-| AI Master | (per playbook) | — | systemd-managed |
+| Host | Service | Port | Playbook |
+|------|---------|------|----------|
+| `orin-nano` | raphael-mapper | 8003 | `deploy_mapper.yml` |
+| `thinkpad-p53` | raphael-tts | — | `deploy_raphael_tts_ubuntu.yml` |
 
-### Key Deployment Details
+The **Raphael AST Repo & Web Contract Mapper** (`deploy_mapper.yml`) deploys to `orin-nano` under `/opt/raphael-mapper`, running as a dedicated system user `raphael` with `/usr/sbin/nologin` shell. It creates a Python virtual environment and installs mapper dependencies. The service listens on port **8003**.
 
-- **Raphael AST Mapper (`deploy_mapper.yml`)**: Runs on `orin-nano` as a systemd service under a dedicated `raphael` system user (nologin shell). Creates a Python venv at `/opt/raphael-mapper/venv`. Listens on port **8003**.
-- **Raphael TTS (`deploy_raphael_tts_ubuntu.yml`)**: Deploys to `thinkpad-p53` (configurable via `target_worker`). Installs system dependencies including `ffmpeg`, `yt-dlp`, `espeak-ng`, `python3-venv`. Uses the Piper TTS engine with the `en_US-amy-medium` voice model. Voice ONNX and JSON config files are fetched from HuggingFace.
-- **AI Master (`deploy_ai_master.yml`)**: Deploys the core AI orchestration service with a systemd unit file.
+The **Raphael TTS Server** (`deploy_raphael_tts_ubuntu.yml`) deploys to the Ubuntu compute node (defaulting to `thinkpad-p53`). It installs system dependencies including `ffmpeg`, `yt-dlp`, `espeak-ng`, and `python3-venv`. The TTS pipeline uses the **Piper** voice engine with the `en_US-amy-medium` ONNX voice model, installed under `/opt/piper`. The service directory is `/opt/raphael-tts`.
+
+### Systemd Integration
+
+Services are managed via systemd units deployed through Ansible's `ansible.builtin.copy` module. The `deploy_ai_master.yml` playbook handles the systemd unit file creation for the AI master service, ensuring each Raphael component runs as a persistent, restartable daemon.
 
 ### Port Summary
 
-| Service | Port | Protocol |
-|---------|------|----------|
-| Raphael AST Mapper | 8003 | HTTP |
-| Inference endpoint | (via `ROUTER_URL`) | HTTP |
-
-### Systemd & Playbook Patterns
-
-All services follow a consistent Ansible pattern:
-1. Create a dedicated system user with `/usr/sbin/nologin`.
-2. Create the install directory with `0755` permissions.
-3. Set up a Python virtual environment.
-4. Install dependencies and copy service files.
-5. Deploy a systemd unit and enable the service.
+| Service | Port | Host |
+|---------|------|------|
+| Raphael Mapper | 8003 | `orin-nano` |
+| Triage endpoint | Via `ROUTER_URL` | Local inference |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -100,12 +78,19 @@ All services follow a consistent Ansible pattern:
 |------|------------|
 | **TTS** | Text-to-Speech — converting written text into spoken audio output. |
 | **AST** | Abstract Syntax Tree — a tree representation of code structure used for analysis and mapping. |
-| **RCA** | Root Cause Analysis — systematic process for identifying the underlying cause of a fault. |
-| **DNS** | Domain Name System — the internet's phonebook translating domain names to IP addresses. |
+| **RCA** | Root Cause Analysis — systematic process for identifying the underlying cause of faults. |
 | **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models. |
-| **LLM** | Large Language Model — AI models trained on massive text corpora for generation tasks. |
-| **venv** | Python Virtual Environment — an isolated Python installation preventing dependency conflicts. |
-| **system
+| **Piper** | A fast, local neural TTS engine optimized for edge deployment. |
+| **Kanban** | A workflow management method using visual boards to track work items through stages. |
+| **Systemd** | The init system and service manager on modern Linux distributions. |
+| **Ansible** | An automation tool for configuration management and application deployment. |
+| **`@mention`** | A prefix in a prompt (e.g., `@14b`) that explicitly overrides automatic tier routing. |
+| **Triage** | The process of classifying and prioritizing incoming requests before processing. |
+| **Guardrails** | Constraints and rules that prevent AI agents from taking unauthorized or unsafe actions. |
+| **Registry** | A central catalog or dispatch point where tools and routes are registered and resolved. |
+| **Replay Gating** | A mechanism that controls whether a previous action or response can be re-executed. |
+| **State Lock** | A concurrency control mechanism preventing simultaneous conflicting operations. |
+| **Contract Ops** | Operations that enforce agreed-upon interfaces or schemas between system components. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 04:27 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 04:42 PM EST.*
