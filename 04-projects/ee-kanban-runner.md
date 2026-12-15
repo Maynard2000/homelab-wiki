@@ -40,70 +40,52 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ### Multi-Project & Archive Manager
 
-The **📁 Projects & Archives** panel provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into a timestamped directory (`archive/<ID>_<TS>/`). Restoring pulls that snapshot back into the active workspace. Archives can be permanently deleted when no longer needed.
+The **📁 Projects & Archives** panel provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into a timestamped directory (`archive/<ID>_<TS>/`). Restoring pulls those artifacts back into the active workspace. Archives can be permanently deleted when no longer needed.
 
 ### Real-Time Live Preview
 
-The **🖥️ Live Preview** panel is a docked split-pane drawer with:
-
-- Live local browser `srcdoc` rendering for instant visual feedback.
-- A `</> Code` toggle for switching between rendered output and source.
-- Auto-refresh triggered on `AI-Dev` file writes and patches.
+The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during the atomic dev decomposition phase.
 
 ### Sandbox Deployment
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` via SSH and restarts the detached preview HTTP server on `:8095`. This gives stakeholders a live URL to interact with prototypes without touching the control plane.
+The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This enables remote staging and live prototype review without touching the control plane.
 
 ### Metrics & Hardware Telemetry
 
-The `lab-runner/metrics_ring.py` script collects GPU utilization, power draw, and thermal data from the hardware under test. It reads from:
-
-- `/sys/devices/gpu.0/load` for GPU load percentage.
-- `/sys/bus/i2c/drivers/ina3221/` for INA3221 power monitor rails.
-- `/sys/class/drm/card*/gt_cur_freq_mhz` as a fallback GPU metric.
-- `/sys/class/thermal/thermal_zone*/temp` for thermal zone temperatures.
-
-This feeds the TDD runner's hardware validation loop, ensuring that generated code is tested against real sensor and power telemetry.
+The lab-runner's `metrics_ring.py` collects GPU utilization, power draw (via INA3221 I²C sensors), and thermal zone temperatures from sysfs. This data feeds into Prometheus-style metrics for homelab observability, ensuring hardware health is tracked alongside software deployment.
 
 ## Deployment & Wiring
 
 ### Ports & Services
 
-| Service | Port | Host |
+| Service | Port | Protocol |
 |---|---|---|
-| Kanban board & API | `8088` | `infra-pi-01.home` |
-| Sandbox preview | `8095` | `sandbox.home` |
-| DNS & TLS ingress | `443` | `pihole.home` |
+| EE Kanban (control) | `8088` | HTTP/HTTPS |
+| Sandbox preview | `8095` | HTTP |
+| Pi-hole DNS | `53` | UDP/TCP |
+| Caddy (TLS) | `443` | HTTPS |
 
 ### Service Management
 
-The Kanban runner runs as an **OpenRC** service named `ee-kanban` on the Alpine Linux control plane host. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime state are persisted inside the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. On every boot, the overlay is fetched, and the service starts automatically from `/opt/ee-kanban-runner`.
+The EE Kanban runner operates as an **OpenRC** service named `ee-kanban` on the Alpine Linux diskless boot. The service script lives at `/opt/ee-kanban-runner` and is persisted via the `apkovl` overlay archive. On the sandbox side, the preview HTTP server runs as a detached process managed through the deploy API.
 
 ### Deploying Updates
 
-Updates are pushed via Ansible from the homelab IaC repository:
+Updates are pushed via Ansible from the homelab-iac repository:
 
 ```bash
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the persistent data directory at `/mnt/telemetry-data/kanban` remains intact.
+This playbook handles file synchronization, service restarts, and configuration validation across both the control and staging planes.
 
-### Sandbox Sync Flow
+### Persistence & Diskless Boot
 
-1. Developer clicks **🚀 Sandbox** in the Kanban UI.
-2. `POST /api/project/deploy-sandbox` fires.
-3. Runner tars project files (excluding `.git`) and SCPs to `sandbox.home:/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
-4. A detached HTTP server restarts on `:8095`, serving the prototype.
-5. Stakeholders access the live preview at `sandbox.home:8095`.
+Because `infra-pi-01` boots diskless via PXE, all stateful data lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`. The `apkovl` tarball (`infra-pi-01.apkovl.tar.gz`) is stored on `pihole.home` and pulled at boot time, ensuring the OpenRC service and its dependencies survive reboots without local storage.
 
-### Persistence Layout
+### SSH Artifact Transfer
 
-| Path | Purpose |
-|---|---|
-| `/mnt/telemetry-data/kanban` | Board state, config, archives |
-| `/opt/ee-kanban-runner` | Runner code & service |
-| `/mnt/ssd/ee-sandbox/` | Sandbox project artifacts |
+Sandbox deployments use SSH with `tar --exclude=.git` to transfer project artifacts to `sandbox.home:/mnt/ssd/ee-sandbox/<PROJECT_ID>`. This keeps Git history on the control plane while giving the sandbox a clean working tree for live preview serving.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -112,18 +94,23 @@ This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`,
 | **EVT** | Engineering Validation Test — first hardware build phase to verify design feasibility |
 | **DVT** | Design Validation Test — second phase confirming the design meets specs |
 | **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation code |
+| **Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) |
+| **TDD** | Test-Driven Development — writing tests before code to enforce correctness |
 | **LLM** | Large Language Model — AI model used for code generation and design reasoning |
 | **API** | Application Programming Interface — HTTP endpoints for programmatic control |
-| **DNS** | Domain Name System — resolves hostnames to IP addresses |
+| **DNS** | Domain Name System — translates hostnames to IP addresses |
 | **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
-| **PXE** | Preboot Execution Environment — boots a machine over the network without a local disk |
-| **OpenRC** | A service manager used by Alpine Linux (alternative to systemd) |
-| **SCP** | Secure Copy Protocol — file transfer over SSH |
-| **SSH** | Secure Shell — encrypted remote login and command execution |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **GPU** | Graphics Processing Unit — parallel compute hardware used for AI inference |
-| **INA3221** | A power monitor IC that
+| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
+| **OpenRC** | Lightweight init system used by Alpine Linux for service management |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
+| **Ansible** | Automation tool for configuration management and deployment playbooks |
+| **I²C** | Inter-Integrated Circuit — low-speed serial bus for sensor communication |
+| **INA3221** | Texas Instruments power monitor chip accessed via I²C for wattage telemetry |
+| **sysfs** | Linux virtual filesystem exposing kernel and hardware device information |
+| **mSATA** | Mini-SATA form factor SSD used for persistent storage on compact boards |
+| **Caddy** | Web server with automatic HTTPS and reverse proxy capabilities |
+| **srcdoc** | HTML iframe attribute for embedding inline HTML content directly |
+| **apkovl** | Alpine Linux overlay archive — persists packages and config across diskless boots |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 03:30 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 04:14 AM EST.*
