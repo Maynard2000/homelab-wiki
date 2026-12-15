@@ -42,11 +42,10 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Service name | `llama-server` |
 | Port | 8080 |
 | Unit | Templated via inventory |
-| State (defined) | enabled |
-| State (detected) | running |
+| State | enabled |
 | Model | `qwen2.5-coder-7b` |
 
-The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080. The loaded model mapping is `:8080 -> qwen2.5-coder-7b`.
+The service is defined with `state: enabled`, meaning it starts on boot. Detection confirms it is currently **running** on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
 ### Role Assignments
 
@@ -56,76 +55,70 @@ The service is defined with `state: enabled`, meaning it should start on boot. D
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles match perfectly, confirming no role drift. The **future** role `code-scout` is excluded from drift calculations per the schema's state semantics.
+Defined and detected roles are in perfect alignment—no drift. The **code-scout** role is planned but excluded from drift calculations per the schema's `state_semantics`.
 
 ### Drift Status
 
-| Field | Value |
-|-------|-------|
-| Defined | active |
-| Detected | active |
-| Future | active |
-| Drift | **none** |
+The node reports `drift: none`. Both the defined state and detected state are `active`, and the loaded model on port 8080 matches expectations (`qwen2.5-coder-7b`). This is a healthy, fully-converged node.
 
-Zero drift means the node's observed state matches operator intent exactly. This is the ideal state for all homelab nodes.
+### Hardware Detail File
+
+A dedicated hardware YAML lives at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—providing a hardware-level inventory complement to the service-level declarations in `profile_infra.yaml`.
 
 ## Deployment & Wiring
 
-### Network & Endpoint
+### Network Endpoint
 
-| Property | Source |
-|----------|--------|
-| IP Address | `192.168.1.103` |
+| Field | Value |
+|-------|-------|
+| Address | 192.168.1.103 |
 | SSH Port | Templated via inventory |
 | FQDN | Templated via inventory |
 | LLM Port | 8080 |
 
-The node is reachable on the local network at `192.168.1.103`. The SSH port and FQDN are managed through `inventory.json` and injected via template variables, keeping sensitive or environment-specific values out of the YAML declaration.
+All endpoint values are resolved at runtime from `inventory.json`, keeping the YAML portable across environments.
 
 ### Systemd Unit
 
-The `llama-server` service runs as a systemd unit (the node's init system is templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit name itself is also templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, allowing the unit filename to be managed centrally. The service is set to `enabled`, ensuring it starts automatically on boot.
+The `llama-server` service runs as a systemd unit (templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). It is set to `enabled`, ensuring automatic startup on boot. The init system for this node is declared in the inventory and referenced in the hardware specs block.
 
-### IaC Repository Structure
+### IaC Integration
 
-The node's configuration lives across two files in `~/homelab-iac`:
+The node participates in the homelab's Infrastructure-as-Code pipeline:
 
-| File | Purpose |
-|------|---------|
-| `profile_infra.yaml` | Full node declaration, roles, services, drift status |
-| `hardware/maynard-z170n-gaming-5.yaml` | Hardware discovery data (DMI, memory slots) |
+- **Source of truth:** `profile_infra.yaml` (schema version 1.0)
+- **Inventory source:** `~/homelab-iac/inventory.json`
+- **IaC repo:** `~/homelab-iac`
+- **Last snapshot:** 2026-12-03T13:50:21Z
 
-The hardware YAML is machine-generated from discovery and contains raw DMI/SMBIOS data including vendor strings, BIOS version, and per-slot memory details. The `profile_infra.yaml` is the operator-authored source of truth.
-
-### GPU & Inference
-
-The NVIDIA GeForce GTX 1080 Ti provides GPU acceleration for inference. With 11 GB VRAM, it comfortably fits the `qwen2.5-coder-7b` model (a 7-billion parameter model in quantized form). The GTX 1080 Ti is a Pascal-architecture card, which means it supports CUDA but lacks tensor cores—making it well-suited for inference but not ideal for training workloads.
+The node is `registered: true`, meaning discovery agents can reach it and report back detected state. This enables automated drift detection—comparing operator-defined intent against machine-observed reality.
 
 ### Comparison with Homelab Peers
 
-| Node | Role | Model | Drift |
-|------|------|-------|-------|
-| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | tier-1-fast-tactician | qwen2.5-coder-7b | none |
-| `agx-orin` | tier-2-deep-strategist | Qwen4-35B-A3B | present |
+Unlike `agx-orin` (which currently shows drift and is unreachable), `maynard-Z170N-Gaming-5` is fully operational. It serves a smaller but faster model (`qwen2.5-coder-7b` vs. `Qwen4-35B-A3B` on the AGX Orin), fitting its tier-1-fast-tactician role of low-latency code assistance rather than deep strategic reasoning.
 
-The maynard node handles fast, tactical code tasks while the AGX Orin handles deeper strategic reasoning with a larger model. This tiered approach balances latency against capability.
+### Expansion Path
+
+With two empty DIMM slots and a 64 GB maximum capacity, memory can be doubled to 32 GB by populating ChannelA-DIMM1 and ChannelB-DIMM1. This would support larger models or additional concurrent workloads. The planned **code-scout** role may drive this expansion.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **DMI** | Desktop Management Interface — standard for reporting hardware info (motherboard, BIOS, memory) |
-| **SMBIOS** | System Management BIOS — the data format DMI uses to expose hardware details to the OS |
-| **DDR4** | Double Data Rate 4 SDRAM — current-generation RAM standard; operates at 2133–3200+ MT/s |
-| **MT/s** | Mega Transfers per second — measures memory data rate (often confused with MHz) |
-| **VRAM** | Video RAM — memory on a GPU; determines how large a model can fit entirely on the card |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform for GPU workloads |
-| **Pascal** | NVIDIA's GPU microarchitecture generation (GTX 10-series); supports CUDA but no tensor cores |
-| **Tensor cores** | Specialized GPU units for matrix math; absent in Pascal, present from Turing (RTX 20xx) onward |
-| **Drift** | Mismatch between defined intent and detected reality; zero drift = perfect alignment |
-| **FQDN** | Fully Qualified Domain Name — complete domain address (e.g., `maynard.homelab.local`) |
-| **
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM — current standard RAM type |
+| **MT/s** | Mega Transfers per second — memory speed metric |
+| **Drift** | Mismatch between declared intent (defined) and observed reality (detected) |
+| **Systemd** | Linux init system and service manager; handles starting/stopping services |
+| **Bare-metal** | Running directly on hardware without a hypervisor or VM layer |
+| **Tier-1-fast-tactician** | Homelab role designation for a low-latency, quick-response inference node |
+| **Code-scout** | Planned future role for automated code review/scouting tasks |
+| **Schema version** | Structural version of the YAML format, ensuring parsers handle fields correctly |
+| **Inventory** | A JSON file storing per-node runtime values (IP, RAM, OS) referenced by templates |
+| **GPU** | Graphics Processing Unit — used here for accelerated model inference |
+| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 10:25 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 11:16 PM EST.*
