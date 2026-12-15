@@ -24,43 +24,48 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file via `python-dotenv`. Key environment variables:
 
 | Variable | Default / Value | Purpose |
-|----------|----------------|---------|
-| `ORIN_NANO_MODEL` | Qwen2.5-3B-Instruct-Q4_K_M.gguf | Tier-0 model path |
-| `Z170N_MODEL` | qwen2.5-coder-7b | Tier-1 model ID |
-| `ORIN_MODEL` | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) | Tier-2 model path |
+|----------|-----------------|---------|
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-…gguf` | Tier-2 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `get_extra_llm_nodes()` function in `config.py` allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` JSON environment variable, enabling horizontal scaling without code changes.
+The config also supports `EXTRA_LLM_NODES` — a JSON-encoded list of additional inference endpoints, each requiring an `id` and `url` key. This allows dynamic scaling without code changes.
 
-Infrastructure intent is codified in `profile_infra.yaml`, which declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, with future plans for `vision-inference` and `ml-offload`. The `maynard-Z170N-Gaming-5` node is defined as `tier-1-fast-tactician` with `bare-metal-inference` (no Docker), and its detected state confirms `qwen2.5-coder-7b` running on port 8080.
+Infrastructure intent is declared in `profile_infra.yaml`, which references `inventory.json` as its source of truth. The profile uses a three-state model:
 
-The `inventory.json` file serves as the machine-observed truth: hostname, IP, hardware specs, OS, Docker availability, and last-seen timestamps for every node.
+- **Defined**: operator-authored intent (authoritative).
+- **Detected**: machine-observed reality (read-only, refreshed by discovery).
+- **Future**: planned work, excluded from drift calculations.
+
+Drift is computed by comparing `defined` vs. `detected` states. For example, `agx-orin` currently shows `drift: present` because its defined status is `active` but detected status is `unreachable` (last seen offline on 2026-12-11).
 
 ## Deployment & Wiring
 
-Each inference tier runs `llama-server` as a **systemd service**:
+Each tier node runs `llama-server` as a systemd service. The service topology:
 
-| Node | Service | Port | Unit File |
-|------|---------|------|-----------|
-| `orin-nano` | llama-server (Tier-0) | 8085 | llama-server.service |
-| `maynard-Z170N-Gaming-5` | llama-server (Tier-1) | 8080 | llama-server.service |
-| `agx-orin` | llama-server (Tier-2) | 8080 | llama-server.service |
+| Node | Service | Port | Unit |
+|------|---------|------|------|
+| `agx-orin` | llama-server | 8080 | `llama-server.service` |
+| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` | qdrant | 6333 | `qdrant.service` |
+| `maynard-Z170N-Gaming-5` | llama-server | 8080 | (detected running) |
+| `orin-nano` | router | 8085 | (via `ROUTER_URL`) |
 
-Supporting services on `agx-orin`:
+Additional services on `orin-nano` include STT (port 8001), TTS (port 8880), and the mapper (port 8003). The `ai-master` control plane has no GPU and communicates with all tiers over the LAN via HTTP.
 
-| Service | Port | Unit File |
-|---------|------|-----------|
-| Qdrant (vector DB) | 6333 | qdrant.service |
-| raphael-rag | 8002 | raphael-rag.service |
+**Role assignments** (from `profile_infra.yaml`):
 
-Additional services on `orin-nano` include speech-to-text (port 8001), text-to-speech (port 8880), and the mapper service (port 8003).
+- `agx-orin`: `tier-2-deep-strategist`, `edge-ai-worker`. Future roles: `vision-inference`, `ml-offload`.
+- `maynard-Z170N-Gaming-5`: `tier-1-fast-tactician`, `bare-metal-inference`. Future role: `code-scout`.
+- `orin-nano`: registered and active, running Tier-0 triage.
 
-The `profile_infra.yaml` tracks **drift** between defined intent and detected reality. Currently `agx-orin` shows drift: it is defined as `active` but detected as `unreachable` (last seen 2026-12-11). The `maynard-Z170N-Gaming-5` node shows no drift — defined and detected states match.
+The loaded model on `agx-orin` is confirmed as `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (a multi-part GGUF quantization). The `maynard-Z170N-Gaming-5` reports `qwen2.5-coder-7b` as its active model with no drift.
 
-All nodes use **systemd** as their init system (except Alpine-based nodes `infra-pi-01` and `appliance` which use `openrc`). The `lab-runner` on `ai-master` communicates with inference backends over the LAN via HTTP on the ports listed above, using the FQDNs registered in `inventory.json` (e.g., `orin-nano.home`, `z170n.home`, `agx-orin.home`).
+All nodes use `systemd` as init (except Alpine-based infra nodes which use `openrc`). SSH access is configured via `SSH_USER` and `SSH_KEY_PATH` in `config.py`, defaulting to the current user.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -68,16 +73,15 @@ All nodes use **systemd** as their init system (except Alpine-based nodes `infra
 |------|--------------------------|
 | **VRAM** | Video RAM — dedicated memory on a GPU used to load model weights and run inference. |
 | **GGUF** | A file format for storing quantized language models, used by llama.cpp and llama-server. |
-| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, reducing VRAM usage at some quality cost. |
-| **Tier-0 / Tier-1 / Tier-2** | Escalation levels: Tier-0 is the fastest/lightest model for triage; Tier-2 is the largest/deepest model for complex reasoning. |
-| **Control plane** | The orchestration layer (`lab-runner`) that decides which tier handles a request. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt. |
-| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
-| **llama-server** | The HTTP server from llama.cpp that hosts a GGUF model and exposes an OpenAI-compatible API. |
-| **Drift** | A mismatch between the *defined* (intended) state in IaC and the *detected* (actual) state on the machine. |
-| **IaC** | Infrastructure as Code — declaring desired system state in version-controlled files (YAML/JSON). |
+| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, trading minor accuracy for large memory savings. |
+| **llama-server** | The HTTP inference server from llama.cpp that serves GGUF models via an OpenAI-compatible API. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt to ground responses. |
+| **Qdrant** | An open-source vector database used to store and search document embeddings for the RAG pipeline. |
+| **Control plane** | The orchestration layer (here, `lab-runner` on `ai-master`) that routes, gates, and budgets requests across tiers. |
+| **Capability gate** | A decision module that evaluates whether a prompt can be handled locally or must escalate to a larger model. |
+| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`) in infrastructure state. |
 | **Unified memory** | On Jetson devices, CPU and GPU share the same physical RAM pool, so total RAM equals available VRAM. |
-| **systemd** | The default init system and
+| **STT / TTS** | Speech-to-Text and Text-to-Speech — audio
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 11:43 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 12:27 PM EST.*
