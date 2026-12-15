@@ -30,17 +30,16 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 | 1 | `@router` or `@3b` mention | `CHAT` |
 | 2 | `@14b` or `@tactician` mention | `CODE` |
 | 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
-| 4 | Strategy keywords (architect, refactor, playbook…) | `STRATEGY` |
-| 5 | ≤4 words with no known targets | `CHAT` |
-| 6 | Tool keywords (status, deploy, git, gpu…) | `CODE` |
+| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 5 | ≤4 words with no known target | `CHAT` |
+| 6 | Tool keywords (status, deploy, git…) | `CODE` |
 | 7 | Fallback: 3B model classification call | Model decides |
-| 8 | Default fallback | `CODE` |
 
 ## 2. Configuration & Components
 
 ### Model Paths & Environment Variables
 
-All model identifiers and host addresses are managed through `config.py` with `.env` overrides:
+All model identifiers and host URLs are managed through `config.py`, which reads from a `.env` file:
 
 | Variable | Default Value |
 |----------|---------------|
@@ -51,30 +50,32 @@ All model identifiers and host addresses are managed through `config.py` with `.
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
 | `Z170N_LLM_URL` | `http://z170n.home` |
 
-Additional service endpoints on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). On `agx-orin`, the RAG service runs on `:8002` and a vision model (Qwen2.5-VL-7B) is available on-demand at `:8082`.
-
-### Hardware Profiles
-
-| Host | CPU / SoC | GPU / Accelerator |
-|------|-----------|-------------------|
-| `orin-nano` | ARM (Jetson Nano class) | Integrated |
-| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | NVIDIA GTX 1080 Ti (11 GB) |
-| `agx-orin` | NVIDIA Jetson AGX Orin | Orin nvgpu (32 GB unified) |
-
-The `profile_infra.yaml` file tracks defined vs. detected state for each node, including loaded models and drift status. Currently `agx-orin` shows drift (defined: active, detected: unreachable).
+Additional services on `orin-nano` include STT (port `8001`), TTS (port `8880`), and a mapper service (port `8003`). On `agx-orin`, the RAG service runs on port `8002` and Qdrant vector DB on port `6333`.
 
 ### llama-server Flags (Tier-1 Example)
 
-From the Ansible playbook (`tune-z170n-coder.yml`), the systemd service for the 1080 Ti node uses:
+The Ansible playbook (`tune-z170n-coder.yml`) defines the systemd service with these key flags:
 
-```
---n-gpu-layers 99 --ctx-size {{ ctx_size }}
---parallel 1 --jinja
---cache-type-k q8_0 --cache-type-v q8_0
--fa on --alias qwen2.5-coder-14b
-```
+| Flag | Value | Purpose |
+|------|-------|---------|
+| `--n-gpu-layers` | `99` | Offload all layers to GPU |
+| `--ctx-size` | `24576` | Context window size |
+| `--parallel` | `1` | Single concurrent request |
+| `--jinja` | — | Enable Jinja chat template |
+| `--cache-type-k` | `q8_0` | 8-bit quantized KV cache |
+| `--cache-type-v` | `q8_0` | 8-bit quantized KV cache |
+| `-fa on` | — | Flash Attention enabled |
+| `--alias` | `qwen2.5-coder-14b` | Model alias for API |
 
-Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `q8_0` KV cache quantization reduces VRAM usage, `-fa on` enables Flash Attention, and `--jinja` applies the chat template.
+The `--cache-type-k q8_0` and `--cache-type-v q8_0` flags quantize the key/value cache tensors to 8-bit, reducing VRAM consumption at minimal quality cost—critical on the 1080 Ti's 11 GB VRAM.
+
+### Hardware Profile
+
+| Host | CPU / SoC | GPU / Accelerator |
+|------|-----------|-------------------|
+| `orin-nano` | ARM (Jetson) | Integrated (nvgpu) |
+| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | GTX 1080 Ti (11 GB) |
+| `agx-orin` | NVIDIA Jetson AGX Orin | Orin (nvgpu), 32 GB unified |
 
 ## 3. Deployment & Wiring
 
@@ -82,22 +83,21 @@ Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `q8_0` KV cache quant
 
 | Service | Host | Port |
 |---------|------|------|
-| Tier-0 (Router/Triage) | `orin-nano` | `8085` |
-| Tier-1 (Fast Tactician) | `maynard-Z170N-Gaming-5` | `8080` |
-| Tier-2 (Deep Strategist) | `agx-orin` | `8080` |
+| llama-server (Tier-0) | `orin-nano` | `8085` |
+| llama-server (Tier-1) | `maynard-Z170N-Gaming-5` | `8080` |
+| llama-server (Tier-2) | `agx-orin` | `8080` |
 | Vision (on-demand) | `agx-orin` | `8082` |
 | RAG | `agx-orin` | `8002` |
 | STT | `orin-nano` | `8001` |
 | TTS | `orin-nano` | `8880` |
 
-### Systemd & Ansible
+### Systemd Service
 
-Each `llama-server` instance runs as a systemd service (`llama-server.service`) with `Restart=always` and `RestartSec=5`. Deployment is managed via Ansible playbooks:
+Each `llama-server` instance runs as a systemd unit (`llama-server.service`) with `Restart=always` and `RestartSec=5`. The service is configured `Type=simple`, runs under a dedicated `service_user`, and is enabled at `multi-user.target`.
 
-- **`z170n.yml`** — configures the Tier-1 server on `maynard-Z170N-Gaming-5`.
-- **`tune-z170n-coder.yml`** — manages the 1080 Ti Coder Server with full systemd unit templating, including model path, context size, and KV cache settings. A handler (`Restart llama-server`) triggers `daemon_reload` and service restart on config changes.
+### Ansible Playbooks
 
-The `profile_infra.yaml` confirms both `orin-nano` and `maynard-Z170N-Gaming-5` are registered with active drift status. The `agx-orin` node is currently unregistered in the inventory but
+- **`tune-z170n-coder.yml`** — Deploys and tunes the Tier-1 coder model on `maynard-Z170N-Gaming-5`. Templates the systemd unit file with Jinja2 variables (`{{ model_path }}`, `{{ ctx_size }}`, `{{ bind_port }}`, etc.) and triggers a handler to restart the service with `daemon_reload: true`.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 12:04 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 01:00 AM EST.*
