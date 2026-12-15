@@ -28,71 +28,73 @@ Each node runs a lightweight Python agent (stdlib-only, no pip dependencies) tha
 
 ### Telemetry Server & Collector API
 
-The server on `infra-pi-01` listens on port `8091` and exposes a REST API under `/telemetry-api/*`:
+The server on `infra-pi-01` listens on port `8091` and exposes a REST API:
 
 | Method | Path | Purpose |
-|:---|:---|:---|
+|--------|------|---------|
 | `GET` | `/api/health` | Service health check |
-| `GET` | `/api/nodes` | List all enrolled nodes + inventory |
+| `GET` | `/api/nodes` | List enrolled nodes + inventory |
 | `GET` | `/api/nodes/<id>` | Single-node hardware inventory |
-| `GET` | `/api/series?mins=60` | Recent time-series metric rows |
-| `POST` | `/api/inventory` | Upsert static hardware inventory |
-| `POST` | `/api/ingest` | Insert 30s averaged metric sample |
-| `POST` | `/api/events` | Record activity/state-change annotation |
+| `GET` | `/api/series?mins=60` | Recent time-series metrics |
+| `POST` | `/api/inventory` | Upsert static hardware specs |
+| `POST` | `/api/ingest` | Insert 30s averaged metric |
+| `POST` | `/api/events` | Record activity annotation |
 
 ### SQLite Schema
 
-The database at `/mnt/telemetry-data/telemetry.db` contains three tables:
+The database at `/mnt/telemetry-data/telemetry.db` uses three core tables:
 
 - **`node_inventory`** — Static/slow-changing hardware specs (DMI/device-tree, CPU topology & max MHz, `dmidecode` RAM slots/part numbers, block devices, NIC link speeds). Upserted on boot and every 6 hours.
-- **`node_metrics`** — 30-second rolling averages including `cpu_pct`, `cpu_mhz`, `ram_pct`, `tmpfs_pct`, `disk_iops`, `net_mbps`, `gpu_pct`, `vram_pct`, `gpu_watts`, `temp_c`, `storage_temp_c`, `throttled`, `top_cpu_proc`, and `top_mem_proc`.
+- **`node_metrics`** — 30-second rolling averages including `cpu_pct`, `cpu_mhz`, `ram_pct`, `tmpfs_pct`, `disk_iops`, `net_mbps`, `gpu_pct`, `vram_pct`, `gpu_watts`, `temp_c`, `storage_temp_c`, `throttled`, `top_cpu_proc`, `top_mem_proc`.
 - **`node_events`** — Lightweight activity and state-change markers (`ts`, `end_ts`, `event_type`, `label`, `meta_json`) emitted by Raphael workflows and the `homelab-iac` Ansible callback plugin for Grafana annotations and AI time-window labeling.
 
-### Payload Construction (`telemetry_payload.py`)
+### Payload Construction (`lab-runner`)
 
-The `telemetry_payload.py` module in `lab-runner` orchestrates topology-aware telemetry. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `homelab-iac/profile_infra.yaml`, producing enriched node entries with `role_badge`, `purpose`, and `expected_services`. The `build_topology_json()` function reads the Ansible inventory (`INV_JSON`), applies thresholds from `telemetry_cfg/thresholds.json`, and optionally collects live utilization via `live_util_probe.collect_live_util`.
+The `telemetry_payload.py` module in `lab-runner` builds topology JSON by merging:
+
+- **`INV_JSON`** — Node inventory from topology collection.
+- **`thresholds.json`** (`telemetry_cfg/`) — Alert thresholds for metric scoring.
+- **`node_metadata.json`** (`telemetry_cfg/`) — Per-node role badges, purpose, and expected services.
+- **`profile_infra.yaml`** (`~/homelab-iac/`) — Infrastructure profile that augments node metadata with defined services from the Ansible inventory.
+
+The `_merged_meta()` function overlays `profile_infra.yaml` service definitions onto `node_metadata.json`, ensuring expected-services lists stay in sync with declared infrastructure.
 
 ## Deployment & Wiring
 
-### Ports & Network
+### Ports & Services
 
 | Host | Port | Service |
-|:---|:---|:---|
+|------|------|---------|
 | `infra-pi-01` (`192.168.1.110`) | `8091` | Telemetry collector API |
-| `infra-pi-01` (`192.168.1.110`) | `3000` | Grafana (read-only) |
+| `infra-pi-01` (`192.168.1.110`) | `3000` | Grafana dashboards |
 | Caddy (`192.168.1.2`) | `443` | Reverse proxy → Grafana |
 
 ### Hardware & Netboot Notes
 
 - **USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
-- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot archive, ensuring telemetry survives diskless node reboots.
-
-### Grafana & Reverse Proxy
-
-Grafana reads the SQLite database directly through the `frser-sqlite-datasource` plugin (no additional database server needed). Caddy at `192.168.1.2` terminates TLS and proxies `https://maynard-homelab.dev` to Grafana on port `3000`.
+- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot artifact, ensuring telemetry survives diskless reboots.
 
 ### Integration Points
 
-- **Raphael workflows** POST to `/api/events` to annotate deployment windows and state changes.
-- **`homelab-iac` Ansible callback plugin** emits events for CI/CD correlation.
-- **`lab-runner`** consumes the topology JSON for AI right-sizing decisions and node health scoring via `eval_thresholds.score_metric` and `compute_node_health`.
+- **Raphael** uses `GET /api/nodes/<id>` for `REFRESH SPECS` commands and `POST /api/events` to annotate workflow state changes.
+- **Ansible callback plugin** (`homelab-iac`) emits events to `/api/events` for Grafana annotation overlays during playbook runs.
+- **Grafana** reads SQLite directly (no intermediate API layer) via the `frser-sqlite-datasource` plugin for low-latency dashboard queries.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
-|:---|:---|
-| **WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes |
-| **DMI** | Desktop Management Interface — standardized hardware identification data |
-| **UAS** | USB Attached SCSI — a protocol that can cause resets on certain bridge chips |
-| **xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard |
-| **PXE** | Preboot Execution Environment — network booting protocol for diskless nodes |
-| **LBU** | Alpine Linux's `lbu` (lbu = local backup utility) for persisting overlay changes |
-| **VRAM** | Video RAM — memory dedicated to GPU workloads |
-| **IOPS** | Input/Output Operations Per Second — disk throughput metric |
-| **TLA** | Three-Letter Acronym — shorthand abbreviation for a technical term |
-| **REST** | Representational State Transfer — an architectural style for network APIs |
-| **TLS** | Transport Layer Security — cryptographic protocol for encrypted communication |
-| **CI/CD** | Continuous Integration / Continuous Delivery — automated build/deploy pipelines |
+|------|------------|
+| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database. |
+| **DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, board info). |
+| **UAS** | USB Attached SCSI — a protocol that can cause instability on certain USB-to-SATA bridges; disabled here via kernel quirk. |
+| **xHCI** | eXtensible Host Controller Interface — the modern USB 3.x host controller standard. |
+| **PXE** | Preboot Execution Environment — network booting protocol used for diskless Alpine nodes. |
+| **LBU** | Alpine's `lbu` (lbu = "Local Backup Utility") — manages the persistent overlay on diskless Alpine Linux systems. |
+| **VRAM** | Video RAM — dedicated memory on a GPU, tracked here for AI workload right-sizing. |
+| **TLA** | Three-Letter Acronym — shorthand terms like CPU, RAM, NIC used throughout infrastructure documentation. |
+| **NIC** | Network Interface Controller — physical or virtual network adapter; link speed is captured in inventory. |
+| **Rolling Average** | A statistical window that averages the last N samples (here, 30 seconds) to smooth out spikes before storage. |
+| **Hub-and-Spoke** | A topology where all agents (spokes) report to a central server (hub), simplifying collection and storage. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 05:01 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 05:47 AM EST.*
