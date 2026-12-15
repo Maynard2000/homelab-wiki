@@ -39,94 +39,88 @@ This script classifies prompts using a **three-layer decision cascade**:
 
 Prompts ≥ 601 characters also auto-escalate to STRATEGY.
 
-**Layer 2 — Keyword heuristics.** Two trigger lists are checked in order:
+**Layer 2 — Keyword heuristics.** Two trigger lists drive fast-path classification without any model call:
 
-- **Strategy triggers:** `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd`.
-- **Tool triggers:** `hardware`, `ram`, `status`, `health`, `scan`, `check`, `temp`, `uptime`, `inventory`, `search`, `rag`, `wiki`, `log`, `restart`, `deploy`, `git`, `service`, `gpu`, and others.
+- **STRATEGY triggers:** `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd`
+- **CODE triggers:** `hardware`, `ram`, `status`, `health`, `scan`, `check`, `temp`, `uptime`, `inventory`, `search`, `rag`, `wiki`, `log`, `restart`, `deploy`, `git`, `service`, `node`, `gpu`, `list`, and others
 
-Short prompts (≤ 4 words) that contain no known host or file targets (`ai-master`, `z170n`, `agx-orin`, `.py`, `.yml`, etc.) default to CHAT.
+Short prompts (≤ 4 words) that contain no known hostnames or file extensions default to CHAT.
 
-**Layer 3 — LLM fallback.** If heuristics are inconclusive, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for the first matching tier keyword. If the LLM call fails, a final keyword check defaults to STRATEGY or CODE.
+**Layer 3 — LLM fallback.** If heuristics are inconclusive, the prompt is sent to `qwen2.5-3b-instruct` via `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for the first matching tier keyword. On timeout or failure, the function falls back to a final keyword check, defaulting to CODE.
 
 ### capability_gate.py — Intent & Tool Matching
 
-The gate evaluates each prompt against the **tool registry** (`REGISTRY` from `tools/`) and returns a structured JSON verdict:
+The gate evaluates each prompt against the **tool registry** (`REGISTRY` from `tools/`) and produces a structured JSON verdict:
 
-```json
-{
-  "intent": "REASONING | ACTION_AVAILABLE | ACTION_MISSING",
-  "matched_tools": ["tool_name"],
-  "mutating": true/false,
-  "missing_capability": "description or null"
-}
-```
+| Field | Values | Meaning |
+|-------|--------|---------|
+| `intent` | `REASONING`, `ACTION_AVAILABLE`, `ACTION_MISSING` | Whether tools are needed and available |
+| `matched_tools` | list of tool names | Candidate tools from registry |
+| `mutating` | `true` / `false` | Whether the action writes/deploys |
+| `missing_capability` | string or `null` | What the user wants but no tool can do |
 
-**Intent classification rules:**
+**Candidate matching** (`_top_candidates`) uses a lightweight TF-style scorer: it extracts stemmed keywords from the prompt (weight 3 for name matches, 2 for description matches) and context words (weight 1), then returns the top 8 tools by score.
 
-- **REASONING** — Purely conceptual, math, or standalone coding help needing no live cluster data.
-- **ACTION_AVAILABLE** — Request to scan, audit, check, inspect, read, or list live state AND a matching tool exists in `CANDIDATE_TOOLS`.
-- **ACTION_MISSING** — User commands an external action no tool can perform.
+**Fast-path overrides** bypass the LLM for known patterns — e.g., prompts containing `lesson`, `oom`, `incident`, or `root cause` immediately match `rag_search`, `read_file`, and `grep_repo`. The gate also detects `create_tool` confirmation flows by scanning `prev_assistant` text for staging cues.
 
-**Candidate matching** (`_top_candidates`) uses a lightweight TF-style scoring: prompt words are stemmed to 5 characters, stop words are removed, and each tool's name + description is scored. Current-prompt matches score 2–3× higher than context-only matches. The top 8 candidates are passed to the LLM.
-
-**Special fast-paths** bypass the LLM entirely:
-
-- Incident keywords (`lesson`, `oom`, `status=9`, `incident`, `root cause`) auto-match `rag_search`, `read_file`, `grep_repo`.
-- Wiki curation keywords auto-match `curate_wiki` when available.
-- Tool creation cues (`make a tool`, `scaffold a tool`) and confirmation phrases (`yes`, `confirm`, `go ahead`) are detected from previous assistant/user messages.
-
-**Mutating flag** is set `true` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit.
+The gate model is resolved dynamically via `ROUTER_URL/models`, falling back to `qwen2.5-3b-instruct` if the endpoint is unreachable.
 
 ### sync_rag.py — Vector Index Pipeline
 
-The RAG sync tool rebuilds or incrementally updates the **Qdrant** vector index from three sources:
+The RAG sync tool rebuilds or incrementally updates the **Qdrant** vector store from three sources:
 
-| Source | Path / Method |
-|--------|---------------|
-| `homelab-iac` | `~/homelab-iac` (local repo) |
-| `lab-runner` | `~/lab-runner` (local repo) |
-| OtterWiki | SSH to `WIKI_HOST`, reads `/opt/otterwiki/app-data/repository` |
+| Source | Path | Method |
+|--------|------|--------|
+| `homelab-iac` | `~/homelab-iac` | Local filesystem scan |
+| `lab-runner` | `~/lab-runner` | Local filesystem scan |
+| `otterwiki` | `/opt/otterwiki/app-data/repository` | SSH to `WIKI_HOST` |
 
-**Incremental indexing** uses SHA-256 hashes cached in `~/.cache/raphael_rag_hashes.json`. Only files whose digest changed since the last run are re-indexed. Stale entries (files deleted or renamed) are detected and removed. A `reset=True` flag forces a full rebuild.
+Only `.md`, `.yaml`, `.yml`, and `.py` files are indexed. Directories like `.git`, `.venv`, `__pycache__`, and `node_modules` are skipped. All document text passes through `redact_text()` before indexing to strip secrets.
 
-**File filtering:**
+**Incremental updates** use a SHA-256 hash cache (`~/.cache/raphael_rag_hashes.json`). Only files whose digest changed since the last run are re-indexed. Deleted files are detected by comparing current keys against the previous hash set and removed from the index. A `reset=True` flag forces a full rebuild.
 
-- **Allowed extensions:** `.md`, `.yaml`, `.yml`, `.py`
-- **Skipped directories:** `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, `qdrant_storage`
-- **Excluded files:** `inventory.json`, `static/sw.js`
-
-All collected text passes through `redact_text()` before indexing to strip secrets.
-
-### history_budget.py — Context Window Management
-
-Referenced in the pipeline and watched by `_wiki_planner.py`, this module manages conversation history to stay within model token limits. It is invoked by `runner.py` before dispatching to the target model.
+The target endpoint is `RAG_URL/index` (Qdrant's indexing API), configured via `config.py`.
 
 ## 3. Deployment & Wiring
 
 ### File Watch & Wiki Sync
 
-The `_wiki_planner.py` orchestrator watches these files for changes and triggers wiki regeneration:
+The `_wiki_planner.py` module defines a **file-watch manifest** that maps source files to wiki pages. The Tier-0 architecture page watches:
 
-- `capability_gate.py`
-- `router_triage.py`
-- `history_budget.py`
-- `web.py`
-- `runner.py`
-- `tools/sync_rag.py`
+- `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, `sync_rag.py`
+
+When any watched file changes, the planner triggers a wiki regeneration using the RAG query `"capability_gate router_triage history_budget tool loop sync_rag Qdrant embeddings"` and pulls in the listed source files as context.
 
 ### Configuration Dependencies
 
 | Config Key | Used By | Purpose |
 |------------|---------|---------|
-| `ROUTER_URL` | `router_triage.py`, `capability_gate.py` | OpenAI-compatible endpoint for 3B model |
-| `RAG_URL` | `sync_rag.py` | Qdrant server endpoint |
+| `ROUTER_URL` | `router_triage.py`, `capability_gate.py` | OpenAI-compatible LLM endpoint |
+| `RAG_URL` | `sync_rag.py` | Qdrant vector store endpoint |
 | `WIKI_HOST` | `sync_rag.py` | SSH target for OtterWiki repo |
 
-### Network Endpoints
+### Telemetry
 
-- **Router model** — `ROUTER_URL/models` (model discovery) and `ROUTER_URL/chat/completions` (inference). Timeout: 2.0–2.5s.
-- **Qdrant** — `RAG_URL/index` for document upsert and deletion.
-- **Wiki SSH** — `WIKI_HOST` with 12s timeout, 4s connect timeout, tagged `rag_wiki
+The `telemetry_payload.py` module tags each node with a `role_badge` — `CONTROL PLANE` for the master node, `WORKER` for others — providing operational context that the capability gate can reference during routing decisions.
+
+### Data Flow Summary
+
+```
+User Prompt
+  → router_triage.py (CHAT / CODE / STRATEGY)
+  → capability_gate.py (intent + tool match)
+  → history_budget.py (context trimming)
+  → runner.py (dispatch to model or tool)
+  → [optional] rag_search → Qdrant (grounded answer)
+```
+
+The RAG pipeline runs independently via `sync_rag.py`, keeping the vector index fresh so that `rag_search` tool calls always return current documentation.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Definition |
+|------|------------|
+| **Tier-0** | The lightweight routing/triage layer that runs before any heavy
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 09:12 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 10:04 PM EST.*
