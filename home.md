@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-15 06:27 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `137/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-15 06:33 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `138/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -20,7 +20,7 @@
 | Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-15 06:23 AM EST |
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-15 06:25 AM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-15 06:27 AM EST |
-| Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-15 05:33 AM EST |
+| Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-15 06:33 AM EST |
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-15 05:35 AM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-15 05:37 AM EST |
 | Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-15 05:40 AM EST |
