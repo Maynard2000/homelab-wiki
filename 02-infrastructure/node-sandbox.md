@@ -40,32 +40,36 @@ All sandbox configuration is managed through Ansible playbooks in `~/homelab-iac
 | Playbook | Purpose |
 |---|---|
 | `sandbox-immutable.yml` | Install & configure overlayroot |
-| `setup_sandbox_ssd.yml` | Format and persist USB SSD mount |
-| `fix_sandbox_usb_quirk.yml` | Apply kernel USB quirk for SSD |
-| `enable_sandbox_services.yml` | Enable Docker & Samba in overlay |
-| `sandbox_nginx.yml` | Deploy Nginx container on port 8088 |
-| `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web server |
+| `setup_sandbox_ssd.yml` | Format & mount USB SSD |
+| `fix_sandbox_usb_quirk.yml` | Apply USB kernel quirk |
+| `enable_sandbox_services.yml` | Enable Docker & Samba |
+| `sandbox_nginx.yml` | Deploy Nginx container |
+| `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web |
 
 ### Services & Ports
 
 | Service | Port | Type |
 |---|---|---|
-| Nginx (`nginx:alpine`) | 8088 | Docker container |
-| EE Kanban web | 8088 | systemd (`python3 -m http.server`) |
-| Samba (`smbd`) | — | Native, share `ee-workspace` |
-| Docker | — | Native, enabled via overlayroot-chroot |
+| Nginx (`nginx_sandbox`) | `8088` | Docker container |
+| EE Kanban web | `8088` | systemd (`ee-kanban-web`) |
+| Samba (`smbd`) | — | systemd |
+| Docker | — | systemd |
 
-The Samba share `[ee-workspace]` maps to `/srv/ee-workspace`, authenticated for user `maynard` with `force user = maynard` and `create mask = 0664`. The Kanban web server runs as a systemd unit (`ee-kanban-web.service`) serving static HTML from `/srv/ee-workspace/web` on port 8088.
+The Nginx container runs `nginx:alpine`, mapping host port `8088` to container port `80`. The EE Kanban static web server uses `python3 -m http.server` on port `8088`, serving from `/srv/ee-workspace/web`.
 
-### Working Inside the Immutable Root
+### Samba Share
 
-Because the root resets on reboot, persistent system changes (fstab entries, enabled services) must be written into the **base image** using `overlayroot-chroot`. This command drops into a chroot of the underlying read-only filesystem, allowing edits that survive the next reboot. The `enable_sandbox_services.yml` playbook demonstrates this pattern:
+An authenticated Samba share `[ee-workspace]` is configured at `/srv/ee-workspace`, restricted to user `maynard` with `force user = maynard`. Guest access is disabled.
 
-```yaml
-overlayroot-chroot /bin/bash -c '
-  systemctl enable docker.service smbd.service
-'
+### Overlayroot-Chroot Pattern
+
+Because the root is read-only, services that need persistent state (Docker, Samba) are enabled inside the overlay using `overlayroot-chroot`:
+
+```bash
+overlayroot-chroot /bin/bash -c 'systemctl enable docker.service smbd.service'
 ```
+
+This writes the systemd symlinks into the persistent base image rather than the ephemeral overlay.
 
 ---
 
@@ -73,44 +77,62 @@ overlayroot-chroot /bin/bash -c '
 
 ### Boot Sequence
 
-1. **Initramfs** loads the overlayroot hook.
+1. **Initramfs** loads the `overlayroot` hook, mounting the tmpfs overlay.
 2. **Kernel** applies `usb-storage.quirks=174c:55aa:u` from `cmdline.txt`.
-3. **systemd** mounts `/mnt/ssd` via `LABEL=ee-ssd` (fstab entry persisted in base image).
-4. **Services** start: Docker, smbd, ee-kanban-web.
+3. **systemd** mounts `/mnt/ssd` via `fstab` entry (`LABEL=ee-ssd`).
+4. **Services** start: Docker, Samba, `ee-kanban-web`.
 
 ### Key Deployment Steps
 
-| Step | Method |
-|---|---|
-| Format SSD | `setup_sandbox_ssd.yml` → ext4, `-E nodiscard` |
-| Persist fstab | `overlayroot-chroot` writes to base `/etc/fstab` |
-| Enable services | `overlayroot-chroot` → `systemctl enable` |
-| Deploy containers | `docker compose up -d` from `/mnt/ssd/ee-kanban` |
-| Nginx container | `community.docker.docker_container`, restart `unless-stopped` |
+| Step | Playbook | Action |
+|---|---|---|
+| 1 | `sandbox-immutable.yml` | Install overlayroot, write config, rebuild initramfs |
+| 2 | `fix_sandbox_usb_quirk.yml` | Patch `cmdline.txt`, reboot |
+| 3 | `setup_sandbox_ssd.yml` | Format SSD, mount, persist fstab |
+| 4 | `enable_sandbox_services.yml` | Enable Docker/Samba via overlayroot-chroot |
+| 5 | `sandbox_nginx.yml` | Pull & run Nginx container on `:8088` |
+| 6 | `deploy_ee_kanban_sandbox.yml` | Configure Samba + Kanban web service |
 
-### Verification
+### systemd Unit: `ee-kanban-web`
 
-The `sandbox_nginx.yml` playbook includes a post-deploy health check: it polls `http://{{ ansible_host }}:8088` with up to 10 retries (2s delay) expecting HTTP 200, delegating the check to localhost to avoid loopback issues on the Pi.
+```ini
+[Unit]
+Description=EE Kanban Static Web Server
+After=network.target
+
+[Service]
+User=maynard
+WorkingDirectory=/srv/ee-workspace/web
+ExecStart=/usr/bin/python3 -m http.server 8088
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Drift Status
+
+The node reports **zero drift** — all defined roles match detected state. No services are formally registered in the node YAML (`services.defined: []`), meaning service management is handled entirely through playbooks rather than declarative inventory.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. |
-| **tmpfs** | Temporary file system — a RAM-backed filesystem whose contents exist only until reboot. |
-| **overlayroot** | A Debian/Ubuntu package that layers a writable overlay on top of a read-only root filesystem, making the system immutable. |
-| **initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory at boot that contains drivers and hooks needed to mount the real root. |
-| **ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. |
-| **TRIM / nodiscard** | TRIM is a command that tells an SSD which blocks are no longer in use. `nodiscard` disables it, useful over USB where TRIM may not be supported. |
-| **USB quirk** | A kernel parameter that forces special handling for a specific USB device (identified by vendor:product ID) to work around enumeration or protocol bugs. |
-| **fstab** | Filesystem table — `/etc/fstab` lists devices and mount points the OS should mount at boot. |
-| **Samba / smbd** | Samba provides file-sharing over SMB/CIFS protocol (Windows-compatible). `smbd` is the daemon that serves shares. |
-| **systemd unit** | A configuration file that tells systemd how to start, stop, and manage a service or process. |
-| **Docker Compose** | A tool for defining and running multi-container Docker applications using a YAML file. |
-| **drift** | The difference between defined (intended) state and detected (actual) state of a node. Zero drift means reality matches intent. |
-| **chroot** | Change root — temporarily change the apparent root directory for a process, here used to edit the underlying base image beneath the overlay. |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and ship code changes. |
+| **tmpfs** | A temporary filesystem stored in RAM; fast but volatile (cleared on reboot). |
+| **overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, enabling immutability. |
+| **initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root. |
+| **ext4** | Fourth Extended filesystem — a standard Linux journaling filesystem. |
+| **TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. |
+| **USB quirk** | A kernel flag that forces special handling of a USB device that doesn't enumerate correctly by default. |
+| **systemd** | The init system and service manager used by most modern Linux distributions. |
+| **Samba (smbd)** | A service that implements SMB/CIFS protocol, allowing Linux machines to share files with Windows and other systems. |
+| **fstab** | Filesystem table — a configuration file listing devices and mount points to activate at boot. |
+| **drift** | The difference between declared intent (defined) and observed reality (detected) in infrastructure state. |
+| **overlayroot-chroot** | A command that enters the persistent base image's root filesystem, allowing writes that survive reboots. |
+| **Docker Compose** | A tool for defining and running multi-container Docker applications via a YAML file. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 02:37 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 03:21 PM EST.*
