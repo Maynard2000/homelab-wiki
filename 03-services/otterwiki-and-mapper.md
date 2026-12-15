@@ -23,72 +23,77 @@ Both units are set to `enabled` (start on boot) and confirmed `running` in the `
 
 ### OtterWiki — Curation Pipeline
 
-The `curate_wiki` tool is the brain behind automated documentation. It operates in several phases:
+The `curate_wiki` tool orchestrates a multi-step loop:
 
-1. **Commit Discovery** — `_refresh_pending_commits` scans `homelab-iac`, `lab-runner`, and any directory under `SCAN_ROOTS` containing a `PROJECT.yaml`. It compares the current `HEAD` SHA against the last-seen SHA stored in `~/.cache/raphael_wiki_state.json` and collects changed file paths.
-2. **Project Manifest Parsing** — `_discover_project_repos` reads each `PROJECT.yaml` for page slugs, titles, RAG queries, and source file lists. Archived projects are skipped.
-3. **LLM Synthesis** — `_wiki_planner` picks an available LLM endpoint (preferring `agx-orin`, falling back to `z170n`) by health-checking `/health` on each. It reads source files (up to 4,500 chars each), queries the RAG service (`raphael-rag` on port `8002`) for context, and generates Markdown.
-4. **Publishing** — `wiki_write` base64-encodes the Markdown, SSHes into `orin-nano`, writes the file into `WIKI_REPO`, and commits with author `Raphael <raphael@homelab.local>`.
-5. **Glossary & Cross-Links** — `_wiki_glossary` rebuilds a glossary page and linkifies terms across all pages. `_wiki_architect` can optimize taxonomy via `reorganize`.
+1. **Commit detection** — `_refresh_pending_commits` compares `git_head` SHAs across `homelab-iac`, `lab-runner`, and any project directory containing a `PROJECT.yaml` under `SCAN_ROOTS` (`~/` and `~/projects`). Changed files are queued (up to 50).
+2. **RAG enrichment** — `query_rag` sends a topic query to the RAG service (`raphael-rag`, port `8002`) and retrieves relevant source snippets.
+3. **LLM synthesis** — `_wiki_planner` picks a healthy LLM endpoint (`ORIN_LLM_URL` on `agx-orin` or `Z170N_LLM_URL` on `z170n`) by health-checking `/health`, then generates Markdown.
+4. **Publishing** — `wiki_write` base64-encodes the page, SSHes into `orin-nano`, writes the file into `WIKI_REPO`, and commits with author `Raphael <raphael@homelab.local>`.
+5. **Glossary & cross-links** — `_wiki_glossary` rebuilds a glossary page and linkifies terms across pages.
 
-State is persisted in `~/.cache/raphael_wiki_state.json` with fields: `paused`, `pending_files`, `last_curated`, `cursor`, `tracks`, and `repo_shas`. The tool respects a user-busy check (`is_user_busy`) and caps at `MAX_CYCLES_PER_COMMIT = 2` to avoid runaway loops.
+State is persisted in `~/.cache/raphael_wiki_state.json` (pending files, last curated SHAs, pause flag). A threading lock (`_WORK_LOCK`) and `is_user_busy()` guard prevent curation from competing with active user sessions.
 
-### Raphael Mapper — Parsers & Deployment
+### Raphael Mapper — Parsers & Endpoints
 
-`raphael-mapper` installs to `/opt/raphael-mapper` inside an isolated Python `venv`. It runs under the unprivileged `raphael` system user (`nologin` shell). Supported parsers include:
+The mapper runs from `/opt/raphael-mapper` in an isolated Python `venv` under the unprivileged `raphael` system user (`nologin`). Key parsers:
 
-- **Python** (`parsers/py_parser.py` via stdlib `ast`) — extracts imports, classes, functions, and call relationships.
-- **Web Contract Maps** — parses route definitions and API contracts.
-- **Config Key Maps** — extracts configuration keys and their usage.
+- **Python** (`parsers/py_parser.py` via stdlib `ast`) — extracts imports, classes, functions, and call graphs.
+- **Web Contract Map** — discovers API routes and HTTP contracts.
+- **Config Key Map** — indexes configuration keys across files.
 
-The service is stateless: each request supplies a repo path or file content, and the mapper returns structured JSON summaries. No database or persistent storage is required.
+All parsing is stateless: each request supplies a repo path or file list, and the mapper returns structured JSON summaries.
 
 ## Deployment & Wiring
 
-### Ansible Playbooks
+### Ansible & Systemd
 
-| Component | Playbook | Target |
-|-----------|----------|--------|
-| Raphael Mapper | `deploy_mapper.yml` | `orin-nano` |
-| OtterWiki | managed via `homelab-iac` | `orin-nano` |
+| Item | Detail |
+|------|--------|
+| Mapper playbook | `~/homelab-iac/deploy_mapper.yml` |
+| Install dir | `/opt/raphael-mapper` |
+| System user | `raphael` (unprivileged, `nologin`) |
+| Wiki unit | `otterwiki.service` (enabled) |
+| Mapper unit | `raphael-mapper.service` (enabled) |
 
-The mapper playbook (`~/homelab-iac/deploy_mapper.yml`) handles venv creation, file sync to `/opt/raphael-mapper`, and systemd unit installation.
+The Ansible playbook handles venv creation, file copy, and systemd unit registration. Both services auto-start on boot.
 
-### Systemd Units
+### Network & Ports
 
-Both services use dedicated systemd units:
+- **OtterWiki** listens on `8080`; the reverse proxy maps `wiki.home` to this port.
+- **Raphael Mapper** listens on `8003`; Raphael's tool layer calls it internally.
+- **RAG service** (`raphael-rag`) on `8002` is queried by the curation pipeline for context retrieval.
 
-- **`otterwiki.service`** — starts OtterWiki on port `8080`, state `enabled`.
-- **`raphael-mapper.service`** — starts the FastAPI app on port `8003`, state `enabled`.
+### Wiki Write Flow (SSH)
 
-### Port Map (orin-nano)
+`wiki_write` constructs a remote shell command that:
 
-| Service | Port | Role |
-|---------|------|------|
-| OtterWiki | `8080` | Wiki UI & Git backend |
-| Raphael Mapper | `8003` | AST / contract parsing |
-| Raphael RAG | `8002` | Vector search (used by curation) |
-| Raphael Router | `8085` | Request routing |
+1. `mkdir -p` the target directory inside `WIKI_REPO`.
+2. Decodes base64 content and writes the `.md` file.
+3. Runs `git add` and `git commit` (skipping if no diff).
+4. Returns the published URL (e.g., `http://wiki.home/services/voice-stt-tts`).
 
-### SSH Publishing Flow
+The SSH connection uses `SSH_KEY_PATH`, `SSH_USER`, and `WIKI_HOST` from `config.py`, with a 15-second timeout.
 
-`wiki_write` connects via SSH using `SSH_KEY_PATH` and `SSH_USER` to `WIKI_HOST`. The remote command creates directories, decodes base64 content, stages the file, and commits. The `curate_wiki` tool also uses SSH to list remote pages (`find . -maxdepth 4 -name '*.md'`) for reconciliation.
+### Curation Cycle Limits
+
+`MAX_CYCLES_PER_COMMIT = 2` caps LLM synthesis rounds per detected commit to avoid runaway token usage. The commit fingerprint (SHA-1 of all repo HEADs) resets the cycle counter when new commits land.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **AST** | Abstract Syntax Tree — a tree-structured representation of source code used for static analysis without executing the code. |
-| **FastAPI** | A modern Python web framework for building APIs, chosen for `raphael-mapper` due to its async support and automatic docs. |
-| **venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM is given retrieved context (from a vector store) before generating a response. |
-| **SHA** | Secure Hash Algorithm — here, a Git commit hash (e.g., `a1b2c3d`) used to track which commits have already been processed. |
-| **systemd** | The init system and service manager on Linux; `.service` units define how daemons start, stop, and restart. |
-| **Ansible** | An agentless automation tool for configuration management; playbooks (YAML) describe desired server state. |
-| **Scout & Surgeon** | Raphael's code-editing pattern: "Scout" queries the mapper for a lightweight structural summary, then "Surgeon" makes targeted edits based on that summary. |
-| **Web Contract Map** | A structured summary of an application's HTTP routes, methods, and expected request/response shapes. |
-| **Config Key Map** | A structured extraction of configuration keys (env vars, YAML keys) and where they are referenced in code. |
-| **WIKI_REPO** | The Git repository path on `orin-nano` where OtterWiki stores its Markdown pages
+| **AST** | Abstract Syntax Tree — a tree representation of source code structure used for static analysis without executing the code. |
+| **RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents/snippets before prompting an LLM, grounding its output in real data. |
+| **LLM** | Large Language Model — the AI model (e.g., running on `agx-orin` or `z170n`) that generates wiki page content. |
+| **venv** | Python virtual environment — an isolated directory containing a Python interpreter and packages, preventing dependency conflicts. |
+| **SHA** | Secure Hash Algorithm — here, a Git commit identifier (short hash) used to detect new changes. |
+| **SSH** | Secure Shell — encrypted remote-login protocol used by `wiki_write` to push files to `orin-nano`. |
+| **systemd** | Linux init/service manager — handles starting, stopping, and enabling services at boot. |
+| **Ansible** | Declarative automation tool — used to deploy and configure services via YAML playbooks. |
+| **Scout & Surgeon** | Raphael's code-editing pattern: "Scout" queries the mapper for a compact structural summary, then "Surgeon" makes targeted edits without loading full files. |
+| **Web Contract Map** | A structured index of API routes, methods, and expected payloads discovered by the mapper. |
+| **Config Key Map** | An index of configuration keys and their locations across a project, generated by the mapper. |
+| **PROJECT.yaml** | A manifest file in a project directory that declares wiki page slugs, source files, and RAG queries for automated curation. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 03:09 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 03:50 AM EST.*
