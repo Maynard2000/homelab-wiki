@@ -23,46 +23,58 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-**Classification heuristics in detail:**
+**Classification heuristics (in priority order):**
 
-| Trigger Type | Examples | Result |
-|---|---|---|
-| `@`-mentions | `@router`, `@3b` | `CHAT` |
-| `@`-mentions | `@14b`, `@tactician` | `CODE` |
-| `@`-mentions | `@32b`, `@35b`, `@strategist`, `@think` | `STRATEGY` |
-| Length ≥ 601 chars | Any long prompt | `STRATEGY` |
-| Strategy keywords | architect, refactor, surgery, multi-file, diagnose, root cause, ansible, playbook, systemd | `STRATEGY` |
-| Tool keywords | hardware, status, health, deploy, git, restart, service, gpu, log, rag, wiki | `CODE` |
-| Short + no targets | ≤ 4 words, no known hostnames or file extensions | `CHAT` |
-| Fallback | All above miss → 3B model call | Model decides |
-
-If the 3B fallback call times out or fails, the router defaults to `STRATEGY` if strategy triggers are present, otherwise `CODE`.
-
----
+| Priority | Rule | Result |
+|----------|------|--------|
+| 1 | `@router` or `@3b` in prompt | `CHAT` |
+| 2 | `@14b` or `@tactician` | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible, etc.) | `STRATEGY` |
+| 5 | ≤4 words with no known targets | `CHAT` |
+| 6 | Tool keywords (hardware, deploy, git, etc.) | `CODE` |
+| 7 | Fallback: 3B model classification call | Model decides |
+| 8 | Default fallback | `CODE` |
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment Variables
+### Model Configuration (`config.py`)
 
-All model identifiers and host addresses are managed through `config.py` with `.env` overrides:
+All endpoint URLs and model paths are centralized in `config.py` with environment-variable overrides via `.env`:
 
-| Variable | Default Value | Purpose |
-|---|---|---|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 triage model |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 coder model |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 strategist model |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 endpoint |
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model alias |
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 LLM endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 LLM endpoint |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model (on-demand) |
 
-Additional service URLs are also defined: `VISION_URL` (`:8082` on `agx-orin`), `STT_URL` (`:8001` on `orin-nano`), `TTS_URL` (`:8880` on `orin-nano`), `RAG_URL` (`:8002` on `agx-orin`), and `MAPPER_URL` (`:8003` on `orin-nano`).
+Additional services on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). The `agx-orin` node also runs Qdrant (`:6333`) and Raphael-RAG (`:8002`).
 
-### llama-server Flags (Tier-1 Reference)
+### Node Roles (from `profile_infra.yaml`)
 
-The Ansible playbook `tune-z170n-coder.yml` reveals the canonical `llama-server` invocation pattern:
+| Node | Defined Roles | Key Services |
+|------|---------------|--------------|
+| `orin-nano` | Tier-0 router, edge gateway | llama-server `:8085`, STT, TTS |
+| `maynard-Z170N-Gaming-5` | Tier-1 fast tactician | llama-server `:8080` |
+| `agx-orin` | Tier-2 deep strategist | llama-server `:8080`, Qdrant, RAG |
 
-```
-llama-server \
+The `agx-orin` node has a **drift** status: defined as `active` but detected as `unreachable`, with a loaded model of `Qwen4-35B-A3B-UD-IQ4_XS` on `:8080`. The `maynard-Z170N-Gaming-5` shows no drift—defined and detected states match with `qwen2.5-coder-7b` running on `:8080`.
+
+## 3. Deployment & Wiring
+
+### systemd Service (Tier-1 Example)
+
+The Z170N node's llama-server is managed via an Ansible playbook (`tune-z170n-coder.yml`) that templates a systemd unit:
+
+```ini
+[Service]
+Type=simple
+User={{ service_user }}
+ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
   --port {{ bind_port }} \
@@ -75,42 +87,25 @@ llama-server \
   --cache-type-v q8_0 \
   -fa on \
   --alias qwen2.5-coder-14b
+Restart=always
+RestartSec=5
 ```
 
 Key flags explained:
 
-- **`--n-gpu-layers 99`** — Offload all layers to GPU (99 is effectively "all").
-- **`--ctx-size`** — Context window size (24,576 tokens per homelab-iac README).
-- **`--cache-type-k q8_0` / `--cache-type-v q8_0`** — 8-bit quantized KV cache to reduce VRAM pressure.
-- **`-fa on`** — Enable Flash Attention for faster inference.
-- **`--parallel 1`** — Single concurrent request (no batching).
-- **`--jinja`** — Use Jinja2 chat template for proper message formatting.
+- **`--n-gpu-layers 99`**: Offload all layers to GPU (effectively unlimited for models that fit in VRAM).
+- **`--ctx-size`**: Context window size (24,576 tokens per homelab-iac README).
+- **`--cache-type-k q8_0` / `--cache-type-v q8_0`**: Quantized KV cache at 8-bit to reduce VRAM usage.
+- **`-fa on`**: Enable Flash Attention for faster inference.
+- **`--parallel 1`**: Single concurrent request (avoids VRAM contention).
+- **`--jinja`**: Use Jinja2 chat template for proper message formatting.
 
-### Profile Infrastructure (`profile_infra.yaml`)
-
-The `profile_infra.yaml` file tracks defined vs. detected state for each node. Current drift status:
-
-| Node | Defined State | Detected State | Drift |
-|---|---|---|---|
-| `agx-orin` | active | unreachable | present |
-| `maynard-Z170N-Gaming-5` | active | active | none |
-| `orin-nano` | active | active | none |
-
-`agx-orin` currently shows drift—defined as active but detected as unreachable. Its loaded model is confirmed as `Qwen4-35B-A3B-UD-IQ4_XS` on `:8080`.
-
----
-
-## 3. Deployment & Wiring
-
-### Ports & Endpoints
+### Port Map
 
 | Host | Port | Service |
-|---|---|---|
+|------|------|---------|
 | `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper |
-| `
+| `orin-nano` | `8001` | STT (speech-to
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 07:04 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 07:57 PM EST.*
