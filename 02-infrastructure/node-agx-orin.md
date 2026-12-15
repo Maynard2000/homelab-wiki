@@ -39,92 +39,87 @@ Three services are defined and enabled on `agx-orin`:
 
 | Service | Port | Unit | Purpose |
 |---|---|---|---|
-| llama-server | 8080 | `llama-server.service` | LLM inference (Qwen4-35B) |
-| raphael-rag | 8002 | `raphael-rag.service` | RAG API backend |
-| qdrant | 6333 | `qdrant.service` | Vector database store |
+| qdrant | 6333 | `qdrant.service` | Vector database for RAG |
+| raphael-rag | 8002 | `raphael-rag.service` | RAG API layer |
+| llama-server | 8080 | `llama-server.service` | LLM inference (CUDA) |
 
 A future **vision-model** service is planned (on-demand, port TBD).
 
-### Loaded Model
+### Inference Model
 
-The node runs **Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf** on port 8080. This is a quantized GGUF model split across two shards, served via llama.cpp's CUDA-accelerated inference server.
+The `llama-server` runs **Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf** from `/opt/models/UD-IQ4_XS/`. Key tuning parameters from the `tune-agx-architect.yml` playbook:
 
-### Power & Performance Tuning
+| Parameter | Value |
+|---|---|
+| Context size | 65 536 tokens |
+| Bind address | `0.0.0.0:8080` |
+| Binary path | `/opt/llama.cpp/build/bin/llama-server` |
+| Service user | `maynard` |
 
-The `tune-agx-architect.yml` playbook enforces maximum performance:
+### Power & Performance
 
-- **nvpmodel -m 0** — sets the Jetson to MAXN power mode (all CPU/GPU cores active at maximum frequency)
-- **jetson_clocks** — locks CPU, GPU, and memory clocks to their maximum supported frequencies, preventing dynamic downclocking during inference
-
-A dedicated `jetson-clocks.service` (oneshot, `RemainAfterExit=yes`) ensures clocks are re-locked on every boot.
-
-### Baseline Setup
-
-The `setup-agx-orin.yml` playbook provisions the node from scratch:
-
-- Passwordless sudo for user `maynard`
-- Ethernet (`eno1`) configured via NetworkManager for Pi-hole DHCP reservation
-- CUDA environment variables exported in `/etc/profile.d/cuda.sh`
-- Baseline packages installed: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- Docker service enabled and started
+The node is locked to **MAXN power mode** (mode 0) via `nvpmodel -m 0` and `jetson_clocks` to pin CPU/GPU clocks at maximum. A dedicated `jetson-clocks.service` ensures clocks are re-applied on every boot.
 
 ---
 
 ## Deployment & Wiring
 
+### Baseline Setup Playbook (`setup-agx-orin.yml`)
+
+The Ansible playbook performs initial provisioning:
+
+1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
+2. **Network** — configures "Wired connection 1" on `eno1` with DHCP (auto), relying on Pi-hole DHCP reservation for a stable IP
+3. **System packages** — installs `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+4. **CUDA environment** — writes `/etc/profile.d/cuda.sh` exporting `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`
+5. **Power mode** — sets `nvpmodel -m 0` (MAXN) and creates `jetson-clocks.service`
+6. **Docker** — ensures Docker daemon is started and enabled
+
+### Architect Tuning Playbook (`tune-agx-architect.yml`)
+
+This playbook reconfigures `llama-server` for the Architect role:
+
+- Applies MAXN power mode and locked clocks
+- Deploys a systemd unit (`llama-server.service`) with the Qwen4-35B model, 65k context, bound to `0.0.0.0:8080`
+
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | qdrant | HTTP (vector DB) |
-| 8002 | raphael-rag | HTTP (REST API) |
-| 8080 | llama-server | HTTP (OpenAI-compat) |
+| 6333 | Qdrant | HTTP/gRPC |
+| 8002 | raphael-rag | HTTP |
+| 8080 | llama-server | HTTP |
 
 ### Systemd Units
 
 | Unit | Type | Trigger |
 |---|---|---|
-| `llama-server.service` | long-running | `network.target` |
-| `qdrant.service` | long-running | enabled at boot |
-| `raphael-rag.service` | long-running | enabled at boot |
-| `jetson-clocks.service` | oneshot | `multi-user.target` |
-
-The `llama-server.service` unit is deployed by `tune-agx-architect.yml` and binds to `0.0.0.0:8080` with a context size of **65 536 tokens**. The binary lives at `/opt/llama.cpp/build/bin/llama-server` and the model path is `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`.
-
-### Ansible Playbooks
-
-| Playbook | Purpose |
-|---|---|
-| `setup-agx-orin.yml` | Baseline OS config, packages, CUDA, power |
-| `tune-agx-architect.yml` | Deploy llama-server unit, lock clocks |
-
-Both playbooks target `hosts: agx-orin` with `become: true` (root escalation). The service user is `maynard`.
-
-### Connectivity Notes
-
-The node is currently **unreachable** at discovery time (`status.detected: unreachable`). SSH access is configured via the inventory endpoint (address, ssh_port, fqdn resolved from `inventory.json`). The node is not yet registered (`registered: false`) in the IaC profile, meaning automated discovery has not confirmed its presence on the network.
+| `jetson-clocks.service` | oneshot | Boot (`multi-user.target`) |
+| `llama-server.service` | long-running | Boot (`network.target`) |
+| `qdrant.service` | long-running | Boot |
+| `raphael-rag.service` | long-running | Boot |
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector store before answering, grounding its responses in real data |
-| **GGUF** | A binary file format for storing quantized language models, used by llama.cpp |
-| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
-| **SoC** | System on a Chip — all core computing components integrated onto a single circuit board |
-| **nvgpu** | NVIDIA's kernel-level GPU driver interface on Jetson/embedded platforms |
-| **MAXN** | Maximum Power mode on Jetson — unlocks all CPU/GPU cores at peak frequency |
-| **nvpmodel** | NVIDIA command-line tool to switch between Jetson power modes |
-| **jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory clocks to maximum, disabling dynamic scaling |
-| **oneshot** | A systemd service type that runs once and exits (used for boot-time tasks) |
-| **Drift** | The difference between defined intent (what should be running) and detected reality (what is actually running) |
-| **Tier-1 / Tier-2** | Homelab inference hierarchy — tier-1 is fast/low-latency (small model), tier-2 is deep/reasoning-heavy (large model) |
-| **Qdrant** | An open-source vector similarity search engine used as the RAG knowledge store |
-| **aarch64** | The 64-bit ARM architecture, used by the Jetson AGX Orin |
-| **IQ4_XS** | A quantization scheme (4-bit extra-small) that reduces model size at the cost of minor accuracy loss |
-| **Context size** | The maximum number of tokens (words/subwords) the
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM queries a vector database for relevant context before generating a response, improving factual accuracy. |
+| **SoC** | System on a Chip — an integrated circuit combining CPU, GPU, memory controller, and I/O on a single board. |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing. |
+| **nvgpu** | NVIDIA GPU kernel driver module; the accelerator type identifier for Jetson devices. |
+| **MAXN** | Maximum Performance power mode on Jetson devices — unlocks all CPU cores and GPU clocks for peak throughput. |
+| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory frequencies to their maximum supported values, preventing dynamic downclocking. |
+| **nvpmodel** | NVIDIA power-model management tool on Jetson; mode 0 = MAXN (all cores active). |
+| **GGUF** | GPT-Generated Unified Format — the file format used by llama.cpp for storing quantized model weights. |
+| **IQ4_XS** | A quantization scheme (importance-matrix 4-bit extra-small) that compresses model weights to ~4 bits per parameter, reducing memory usage at minimal quality loss. |
+| **Qdrant** | An open-source vector similarity search engine used as the RAG knowledge store. |
+| **Drift** | In IaC (Infrastructure as Code), the difference between *defined* intent and *detected* reality. "Drift: present" means the node's live state doesn't match the declared configuration. |
+| **IaC** | Infrastructure as Code — managing server configuration through declarative, version-controlled files rather than manual setup. |
+| **Tier-1 / Tier-2** | The homelab's inference hierarchy: tier-1 (`maynard`) handles fast, small-model tasks; tier-2 (`agx-orin`) handles deep, large-model reasoning. |
+| **aarch64** | The 64-bit ARM architecture, used by the Jetson AGX Orin's CPU. |
+| **oneshot** | A systemd service type for tasks that run once and exit (e.g., applying
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 07:09 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 08:02 PM EST.*
