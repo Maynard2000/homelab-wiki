@@ -31,7 +31,7 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-All resolve to `192.168.1.2` because Caddy handles final routing. Upstream DNS is set to Cloudflare resolvers via:
+All resolve to `192.168.1.2` because Caddy handles the actual routing. Upstream DNS is set to Cloudflare resolvers via:
 
 ```bash
 pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'
@@ -45,24 +45,24 @@ pihole-FTL --config misc.etc_dnsmasq_d true
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deployed by the `pihole.yml` playbook. Each `Host` header maps to a backend:
+Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. Each `Host` header maps to a backend:
 
-| Hostname | Proxied To | Auth |
-|---|---|---|
-| `pihole.home` | `host.docker.internal:8080` | None |
-| `jellyfin.home` | `family-apps.home:8096` | None |
-| `immich.home` | `family-apps.home:2283` | None |
-| `raphael.home` | `host.docker.internal:8090` | Basic auth |
-| `wiki.home` | `192.168.1.116:8080` | None |
+| Virtual Host | Backend Target |
+|---|---|
+| `pihole.home` | `host.docker.internal:8080` |
+| `jellyfin.home` | `family-apps.home:8096` |
+| `immich.home` | `family-apps.home:2283` |
+| `raphael.home` | `host.docker.internal:8090` (auth) |
+| `wiki.home` | `192.168.1.116:8080` |
 
-The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
+The `raphael.home` route is the only one gated by **basic auth**, using credentials defined in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86-64 (`client-arch 7,9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) via `dhcp-mac` rules. Serves `netboot.xyz.kpxe` and `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`.
-- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` override.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are excluded via `dhcp-mac` tagging. Boot files served from `/opt/infra/pxe` via TFTP: `netboot.xyz.kpxe` for BIOS, `netboot.xyz.efi` for EFI.
+- **`05-raphael-dns.conf`** — Adds a redundant DNS address entry: `address=/raphael.home/192.168.1.2`.
 
 ### Autossh Tunnel
 
@@ -70,65 +70,62 @@ An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Rapha
 
 ## 3. Deployment & Wiring
 
-### Packages & Prerequisites
+### Ansible Playbook
 
-The `pihole.yml` playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale` via `apt`.
+The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Key variables:
+
+| Variable | Value |
+|---|---|
+| `pihole_ip` | `192.168.1.2` |
+| `family_apps_ip` | `family-apps.home` |
+| `ai_master_ip` | `ai-master.home` |
+| `tunnel_user` | `maynard` |
+
+### Package Installation
+
+The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale` via apt.
 
 ### Directory Structure
 
-The playbook creates under `/opt/infra/` (owned by `maynard`):
+The playbook ensures `/opt/infra` exists with subdirectories:
 
-| Path | Purpose |
-|---|---|
-| `/opt/infra/caddy/` | Caddyfile and config |
-| `/opt/infra/caddy/data/` | Caddy persistent data |
-| `/opt/infra/pxe/` | TFTP root for netboot images |
+- `/opt/infra/caddy` — Caddyfile and config
+- `/opt/infra/caddy/data` — Caddy persistent data
+- `/opt/infra/pxe` — PXE boot images
 
-### Playbook Execution
+All owned by `maynard:maynard` with `0755` permissions.
 
-The entire stack is deployed via a single Ansible playbook:
-
-```bash
-ansible-playbook -i inventory.json playbooks/pihole.yml
-```
-
-Key variables are defined in the playbook:
-
-- `pihole_ip`: `192.168.1.2`
-- `family_apps_ip`: `family-apps.home`
-- `ai_master_ip`: `ai-master.home`
-- `tunnel_user`: `maynard`
-
-Secrets (basic auth credentials) are loaded from `../vars/secrets.yml`.
-
-### Port Summary
+### Ports Summary
 
 | Service | Port | Protocol |
 |---|---|---|
 | Caddy (reverse proxy) | `80` | HTTP |
 | Pi-hole admin | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP/SSH |
-| Jellyfin (remote) | `8096` | HTTP |
-| Immich (remote) | `2283` | HTTP |
+| Raphael tunnel | `8090` | HTTP |
 | TFTP (PXE) | `69` | TFTP |
+| DNS | `53` | UDP/TCP |
 
 ### Handlers
 
 Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler to apply DNS configuration immediately.
 
+### Wiki Planner Integration
+
+The wiki planner (`_wiki_planner.py`) watches for changes to `pihole`, `caddy`, `tailscale`, and `profile_infra.yaml`, triggering regeneration of this page when any of those sources change.
+
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **DNS** | Domain Name System — translates hostnames (e.g., `wiki.home`) to IP addresses. |
-| **PXE** | Preboot Execution Environment — boots a machine over the network using DHCP + TFTP. |
-| **TFTP** | Trivial File Transfer Protocol — lightweight protocol used by PXE to download boot images. |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; UEFI boot images use `client-arch 7` or `9`. |
-| **BIOS** | Basic Input/Output System — legacy firmware interface; boot images use `client-arch 0`. |
-| **MAC** | Media Access Control — unique hardware address assigned to a network interface. |
+| **DNS** | Domain Name System — translates human-readable hostnames (e.g., `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — allows machines to boot from the network instead of local storage. |
+| **TFTP** | Trivial File Transfer Protocol — a simple protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; used for UEFI boot on x86_64 systems. |
+| **BIOS** | Basic Input/Output System — legacy firmware interface for PC hardware initialization. |
+| **MAC** | Media Access Control — a unique hardware address assigned to network interfaces, used here to identify Raspberry Pi devices. |
 | **SSH** | Secure Shell — encrypted protocol for remote terminal access and tunneling. |
-| **Tailscale** | WireGuard-based mesh VPN that provides private networking between devices. |
-| **autos
+| **TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (used by Tailscale). |
+| **FT
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-14 09:17 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-14 10:09 PM EST.*
