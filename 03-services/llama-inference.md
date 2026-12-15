@@ -23,19 +23,24 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-**Classification heuristics in detail:**
+**Classification heuristics (in priority order):**
 
-- **`@`-mention overrides** — explicit user intent always wins. `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-- **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `log`, `wiki` route to CODE.
-- **Short-prompt heuristic** — ≤4 words with no known target names → CHAT.
-- **Fallback** — if the 3B model call times out or fails, the router re-checks strategy triggers; default is CODE.
+| Priority | Rule | Result |
+|----------|------|--------|
+| 1 | `@router` or `@3b` mention | `CHAT` |
+| 2 | `@14b` or `@tactician` mention | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 5 | ≤4 words with no known targets | `CHAT` |
+| 6 | Tool keywords (hardware, deploy, git…) | `CODE` |
+| 7 | Fallback: 3B model classification call | Model decides |
+| 8 | Default fallback | `CODE` |
 
 ## 2. Configuration & Components
 
 ### Model Paths & Environment Variables
 
-All model identifiers and host URLs are centralized in `config.py` and overridable via `.env`:
+All model identifiers and host URLs are centralized in `config.py` and can be overridden via `.env`:
 
 | Variable | Default Value |
 |----------|---------------|
@@ -46,25 +51,25 @@ All model identifiers and host URLs are centralized in `config.py` and overridab
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
 | `Z170N_LLM_URL` | `http://z170n.home` |
 
-Additional service URLs (vision, STT, TTS, RAG) are also defined in `config.py` and point primarily to `orin-nano` and `agx-orin`.
+Additional service URLs are also defined: `VISION_URL` (port `8082` on `agx-orin`), `STT_URL` (port `8001` on `orin-nano`), `TTS_URL` (port `8880` on `orin-nano`), `RAG_URL` (port `8002` on `agx-orin`), and `MAPPER_URL` (port `8003` on `orin-nano`).
 
-### Hardware Profiles (`profile_infra.yaml`)
+### Hardware Profiles
 
-The infrastructure profile declares each node's roles, services, and loaded models:
+| Host | CPU / SoC | GPU / Accelerator |
+|------|-----------|-------------------|
+| `orin-nano` | ARM SoC (Jetson Nano class) | Integrated |
+| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | NVIDIA GTX 1080 Ti (11 GB VRAM) |
+| `agx-orin` | NVIDIA Jetson AGX Orin (aarch64) | Orin nvgpu (32 GB unified) |
 
-| Node | Accelerator | Key Services |
-|------|-------------|--------------|
-| `orin-nano` | Jetson (aarch64) | Router `:8085`, STT `:8001`, TTS `:8880` |
-| `maynard-Z170N-Gaming-5` | GTX 1080 Ti (11 GB) | llama-server `:8080` |
-| `agx-orin` | Jetson AGX Orin (32 GB) | llama-server `:8080`, RAG `:8002`, Qdrant `:6333` |
+### Extra LLM Nodes
 
-The `agx-orin` node also has a **future** role for vision inference (`Qwen2.5-VL-7B` on `:8082`, systemd socket-activated on demand).
+The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference endpoints without code changes.
 
 ## 3. Deployment & Wiring
 
-### systemd Service Template (Z170N)
+### systemd Service Template (Tier-1: Z170N)
 
-The Ansible playbook `tune-z170n-coder.yml` manages the Tier-1 `llama-server` unit. Key flags from the systemd template:
+The Ansible playbook `tune-z170n-coder.yml` manages the `llama-server` systemd unit on the Z170N box. Key flags from the template:
 
 ```ini
 ExecStart={{ llama_bin }} \
@@ -86,24 +91,23 @@ RestartSec=5
 
 Notable settings:
 
-- **`--n-gpu-layers 99`** — offload all layers to GPU (1080 Ti has 11 GB VRAM).
-- **`--ctx-size`** — set to `24,576` tokens per the homelab-iac README.
-- **`--cache-type-k q8_0` / `--cache-type-v q8_0`** — quantized KV cache to fit larger context in VRAM.
-- **`-fa on`** — Flash Attention enabled for faster inference.
-- **`--parallel 1`** — single-slot inference (no concurrent requests on this node).
-- **`--jinja` + `--chat-template-file`** — Jinja-based chat template for correct token formatting.
+- **`--n-gpu-layers 99`**: Offloads all layers to GPU (the 1080 Ti has 11 GB VRAM).
+- **`--ctx-size`**: Set to `24,576` tokens per the homelab-iac README.
+- **`--cache-type-k q8_0` / `--cache-type-v q8_0`**: Quantized KV cache to reduce VRAM pressure.
+- **`-fa on`**: Enables Flash Attention for faster inference.
+- **`--parallel 1`**: Single-slot processing to maximize per-request throughput.
+- **`--jinja` + `--chat-template-file`**: Uses Jinja2 chat templates for proper message formatting.
 
-The playbook uses a `notify` handler to `daemon_reload` and restart the service on config changes.
+The playbook includes a handler (`Restart llama-server`) that triggers `daemon_reload` and restart on config changes.
 
 ### Port Map
 
 | Service | Host | Port |
 |---------|------|------|
-| Tier-0 Router | `orin-nano` | `8085` |
-| Tier-1 LLM | `maynard-Z170N-Gaming-5` | `8080` |
-| Tier-2 LLM | `agx-orin` | `8080` |
-| Vision (future) | `agx-orin` | `8082` |
-| RAG | `agx-orin` | `8002
+| Tier-0 Router (3B) | `orin-nano` | `8085` |
+| Tier-1 Coder (7B) | `maynard-Z170N-Gaming-5` | `8080` |
+| Tier-2 Strategist (35B) | `agx-orin` | `8080` |
+| Vision (VL-7B) | `agx-orin`
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 02:27 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 03:52 AM EST.*
