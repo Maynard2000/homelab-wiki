@@ -49,33 +49,36 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
+The router runs a quantized 3B-parameter instruct model — small enough for the Orin Nano's GPU memory budget yet capable of fast intent classification and request triage.
+
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, Proxmox, etc.).
 
-The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) written to `raphael_dsp.json`. The model and voice bundle are pre-staged and copied from `ai-master`.
+The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the Great Sage voice profile.
 
-Qdrant provides the vector database for RAG retrieval, with persistent storage under `/opt/raphael-rag/qdrant_storage`.
+The RAG stack pairs a **Qdrant** vector database instance with the `raphael-rag` API service, storing embeddings in `/opt/raphael-rag/qdrant_storage`.
 
 ## Deployment & Wiring
 
 ### Directory Layout
 
-All Tier-0 services deploy under two root directories on the Orin Nano's NVMe:
+All Tier-0 services are deployed under two root directories on NVMe storage:
 
 | Path | Purpose |
 |---|---|
-| `/opt/raphael-multimodal` | STT, TTS, shared venv |
-| `/opt/raphael-rag` | RAG API, Qdrant storage, cache |
+| `/opt/raphael-multimodal/` | STT, TTS, venv |
+| `/opt/raphael-rag/` | RAG API, Qdrant storage, cache |
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1), creates the directory tree, sets up an isolated Python venv, installs faster-whisper/kokoro-onnx/FastAPI, copies the Kokoro model bundle, writes DSP parameters, and deploys the STT and TTS server scripts.
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service to orin-nano.
+- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1), creates the directory structure, builds an isolated Python venv, installs faster-whisper/kokoro-onnx/FastAPI, copies the Kokoro-82M ONNX model and voices bundle, writes DSP parameters, and deploys the STT and TTS server scripts.
 
-Both playbooks target `hosts: orin-nano` with `become: true` for privilege escalation.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
+
+Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
 
 ### Port Map Summary
 
@@ -92,23 +95,26 @@ Both playbooks target `hosts: orin-nano` with `become: true` for privilege escal
 
 ### Drift Status
 
-The node reports **zero drift** — all eight defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
+The node reports **zero drift** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Meaning |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) to shape TTS output. |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `orin-nano.home.lan`). |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference; the suffix denotes quantization level (e.g., Q4_K_M). |
-| **NFS** | Network File System — a protocol allowing remote filesystem access over the network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses by fetching relevant context from a vector database before generation. |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper). |
-| **TTS** | Text-to-Speech — synthesizing spoken audio from written text (here, via Kokoro-82M). |
-| **Venv** | Python virtual environment — an isolated directory containing a Python interpreter and packages, preventing dependency conflicts. |
-| **Zero drift** | The state where all defined/intended services match what is actually running on the machine — no gaps, no extras. |
+| **STT** | Speech-to-Text — converting audio to written text |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from text |
+| **RAG** | Retrieval-Augmented Generation — grounding LLM responses in a local vector database of documents |
+| **NFS** | Network File System — protocol for sharing files over a network |
+| **ONNX** | Open Neural Network Exchange — open format for ML models, enabling cross-platform inference |
+| **DSP** | Digital Signal Processing — audio manipulation (pitch, reverb, emphasis) |
+| **AST** | Abstract Syntax Tree — structured representation of source code |
+| **NVMe** | Non-Volatile Memory Express — high-speed storage interface |
+| **Venv** | Python virtual environment — isolated package space per project |
+| **Drift** | Difference between defined (intended) state and detected (actual) state |
+| **Tier-0** | The fastest, lowest-latency layer in the Raphael pipeline (edge routing/triage) |
+| **FQDN** | Fully Qualified Domain Name — complete hostname with domain suffix |
+| **GGUF** | File format for llama.cpp quantized models |
+| **INT8** | 8-bit integer quantization — reduces model size/speed tradeoff |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 08:43 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 09:28 AM EST.*
