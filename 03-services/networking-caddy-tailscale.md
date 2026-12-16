@@ -45,24 +45,24 @@ Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). All other routes are open on the LAN.
+The `raphael.home` route is the only one gated by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
-Two custom dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe` and serves `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI x86_64) via DHCP. Raspberry Pi MAC address prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac` match sets, since Pis use their own boot protocol.
-- **`05-raphael-dns.conf`** — Adds a redundant `address=/raphael.home/192.168.1.2` entry at the dnsmasq level, ensuring resolution even if Pi-hole's internal host list is cleared.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86-64 (`client-arch 7,9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) via TFTP from `/opt/infra/pxe`.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` override.
 
-### Autossh Tunnels
+### Autossh Tunnel
 
-The `raphael-tunnel` is an autossh systemd service that maintains a persistent SSH tunnel from the Pi-hole host to ai-master, forwarding local port `8090` to the Raphael web runner. The tunnel user is `maynard`. Autossh handles reconnection automatically, ensuring the Caddy proxy always has a live backend.
+An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection forwarding local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs as user `maynard`.
 
 ## 3. Deployment & Wiring
 
 ### Ansible Playbook
 
-The entire stack is provisioned by `pihole.yml`, targeting `hosts: pihole` with `become: true`. Key variables:
+The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Key variables:
 
 | Variable | Value |
 |---|---|
@@ -71,46 +71,46 @@ The entire stack is provisioned by `pihole.yml`, targeting `hosts: pihole` with 
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-### Package Installation
+### Package Dependencies
 
 The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 
 ### Directory Structure
 
-The playbook creates `/opt/infra/` with subdirectories for `caddy`, `caddy/data`, and `pxe`, all owned by the `tunnel_user`.
+The playbook creates `/opt/infra/` with subdirectories for Caddy config and data, owned by `maynard:maynard` at mode `0755`. The `Caddyfile` is deployed at mode `0644`.
 
 ### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
 | Caddy (reverse proxy) | `80` | HTTP |
-| Pi-hole admin | `8080` | HTTP |
-| Raphael tunnel | `8090` | SSH fwd |
+| Pi-hole admin / FTL | `8080` | HTTP |
+| Raphael tunnel | `8090` | HTTP |
+| Jellyfin (remote) | `8096` | HTTP |
+| Immich (remote) | `2283` | HTTP |
 | TFTP (PXE) | `69` | TFTP |
 | DNS | `53` | UDP/TCP |
 
-### Service Dependencies
+### Playbook Task Flow
 
-Pi-hole-FTL must be restarted after dnsmasq drop-in changes (handled via Ansible `notify`). Caddy depends on Docker being available. The autossh tunnel depends on SSH key access to ai-master and Tailscale routing being active.
+1. Install packages (`apt`).
+2. Enable dnsmasq drop-in loading in Pi-hole v6 (`pihole-FTL --config`).
+3. Set upstream DNS to Cloudflare resolvers.
+4. Deploy dnsmasq drop-in files (`02-pxe.conf`, `05-raphael-dns.conf`); notify handler restarts `pihole-FTL`.
+5. Create `/opt/infra` directory tree.
+6. Deploy `Caddyfile` to `/opt/infra/caddy/`.
+7. Configure autossh tunnel for Raphael web runner.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Meaning |
+| Term | Definition |
 |---|---|
-| **DNS** | Domain Name System — translates hostnames to IP addresses |
-| **PXE** | Preboot eXecution Environment — boots machines over the network |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
-| **BIOS** | Basic Input/Output System — legacy firmware interface |
-| **MAC** | Media Access Control — unique hardware address for network interfaces |
-| **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **TLS** | Transport Layer Security — encryption protocol for HTTPS |
-| **FTL** | FTLDNS — Pi-hole's DNS engine (Faster Than Light) |
-| **DHCP** | Dynamic Host Configuration Protocol — assigns IPs to clients |
-| **TLD** | Top-Level Domain — the `.home` suffix in local DNS |
-| **Mesh** | Peer-to-peer network topology where each node connects directly |
-| **Reverse Proxy** | Server that forwards client requests to backend services |
-| **Basic Auth** | HTTP authentication using username
+| **DNS** | Domain Name System — translates human-readable hostnames (e.g., `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — a protocol allowing machines to boot from the network instead of local storage. |
+| **TFTP** | Trivial File Transfer Protocol — a lightweight file transfer protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used for booting on UEFI systems. |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for booting PCs. |
+| **FTL** | FTLDNS — Pi-hole's
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 11:58 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 12:54 AM EST.*
