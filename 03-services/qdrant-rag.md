@@ -46,9 +46,9 @@ The single collection is named `homelab_knowledge`. It is created on first start
 | `/index` | POST | Ingest or reset documents |
 | `/search` | POST | Semantic similarity search |
 
-The `/index` endpoint accepts an `IndexReq` body containing a list of `DocItem` objects (each with `source`, `path`, `text`) and an optional `reset` flag. When `reset` is true, the entire collection is cleared before re-indexing.
+The `/index` endpoint accepts an `IndexReq` body containing a list of `DocItem` objects (each with `source`, `path`, `text` fields) and an optional `reset` boolean. When `reset` is true, the collection is cleared before re-indexing.
 
-### Document Sources & Sync Pipeline
+### Document Sources
 
 `sync_rag.py` collects documents from three origins:
 
@@ -56,83 +56,52 @@ The `/index` endpoint accepts an `IndexReq` body containing a list of `DocItem` 
 |---|---|---|
 | homelab-iac | `~/homelab-iac` | `.md`, `.yaml`, `.yml`, `.py` |
 | lab-runner | `~/lab-runner` | `.md`, `.yaml`, `.yml`, `.py` |
-| OtterWiki | `wiki.home` (SSH) | `.md` |
+| OtterWiki | `wiki.home` via SSH | `.md` |
 
-The sync process works as follows:
+Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` are skipped. Specific files (`inventory.json`, `static/sw.js`) are also excluded. All document text is passed through `redact_text()` before indexing to strip secrets.
 
-1. **Collect** — Walks each repo, skipping `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` directories. Also skips `inventory.json` and `static/sw.js`.
-2. **Redact** — All text passes through `redact_text()` to strip secrets before indexing.
-3. **Hash** — Each document is SHA-256 hashed (first 16 hex chars). Hashes are cached in `~/.cache/raphael_rag_hashes.json`.
-4. **Diff** — Only documents with changed hashes (or all documents on `--reset`) are sent to the `/index` endpoint.
-5. **Delete stale** — Documents whose keys no longer exist in the current scan are removed from the index.
+### Incremental Sync & Hash Cache
 
-Wiki documents are fetched via SSH from `WIKI_HOST` (defaults to `orin-nano.home`), reading from `/opt/otterwiki/app-data/repository`.
-
-### Key Environment Variables
-
-| Variable | Default | Role |
-|---|---|---|
-| `RAG_URL` | `http://agx-orin.home:8002` | raphael-rag API base |
-| `WIKI_HOST` | `orin-nano.home` | OtterWiki SSH target |
-| `ORIN_HOST` | `agx-orin.home` | Orin node hostname |
+Each document is keyed by its source and relative path. A SHA-256 digest (first 16 hex characters) is computed from the document text. These hashes are persisted to `~/.cache/raphael_rag_hashes.json`. On subsequent runs, only documents whose digest has changed — or that are new — are sent to the `/index` endpoint. Stale documents (keys present in the previous hash cache but absent from the current collection) are identified and removed from Qdrant. A `reset` flag bypasses the cache entirely and re-indexes everything.
 
 ## Deployment & Wiring
 
 ### Ports
 
-| Service | Port | Protocol |
+| Service | Port | Bind |
 |---|---|---|
-| Qdrant | 6333 | HTTP (localhost only) |
-| raphael-rag | 8002 | HTTP |
-
-Qdrant binds to localhost only — it is never exposed externally. raphael-rag is reachable on the lab network at port 8002.
+| Qdrant | 6333 | localhost only |
+| raphael-rag | 8002 | Orin host |
 
 ### Ansible Playbooks
 
-Deployment is handled by the `deploy-orin-rag.yml` playbook, which templates the `server.py` file onto the Orin node. The playbook parameterizes the Qdrant port via `{{ qdrant_port }}` and the RAG root directory via `{{ rag_root }}`. A migration playbook (`migrate-tier0-to-orin-nano.yml`) also contains the raphael-rag server definition for tier migration scenarios.
+Two playbooks manage deployment on Orin:
 
-### Running a Sync
+- **`deploy-orin-rag.yml`** — Deploys the raphael-rag FastAPI application to the Orin host.
+- **`migrate-tier0-to-orin-nano.yml`** — Handles migration of tier-0 services (including RAG) to the Orin Nano, templating the Qdrant port via `{{ qdrant_port }}` and the cache path via `{{ rag_root }}/cache`.
 
-To trigger a full re-index from the lab-runner:
+### Environment Variables
 
-```bash
-python -m tools.sync_rag --reset
-```
+The `RAG_URL` in `config.py` defaults to `http://{ORIN_HOST}:8002`, where `ORIN_HOST` resolves to `agx-orin.home`. The sync tool derives the index URL by appending `/index` to this base.
 
-For incremental updates (only changed files):
+### Sync Execution
 
-```bash
-python -m tools.sync_rag
-```
-
-The sync tool resolves the RAG node label from `inventory.json` for logging purposes, mapping the IP in `RAG_URL` back to a hostname.
-
-### Dependencies
-
-raphael-rag requires:
-
-- **FastAPI** — ASGI web framework
-- **fastembed** — Lightweight embedding library (ONNX-based)
-- **qdrant-client** — Python client for Qdrant
-- **pydantic** — Request/response models
-
-The BGE model weights are downloaded on first run and cached at `/opt/raphael-rag/cache`.
+`sync_rag.py` is invoked as a tool from the lab-runner. The `run()` function accepts a `reset` boolean. It collects all documents, diffs against the hash cache, and POSTs the delta to the `/index` endpoint. Wiki documents are fetched via SSH to `WIKI_HOST` (defaults to `orin-nano.home`), reading from `/opt/otterwiki/app-data/repository`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **RAG** | Retrieval-Augmented Generation — a technique where an LLM is given relevant documents retrieved from a knowledge base, improving factual accuracy and grounding. |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation like RAG or API. |
-| **API** | Application Programming Interface — a set of endpoints that allow programs to communicate. |
-| **ASGI** | Asynchronous Server Gateway Interface — the Python standard for async web frameworks (FastAPI uses this). |
-| **SHA-256** | Secure Hash Algorithm 256-bit — a cryptographic hash function used here to detect file changes. |
-| **Cosine distance** | A similarity metric measuring the angle between two vectors; 0 means identical direction. |
-| **Embedding** | A fixed-length numerical vector representing the semantic meaning of text. |
-| **BGE** | BAAI General Embedding — a family of embedding models from the Beijing Academy of AI. |
-| **ONNX** | Open Neural Network Exchange — an open format for ML models enabling fast inference without heavy frameworks. |
-| **Sidecar** | A companion service running alongside a main application, providing supplementary functionality (here, RAG for the assistant). |
-| **
+| **Qdrant** | An open-source vector similarity search engine. Stores high-dimensional vectors and supports fast approximate nearest-neighbor queries. |
+| **BGE** | BAAI General Embedding — a family of embedding models from the Beijing Academy of AI. `bge-small-en-v1.5` is a compact English model producing 384-dim vectors. |
+| **fastembed** | A lightweight Python library for generating text embeddings using ONNX-optimized models, avoiding heavy dependencies like PyTorch. |
+| **Cosine distance** | A similarity metric measuring the cosine of the angle between two vectors. Values range from 0 (identical direction) to 1 (orthogonal). Lower means more similar. |
+| **Sidecar** | A companion service deployed alongside a primary application, providing supplementary functionality (here, embedding and search) without coupling to the main LLM server. |
+| **SHA-256** | A cryptographic hash function producing a 256-bit digest. Used here to detect document changes by comparing short hex prefixes. |
+| **Orin** | NVIDIA Jetson AGX Orin — a compact edge-AI computer serving as the primary inference and RAG host in the homelab. |
+| **OtterWiki** | A lightweight, Git-backed wiki engine used for homelab documentation. Its Markdown pages are indexed into the RAG knowledge base. |
+| **lab-runner** | The orchestration node that executes sync pipelines, tool invocations, and automation scripts across the homelab. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 03:58 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 04:43 AM EST.*
