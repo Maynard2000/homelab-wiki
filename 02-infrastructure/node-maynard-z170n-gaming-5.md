@@ -44,7 +44,7 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Unit | Templated via inventory |
 | State (defined) | enabled |
 | State (detected) | running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Model | `qwen2.5-coder-7b` |
 
 The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
@@ -56,7 +56,7 @@ The service is defined with `state: enabled`, meaning it should start on boot. D
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles match perfectly—no role drift. The **future** role `code-scout` is excluded from drift calculations per the schema's state semantics.
+Defined and detected roles match perfectly—no role drift. The `code-scout` role is future-only and excluded from drift calculations per the schema's `state_semantics`.
 
 ### Drift Status
 
@@ -65,62 +65,65 @@ Defined and detected roles match perfectly—no role drift. The **future** role 
 | Defined status | active |
 | Detected status | active |
 | Drift | **none** |
+| Loaded models | `:8080 → qwen2.5-coder-7b` |
 
-This node is fully aligned: what the operator declared is exactly what the machine reports. No remediation is needed.
+Zero drift means the node's observed state matches operator intent exactly. This is the target state for all homelab nodes.
 
 ### Hardware Detail File
 
-A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers, and speeds—providing a ground-truth hardware inventory separate from the role/service definitions in `profile_infra.yaml`.
+A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—discovered via hardware probing. It complements the higher-level service and role declarations in `profile_infra.yaml`.
 
 ## Deployment & Wiring
 
-### Endpoint Configuration
+### Network Endpoint
 
 The node's network identity is resolved through inventory templates:
 
-| Parameter | Template Reference |
-|-----------|-------------------|
-| IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` |
-| SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
-| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-
-The resolved IP is `192.168.1.103`. SSH access and FQDN are managed centrally in `inventory.json`.
+- **IP Address:** `192.168.1.103`
+- **SSH Port:** Templated via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
+- **FQDN:** Templated via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
 
 ### Service Wiring
 
-The `llama-server` service listens on port **8080** and is managed as a systemd unit (the `init` field is templated from inventory, but the unit-based service definition implies systemd). The unit name itself is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, keeping the declaration DRY and environment-portable.
+`llama-server` listens on port **8080** and is managed as a systemd unit (the `init` field is templated from inventory, confirming systemd as the init system). The unit is set to `enabled`, ensuring the inference service starts automatically on boot without manual intervention.
 
-### Registration & Discovery
+### Inventory Integration
 
-The node is marked `registered: true`, meaning it participates in automated discovery cycles. The discovery process populates the `detected` fields—roles, services, status, and loaded models—by probing the live machine. This enables continuous drift detection without manual verification.
+All node-specific values flow from `~/homelab-iac/inventory.json` through template variables. This single-source-of-truth pattern means:
 
-### Inventory Snapshot
+1. Changing the node's IP, SSH port, or service port requires updating only `inventory.json`.
+2. `profile_infra.yaml` picks up changes automatically via `${INVENTORY.*}` references.
+3. The hardware YAML file provides independent, probe-derived facts that don't depend on templates.
 
-The current inventory snapshot is dated `2026-12-03T13:50:21Z`. All templated values resolve against this snapshot, ensuring consistency across the IaC repository.
+### Registration State
+
+The node is `registered: true`, meaning it is actively tracked in the homelab inventory and subject to discovery and drift detection. The inventory snapshot date is `2026-12-03T13:50:21Z`.
 
 ### Comparison with Homelab Peers
 
-Unlike `agx-orin` (which shows drift—defined as active but detected as unreachable), `maynard-Z170N-Gaming-5` is healthy and fully operational. It serves as a reliable reference node in the cluster.
+Unlike `agx-orin` (which shows drift—defined as active but detected as unreachable), `maynard-Z170N-Gaming-5` is fully operational with no discrepancies. The GTX 1080 Ti provides dedicated GPU acceleration for inference, while the i7-6700K handles orchestration overhead.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.local`) |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick plugged into the motherboard |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM — the RAM standard used on this board |
-| **MT/s** | Mega Transfers per second — memory speed metric (often loosely called MHz) |
-| **GPU** | Graphics Processing Unit — the GTX 1080 Ti accelerates model inference |
-| **Drift** | Mismatch between declared intent (`defined`) and observed reality (`detected`) |
-| **Systemd** | The init system and service manager on most modern Linux distributions |
-| **YAML** | Yet Another Markup Language — human-readable config format used throughout the IaC repo |
-| **Tier-1-fast-tactician** | Role label for a low-latency, quick-response inference node |
-| **Bare-metal inference** | Running AI models directly on hardware without containerization overhead |
-| **Code-scout** | Planned future role for automated code review/scouting tasks |
-| **Schema version** | Version tag (`1.0`) ensuring config files are parsed correctly by tooling |
-| **Inventory snapshot** | A timestamped capture of all node facts, used to resolve template variables |
-| **G.Skill F4-3200C16-8GTZ** | The RAM module part number; rated 3200 MT/s but clocked at 2133 by the Z170 platform |
+| **FQDN** | Fully Qualified Domain Name—the complete domain name identifying a node on the network |
+| **YAML** | Yet Another Markup Language—a human-readable data serialization format used for configuration files |
+| **DIMM** | Dual In-line Memory Module—a standard form factor for RAM sticks |
+| **DDR4** | Double Data Rate 4 SDRAM—the generation of RAM technology used on this board |
+| **MT/s** | Mega Transfers per second—measures memory data transfer rate |
+| **BIOS** | Basic Input/Output System—firmware that initializes hardware at boot |
+| **GPU** | Graphics Processing Unit—a processor optimized for parallel workloads like ML inference |
+| **x86_64** | 64-bit instruction set architecture used by Intel and AMD desktop CPUs |
+| **systemd** | The init system and service manager on most modern Linux distributions |
+| **Drift** | The difference between defined (intended) state and detected (actual) state of a node |
+| **IaC** | Infrastructure as Code—managing infrastructure through machine-readable definition files |
+| **LLM** | Large Language Model—AI models capable of generating and completing text/code |
+| **TLA** | Three-Letter Acronym—an abbreviation formed from initial letters of a phrase |
+| **tier-1-fast-tactician** | A homelab role designation for a low-latency, quick-response inference node |
+| **bare-metal-inference** | Running AI models directly on hardware without containerization or virtualization |
+| **code-scout** | A planned future role for automated code review and scouting workflows |
+| **qwen2.5-coder-7b** | A 7-billion parameter language model from the Qwen family, specialized for code tasks |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 08:44 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 10:38 PM EST.*
