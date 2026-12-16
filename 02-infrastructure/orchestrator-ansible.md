@@ -26,101 +26,88 @@ Each node's address is resolved via inventory variables (e.g., `${INVENTORY.ai-m
 
 ## Configuration & Components
 
-### Cluster 3-State Drift Detection
-
-The `lab-runner` tooling reads the node registry and compares each node's **defined** vs. **detected** roles and services. The logic is straightforward:
-
-```python
-drift = "DRIFT" if (
-    r.get("defined") != r.get("detected") or
-    s.get("defined") != s.get("detected")
-) else "SYNCED"
-```
-
-Each node produces a status line like:
-
-```
-- ai-master [SYNCED]: defined_roles=control-plane, detected_roles=control-plane, future_roles=
-```
-
-This feeds into the Raphael system prompt builder (`build_system_prompt`), giving the AI real-time awareness of cluster state. If a node's detected roles diverge from what's defined in `profile_infra.yaml`, the system flags `DRIFT` — prompting manual review rather than automatic remediation.
-
-### Key Configuration Files
+### Core Files
 
 | File | Purpose |
 |:---|:---|
 | `inventory.json` | Hostname-to-IP mapping, connection details |
 | `profile_infra.yaml` | Role slots, service assignments, infra profiles |
 | `ARCHITECTURE.md` | Canonical architecture documentation |
-| `SKILLS.md` | Raphael skill definitions and tool registry |
+
+### Cluster 3-State Drift Detection
+
+The `lab-runner` tooling evaluates each node's configuration state programmatically. For every host in the inventory, the system compares:
+
+- **`roles.defined`** — what the profile says the node *should* be running.
+- **`roles.detected`** — what the node is *actually* running.
+- **`roles.future`** — planned or upcoming role changes.
+
+If `roles.defined` does not match `roles.detected`, or if `services.defined` diverges from `services.detected`, the node is flagged as **`DRIFT`**. When all defined states match detected states, the node is **`SYNCED`**. This check runs as part of the system prompt builder in `lab-runner/tools/__init__.py`, producing a structured status report:
+
+```
+- hostname [SYNCED]: defined_roles=..., detected_roles=..., future_roles=...
+```
+
+This means drift detection is not a separate CI/CD gate — it is baked into the Raphael agent's situational awareness. The agent always knows the current cluster state when responding to queries or executing tasks.
 
 ### Service Assignments by Node
 
-| Hostname | Services |
-|:---|:---|
-| `ai-master` | `raphael-web`, Ansible controller |
-| `orin-nano` | `raphael-router`, `raphael-stt`, `raphael-tts`, `raphael-rag`, Qdrant, OtterWiki, NFS |
-| `maynard-Z170N-Gaming-5` | `llama-server` (fast code & ops tasks) |
-| `agx-orin` | `llama-server` (high-context deep reasoning), Qdrant/RAG mirror, vision/ML offload |
+The `profile_infra.yaml` file assigns specific services to each role slot:
 
-The `orin-nano` node carries the heaviest service load, acting as the sensory hub for voice (STT/TTS), retrieval-augmented generation (Qdrant + `raphael-rag`), wiki serving (OtterWiki), and network-attached storage (NFS).
+- **`ai-master`**: `raphael-web` (control plane UI and API).
+- **`orin-nano`**: `raphael-router` (fast triage), `raphael-stt`/`raphael-tts` (speech), `raphael-rag` with Qdrant vector store, OtterWiki, and NFS exports.
+- **`maynard-Z170N-Gaming-5`**: `llama-server` for fast code and ops inference tasks.
+- **`agx-orin`**: `llama-server` for high-context deep reasoning, Qdrant/RAG mirror, and vision/ML offload.
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Execution Model
+### Playbook Execution Model
 
-All infrastructure changes flow through explicit Ansible playbook runs from `ai-master`. The design philosophy is **approval-gated**: no playbook executes automatically, and no node is ever halted without human intervention. This prevents runaway automation from destabilizing the cluster.
-
-**Workflow:**
-
-1. **Define** desired state in `profile_infra.yaml` and `inventory.json`.
-2. **Commit** changes to the `homelab-iac` repository.
-3. **Run** the relevant Ansible playbook manually from `ai-master`.
-4. **Verify** drift status — the 3-state model reports `SYNCED` or `DRIFT` per node.
-5. **Remediate** manually if `DRIFT` is detected.
+All infrastructure changes flow through Ansible playbooks in the `~/homelab-iac` repository on `ai-master`. The execution model enforces a **no-automatic-halt** policy: the system never stops or pauses on its own. Any change to cluster state — adding a service, reassigning a role, updating an IP — requires explicit playbook approval and execution.
 
 ### Address Resolution
 
-All playbooks reference nodes by hostname variable rather than hardcoded IP. For example:
+Addresses are never hardcoded. Playbooks reference inventory variables like `${INVENTORY.orin-nano.ip}` which resolve at runtime from `inventory.json`. This means:
 
-- `${INVENTORY.ai-master.ip}` resolves to the current IP of `ai-master`.
-- `${INVENTORY.orin-nano.ip}` resolves dynamically for the sensory hub.
+1. Update `inventory.json` with the new IP.
+2. Run the relevant playbook.
+3. All downstream references update automatically.
 
-This means IP changes (e.g., DHCP renewals, network reconfiguration) only require an update to `inventory.json` — no playbook edits needed.
+### Drift Remediation Workflow
 
-### Port & Service Topology
+When drift is detected (via the 3-State check), remediation follows the same path:
 
-While specific port numbers are managed within individual service configurations, the architectural wiring follows this pattern:
+1. Review the drift report showing defined vs. detected roles/services.
+2. Update `profile_infra.yaml` if the desired state has changed.
+3. Run the appropriate Ansible playbook to reconcile.
+4. Re-run the drift check to confirm `SYNCED` status.
 
-- **`ai-master`** exposes `raphael-web` as the primary user-facing control plane endpoint.
-- **`orin-nano`** serves as the internal hub — routing requests (`raphael-router`), handling voice I/O, and providing vector search (Qdrant) and file storage (NFS) to other nodes.
-- **`maynard-Z170N-Gaming-5`** and **`agx-orin`** expose `llama-server` endpoints for inference, differentiated by context window size and task type (fast tactical vs. deep strategic).
+### Integration with Raphael Agent
 
-### Systemd & Playbook Integration
-
-Services on each node are managed via systemd units deployed through Ansible roles. The `homelab-iac` repository contains role definitions that install, configure, and enable these units. Each role corresponds to a node's assigned responsibilities in `profile_infra.yaml`, ensuring that the detected state on each host matches the defined intent.
+The drift detection output feeds directly into the Raphael agent's system prompt via `build_system_prompt()` in `lab-runner/tools/__init__.py`. This ensures the AI assistant has real-time awareness of cluster health and can surface drift issues proactively during conversations or automated task execution.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |:---|:---|
-| **Ansible** | An open-source automation tool that configures and manages servers using declarative YAML playbooks. |
-| **NFS** | Network File System — a protocol allowing a machine to access files over a network as if they were local. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an AI retrieves relevant documents before generating a response, improving accuracy. |
+| **Ansible** | An open-source automation tool for configuring and managing systems using declarative YAML playbooks. |
+| **DRIFT** | A status flag indicating that a node's defined (desired) configuration does not match its detected (actual) configuration. |
+| **SYNCED** | A status flag indicating that a node's defined and detected configurations match — no action needed. |
+| **NFS** | Network File System — a protocol for sharing files across networked machines. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an AI model retrieves relevant documents before generating a response. |
 | **STT** | Speech-to-Text — converting spoken audio into written text. |
 | **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, used here for AI inference. |
-| **ML** | Machine Learning — a subset of AI where systems learn patterns from data rather than following explicit rules. |
-| **DRIFT** | A status flag indicating that a node's *detected* configuration no longer matches its *defined* configuration — something has changed unexpectedly. |
-| **SYNCED** | A status flag confirming that a node's detected state matches its defined state — everything is as expected. |
-| **Cluster 3-State Model** | An architecture pattern where each node is tracked across three dimensions: what roles are *defined* (intended), what roles are *detected* (actual), and what roles are *future* (planned). |
-| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target nodes. |
-| **Systemd** | The init system and service manager on modern Linux distributions — responsible for starting, stopping, and monitoring services. |
-|
+| **GPU** | Graphics Processing Unit — a specialized processor used for parallel workloads like AI inference. |
+| **ML** | Machine Learning — a subset of AI focused on training models to make predictions from data. |
+| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for testing and deploying code changes. |
+| **YAML** | Yet Another Markup Language — a human-readable data format commonly used for configuration files. |
+| **Cluster 3-State Model** | The homelab's architecture pattern where each node tracks three states: defined (desired), detected (actual), and future (planned). |
+| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target hosts. |
+| **Inventory** | The Ansible mapping of hostnames to connection details (IPs, credentials), stored here as `inventory.json`. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 06:00 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 06:44 AM EST.*
