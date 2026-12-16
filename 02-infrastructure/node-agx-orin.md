@@ -43,68 +43,73 @@ Three services are defined and enabled on `agx-orin`:
 | raphael-rag | 8002 | `raphael-rag.service` | RAG API layer |
 | llama-server | 8080 | `llama-server.service` | LLM inference (CUDA) |
 
-A future **vision-model** service is planned as on-demand, with port and unit still templated in the inventory.
+A future on-demand service (`vision-model`) is planned but not yet provisioned.
 
-### Loaded Model
+### LLM Configuration
 
-The `llama-server` instance runs:
+The `llama-server` runs the **Qwen4-35B-A3B** model quantized to `UD-IQ4_XS` format. Key parameters from the tuning playbook:
 
-```
-Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-```
-
-This is a **quantized** (IQ4_XS) split-GGUF model. The `tune-agx-architect.yml` playbook confirms the model path as `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` and sets context size to **65,536 tokens**.
-
-### Key Configuration Variables (from `tune-agx-architect.yml`)
-
-| Variable | Value |
+| Parameter | Value |
 |---|---|
-| `service_user` | `maynard` |
-| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
-| `bind_host` | `0.0.0.0` |
-| `bind_port` | `8080` |
-| `ctx_size` | `65536` |
+| Model path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| Binary | `/opt/llama.cpp/build/bin/llama-server` |
+| Context size | 65,536 tokens |
+| Bind address | `0.0.0.0:8080` |
+| Service user | `maynard` |
 
-The server binds to all interfaces on port 8080, making it reachable from other homelab nodes.
+### Power & Performance Tuning
+
+The node is locked to **maximum performance** via two mechanisms:
+
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU/GPU cores at full clock.
+2. **`jetson_clocks`** — pins CPU, GPU, and memory clocks to their maximum frequencies, preventing dynamic downclocking.
+
+Both are applied at boot via a dedicated `jetson-clocks.service` (oneshot, `RemainAfterExit=yes`) and re-applied by the `tune-agx-architect.yml` playbook before deploying the inference unit.
 
 ---
 
 ## Deployment & Wiring
 
-### Baseline Setup (`setup-agx-orin.yml`)
+### Ansible Playbooks
 
-The Ansible playbook `setup-agx-orin.yml` performs initial provisioning:
+Two playbooks manage this node:
 
-1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
-2. **Network configuration** — sets `Wired connection 1` on interface `eno1` to DHCP (auto) for Pi-hole DNS reservation
-3. **System updates** — apt cache refresh + safe upgrades
-4. **Package installs** — `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-5. **CUDA environment** — writes `/etc/profile.d/cuda.sh` exporting `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`
-6. **Power mode** — sets `nvpmodel -m 0` (MAXN) for maximum performance
-7. **Clock locking** — creates `jetson-clocks.service` (oneshot, `RemainAfterExit=yes`) to run `jetson_clocks` at boot
-8. **Docker** — ensures Docker daemon is started and enabled
+**`setup-agx-orin.yml`** — Baseline provisioning:
 
-### Architect Tuning (`tune-agx-architect.yml`)
+- Configures passwordless sudo for user `maynard`
+- Sets up `Wired connection 1` (interface `eno1`) via `nmcli` for DHCP reservation with Pi-hole
+- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+- Configures CUDA environment (`PATH` + `LD_LIBRARY_PATH`) in `/etc/profile.d/cuda.sh`
+- Applies `nvpmodel -m 0` and creates `jetson-clocks.service`
+- Ensures Docker is started and enabled
 
-This playbook reconfigures `llama-server` for the Architect role:
+**`tune-agx-architect.yml`** — Inference role tuning:
 
-1. **Power/clocks** — re-applies `nvpmodel -m 0` and `jetson_clocks` (idempotent)
-2. **Systemd unit** — deploys a fresh `llama-server.service` to `/etc/systemd/system/` with description "llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)", ordered `After=network.target`
+- Re-applies MAXN power mode and locked clocks
+- Deploys the `llama-server.service` systemd unit configured for the Architect role (Qwen4-35B, 65k context, bind `0.0.0.0:8080`)
 
-### Systemd Units Summary
+### Systemd Unit (llama-server)
 
-| Unit | Type | Trigger |
-|---|---|---|
-| `jetson-clocks.service` | oneshot | Boot (`multi-user.target`) |
-| `llama-server.service` | long-running | Boot + network |
-| `qdrant.service` | long-running | Boot |
-| `raphael-rag.service` | long-running | Boot |
+The deployed unit file at `/etc/systemd/system/llama-server.service`:
+
+```ini
+[Unit]
+Description=llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)
+After=network.target
+
+[Service]
+# Runs as user 'maynard', invokes llama-server with model + ctx flags
+```
 
 ### Network & Connectivity
 
-- **SSH port:** templated via `${INVENTORY.agx-orin.ssh_port}`
-- **Ethernet interface:** `eno1`, DHCP-managed
-- **Registered:** `false` in `profile_infra.yaml` — the node is not currently registered in the IaC inventory snapshot (2026-12-03)
+- **SSH port:** defined in inventory (`${INVENTORY.agx-orin.ssh_port}`)
+- **Ethernet:** interface `eno1`, connection name `Wired connection 1`, DHCP-managed
+- **Registered:** `false` — the node is not currently registered in the live inventory snapshot, which explains the `unreachable` detection status and `drift: present`
+
+### Drift Remediation
+
+Since `drift: present` is reported, the node needs to be brought online and re-discovered. Once reachable, running both playbooks in sequence (`setup-agx-orin.yml` → `tune-agx-architect.yml`) will reconcile defined intent with live state.
 
 ---
 
@@ -112,23 +117,17 @@ This playbook reconfigures `llama-server` for the Architect role:
 
 | Term | Plain-English Definition |
 |---|---|
-| **SoC** | System on a Chip — all CPU, GPU, and I/O integrated on one chip |
-| **GPU** | Graphics Processing Unit — parallel processor for AI/graphics workloads |
-| **nvgpu** | NVIDIA GPU kernel driver namespace on Jetson platforms |
-| **RAG** | Retrieval-Augmented Generation — combining LLM output with retrieved documents |
-| **GGUF** | File format for llama.cpp models (quantized weights + metadata) |
-| **IQ4_XS** | A quantization scheme compressing model weights to ~4-bit for memory savings |
-| **CUDA** | NVIDIA's parallel computing platform and API for GPU acceleration |
-| **systemd** | Linux init system and service manager |
-| **oneshot** | A systemd service type that runs once and exits (used for boot tasks) |
-| **MAXN** | Maximum Performance power mode on Jetson (`nvpmodel -m 0`) |
-| **jetson_clocks** | NVIDIA utility that locks CPU/GPU clocks to maximum frequency |
-| **nvpmodel** | NVIDIA tool to switch Jetson power modes |
-| **DHCP** | Dynamic Host Configuration Protocol — automatic IP assignment |
-| **Pi-hole** | Network-level ad blocker that also serves as DNS server |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **drift** | Mismatch between defined intent and detected reality on a node |
-| **
+| **SoC** | System on a Chip — a complete computer (CPU, GPU, memory controller, I/O) integrated onto a single chip. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector store before answering, grounding responses in real data. |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's platform and API for general-purpose GPU computing. |
+| **nvgpu** | NVIDIA GPU driver/kernel module — the low-level interface between the OS and the Jetson's GPU hardware. |
+| **MAXN** | Maximum Performance — the highest Jetson power mode (mode 0), enabling all CPU/GPU cores at full clock speed. |
+| **nvpmodel** | NVIDIA Power Model CLI — tool to switch between predefined power/clock profiles on Jetson devices. |
+| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and EMC (external memory controller) clocks to maximum, disabling dynamic frequency scaling. |
+| **GGUF** | GPT-Generated Unified Format — the file format used by llama.cpp for storing quantized model weights. |
+| **UD-IQ4_XS** | A quantization scheme — "Ultra Dense, 4-bit, Extra Small" — compressing model weights to ~4 bits per parameter to fit large models in limited VRAM. |
+| **Context size** | The maximum number of tokens (word fragments) the model can "see" at once — 65,536 tokens ≈ ~50,000 words. |
+| **Drift** | The difference between *defined* intent (what the config
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 10:36 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 12:15 AM EST.*
