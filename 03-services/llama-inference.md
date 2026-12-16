@@ -25,50 +25,70 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 **Classification heuristics (in priority order):**
 
-| Rule | Result |
-|------|--------|
-| `@router`, `@3b` in prompt | `CHAT` |
-| `@14b`, `@tactician` in prompt | `CODE` |
-| `@32b`, `@35b`, `@strategist`, `@think`, or len ≥ 601 | `STRATEGY` |
-| Strategy keywords (architect, refactor, ansible, etc.) | `STRATEGY` |
-| ≤ 4 words and no known targets | `CHAT` |
-| Tool keywords (status, deploy, git, etc.) | `CODE` |
-| Fallback: 3B model classification call | Model decides |
-| Default on timeout/failure | `CODE` |
+| Priority | Rule | Result |
+|----------|------|--------|
+| 1 | `@router` or `@3b` mention | `CHAT` |
+| 2 | `@14b` or `@tactician` mention | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 5 | ≤4 words with no known target | `CHAT` |
+| 6 | Tool keywords (status, deploy, git…) | `CODE` |
+| 7 | Fallback: 3B model classification call | Model decides |
+| 8 | Default fallback | `CODE` |
 
 ### Supporting Services on `agx-orin`
 
-Beyond the Tier-2 LLM, `agx-orin` hosts:
+Beyond the Tier-2 LLM, `agx-orin` hosts additional AI services:
 
-- **Qdrant** (port `6333`) — vector database for RAG retrieval.
-- **Raphael-RAG** (port `8002`) — retrieval-augmented generation service.
-- **Vision model** (port `8082`) — on-demand `Qwen2.5-VL-7B` via systemd socket activation.
-
----
+| Service | Port | Unit |
+|---------|------|------|
+| Llama-server (Tier-2) | `8080` | `llama-server.service` |
+| Raphael-RAG | `8002` | `raphael-rag.service` |
+| Qdrant (vector DB) | `6333` | `qdrant.service` |
+| Vision (on-demand) | `8082` | socket-activated |
 
 ## 2. Configuration & Components
 
 ### Environment Variables (`config.py`)
 
-All host/port/model paths are driven by environment variables with sensible defaults:
+All host/model/port bindings are driven by environment variables with sensible defaults:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 coder endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 strategist endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 fast inference |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 deep inference |
 | `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model |
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 GGUF path |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model alias |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 GGUF path |
+| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
+| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
 
-An `EXTRA_LLM_NODES` env var accepts a JSON array of `{id, url}` dicts for additional backends beyond the core three.
+Model paths are also configurable:
 
-### Tier-1 systemd Unit (Z170N)
+- **Tier-0:** `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf`
+- **Tier-1:** `qwen2.5-coder-7b` (alias)
+- **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
-The `llama-server` service on `maynard-Z170N-Gaming-5` is managed via Ansible playbook `tune-z170n-coder.yml`. Key flags:
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+
+### Hardware Profiles (`profile_infra.yaml`)
+
+The infrastructure profile tracks each node's defined roles, services, and drift status:
+
+- **`orin-nano`** — Tier-0 triage, STT, TTS, mapper, wiki host.
+- **`maynard-Z170N-Gaming-5`** — Tier-1 bare-metal inference (Intel i7-6700K, GTX 1080 Ti).
+- **`agx-orin`** — Tier-2 deep strategist, RAG, Qdrant, vision (NVIDIA Jetson AGX Orin, 32 GB unified RAM).
+
+## 3. Deployment & Wiring
+
+### systemd Service (Tier-1 Example)
+
+The `z170n.yml` Ansible playbook deploys a systemd unit for `llama-server`:
 
 ```ini
+[Service]
+Type=simple
+User={{ service_user }}
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -86,29 +106,18 @@ Restart=always
 RestartSec=5
 ```
 
-Notable settings: `--n-gpu-layers 99` offloads all layers to the GTX 1080 Ti; `--cache-type-k/v q8_0` uses 8-bit quantized KV cache to fit within 11 GB VRAM; `-fa on` enables Flash Attention; `--parallel 1` restricts to a single concurrent request.
+Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `--cache-type-k/v q8_0` quantizes KV cache for memory efficiency, `-fa on` enables Flash Attention, and `--parallel 1` limits concurrency for predictable latency.
 
-### Tier-2 Configuration (AGX Orin)
+### Ansible Playbooks
 
-Per `profile_infra.yaml`, `agx-orin` runs `llama-server` on port `8080` with the `Qwen4-35B-A3B-UD-IQ4_XS` model (a 2-file GGUF split). The `homelab-iac/README.md` documents this tier using `24,576` context, `q8_0` KV cache, Flash Attention, and `--parallel 1`.
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `z170n.yml` | `maynard-Z170N-Gaming-5` | Deploy Tier-1 llama-server |
+| `tune-z170n-coder.yml` | `maynard-Z170N-Gaming-5` | Tune coder model params |
 
----
+Both playbooks use a `Restart llama-server` handler with `daemon_reload: true` to apply config changes cleanly.
 
-## 3. Deployment & Wiring
-
-### Port Map
-
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper service |
-| `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
-| `agx-orin` | `8080` | Tier-2 llama-server |
-| `agx-orin` | `8082` | Vision model (on-demand) |
-| `agx-orin` | `6333` | Qdrant vector DB |
-| `agx-orin` | `8002` | Raphael-R
+###
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 06:20 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 07:05 AM EST.*
