@@ -30,24 +30,21 @@ The `appliance.yml` Ansible playbook provisions the node using `community.genera
 
 | Category | Packages |
 |---|---|
-| Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
-| Storage & FS | `dosfstools`, `e2fsprogs` |
-| Python tooling | `python3`, `py3-pip`, `py3-virtualenv` |
-| Security | `openssl`, `sudo` |
-| Utilities | `bash`, `curl`, `git` |
+| Networking & Security | `dnsmasq`, `iptables`, `openssl`, `openssh`, `openssh-client` |
+| Python Tooling | `python3`, `py3-pip`, `py3-virtualenv` |
+| Disk & Filesystem | `dosfstools`, `e2fsprogs` |
+| System Utilities | `bash`, `curl`, `git`, `sudo` |
 
-### User & Privilege Configuration
+### Privilege & Sudo Configuration
 
-The playbook configures the `maynard` user with passwordless sudo access. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory and writes a dedicated file at `/etc/sudoers.d/wheel` granting:
+The playbook enforces two sudo-related tasks:
 
-- `maynard` full NOPASSWD sudo (with `!requiretty` for non-interactive sessions)
-- The `wheel` group full NOPASSWD sudo
-
-All sudoers changes are validated with `visudo -cf` to prevent syntax errors.
+1. **Sudoers include directive** — Ensures `/etc/sudoers` contains `#includedir /etc/sudoers.d`, validated with `visudo -cf`.
+2. **Passwordless sudo** — Writes `/etc/sudoers.d/wheel` granting `maynard` and the `wheel` group full `NOPASSWD: ALL` sudo access, with `!requiretty` set for `maynard`.
 
 ### OpenRC Services
 
-Because the node uses OpenRC instead of `systemd`, service management is handled via the `ansible.builtin.service` module, which maps to OpenRC's `rc-service` on Alpine. The playbook enables and starts three essential services:
+The playbook enables and starts three essential OpenRC services:
 
 | Service | Purpose |
 |---|---|
@@ -61,31 +58,25 @@ Because the node uses OpenRC instead of `systemd`, service management is handled
 
 ### Ansible Playbook
 
-The node is provisioned by `appliance.yml`, a dedicated playbook targeting the `appliance` host group with `become: true` for root-level operations. The playbook executes four tasks in sequence:
-
-1. **Package installation** — installs all baseline packages via `community.general.apk` with cache update
-2. **Sudoers include** — ensures `/etc/sudoers.d` is referenced in `/etc/sudoers`
-3. **Sudoers drop-in** — writes `/etc/sudoers.d/wheel` with passwordless sudo rules
-4. **Service enablement** — starts and enables `sshd`, `acpid`, and `syslog` via OpenRC
+The node is provisioned via the `appliance.yml` playbook targeting `hosts: appliance` with `become: true`. The playbook runs as root and performs package installation, sudo configuration, and service management in a single pass.
 
 ### Service Bringup
 
-Per the cluster's Service Bringup SOP, `appliance` is listed as a valid node selection for new services. The standard procedure applies: select the node, prepare a service directory (e.g., `/opt/<service>`), and deploy. However, since `appliance` runs OpenRC rather than `systemd`, any new service units must be authored as OpenRC init scripts (placed in `/etc/init.d/`) rather than `systemd` unit files. The standard playbook pattern for `systemd` unit deployment does not apply here.
+Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new service deployments. The standard procedure applies:
 
-### Port & Service Registration
+1. **Select node** — `appliance` chosen for infrastructure/network services.
+2. **Prepare directory** — Create `/opt/<service>` on the node.
+3. **Deploy service** — Install binaries, configure, and enable.
 
-No services are currently registered in the node's profile (`services.defined: []`). When `dnsmasq` is activated, it will bind standard DNS/DHCP ports:
+Because `appliance` runs OpenRC rather than `systemd`, service unit files must use OpenRC init scripts (placed in `/etc/init.d/`) rather than `systemd` unit files. The standard `ansible.builtin.systemd` module used on other nodes does **not** apply here; instead, `ansible.builtin.service` is used, which abstracts the init system.
 
-| Service | Port | Protocol |
-|---|---|---|
-| `dnsmasq` (DNS) | 53 | UDP/TCP |
-| `dnsmasq` (DHCP) | 67 | UDP |
+### Ports
 
-These ports should be verified as available before enabling `dnsmasq`, per the SOP's port availability check.
+No service ports are currently registered in the node profile. The `dnsmasq` service, when activated, will bind standard DNS ports (53/UDP, 53/TCP). Port availability should be verified before any new service deployment per the SOP pre-flight checklist.
 
 ### Drift Status
 
-The node reports **zero drift**: defined, detected, and future states are all aligned. The detected role matches the defined role (`diskless-alpine-node`), confirming the node is operating as intended with no configuration divergence.
+The node reports **zero drift**: defined, detected, and future states are all aligned. The defined role `diskless-alpine-node` matches the detected role, confirming the node is operating as intended.
 
 ---
 
@@ -93,16 +84,21 @@ The node reports **zero drift**: defined, detected, and future states are all al
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` listens for events like power button presses. |
+| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. The `acpid` daemon listens for ACPI events like power button presses. |
 | **APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. |
 | **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
 | **DNS** | Domain Name System — translates domain names (e.g., `wiki.home`) into IP addresses. |
-| **Drift** | A mismatch between the defined (intended) configuration and the detected (actual) state of a node. Zero drift means the node matches its declared profile. |
+| **Drift** | A mismatch between the *defined* (intended) configuration and the *detected* (actual) state of a node. Zero drift means the node matches its declared profile. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host, including the domain suffix (e.g., `appliance.homelab.local`). |
+| **Init System** | The first process (PID 1) that starts on boot and manages other services. This cluster uses `systemd` on most nodes but **OpenRC** on `appliance`. |
 | **NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and others, serving the same role as `systemd` but with different syntax and tooling. |
-| **SOP** | Standard Operating Procedure — a documented, repeatable process for performing a task consistently. |
-| **SeaweedFS** | A distributed file system designed for storing large amounts of small files, planned as a future role for this node. |
-| **Sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as superuser. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. It manages services via scripts in `/etc/init.d/`. |
+| **SOP** | Standard Operating Procedure — a documented, repeatable process. The Service Bringup SOP defines how to deploy new services across the cluster. |
+| **SeaweedFS** | A distributed file system designed for handling large amounts of small files. The `appliance` node has a planned future role as a `seaweedfs-volume` node. |
+| **Sudoers** | The configuration file (`/etc/sudoers`) that defines which users may run which commands as superuser. |
+| **Syslog** | The system logging facility. On Alpine, the `syslog` service collects and stores system messages. |
+| **TLP** | *(Not applicable here, but noted for cluster context)* — not relevant to this node. |
+| **VRAM** | Video RAM — memory on a GPU. Not applicable to `appliance`, which has no accelerator. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 11:40 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 12:32 AM EST.*
