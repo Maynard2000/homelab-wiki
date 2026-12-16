@@ -48,17 +48,17 @@ Each `.home` entry also has a corresponding `.maynard-homelab.dev` variant.
 
 Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via `misc.etc_dnsmasq_d true`.
 
-### dnsmasq Drop-in Configs
+### dnsmasq Drop-In Configs
 
-Two drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
 
 **`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7,9`)
+- Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7, 9`)
 - Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
 - Enables TFTP with root at `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-Pi clients
-- Pi clients get a "Raspberry Pi Boot" prompt instead
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients
+- Raspberry Pi devices get a dedicated "Raspberry Pi Boot" PXE prompt
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
@@ -66,16 +66,26 @@ Two drop-in files are deployed to `/etc/dnsmasq.d/`:
 
 ### Installed Packages
 
-The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, `tailscale`.
+The Ansible playbook (`pihole.yml`) installs:
+
+- `autossh` — persistent SSH tunnel management
+- `docker.io` / `docker-compose` — container runtime
+- `tailscale` — mesh VPN overlay
 
 ### Directory Structure
 
-| Path | Owner | Purpose |
-|------|-------|---------|
-| `/opt/infra` | `maynard` | Base infra directory |
-| `/opt/infra/caddy` | `maynard` | Caddy config root |
-| `/opt/infra/caddy/data` | `maynard` | Caddy data store |
-| `/opt/infra/pxe` | root | PXE/TFTP boot files |
+```
+/opt/infra/
+├── caddy/
+│   └── data/
+├── pxe/
+```
+
+Owned by user `maynard`, mode `0755`.
+
+### Autossh Tunnel
+
+A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, enabling remote AI interface access through the pihole node.
 
 ## 3. Deployment & Wiring
 
@@ -86,26 +96,28 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, `tailsc
 | `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
 | `caddy` | 80 | `caddy.service` | enabled/running |
 
-### Autossh Tunnel
-
-A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`. It runs as user `maynard` and uses `autossh` for automatic reconnection.
-
 ### Ansible Playbook
 
-The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
+The `pihole.yml` playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
 
-1. Install packages (autossh, docker, tailscale)
-2. Enable dnsmasq.d loading in Pi-hole v6
-3. Configure upstream DNS servers
-4. Deploy dnsmasq drop-in configs (notifies handler to restart `pihole-FTL`)
-5. Create `/opt/infra` directory structure
-6. Set up autossh tunnel
+1. **Install packages** — apt with cache refresh
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+3. **Configure upstreams** — `pihole-FTL --config dns.upstreams`
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`
+5. **Create directory structure** — `/opt/infra` tree
+6. **Set up autossh tunnel** — persistent tunnel to `ai-master:8090`
 
-Variables are sourced from `../vars/secrets.yml` and inline playbook vars. The playbook uses `pihole_ip: "192.168.1.2"` as the canonical address.
+### Node Profile
 
-### Drift Detection
+| Attribute | Value |
+|-----------|-------|
+| Registered | `true` |
+| Roles (defined) | `dns-sinkhole`, `reverse-proxy`, `pxe-boot-server` |
+| Roles (detected) | All three confirmed running |
+| Drift | `none` |
+| Loaded models | None (no AI workloads) |
 
-All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are defined and detected with no drift. No future roles are planned.
+The node is fully operational with zero configuration drift between defined intent and detected reality.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -113,19 +125,20 @@ All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are defined
 |------|------------|
 | **DNS** | Domain Name System — translates domain names to IP addresses |
 | **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
-| **PXE** | Preboot eXecution Environment — boots machines over the network |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
-| **UEFI** | Unified Extensible Firmware Interface — modern BIOS replacement |
+| **PXE** | Preboot Execution Environment — boots machines over network |
+| **TFTP** | Trivial File Transfer Protocol — simple file transfer for boot |
+| **EFI** | Extensible Firmware Interface — modern BIOS replacement |
 | **BIOS** | Basic Input/Output System — legacy firmware interface |
-| **MAC** | Media Access Control — unique hardware address for network interfaces |
-| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `wiki.home`) |
+| **MAC** | Media Access Control — unique hardware network address |
 | **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **autossh** | Auto-restarting SSH — maintains persistent tunnels through failures |
-| **drift** | Mismatch between defined intent and detected reality |
-| **sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
-| **reverse proxy** | Server that forwards requests to appropriate backend services |
-| **dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole |
-| **drop-in config** | Additional config file loaded by a service from a designated directory |
+| **VPN** | Virtual Private Network — encrypted tunnel between networks |
+| **Drift** | Difference between defined intent and detected reality |
+| **Sinkhole** | DNS technique that blocks unwanted domains |
+| **Reverse Proxy** | Server that forwards requests to backend services |
+| **Autossh** | Auto-restarting SSH wrapper for persistent tunnels |
+| **Drop-in** | Additional config file loaded by a parent service |
+| **FQDN** | Fully Qualified Domain Name — complete domain address |
+| **IaC** | Infrastructure as Code — managing servers via code/playbooks |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 02:04 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 02:49 AM EST.*
