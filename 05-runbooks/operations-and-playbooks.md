@@ -28,66 +28,56 @@ The inventory uses standard YAML structure (`all → children → groups`) with 
 | Node | Role | OS / Notes |
 |---|---|---|
 | `ai-master` (`192.168.1.102`) | Control node | Ansible hub |
-| `sandbox-pi` (`192.168.1.99`) | Staging | ARM64 Raspberry Pi |
-| `appliance-pi` (`192.168.1.167`) | Edge | Alpine, OpenRC |
+| `sandbox-pi` (`192.168.1.99`) | Staging | ARM64 Pi |
+| `appliance-pi` (`192.168.1.167`) | Edge | Alpine/OpenRC |
 | `infra-pi-01.home` | Prod/Dev | Alpine, diskless |
 
-SSH keys use `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are active on sandbox nodes. Always verify connectivity with `ansible -i inventory.ini <group> -m ping` before running playbooks.
+SSH keys use `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are provisioned on sandbox nodes. Always verify connectivity with `ansible -i inventory.ini <group> -m ping` before running playbooks.
 
-### Module Selection
+### Alpine & ARM64 Specifics
 
-- Use `community.docker.docker_container` (not `ansible.builtin.docker_container`).
-- Use `community.general.apk` for Alpine package management.
-- Use `ansible.builtin.service` for OpenRC service control on Alpine nodes.
-- Docker port mappings follow `HOST:CONTAINER` order. Avoid port `8080` on `sandbox-pi` — it is occupied by a `python3` service.
-
-### Profile Infrastructure
-
-`profile_infra.yaml` is parsed by `_wiki_planner.py` to auto-generate wiki pages per node. It stores node hostnames, roles, and intended services — nothing hardware-specific. The planner iterates `nodes` (dict or list), sanitizes hostnames, and generates per-node documentation stubs.
-
-## Deployment & Wiring
+Alpine Linux nodes (`appliance-pi`, `infra-pi-01`) use `apk` + OpenRC — no `systemd`, busybox userland. Use `community.general.apk` for packages and `ansible.builtin.service` for service management. ARM64 Raspberry Pis require container images that support `linux/arm64`. Docker modules must use `community.docker.docker_container` (not `ansible.builtin.docker_container`).
 
 ### EE-Kanban Dual-Instance Deployment
 
-The EE-Kanban application runs two instances on `infra-pi-01.home`:
+The `deploy-ee-kanban.yml` playbook supports environment targeting via extra vars:
 
-| Instance | Port | Branch | Ingress |
-|---|---|---|---|
-| Prod | `8088` | `main` | `kanban.home` |
-| Dev | `8089` | `develop` | `kanban-dev.home` |
+| Command | Target |
+|---|---|
+| `-e target_env=prod` | `infra-pi-01.home:8088` |
+| `-e target_env=dev` | `infra-pi-01.home:8089` |
+| `-e git_branch=fix/<name>` | Specific PR to Dev |
 
-Deploy commands from `~/homelab-iac`:
+Prod runs OpenRC services `ee-kanban` + `ee-kanban-worker` with workspace `/mnt/telemetry-data/kanban`. Dev mirrors this with `ee-kanban-dev` services and workspace `/mnt/telemetry-data/kanban-dev`. Persistence is committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
 
-```bash
-# Production
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
+## Deployment & Wiring
 
-# Development
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
+### Ports & Network Routing
 
-# Specific PR branch to Dev
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
-  -e target_env=dev -e git_branch=fix/<branch>
-```
+| Service | Port | Ingress |
+|---|---|---|
+| EE-Kanban Prod | `8088` | `kanban.home` |
+| EE-Kanban Dev | `8089` | `kanban-dev.home` |
+| Sandbox staging | `8088` | (avoid `8080`) |
 
-Persistence is handled via Alpine `apkovl` overlays committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`. OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` all survive diskless reboots.
+Port `8080` on `sandbox-pi` is occupied by an existing `python3` service. Always check `ss -tulpn` before assigning sandbox ports. Docker port mappings follow `HOST:CONTAINER` syntax.
 
 ### Self-Healing PR Pipeline
 
-When a task hits `3/3 ESCALATED`, `worker.py` classifies it as `project` vs `harness`. For harness bugs:
+The EE-Kanban CI/CD loop automates bug resolution:
 
-1. `replay_gate.snapshot_project_for_rca()` freezes project state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`.
-2. `rca_ops.run_harness_pr_pipeline()` checks out `fix/<rca-id>`, patches the file, runs `pytest -v`.
-3. Patched code syncs to Dev (`:8089`), restarts services via scoped sudoers, loads the frozen snapshot, and verifies the task reaches `Done`.
-4. A PR opens on GitHub via `GITHUB_TOKEN` (stored at `/mnt/telemetry-data/kanban/.github_env`, mode `0600`). Human reviews and merges to `main`, then deploys prod.
+1. **Escalation**: Tasks hitting `3/3 ESCALATED` trigger `worker.py` to classify `project` vs `harness` bugs.
+2. **Snapshot & Branch**: `replay_gate.snapshot_project_for_rca()` freezes state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`. A `fix/<rca-id>` branch is created.
+3. **Dev Replay Gate**: Patched code syncs to `/opt/ee-kanban-runner-dev`, services restart via scoped `sudoers`, and the frozen snapshot replays to verify the fix.
+4. **PR & Merge**: Opens GitHub PR via `GITHUB_TOKEN` (stored at `/mnt/telemetry-data/kanban/.github_env`, mode `0600`). Human reviews, merges to `main`, then deploys prod.
 
 ### Known Gotchas
 
-- **Diskless Alpine `HOME` unset**: OpenRC background processes fail with exit `255` because `HOME` is unset. Store deploy keys on the persistent mSATA mount and pass `-o StrictHostKeyChecking=no`.
-- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures on re-deploy. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
-- **`pkill -f` self-termination**: The remote command string matches its own pattern. Use a Python snippet via stdin that filters `int(p) != os.getpid()` and launches with `start_new_session=True`.
-- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 template syntax errors. Use `ansible -m script` or `blockinfile` instead.
-- **Pi-hole v6 `dns.hosts` format**: Output is unquoted bracketed items, not valid JSON. Strip brackets, split on commas, write back via `pihole-FTL --config dns.hosts '<json_array>'`.
+- **Diskless Alpine `HOME`**: OpenRC background processes fail with `exit status 255` if `HOME` is unset. Store deploy keys on persistent mounts and pass explicit `-o StrictHostKeyChecking` flags.
+- **`scp -r` on `.git` dirs**: Read-only `.git/objects/*` files cause exit code `1`/`255`. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **`pkill -f` self-termination**: Remote `pkill -f` matches its own SSH shell. Use a Python snippet via `stdin` that filters `int(p) != os.getpid()`.
+- **Caddy `{uri}` in Ansible `-a`**: Jinja2 template syntax errors occur. Use `ansible -m script` or `blockinfile` instead of inline shell strings containing `{uri}`.
+- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format, not valid JSON. Strip brackets, split on commas, and write back via `pihole-FTL --config dns.hosts '<json_array>'`.
 
 ### SSH Key Rotation
 
@@ -97,12 +87,12 @@ When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and ship code changes |
-| **IaC** | Infrastructure as Code — managing servers and services through declarative, version-controlled files |
+| **IaC** | Infrastructure as Code — managing servers via declarative files rather than manual setup |
+| **AST** | Abstract Syntax Tree — structured representation of source code used for programmatic editing |
+| **CI/CD** | Continuous Integration / Continuous Delivery — automated build, test, and deploy pipelines |
 | **PR** | Pull Request — a proposed code change submitted for review before merging |
-| **RCA** | Root Cause Analysis — the process of identifying why a failure occurred |
-| **TLA** | Three-Letter Acronym — shorthand abbreviations like
+| **RCA** | Root Cause Analysis — systematic investigation into why a bug occurred |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 12:21 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 01:06 PM EST.*
