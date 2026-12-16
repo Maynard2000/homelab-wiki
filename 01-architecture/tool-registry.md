@@ -21,99 +21,94 @@ The routing side is intentionally minimal—no external dependencies beyond `url
 
 ### Routing Decision Flow
 
-The `classify_tier()` function in `router_triage.py` follows a strict priority cascade:
+The `classify_tier()` function in `router_triage.py` follows a strict waterfall:
 
-1. **Explicit `@mention` overrides** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-2. **Length heuristic** — Prompts ≥ 601 characters auto-escalate to STRATEGY.
-3. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-4. **Short-prompt CHAT guard** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it's classified as CHAT.
-5. **Tool/CODE keyword triggers** — Terms like `hardware`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `restart` route to CODE.
-6. **LLM fallback** — The prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
-7. **Default fallback** — If the LLM call fails or returns an unparseable result, the function re-checks strategy triggers and defaults to CODE.
+1. **Explicit `@mention` override** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
+2. **Strategy keyword scan** — Words like *architect*, *refactor*, *surgery*, *multi-file*, *diagnose*, *root cause*, *strategy*, *design*, *ansible*, *playbook*, *systemd* force STRATEGY.
+3. **Short-prompt CHAT gate** — If the prompt is ≤4 words and contains no known hostnames or file extensions, it's classified CHAT.
+4. **Tool keyword scan** — Words like *hardware*, *ram*, *status*, *health*, *deploy*, *git*, *service*, *gpu*, *log*, *restart* force CODE.
+5. **LLM fallback** — A JSON payload is sent to the local inference endpoint (`ROUTER_URL/chat/completions`) using `qwen2.5-3b-instruct` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Hard fallback** — If the LLM call fails or returns nothing useful, the function re-checks strategy triggers and defaults to CODE.
 
 ## Configuration & Components
 
 ### Router Triage Configuration
 
-The triage module reads its inference endpoint from `config.ROUTER_URL`. The JSON payload sent to the model includes:
-
-- **Model**: `qwen2.5-3b-instruct`
-- **System prompt**: A concise instruction to classify into exactly one of CHAT, CODE, or STRATEGY
-- **Max tokens**: 6 (just enough for a single word)
-- **Temperature**: 0.0 (deterministic output)
-- **Timeout**: 2.5 seconds
+The triage module imports `ROUTER_URL` from a `config` module, pointing to the local OpenAI-compatible inference endpoint. The system prompt (`TRIAGE_SYSTEM`) instructs the model to reply with exactly one word: `CHAT`, `CODE`, or `STRATEGY`. The prompt is truncated to 500 characters before submission to keep inference fast.
 
 ### Kanban Tool Modules
 
-Each module in `ee-kanban-runner/app/tools/` handles a specific operational domain:
+Each module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions the AI agents call during task execution:
 
-| Module | Domain |
-|--------|--------|
-| `file_ops.py` | File read/write/create |
-| `git_ops.py` | Git clone, commit, push |
-| `rca_ops.py` | Root-cause analysis |
-| `trace_ops.py` | Trace capture/replay |
-| `dom_verify.py` | Domain verification |
-| `replay_gate.py` | Replay gating logic |
-| `state_lock.py` | State locking |
-| `architect_ops.py` | Architecture planning |
-| `contract_ops.py` | Contract operations |
-| `heartbeat_ops.py` | Heartbeat monitoring |
+| Module | Purpose |
+|--------|---------|
+| `file_ops.py` | Read, write, patch files on target hosts |
+| `git_ops.py` | Clone, commit, push, diff operations |
+| `rca_ops.py` | Root-cause analysis workflows |
+| `trace_ops.py` | Distributed trace collection |
+| `dom_verify.py` | Domain/DNS verification checks |
+| `replay_gate.py` | Replay-attack gating logic |
+| `state_lock.py` | Distributed state locking |
+| `architect_ops.py` | Architecture diagram & plan ops |
+| `contract_ops.py` | Contract validation between services |
+| `heartbeat_ops.py` | Node heartbeat & health monitoring |
 
-### Known Host Targets
+### Guardrails
 
-The triage classifier maintains a list of known hostnames and file extensions used in the short-prompt CHAT guard: `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, `all`, plus extensions `.py`, `.yml`, `.md`, `.json`, `.js`, `.html`.
+- **No external dependencies** in the router—only `json` and `urllib.request` from the standard library.
+- **Timeout enforcement** — The LLM fallback call has a hard 2.5-second timeout.
+- **Deterministic fallback** — If the model fails, the function never crashes; it falls through to a keyword re-check and defaults to CODE.
+- **Prompt truncation** — Input is capped at 500 characters for the LLM call; the full prompt is only used for keyword matching.
 
 ## Deployment & Wiring
 
-### Raphael AST Repo & Web Contract Mapper
+### Service Deployment via Ansible
 
-Deployed via `deploy_mapper.yml` to `orin-nano`:
+The Raphael ecosystem deploys across multiple hosts using dedicated Ansible playbooks:
 
-| Setting | Value |
-|---------|-------|
-| Service name | `raphael-mapper` |
-| Service user | `raphael` (system, nologin) |
-| Install dir | `/opt/raphael-mapper` |
-| Port | `8003` |
+| Playbook | Target Host | Port | Service Name |
+|----------|-------------|------|--------------|
+| `deploy_mapper.yml` | `orin-nano` | 8003 | `raphael-mapper` |
+| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` (default) | — | `raphael-tts` |
+| `deploy_ai_master.yml` | Varies | — | `ai-master` |
 
-The playbook creates a dedicated system user, sets up a Python venv, and installs mapper dependencies.
+### Raphael AST Repo & Web Contract Mapper (`deploy_mapper.yml`)
 
-### Raphael TTS Server
+- **Host:** `orin-nano`
+- **Service user:** `raphael` (system user, `/usr/sbin/nologin`)
+- **Install directory:** `/opt/raphael-mapper`
+- **Port:** `8003`
+- **Setup:** Creates a Python venv at `/opt/raphael-mapper/venv`, installs mapper dependencies, and registers a systemd unit.
 
-Deployed via `deploy_raphael_tts_ubuntu.yml` to a compute node (default: `thinkpad-p53`):
+### Raphael TTS Server (`deploy_raphael_tts_ubuntu.yml`)
 
-| Setting | Value |
-|---------|-------|
-| User | `maynard` (or `ansible_user`) |
-| Raphael dir | `/opt/raphael-tts` |
-| Piper dir | `/opt/piper` |
-| Voice model | `en_US-amy-medium` |
+- **Host:** `thinkpad-p53` (configurable via `target_worker` variable)
+- **Install directory:** `/opt/raphael-tts`
+- **Piper directory:** `/opt/piper`
+- **Voice model:** `en_US-amy-medium` (downloaded from Hugging Face)
+- **System dependencies:** `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`
 
-System dependencies installed via apt: `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`.
+### AI Master (`deploy_ai_master.yml`)
 
-### AI Master Deployment
+Deploys the primary AI orchestration service with a systemd unit file copied to the target host.
 
-The `deploy_ai_master.yml` playbook handles systemd unit creation and service registration for the core AI master process, ensuring the router triage endpoint is available at boot.
+### Port Summary
+
+| Service | Host | Port |
+|---------|------|------|
+| Raphael Mapper | `orin-nano` | 8003 |
+| Raphael TTS | `thinkpad-p53` | (dynamic) |
+| AI Master | varies | (varies) |
+
+All services run under dedicated system users with `become: true` privilege escalation. The Ansible playbooks handle user creation, directory setup, venv provisioning, dependency installation, and systemd unit registration in a single idempotent run.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **RAG** | Retrieval-Augmented Generation — a technique where the AI fetches relevant documents before generating a response |
-| **TTS** | Text-to-Speech — converting written text into spoken audio |
-| **AST** | Abstract Syntax Tree — a structural representation of source code used for analysis |
-| **LLM** | Large Language Model — the AI model that generates responses |
-| **RCA** | Root-Cause Analysis — systematic identification of a problem's origin |
-| **Triage** | Rapid classification/prioritization of incoming requests (borrowed from medical emergency terminology) |
-| **Systemd** | The init system and service manager on Linux; manages daemons and boot-time services |
-| **Ansible** | An automation tool for configuring and deploying software across servers using YAML playbooks |
-| **Venv** | Python virtual environment — an isolated directory for Python packages |
-| **Kanban** | A visual workflow management method; here refers to the task-tracking system that drives AI agent work |
-| **Guardrails** | Constraints that prevent the AI from taking unintended or unsafe actions |
-| **Endpoint** | A network address (URL + port) where a service accepts requests |
-| **Payload** | The data sent in a network request (here, a JSON body containing the prompt) |
-| **Temperature**
+| **RAG** | Retrieval-Augmented Generation — a technique where an AI model fetches relevant documents before generating a response, grounding its output in real data. |
+| **AST** | Abstract Syntax Tree — a tree representation of the syntactic structure of source code, used for analysis and transformation. |
+| **TTS** | Text-to-Speech — the process of converting written text into spoken
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 04:02 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 04:07 PM EST.*
