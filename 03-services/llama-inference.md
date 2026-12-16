@@ -25,33 +25,44 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 **Classification heuristics in detail:**
 
-- **`@`-mention overrides** — explicit user intent always wins. `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-- **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `rag`, `wiki`, `log` route to CODE.
-- **Short-prompt fallback** — prompts ≤4 words with no known target names default to CHAT.
-- **Length threshold** — prompts ≥601 characters are automatically classified as STRATEGY.
-- **Final fallback** — if the 3B model call times out or fails, the router re-checks strategy triggers; if none match, it defaults to CODE.
+- **`@`-mention overrides** — explicit routing: `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
+- **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd`.
+- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `service` → CODE.
+- **Short-prompt fallback** — ≤4 words with no known target → CHAT.
+- **LLM fallback** — ambiguous prompts sent to the 3B model with a strict single-word system prompt.
+- **Default** — if all else fails, defaults to STRATEGY if strategy triggers match, otherwise CODE.
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment Variables
+### Model Paths & Environment Variables (`config.py`)
 
-All model identifiers and host URLs are managed through `config.py`, which reads from a `.env` file:
+All endpoints and model identifiers are driven by environment variables with sensible defaults:
 
 | Variable | Default Value | Purpose |
 |----------|---------------|---------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 triage model |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 coder model |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 strategist |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 endpoint |
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model alias |
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 LLM endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 LLM endpoint |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model endpoint |
 
-Additional service URLs are also configured: `VISION_URL` (port `8082` on `agx-orin`), `STT_URL` (port `8001` on `orin-nano`), `TTS_URL` (port `8880` on `orin-nano`), `RAG_URL` (port `8002` on `agx-orin`), and `MAPPER_URL` (port `8003` on `orin-nano`).
+Additional services on `orin-nano` include STT (port `8001`), TTS (port `8880`), and a mapper service (port `8003`). The `agx-orin` node also runs `raphael-rag` (port `8002`) and `qdrant` (port `6333`) for vector search.
 
-### llama-server systemd Unit (Tier-1 Example)
+### Infrastructure Profile (`profile_infra.yaml`)
 
-The Ansible playbook `tune-z170n-coder.yml` manages the Tier-1 `llama-server` service. The systemd unit template uses Jinja2 templating:
+The `profile_infra.yaml` file tracks defined vs. detected state for each node, including drift detection. Key observations:
+
+- **`agx-orin`** — currently shows drift: status is `defined: active` but `detected: unreachable`. Loaded model confirmed as `Qwen4-35B-A3B-UD-IQ4_XS` on port `8080`.
+- **`maynard-Z170N-Gaming-5`** — no drift. Running `qwen2.5-coder-7b` on port `8080`, matching defined state.
+- **`orin-nano`** — registered and active, serving as the edge gateway and router host.
+
+## 3. Deployment & Wiring
+
+### systemd Service (Tier-1 / Z170N)
+
+The Z170N coder server is managed via an Ansible playbook (`tune-z170n-coder.yml`) that deploys a systemd unit:
 
 ```ini
 [Service]
@@ -72,32 +83,26 @@ ExecStart={{ llama_bin }} \
   --alias qwen2.5-coder-14b
 Restart=always
 RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `--ctx-size` sets context window (24,576 tokens per the homelab-iac README), `--cache-type-k q8_0` and `--cache-type-v q8_0` use 8-bit quantized KV cache to save VRAM, `-fa on` enables Flash Attention, and `--parallel 1` limits concurrent requests to one.
+Key flags explained:
 
-### Infrastructure Profile (`profile_infra.yaml`)
+- **`--n-gpu-layers 99`** — offload all layers to GPU (the 1080 Ti has 11 GB VRAM).
+- **`--ctx-size`** — context window size (24,576 tokens per the homelab-iac README).
+- **`--cache-type-k q8_0` / `--cache-type-v q8_0`** — quantized KV cache to reduce VRAM usage.
+- **`-fa on`** — enable Flash Attention for faster inference.
+- **`--parallel 1`** — single concurrent request (VRAM-constrained).
+- **`--jinja`** — use Jinja2 chat template for proper message formatting.
+- **`Restart=always` / `RestartSec=5`** — auto-restart on crash with 5-second cooldown.
 
-The profile tracks defined vs. detected state for drift monitoring. Current status:
+The playbook uses a handler (`Restart llama-server`) that triggers `daemon_reload` and `state: restarted` whenever the unit file changes.
 
-| Node | Role | Drift | Loaded Model |
-|------|------|-------|--------------|
-| `orin-nano` | Tier-0 triage | — | Qwen2.5-3B-Instruct |
-| `maynard-Z170N-Gaming-5` | Tier-1 tactician | none | qwen2.5-coder-7b |
-| `agx-orin` | Tier-2 strategist | present | Qwen4-35B-A3B-UD-IQ4_XS |
+### Port Map
 
-`agx-orin` shows drift (defined: `active`, detected: `unreachable`), indicating the node is currently offline or unreachable from the discovery scanner.
-
-## 3. Deployment & Wiring
-
-### Ports & Endpoints
-
-| Service | Host | Port |
-|---------|------|------|
-| Tier-0 llama-server | `orin-nano` | `8085` |
-| Tier-1 llama-server | `maynard-Z170N-Gaming-5` | `8080` |
-| Tier-2 llama-server | `agx-orin` | `8080` |
-| Vision (on-demand) | `agx-orin` | `8
+| Host | Port | Service
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 11:22 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 12:08 AM EST.*
