@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-15 07:10 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `17/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-15 07:12 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `18/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -50,4 +50,4 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Ansible Deployment & Operational Runbooks | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) | 2026-12-15 05:31 PM EST |
+| Ansible Deployment & Operational Runbooks | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) | 2026-12-15 07:12 PM EST |
