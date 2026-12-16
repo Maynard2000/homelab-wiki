@@ -35,9 +35,9 @@ Each `.home` name also has a corresponding `.maynard-homelab.dev` alias (e.g., `
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by hostname:
+Caddy runs as a Docker container. Its `Caddyfile` is deployed to `/opt/infra/caddy/Caddyfile` by the playbook and defines routing rules:
 
-| Virtual Host | Proxied To | Auth |
+| Domain | Backend | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
 | `jellyfin.home` | `family-apps.home:8096` | None |
@@ -45,24 +45,26 @@ Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is the only one gated by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The catch-all `:80` block also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`. Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7` / `9`) clients. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged `rpi` and excluded from PXE boot. Non-RPi clients receive `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI) from `192.168.1.2`.
-- **`05-raphael-dns.conf`** — Adds a static DNS override: `address=/raphael.home/192.168.1.2`.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) via `dhcp-mac` sets. Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from TFTP root `/opt/infra/pxe`.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry as a belt-and-suspenders DNS override.
 
-### Autossh Tunnels
+### Autossh Tunnel
 
-A systemd-managed autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs as user `maynard` and is the reason `raphael.home` proxies to `host.docker.internal:8090` rather than a LAN address.
+An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection from the Pi-hole host to ai-master, forwarding local port `8090` to the Raphael web runner. The tunnel runs under the `maynard` user account.
 
 ## 3. Deployment & Wiring
 
 ### Ansible Playbook
 
-The entire stack is provisioned by `pihole.yml`, targeting `hosts: pihole` with `become: true`. Key variables:
+The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. It loads secrets from `../vars/secrets.yml`.
+
+**Key variables:**
 
 | Variable | Value |
 |---|---|
@@ -71,37 +73,38 @@ The entire stack is provisioned by `pihole.yml`, targeting `hosts: pihole` with 
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-### Package Installation
+**Task sequence:**
 
-The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
-
-### Directory Structure
-
-The playbook creates `/opt/infra/` and subdirectories (`/opt/infra/caddy`, `/opt/infra/caddy/data`) owned by `maynard:maynard` with mode `0755`. The `Caddyfile` is deployed to `/opt/infra/caddy/Caddyfile` with mode `0644`.
-
-### Task Flow
-
-1. **Install packages** — `apt` with cache refresh (3600s TTL).
+1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale` via apt.
 2. **Enable dnsmasq drop-ins** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
 3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Deploy dnsmasq drop-ins** — Copy `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`; notify handler restarts `pihole-FTL`.
-5. **Create directory structure** — `/opt/infra/` tree owned by `maynard`.
-6. **Deploy Caddyfile** — Written to `/opt/infra/caddy/Caddyfile`.
-7. **Configure autossh tunnel** — Systemd service for `raphael-tunnel` on port `8090`.
+4. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
+5. **Create directory structure** — Ensures `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data` exist with correct ownership (`maynard`).
+6. **Deploy Caddyfile** — Writes the full routing config to `/opt/infra/caddy/Caddyfile`.
 
-### Ports Summary
+### Ports & Services
 
 | Service | Port | Protocol |
 |---|---|---|
-| Pi-hole DNS | `53` | TCP/UDP |
-| Caddy (HTTP) | `80` | TCP |
-| Pi-hole admin | `8080` | TCP |
-| Raphael tunnel | `8090` | TCP |
+| Pi-hole DNS | `53` | UDP/TCP |
+| Caddy reverse proxy | `80` | HTTP |
+| Pi-hole web UI | `8080` | HTTP |
+| Raphael tunnel | `8090` | HTTP (SSH fwd) |
 | TFTP (PXE) | `69` | UDP |
 
-### Secrets
+### Infrastructure Profile
 
-Sensitive values (`raphael_auth_user`, `raphael_auth_hash`) are loaded from `../
+The `profile_infra.yaml` file registers the Pi-hole node's services and roles. The wiki planner watches for changes to `pihole`, `caddy`, `tailscale`, and `profile_infra.yaml` to trigger documentation updates.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 11:24 AM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Plain-English Definition |
+|---|---|
+| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple, connectionless protocol used to deliver boot files
+
+---
+*Curated by Raphael from Git + RAG on 2026-12-16 12:09 PM EST.*
