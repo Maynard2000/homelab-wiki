@@ -24,66 +24,62 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file via `python-dotenv`. Key environment variables:
 
 | Variable | Default / Value | Purpose |
-|----------|----------------|---------|
-| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+|----------|-----------------|---------|
+| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` | Tier-2 GGUF path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
-| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | Tier-2 model path |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M` | Tier-0 GGUF path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `qdrant` (port 6333), `raphael-rag` (port 8002), and `llama-server` (port 8080). The `inventory.json` file provides machine-discovered facts (OS, RAM, GPU, MAC address, last-seen timestamp) that feed into drift detection.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `llama-server` (port 8080), `raphael-rag` (port 8002), and `qdrant` (port 6333). The `inventory.json` provides machine-observed reality — hardware specs, OS, IP, and online status — refreshed by discovery.
 
-The `orin-nano` node also hosts auxiliary services beyond inference:
-
-- **STT** (speech-to-text) on port 8001
-- **TTS** (text-to-speech) on port 8880
-- **Mapper** (network topology) on port 8003
-- **Router** on port 8085
-
-An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional inference endpoints, allowing the architecture to scale horizontally without code changes.
+An extension mechanism exists via `EXTRA_LLM_NODES`: a JSON-encoded environment variable that lets you register additional inference endpoints at runtime without editing config. Each entry needs an `id` and `url` key.
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Service Ports
+
+Each GPU node runs `llama-server` (the llama.cpp HTTP server) on port **8080** by default. The Tier-0 node additionally exposes a router on port **8085**, speech-to-text on **8001**, text-to-speech on **8880**, and the mapper service on **8003**.
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
-| `orin-nano` | Router (Tier-0) | 8085 | — |
+| `orin-nano` | llama-server (Tier-0) | 8080 | llama-server.service |
+| `orin-nano` | Router | 8085 | — |
 | `orin-nano` | STT | 8001 | — |
 | `orin-nano` | TTS | 8880 | — |
 | `orin-nano` | Mapper | 8003 | — |
-| `maynard-Z170N` | llama-server (Tier-1) | 8080 | `llama-server.service` |
+| `maynard-Z170N` | llama-server (Tier-1) | 8080 | llama-server.service |
+| `agx-orin` | llama-server (Tier-2) | 8080 | llama-server.service |
+| `agx-orin` | raphael-rag | 8002 | raphael-rag.service |
+| `agx-orin` | Qdrant | 6333 | qdrant.service |
 
-All inference backends expose an OpenAI-compatible `/v1/chat/completions` API, so `lab-runner` can treat them interchangeably via the `API_URL` pattern.
+### Systemd Units
 
-### Systemd & Init
+All three GPU nodes use **systemd** as their init system. Each inference backend runs as a dedicated systemd service (`llama-server.service`), ensuring models load at boot and restart on failure. The `agx-orin` additionally runs `raphael-rag.service` and `qdrant.service` as enabled units.
 
-All three GPU nodes use **systemd** as their init system. Services are declared `enabled` in `profile_infra.yaml`, meaning they start on boot. The `maynard-Z170N-Gaming-5` runs bare-metal (no Docker), while `orin-nano` and `agx-orin` have Docker available but run inference services natively via systemd units.
+### Drift & Status
 
-### Drift Detection
-
-The `profile_infra.yaml` tracks three states per node: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work). Drift is flagged when detected state diverges from defined state. Currently, `agx-orin` shows drift (`defined: active`, `detected: unreachable`), meaning the node is offline or unreachable on the network. `maynard-Z170N-Gaming-5` shows no drift — its detected model (`qwen2.5-coder-7b` on port 8080) matches its defined configuration.
+`profile_infra.yaml` tracks three states per node: **defined** (operator intent), **detected** (observed reality), and **future** (planned). Drift is flagged when defined and detected diverge. Currently `agx-orin` shows drift — it is defined as active but detected as unreachable (last seen offline). `maynard-Z170N` and `orin-nano` show no drift.
 
 ### Playbooks & IaC
 
-The `homelab-iac` repository contains `profile_infra.yaml` as the authoritative intent file. The `lab-runner` codebase reads from `inventory.json` (auto-discovered) and `config.py` (operator-authored). The wiki planner (`_wiki_planner.py`) references these files to generate and curate documentation, ensuring the wiki stays in sync with infrastructure changes.
+The `homelab-iac` repository holds `profile_infra.yaml` and `inventory.json`. The `lab-runner` tools (including `_wiki_planner.py`) reference these files to plan wiki updates and service discovery. The wiki planner watches `config.py`, `profile_infra.yaml`, and `README.md` for changes, triggering RAG queries to keep documentation in sync with infrastructure state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |------|--------------------------|
-| **VRAM** | Video RAM — dedicated memory on a GPU used to load model weights. Limited capacity forces model size choices. |
-| **GGUF** | A file format for storing quantized (compressed) large language models, used by llama.cpp and llama-server. |
-| **IaC** | Infrastructure as Code — declaring server configuration in version-controlled files rather than manual setup. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt to improve accuracy. |
-| **STT** | Speech-to-Text — converting audio input into written text. |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **Q
+| **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during inference. |
+| **GGUF** | A file format for storing quantized large language models, used by llama.cpp. |
+| **IaC** | Infrastructure as Code — managing servers and services through declarative config files rather than manual setup. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt to ground model output. |
+| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
+| **llama-server** | The HTTP server built into llama.cpp that serves GGUF models via an OpenAI-compatible API. |
+| **Drift** | A mismatch between what is *defined* (intended state) and what is *detected* (actual observed state) on a node. |
+| **Control plane** | The orchestration layer (`lab-runner`) that decides which tier handles a request, without running inference itself. |
+| **Unified memory** | Memory architecture (used by Jetson
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 12:47 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 01:35 AM EST.*
