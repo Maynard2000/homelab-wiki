@@ -30,11 +30,11 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` DRY — a single source of truth for IPs, RAM, OS image, init system, and Docker availability.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions directly in the manifest.
 
 | Spec | Source Template |
 |---|---|
-| Model / hardware | `${INVENTORY.worker-01.hardware}` |
+| Model / Hardware | `${INVENTORY.worker-01.hardware}` |
 | Memory (GB) | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init system | `${INVENTORY.worker-01.init}` |
@@ -44,82 +44,78 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 | Field | Template |
 |---|---|
-| IP address | `${INVENTORY.worker-01.ip}` |
-| SSH port | `${INVENTORY.worker-01.ssh_port}` |
+| IP Address | `${INVENTORY.worker-01.ip}` |
+| SSH Port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Registration State
+### Roles
 
-The node is marked `registered: false` in `profile_infra.yaml`. This means it has not yet been onboarded into the active discovery loop — consistent with its `unreachable` detected status. Contrast this with nodes like `maynard-Z170N-Gaming-5` and `orin-nano`, which are `registered: true` and show `drift: none` or clean detection.
+| State | Roles |
+|---|---|
+| Defined | `diskless-alpine-worker` |
+| Detected | *(none)* |
+| Future | `seaweedfs-volume` |
 
-### Role Roadmap
-
-| Phase | Role | Notes |
-|---|---|---|
-| Defined (now) | diskless-alpine-worker | Stateless compute |
-| Future (planned) | seaweedfs-volume | S3-compatible storage |
-
-The `future` role is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents operator intent for a later phase, not a current requirement.
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. Only `defined` vs. `detected` drives drift reporting.
 
 ### Services
 
-The node has an empty service manifest across all three states:
-
-- **Defined:** `[]` — no services declared
-- **Detected:** `[]` — nothing observed (node unreachable)
-- **Future:** `[]` — no planned services yet
-
-This is expected for a diskless worker. When the `seaweedfs-volume` role is activated, service entries (likely a `seaweed-fuse` or `seaweed-volume` systemd unit with a dedicated port) will be added to the `future` block first, then promoted to `defined`.
+No services are defined, detected, or planned in the current manifest. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. This contrasts with nodes like `agx-orin` (which runs `qdrant`, `raphael-rag`, and `llama-server`) or `maynard-Z170N-Gaming-5` (which runs `llama-server` on port 8080).
 
 ---
 
 ## Deployment & Wiring
 
-### Network Boot & Diskless Operation
+### Registration Status
 
-As a diskless Alpine node, `worker-01` relies on network boot (PXE/iPXE) to load its kernel and initramfs into RAM. The `init` and `docker` fields in the inventory template will specify whether the node uses OpenRC (Alpine default) or a Docker-in-Docker setup for containerized workloads.
+The node is **not registered** (`registered: false`). This means it has not yet been onboarded into the cluster's active discovery and management loop. Registration would typically involve:
 
-### Bringing the Node Online
+1. Adding the node's SSH key to the cluster's authorized-keys set.
+2. Ensuring the node's IP and SSH port are resolvable from the control plane.
+3. Confirming the node appears in `inventory.json` with valid endpoint data.
 
-To resolve the current drift (`defined: active` vs. `detected: unreachable`):
+### Telemetry & Discovery
 
-1. **Verify physical/network connectivity** — confirm the node is powered and has a valid DHCP/PXE lease.
-2. **Set `registered: true`** in `profile_infra.yaml` once the node is reachable, so discovery can begin polling it.
-3. **Run discovery** — the telemetry pipeline (`lab-runner/telemetry_payload.py`) will pick up the node's role badge (`WORKER`) and expected services from the merged metadata. The `_merged_meta()` function reads `inventory.json` and overlays service definitions, building the topology JSON used by dashboards.
-4. **Confirm role detection** — after successful boot, the detected roles should populate with `diskless-alpine-worker`.
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node metadata and merges it with live telemetry. For `worker-01`, the default metadata payload assigns:
 
-### Telemetry Integration
+- **Role badge:** `WORKER`
+- **Purpose:** `Cluster node.`
+- **Expected services:** *(empty list)*
 
-The telemetry collector (`telemetry_payload.py`) assigns a default role badge of `WORKER` and purpose string `"Cluster node."` for any node not explicitly overridden. It iterates over `services.defined` entries, extracting unit names or service names (skipping unresolved templates starting with `${`), and appends them to `expected_services`. For `worker-01`, this list is currently empty — no services to track.
+The telemetry collector iterates over `services.defined` entries, extracting unit names or service names to build the expected-services list. Since `worker-01` has no defined services, the expected list remains empty.
 
-### Playbook & IaC Path
+### Drift Resolution
 
-All configuration changes for `worker-01` flow through:
+Drift is currently **present** because the node is defined as `active` but detected as `unreachable`. To resolve:
 
-- **`~/homelab-iac/inventory.json`** — hardware specs, IP, RAM, OS
-- **`~/homelab-iac/profile_infra.yaml`** — roles, services, status semantics
-- **Ansible playbooks** (in the `iac_repo`) — for provisioning, service deployment, and drift remediation
+1. **Verify network connectivity** — confirm the node is powered on and reachable at its templated IP address.
+2. **Check PXE/boot infrastructure** — as a diskless node, it depends on network boot. Ensure the PXE server, DHCP, and TFTP services are operational.
+3. **Re-run discovery** — once reachable, the discovery process should detect the `diskless-alpine-worker` role and update `detected` status to `active`, clearing drift.
 
-The `schema_version: '1.0'` and `inventory_snapshot` timestamp (`2026-12-03T13:50:21Z`) in `profile_infra.yaml` ensure reproducibility. Any update to `worker-01`'s inventory values should be committed to `inventory.json` and re-rendered into the profile.
+### Planned Expansion: SeaweedFS
+
+The `future` role `seaweedfs-volume` suggests the node will eventually host SeaweedFS volume server instances. When activated, this would require:
+
+- Defining a `seaweedfs-filer` or `seaweedfs-volume` service entry in `profile_infra.yaml` with appropriate port, unit name, and state.
+- Ensuring sufficient RAM for SeaweedFS's in-memory metadata structures (critical for diskless operation).
+- Configuring replication with other cluster nodes to avoid data loss on reboot.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
-| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a standard for distributed storage. |
-| **IaC** | Infrastructure as Code — managing servers and networks through machine-readable config files rather than manual setup. |
-| **DRY** | Don't Repeat Yourself — a design principle meaning each piece of knowledge should have a single authoritative source. |
-| **Drift** | The mismatch between what's *defined* (intended state) and what's *detected* (actual observed state) on a node. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.homelab.local`). |
-| **DHCP** | Dynamic Host Configuration Protocol — the network protocol that assigns IP addresses to devices automatically. |
-| **Initramfs** | Initial RAM filesystem — a temporary root filesystem loaded into memory during boot, used by diskless nodes. |
-| **OpenRC** | Alpine Linux's default init system — manages services and boot processes without systemd. |
-| **SeaweedFS** | An open-source distributed file system providing S3-compatible object storage with horizontal scaling. |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation formed from the initial letters of a phrase (e.g., PXE, IaC). |
-| **Telemetry
+| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network rather than a local disk. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.homelab.local`) that uniquely identifies a node on the network. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a de facto standard for S3-compatible storage systems like SeaweedFS. |
+| **Drift** | The discrepancy between `defined` (operator intent) and `detected` (machine reality) states. Drift signals that a node is not matching its expected configuration. |
+| **TFTP** | Trivial File Transfer Protocol — a simple protocol used by PXE to download boot files to diskless clients. |
+| **SeaweedFS** | An open-source, horizontally-scalable distributed storage system providing S3-compatible object storage and a POSIX-like file system. |
+| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **RAM** | Random Access Memory — volatile memory; in diskless setups, the entire OS and workloads run from RAM. |
+| **SSH** | Secure Shell — a cryptographic network protocol for remote terminal access to a machine. |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation formed from the initial letters of a phrase (e.g., PXE, SSH, IaC). |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 10:54 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 12:34 AM EST.*
