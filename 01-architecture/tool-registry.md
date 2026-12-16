@@ -19,79 +19,93 @@ The routing side is intentionally minimal—no external dependencies beyond `url
 | CODE | `@14b`, `@tactician`, tool lookups, git ops | 14B-class model |
 | STRATEGY | `@32b`, `@35b`, `@strategist`, `@think`, prompts ≥601 chars | 32B+ model |
 
-### Routing Decision Layers (in order)
+### Routing Decision Flow
 
-1. **Explicit `@mention` override** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-2. **Strategy keyword triggers** — Words like *architect*, *refactor*, *surgery*, *multi-file*, *diagnose*, *root cause*, *strategy*, *design*, *ansible*, *playbook*, *systemd* force STRATEGY.
-3. **Short-prompt CHAT heuristic** — If the prompt is ≤4 words and contains no known hostnames or file extensions, it's classified CHAT.
-4. **Tool keyword triggers** — Words like *hardware*, *ram*, *status*, *health*, *deploy*, *git*, *service*, *gpu*, *restart* force CODE.
-5. **LLM fallback** — The prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the local inference endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for the first matching tier keyword.
-6. **Final fallback** — If the LLM call fails or returns an unrecognised response, the strategy keyword list is re-checked; otherwise the default is CODE.
+The `classify_tier()` function evaluates in strict priority order:
+
+1. **Explicit `@mention` overrides** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
+2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` force STRATEGY.
+3. **Short-prompt CHAT heuristic** — Prompts ≤4 words with no known hostnames or file extensions default to CHAT.
+4. **Tool/CODE keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `restart`, `log` route to CODE.
+5. **LLM fallback** — If still ambiguous, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the `ROUTER_URL` endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Final fallback** — On timeout or error, strategy triggers are re-checked; otherwise defaults to CODE.
 
 ## Configuration & Components
 
 ### Router Triage Configuration
 
-The triage module reads its inference endpoint from `config.ROUTER_URL` and communicates via a standard OpenAI-compatible `/chat/completions` endpoint. Key parameters:
+The triage module imports `ROUTER_URL` from a `config` module, pointing to the local inference server's OpenAI-compatible `/chat/completions` endpoint. The system prompt (`TRIAGE_SYSTEM`) instructs the model to reply with exactly one word: CHAT, CODE, or STRATEGY.
 
-| Parameter | Value | Purpose |
-|-----------|-------|---------|
-| Model | `qwen2.5-3b-instruct` | Lightweight local classifier |
-| `max_tokens` | 6 | Only needs one word back |
-| `temperature` | 0.0 | Deterministic classification |
-| Timeout | 2.5 s | Hard cap on triage latency |
-| Prompt truncation | 500 chars | Keeps payload small |
-
-The system prompt instructs the model to reply with **only one word**: `CHAT`, `CODE`, or `STRATEGY`. The parser scans the response for the first matching tier string, making it resilient to minor formatting noise.
+Key design choices:
+- **No external dependencies** — Uses only `json` and `urllib.request` from the standard library.
+- **Truncation guard** — Prompts are capped at 500 characters for the LLM call to bound latency.
+- **Deterministic fallback** — `temperature: 0.0` ensures reproducible classification.
 
 ### Kanban Tool Modules
 
-Each module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions that AI agents call after routing. These cover the full operational surface: file CRUD, git workflows, root-cause analysis, trace inspection, domain verification, replay gating, state locking, architecture decisions, contract management, and heartbeat monitoring.
+Each tool module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions the AI agents call post-routing:
 
-### Deployed Raphael Services
+| Module | Purpose |
+|--------|---------|
+| `file_ops.py` | Read, write, list, delete files |
+| `git_ops.py` | Clone, commit, push, diff operations |
+| `rca_ops.py` | Root-cause analysis workflows |
+| `trace_ops.py` | Trace capture and inspection |
+| `dom_verify.py` | Domain/URL verification |
+| `replay_gate.py` | Replay attack gating |
+| `state_lock.py` | Concurrency state locking |
+| `architect_ops.py` | Architecture planning ops |
+| `contract_ops.py` | Contract validation |
+| `heartbeat_ops.py` | Service heartbeat monitoring |
 
-The homelab runs several Raphael-branded services deployed via Ansible playbooks:
+### Known Host Targets
 
-| Service | Host | Port | Install Path |
-|---------|------|------|--------------|
-| Raphael AST Mapper | `orin-nano` | 8003 | `/opt/raphael-mapper` |
-| Raphael TTS Server | `thinkpad-p53` | — | `/opt/raphael-tts` |
-
-The **Raphael AST Mapper** (`deploy_mapper.yml`) runs as a systemd service under a dedicated `raphael` system user (nologin shell, no home directory). It uses a Python virtual environment at `/opt/raphael-mapper/venv` and listens on port **8003**.
-
-The **Raphael TTS Server** (`deploy_raphael_tts_ubuntu.yml`) deploys on the Ubuntu compute node (default target: `thinkpad-p53`). It installs system dependencies including `ffmpeg`, `yt-dlp`, `espeak-ng`, `python3-venv`, and `python3-pip`. It uses the **Piper** TTS engine with the `en_US-amy-medium` voice model, downloaded from Hugging Face as ONNX weights and a companion JSON config. The Piper installation lives at `/opt/piper`, and the TTS pipeline at `/opt/raphael-tts`.
+The triage recognizes these hostnames as CODE-tier indicators: `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, `all`. File extensions `.py`, `.yml`, `.md`, `.json`, `.js`, `.html` also trigger CODE routing.
 
 ## Deployment & Wiring
 
+### Ports & Services
+
+| Service | Host | Port |
+|---------|------|------|
+| Raphael AST Mapper | `orin-nano` | 8003 |
+| Raphael TTS Server | `thinkpad-p53` | (default) |
+
 ### Ansible Playbooks
 
-All Raphael services are deployed via Ansible playbooks in `homelab-iac/`:
+**`deploy_mapper.yml`** deploys the Raphael AST Repo & Web Contract Mapper to `orin-nano`:
+- Creates a system user `raphael` with `/usr/sbin/nologin` shell.
+- Installs to `/opt/raphael-mapper` with a Python virtual environment.
+- Runs as systemd service `raphael-mapper` on port 8003.
 
-- **`deploy_mapper.yml`** — Targets `orin-nano`. Creates the `raphael` system user, sets up `/opt/raphael-mapper` with a venv, installs Python dependencies, and configures a systemd unit (`raphael-mapper.service`) on port 8003.
-- **`deploy_raphael_tts_ubuntu.yml`** — Targets `thinkpad-p53` (configurable via `target_worker` variable). Installs apt dependencies, downloads the Piper voice model via base64-encoded URLs, and sets up the TTS pipeline.
-- **`deploy_ai_master.yml`** — Deploys the AI master service with a systemd unit file.
+**`deploy_raphael_tts_ubuntu.yml`** deploys the TTS pipeline to the Ubuntu compute node (defaults to `thinkpad-p53`):
+- Installs system dependencies: `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`.
+- Sets up Piper TTS with voice model `en_US-amy-medium` (ONNX format).
+- Installs to `/opt/raphael-tts` with Piper at `/opt/piper`.
 
-### Port Map
-
-| Service | Port | Protocol |
-|---------|------|----------|
-| Raphael AST Mapper | 8003 | HTTP |
-| Router Triage (inference) | via `ROUTER_URL` | HTTP (local) |
-
-### Systemd Integration
-
-Services run under dedicated system users with `nologin` shells. The `raphael-mapper` service user is created with `create_home: false` and `system: true`, following homelab security conventions. Each service has its own systemd unit file deployed by the corresponding Ansible playbook.
+**`deploy_ai_master.yml`** handles systemd unit deployment for the AI master service.
 
 ### Guardrails Summary
 
-The registry enforces guardrails at multiple levels:
+- **No prompt exceeds the triage layer** — every request passes through `classify_tier()` before reaching any model.
+- **Tool modules are post-routing only** — agents cannot invoke tools before tier assignment.
+- **State locking** (`state_lock.py`) prevents concurrent conflicting operations.
+- **Replay gating** (`replay_gate.py`) blocks duplicate or replayed requests.
+- **Contract operations** (`contract_ops.py`) validate that agent outputs conform to expected schemas before execution.
 
-- **Routing guardrails** — Explicit `@mention` overrides prevent misclassification. The 601-character threshold auto-escalates long prompts to STRATEGY.
-- **Latency guardrails** — The 2.5-second timeout and 500-character truncation ensure triage never becomes a bottleneck.
-- **Fallback guardrails** — If the LLM classifier fails, the system falls back to keyword matching, then defaults to CODE (the safest middle tier).
-- **Tool-level guardrails** — Modules like `replay_gate.py` and `state_lock.py` prevent duplicate or conflicting operations at the execution layer.
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-## Learning Corner: Acronyms (TLAs)
+| Term | Definition |
+|------|------------|
+| **TTS** | Text-to-Speech — converting written text into spoken audio output |
+| **AST** | Abstract Syntax Tree — a tree representation of code structure used for analysis |
+| **RCA** | Root Cause Analysis — systematic process for identifying the origin of faults |
+| **LLM** | Large Language Model — AI model capable of understanding and generating text |
+| **ONNX** | Open Neural Network Exchange — open format for representing machine learning models |
+| **RAG** | Retrieval-Augmented Generation — technique combining search with generation |
+| **JSON** | JavaScript Object Notation — lightweight data-interchange format |
+| **URL** | Uniform Resource Locator — address of a resource on the web |
+| **API** | Application Programming Interface — set of
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 06:09 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 06:53 AM EST.*
