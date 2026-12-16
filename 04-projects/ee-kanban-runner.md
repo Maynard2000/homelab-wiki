@@ -24,49 +24,44 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 **Staging & Runtime Plane** (`sandbox.home:8095`) receives project artifacts over SSH (`tar --exclude=.git`) into `/mnt/ssd/ee-sandbox/<PROJECT_ID>` and serves live prototypes on port `8095`.
 
-**Ingress & Split-DNS** (`pihole.home`) handles `http://kanban.home` with a `302` redirect to `https://maynard-homelab.dev`, using Cloudflare DNS-01 wildcard TLS in Caddy.
+**Ingress & Split-DNS** (`pihole.home`) handles `http://kanban.home` with a `302` redirect to `https://maynard-homelab.dev`, using Cloudflare DNS-01 wildcard TLS managed in Caddy.
 
 ## Configuration & Components
 
 ### Key Features & API Endpoints
 
-| Feature | Endpoint | Purpose |
+| Feature | Endpoint | Action |
 |---|---|---|
-| Project list | `GET /api/projects` | Active projects + archives |
-| Archive snapshot | `POST /api/project/archive` | Snapshot tasks, artifacts, Git |
-| Restore | `POST /api/project/restore` | Restore from archive |
-| Delete archive | `POST /api/project/archive/delete` | Remove snapshot |
-| Deploy sandbox | `POST /api/project/deploy-sandbox` | Sync to `sandbox.home` |
+| List Projects | `GET /api/projects` | Active + archived snapshots |
+| Archive Project | `POST /api/project/archive` | Snapshot to `archive/` |
+| Restore Project | `POST /api/project/restore` | Restore to workspace |
+| Delete Archive | `POST /api/project/archive/delete` | Permanent removal |
+| Deploy Sandbox | `POST /api/project/deploy-sandbox` | Sync to `sandbox.home` |
 
-### Multi-Project & Archive Manager
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls them back into the active workspace. Archives can be permanently deleted when no longer needed.
 
-The **📁 Projects & Archives** panel provides full lifecycle management. Archiving snapshots tasks, artifacts, and the per-project Git repo into `archive/<ID>_<TS>/`. Restoring pulls those artifacts back into the active workspace. Deletion is permanent.
+**Real-Time Live Preview** (`🖥️ Live Preview`) is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during the atomic dev decomposition phase.
 
-### Real-Time Live Preview
+**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` via the deploy endpoint and restarts the detached preview HTTP server on `:8095`, enabling remote staging and validation of prototypes outside the control plane.
 
-The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during the atomic dev decomposition phase.
+### Persistent Storage Layout
 
-### Sandbox Deployment
+All stateful data resides on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. Artifacts are transferred via SSH using `tar --exclude=.git` to keep the staging area clean of version control metadata.
+| Path | Contents |
+|---|---|
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runner configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
-### Hardware Telemetry Integration
-
-The `lab-runner/metrics_ring.py` module collects GPU load, power draw (via INA3221 I²C sensors), and thermal zone temperatures from the execution plane. It reads from `/sys/devices/gpu.0/load`, `/sys/class/drm/card*/gt_cur_freq_mhz`, and `/sys/class/thermal/thermal_zone*/temp`, providing real-time hardware health context during AI-driven test runs.
+On the sandbox plane, artifacts land at `/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Service Management
 
-| Service | Port | Host |
-|---|---|---|
-| Kanban board + API | `8088` | `infra-pi-01.home` |
-| Sandbox preview | `8095` | `sandbox.home` |
-| DNS + TLS ingress | `443` | `pihole.home` |
-
-### Persistence Model
-
-`infra-pi-01` boots diskless via Alpine PXE. The `apkovl` overlay archive (`infra-pi-01.apkovl.tar.gz`) is served by `pihole.home` and contains the OpenRC service definition for `ee-kanban`. All mutable state lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`, surviving reboots and PXE re-imaging.
+The control plane runs as an **OpenRC** service named `ee-kanban` on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime dependencies are baked into the `apkovl` overlay archive (`infra-pi-01.apkovl.tar.gz`) hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without manual intervention.
 
 ### Deploying Updates
 
@@ -76,42 +71,38 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the application code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the `apkovl` overlay reflects any service definition changes.
+This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner` and restarting the OpenRC service.
 
-### Sandbox SSH Wiring
+### Port & DNS Summary
 
-The control plane SSHes into `sandbox.home` to push tarballs. The sandbox extracts into `/mnt/ssd/ee-sandbox/<PROJECT_ID>` and runs a detached HTTP server on `:8095`. No persistent session is required — each deploy is idempotent and replaces the prior artifact set.
+| Service | Port | DNS Name |
+|---|---|---|
+| Kanban Control | `8088` | `kanban.home` → `maynard-homelab.dev` |
+| Sandbox Preview | `8095` | `sandbox.home` |
+| DNS / TLS | `53` / `443` | `pihole.home` |
 
-### DNS & TLS Flow
-
-1. User hits `http://kanban.home` → Pi-hole resolves via split-DNS.
-2. Caddy issues a `302` redirect to `https://maynard-homelab.dev`.
-3. Cloudflare DNS-01 challenge provisions the wildcard TLS certificate.
-4. Traffic routes to `infra-pi-01.home:8088` internally.
+TLS termination uses a Cloudflare DNS-01 wildcard certificate managed by Caddy, so no inbound port forwarding is required for external access.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — first hardware build phase to verify design intent |
-| **DVT** | Design Validation Test — second phase confirming manufacturability |
-| **PVT** | Production Validation Test — final phase validating production-line readiness |
-| **Kanban** | Visual workflow board with columns representing task states |
-| **LLM** | Large Language Model — AI model used for architectural reasoning and code generation |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
+| **DVT** | Design Validation Test — mid-phase testing with production-intent designs |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
+| **Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) |
+| **LLM** | Large Language Model — AI model used for code generation and task decomposition |
 | **OpenRC** | Lightweight init system used by Alpine Linux for service management |
 | **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **apkovl** | Alpine Package Overlay — tarball preserving packages/config across PXE boots |
-| **mSATA** | Mini-SATA form factor SSD connected via USB bridge |
-| **IaC** | Infrastructure as Code — managing servers through declarative config files |
-| **Ansible** | Automation tool that pushes config and code to remote hosts via SSH |
-| **DNS-01** | ACME challenge type proving domain ownership via DNS TXT record |
-| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
-| **Caddy** | Web server with automatic HTTPS and reverse-proxy capabilities |
-| **Pi-hole** | Network-level ad blocker doubling as DNS server for split-horizon resolution |
-| **Split-DNS** | Returning different DNS answers based on query source (internal vs. external) |
-| **INA3221** | I²C power monitor chip measuring voltage/current on hardware rails |
-| **srcdoc** | HTML iframe attribute embedding content directly without a separate URL |
-| **I²C** | Inter-Integrated Circuit — two
+| **apkovl** | Alpine Package Overlay — compressed archive preserving packages and configs across reboots |
+| **mSATA** | Mini-SATA SSD form factor, used here on USB for persistent storage |
+| **DNS-01** | DNS-based domain validation method for issuing TLS certificates |
+| **TLS** | Transport Layer Security — encryption protocol for HTTPS connections |
+| **IaC** | Infrastructure as Code — managing servers via declarative configs (e.g., Ansible) |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer |
+| **srcdoc** | HTML iframe attribute for embedding inline HTML content directly |
+| **API** | Application Programming Interface — HTTP endpoints for programmatic interaction |
+| **TDD** | Test-Driven Development — writing tests before (or alongside) implementation code |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 10:56 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 12:37 AM EST.*
