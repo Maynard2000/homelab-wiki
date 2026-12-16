@@ -23,98 +23,78 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 ### Inventory & Connection Rules
 
-The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be set to `ssh` — never `local` — when targeting remote nodes. A stale `host_vars` override file once silently forced `ansible_connection: local`, causing playbooks to execute on `ai-master` instead of the intended target.
+The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be set to `ssh` — never `local` — when targeting remote nodes. A stale `host_vars` override file once silently forced playbooks to execute on `ai-master` instead of the intended target.
 
-**Verified connection pattern:**
+**Verified node connection summary:**
 
-```bash
-ansible -i inventory.ini <group> -m ping
-```
-
-Always run this before executing any new or staging playbook.
-
-### SSH Key Management
-
-The homelab uses a dedicated Ed25519 key (`~/.ssh/id_ed25519_homelab`) for Ansible SSH connections. When a node's IP changes, remove the stale host key entry:
-
-```bash
-ssh-keygen -f ~/.ssh/known_hosts -R <ip>
-```
-
-Then verify via `discover_nodes` (updating `inventory.json`) and commit with `git_sync`.
-
-### Node-Specific Constraints
-
-| Node | OS / Init | Key Constraint |
+| Node | OS / Arch | Connection |
 |---|---|---|
-| `sandbox-pi` (`192.168.1.99`) | ARM64 Linux | Verify images support `linux/arm64` |
-| `appliance-pi` (`192.168.1.167`) | Alpine (OpenRC) | Use `community.general.apk`, no systemd |
-| `infra-pi-01.home` (`:8088`) | Alpine (OpenRC) | Diskless; `apkovl` overlay on `pihole.home` |
+| `ai-master` (`192.168.1.102`) | Control node | Local (Ansible host) |
+| `sandbox-pi` (`192.168.1.99`) | ARM64 Raspberry Pi | SSH, `id_ed25519_homelab` |
+| `appliance-pi` (`192.168.1.167`) | Alpine (OpenRC) | SSH, `id_ed25519_homelab` |
+| `infra-pi-01.home` | Alpine diskless | SSH, OpenRC services |
 
-On `appliance-pi`, package management uses `community.general.apk` and service management uses `ansible.builtin.service` (OpenRC, not systemd). Docker containers on `sandbox-pi` must use `community.docker.docker_container` — the `ansible.builtin.docker_container` module does not exist.
+SSH keys are stored at `/home/maynard/.ssh/id_ed25519_homelab`. Passwordless `sudo` and Docker access are active on sandbox nodes. Always verify connectivity with `ansible -i inventory.ini <group> -m ping` before running new playbooks.
 
-### Reserved Ports
+### Alpine Linux Specifics
 
-Port `8080` on `sandbox-pi` (`192.168.1.99`) is occupied by an existing `python3` service. Always check `ss -tulpn` before assigning sandbox ports. The verified staging port is `8088`.
+Alpine nodes (`appliance-pi`, `infra-pi-01`) use `apk` for package management and OpenRC for service control — no `systemd`. Playbooks must use `community.general.apk` for packages and `ansible.builtin.service` for daemon management. Diskless Alpine nodes persist state via `apkovl` overlay tarballs (e.g., `infra-pi-01.apkovl.tar.gz` stored on `pihole.home`).
+
+### Docker Module Naming
+
+The correct FQCN for Docker container management is `community.docker.docker_container`. The older `ansible.builtin.docker_container` is invalid. Port mappings follow `HOST:CONTAINER` syntax.
+
+### Port Reservations
+
+Port `8080` on `sandbox-pi` (`192.168.1.99`) is occupied by an existing `python3` service. Use `8088` for sandbox staging. Always run `ss -tulpn` before assigning new ports.
 
 ## Deployment & Wiring
 
 ### EE-Kanban Dual-Instance Deployment
 
-The EE-Kanban application runs as a dual-instance setup on `infra-pi-01.home`:
+The EE-Kanban service runs two instances on `infra-pi-01.home`:
 
-| Instance | Port | Branch | Ingress |
+| Instance | Port | Branch | Workspace |
 |---|---|---|---|
-| Prod | `8088` | `main` | `kanban.home` |
-| Dev | `8089` | `develop` | `kanban-dev.home` |
+| Prod | `8088` | `main` | `/mnt/telemetry-data/kanban` |
+| Dev | `8089` | `develop` | `/mnt/telemetry-data/kanban-dev` |
 
-**Deployment commands** (from `~/homelab-iac`):
+**Deploy commands** (run from `~/homelab-iac`):
 
 ```bash
-# Deploy Prod
+# Production
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
 
-# Deploy Dev
+# Development
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
 
-# Deploy specific PR branch to Dev
+# Specific PR branch to Dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
   -e target_env=dev -e git_branch=fix/<branch>
 ```
 
-### OpenRC Service Persistence
-
-On diskless Alpine nodes, OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` stored on `pihole.home`. This ensures services survive reboots on diskless hardware.
+Ingress routes `kanban.home` → `https://maynard-homelab.dev` and `kanban-dev.home` → dev instance. OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into the `apkovl` overlay on `pihole.home`.
 
 ### Self-Healing PR Pipeline
 
-The automated RCA (Root Cause Analysis) loop operates as follows:
+The EE-Kanban worker implements an automated RCA (Root Cause Analysis) loop:
 
 1. **Escalation & Snapshot** — Tasks hitting `3/3 ESCALATED` trigger `worker.py` to classify the bug. For harness bugs, `replay_gate.snapshot_project_for_rca()` freezes project state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`.
 2. **Branch & Unit Tests** — `rca_ops.run_harness_pr_pipeline()` checks out `fix/<rca-id>`, patches the modular file, and runs `pytest -v`.
-3. **Live Dev Replay Gate** — Syncs patched code to `/opt/ee-kanban-runner-dev`, restarts services via scoped `sudoers`, loads the frozen snapshot, and verifies the failing task reaches `Done`.
-4. **Pull Request & Human Merge** — Opens a PR on GitHub via `GITHUB_TOKEN` (stored at `/mnt/telemetry-data/kanban/.github_env`, mode `0600`). Review, merge to `main`, pull on `ai-master`, and deploy `target_env=prod`.
+3. **Live Dev Replay Gate** — Syncs patched code to `/opt/ee-kanban-runner-dev`, restarts dev services via scoped `sudoers`, loads the frozen snapshot, and verifies the failing task reaches `Done`.
+4. **Pull Request & Human Merge** — Opens a PR via `GITHUB_TOKEN` (stored at `/mnt/telemetry-data/kanban/.github_env`, mode `0600`). Review on GitHub, merge to `main`, pull on `ai-master`, deploy prod.
 
-### Common Deployment Gotchas
+### Known Deployment Gotchas
 
-- **`scp -r` on git-initialized directories** fails on subsequent deploys due to read-only `.git/objects/*` files. Fix: stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
-- **`pkill -f` self-termination** — remote command strings matching the kill pattern terminate the SSH shell itself. Fix: pass a Python snippet via `stdin` that filters `int(p) != os.getpid()`.
-- **Caddy `{uri}` in Ansible `-a` strings** triggers Jinja2 template errors. Fix: use `ansible -m script` or `ansible.builtin.blockinfile` instead of inline `-a` strings.
-- **Pi-hole v6 `dns.hosts` format** — `pihole-FTL --config dns.hosts` prints unquoted bracketed items that break `json.loads()`. Fix: strip brackets, split on `,`, and write back as a proper JSON array.
+- **Diskless Alpine `HOME` issue**: OpenRC background processes fail with exit `255` because `HOME` is unset. Store deploy keys on the persistent mSATA mount and pass `-o StrictHostKeyChecking=no`.
+- **`scp -r` on git repos**: Overwriting read-only `.git/objects/*` (`0444`) fails. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
+- **`pkill -f` self-termination**: Remote `pkill -f` matches its own SSH shell. Use a Python snippet via `stdin` that filters `int(p) != os.getpid()` and launches with `start_new_session=True`.
+- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 template syntax errors occur. Use `ansible -m script` or `blockinfile` instead of inline shell strings containing `{uri}`.
+- **Pi-hole v6 `dns.hosts` format**: Output is unquoted bracketed items, not valid JSON. Strip brackets, split on `,`, and write back via `pihole-FTL --config dns.hosts '<json_array>'`.
 
-### Manual Project Porting (Prod → Dev)
+### SSH Key Rotation
 
-```bash
-ssh maynard@infra-pi-01.home \
-  "python3 /mnt/telemetry-data/kanban-dev/import_project_from_prod.py <PROJECT_ID>"
-```
-
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| Term | Definition |
-|---|---|
-| **AST** | Abstract Syntax Tree — a tree representation of code structure used for programmatic editing |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated build, test, and deploy pipelines
+If a node's host key changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 03:23 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 04:08 AM EST.*
