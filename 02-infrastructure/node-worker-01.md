@@ -30,17 +30,21 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions directly in the manifest.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions directly into the manifest.
 
 | Spec | Source Template |
 |---|---|
-| Model / Hardware | `${INVENTORY.worker-01.hardware}` |
-| Memory (GB) | `${INVENTORY.worker-01.ram_gb}` |
+| Model | `${INVENTORY.worker-01.hardware}` |
+| RAM | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
+The node is **not yet registered** (`registered: false`), meaning it has not completed onboarding into the cluster's discovery and telemetry pipeline.
+
 ### Endpoint
+
+Network access is templated through the same inventory mechanism:
 
 | Field | Template |
 |---|---|
@@ -56,49 +60,41 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Detected | *(none)* |
 | Future | `seaweedfs-volume` |
 
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. Only `defined` vs. `detected` drives drift reporting.
+The `future` role of `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. Only `defined` vs. `detected` drives drift reporting.
 
 ### Services
 
-No services are defined, detected, or planned in the current manifest. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. This contrasts with nodes like `agx-orin` (which runs `qdrant`, `raphael-rag`, and `llama-server`) or `maynard-Z170N-Gaming-5` (which runs `llama-server` on port 8080).
+No services are defined, detected, or planned in the current manifest. This is consistent with a diskless worker that accepts workloads on demand rather than running persistent daemons.
 
 ---
 
 ## Deployment & Wiring
 
-### Registration Status
+### Telemetry & Topology
 
-The node is **not registered** (`registered: false`). This means it has not yet been onboarded into the cluster's active discovery and management loop. Registration would typically involve:
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) reads `inventory.json` and builds a topology map. For each node, it merges metadata including `role_badge`, `purpose`, and `expected_services`. The default payload for a worker-class node is:
 
-1. Adding the node's SSH key to the cluster's authorized-keys set.
-2. Ensuring the node's IP and SSH port are resolvable from the control plane.
-3. Confirming the node appears in `inventory.json` with valid endpoint data.
+```python
+default(host, {
+    "role_badge": "WORKER",
+    "purpose": "Cluster node.",
+    "expected_services": []
+})
+```
 
-### Telemetry & Discovery
-
-The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node metadata and merges it with live telemetry. For `worker-01`, the default metadata payload assigns:
-
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** *(empty list)*
-
-The telemetry collector iterates over `services.defined` entries, extracting unit names or service names to build the expected-services list. Since `worker-01` has no defined services, the expected list remains empty.
+Because `worker-01` has no defined services, its `expected_services` list remains empty. The telemetry collector will flag it as unreachable if live probing fails, which is the current state.
 
 ### Drift Resolution
 
-Drift is currently **present** because the node is defined as `active` but detected as `unreachable`. To resolve:
+Drift is present because the node is defined as `active` but detected as `unreachable`. To resolve:
 
-1. **Verify network connectivity** — confirm the node is powered on and reachable at its templated IP address.
-2. **Check PXE/boot infrastructure** — as a diskless node, it depends on network boot. Ensure the PXE server, DHCP, and TFTP services are operational.
-3. **Re-run discovery** — once reachable, the discovery process should detect the `diskless-alpine-worker` role and update `detected` status to `active`, clearing drift.
+1. **Verify network connectivity** — confirm the node has a valid DHCP lease or static IP matching `${INVENTORY.worker-01.ip}`.
+2. **Complete registration** — set `registered: true` in `profile_infra.yaml` once the node is reachable and onboarded.
+3. **Re-run discovery** — the next telemetry cycle should populate `roles.detected` and `services.detected` if the node responds.
 
 ### Planned Expansion: SeaweedFS
 
-The `future` role `seaweedfs-volume` suggests the node will eventually host SeaweedFS volume server instances. When activated, this would require:
-
-- Defining a `seaweedfs-filer` or `seaweedfs-volume` service entry in `profile_infra.yaml` with appropriate port, unit name, and state.
-- Ensuring sufficient RAM for SeaweedFS's in-memory metadata structures (critical for diskless operation).
-- Configuring replication with other cluster nodes to avoid data loss on reboot.
+When the `seaweedfs-volume` future role is activated, expect new entries under `services.defined` with a SeaweedFS volume server unit and port. This would transform `worker-01` from a passive compute resource into an active participant in the cluster's distributed storage layer.
 
 ---
 
@@ -106,16 +102,16 @@ The `future` role `seaweedfs-volume` suggests the node will eventually host Seaw
 
 | Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network rather than a local disk. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.homelab.local`) that uniquely identifies a node on the network. |
-| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a de facto standard for S3-compatible storage systems like SeaweedFS. |
-| **Drift** | The discrepancy between `defined` (operator intent) and `detected` (machine reality) states. Drift signals that a node is not matching its expected configuration. |
-| **TFTP** | Trivial File Transfer Protocol — a simple protocol used by PXE to download boot files to diskless clients. |
-| **SeaweedFS** | An open-source, horizontally-scalable distributed storage system providing S3-compatible object storage and a POSIX-like file system. |
+| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network without a local OS or disk. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.lab.local`) identifying a specific host. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a de facto standard for compatible storage systems. |
+| **Drift** | A mismatch between the operator-defined desired state and the machine-observed actual state, flagged by discovery tooling. |
+| **Diskless** | A node that boots and operates entirely from RAM and network resources, with no persistent local storage. |
+| **SeaweedFS** | An open-source, horizontally-scalable distributed object storage system with an S3-compatible API. |
+| **Telemetry** | Automated collection of runtime metrics and status data from cluster nodes for monitoring and drift detection. |
 | **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **RAM** | Random Access Memory — volatile memory; in diskless setups, the entire OS and workloads run from RAM. |
-| **SSH** | Secure Shell — a cryptographic network protocol for remote terminal access to a machine. |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation formed from the initial letters of a phrase (e.g., PXE, SSH, IaC). |
+| **RAM** | Random Access Memory — volatile, high-speed memory used for running workloads; cleared on reboot. |
+| **DHCP** | Dynamic Host Configuration Protocol — the network protocol that automatically assigns IP addresses to devices joining a network. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 12:34 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 01:26 AM EST.*
