@@ -44,9 +44,9 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Unit | Templated via inventory |
 | State (defined) | enabled |
 | State (detected) | running |
-| Model | `qwen2.5-coder-7b` |
+| Model loaded | `qwen2.5-coder-7b` |
 
-The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080. The loaded model is reported as `:8080 -> qwen2.5-coder-7b`.
+The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
 ### Role Assignments
 
@@ -56,7 +56,7 @@ The service is defined with `state: enabled`, meaning it should start on boot. D
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles match perfectly—no role drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
@@ -64,55 +64,64 @@ Defined and detected roles match perfectly—no role drift. The `code-scout` rol
 |-------|-------|
 | Defined status | active |
 | Detected status | active |
-| Drift | **none** |
+| Drift | none |
+| Loaded models | `:8080` → `qwen2.5-coder-7b` |
 
-This node is fully aligned with its declared intent. No remediation is required.
-
-### Hardware Detail File
-
-A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—providing the physical inventory layer beneath the service-level declarations in `profile_infra.yaml`.
+Zero drift means the node's observed state matches operator-authored intent exactly. This is the target state for all homelab nodes.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Endpoint
 
 | Parameter | Source |
 |-----------|--------|
-| IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → `192.168.1.103` |
+| IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` |
 | SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
 | FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
+| LLM service port | 8080 |
 
-All endpoint values are resolved at runtime from `inventory.json`. The node is reachable on the local network at `192.168.1.103`.
+All endpoint values are resolved at runtime from `inventory.json`. The LLM service port is hardcoded in detection at **8080**, matching the templated definition.
 
-### Systemd Service
+### Systemd Unit
 
-The `llama-server` service runs as a systemd unit (the node's init system is templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit name itself is also templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, keeping the profile portable across environments. The service is set to `enabled`, ensuring it starts automatically on boot.
+The `llama-server` service runs as a systemd unit (templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). The node's init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`. The unit is set to `enabled`, ensuring it starts automatically on boot without manual intervention.
 
-### Inventory Snapshot
+### IaC Repository Structure
 
-The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All templated values resolve against this snapshot. Any changes to the node's IP, SSH port, or service configuration require updating `inventory.json` and re-running discovery to refresh detected state.
+The node's configuration lives across two key files:
+
+- **`profile_infra.yaml`** — Declares the node's identity, roles, services, and drift status. This is the authoritative intent document.
+- **`hardware/maynard-z170n-gaming-5.yaml`** — Stores hardware discovery data: board details, BIOS version, memory slot population, and DIMM part numbers.
+
+The `inventory_source` is `~/homelab-iac/inventory.json`, and the `iac_repo` root is `~/homelab-iac`. The inventory snapshot date is **2026-12-03T13:50:21Z**.
+
+### GPU & Accelerator
+
+The node's inference workload runs on an **NVIDIA GeForce GTX 1080 Ti**. This GPU provides the CUDA-accelerated compute needed for `llama-server` to serve the `qwen2.5-coder-7b` model with acceptable latency for the tier-1-fast-tactician role.
 
 ### Comparison with Homelab Peers
 
-Unlike `agx-orin` (which shows drift—defined as active but detected unreachable), `maynard-Z170N-Gaming-5` is fully operational. Both nodes run `llama-server` on port 8080, but maynard serves the smaller `qwen2.5-coder-7b` model suited to its GTX 1080 Ti's 11 GB VRAM, while agx-orin serves `Qwen4-35B-A3B-UD-IQ4_XS`.
+| Node | Role | GPU | Drift |
+|------|------|-----|-------|
+| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | tier-1-fast-tactician | GTX 1080 Ti | none |
+| `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) | present |
+
+Unlike `agx-orin` (which shows drift and is currently unreachable), `maynard-Z170N-Gaming-5` is fully operational with zero drift—a clean reference node.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **FQDN** | Fully Qualified Domain Name—the complete hostname including domain suffix (e.g., `maynard.homelab.local`). |
-| **VRAM** | Video RAM—memory on a GPU, used to hold model weights during inference. The GTX 1080 Ti has 11 GB. |
-| **DIMM** | Dual In-line Memory Module—a physical RAM stick that plugs into a motherboard slot. |
-| **DDR4** | Double Data Rate 4 SDRAM—the current-generation (pre-DDR5) standard for desktop memory. |
-| **MT/s** | Mega Transfers per second—measures memory speed. 2133 MT/s means 2133 million data transfers per second. |
-| **BIOS** | Basic Input/Output System—firmware that initializes hardware before the OS boots. |
-| **Drift** | The difference between *defined* intent (what the operator declared) and *detected* reality (what discovery found on the machine). Zero drift = perfect alignment. |
-| **Tier-1-fast-tactician** | A homelab role designation for a node optimized for fast, low-latency inference—typically code completion or short-response tasks. |
-| **Bare-metal inference** | Running AI model inference directly on physical hardware rather than inside a container or VM, maximizing GPU access and minimizing overhead. |
-| **Code-scout** | A planned (future) role for automated code review or code-quality scouting workflows. |
-| **Systemd** | The init system and service manager used by most modern Linux distributions; manages unit files that define how services start, stop, and restart. |
-| **Unit** | A systemd configuration file (e.g., `llama-server.service`) that describes a service, its dependencies, and its startup behavior. |
-| **IaC
+| **IaC** | **Infrastructure as Code** — Managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **LLM** | **Large Language Model** — A machine learning model trained on vast text data to generate and complete language. |
+| **DIMM** | **Dual In-line Memory Module** — A individual RAM stick that plugs into a motherboard slot. |
+| **DDR4** | **Double Data Rate 4** — A generation of RAM technology; faster than DDR3, slower than DDR5. |
+| **MT/s** | **Mega Transfers per second** — A measure of memory speed; higher numbers mean faster data transfer. |
+| **FQDN** | **Fully Qualified Domain Name** — The complete domain name for a specific machine (e.g., `maynard.local`). |
+| **CUDA** | **Compute Unified Device Architecture** — NVIDIA's parallel computing platform and API for GPU-accelerated processing. |
+| **Drift** | The difference between *defined* (intended) state and *detected* (actual) state of a node. Zero drift = perfect alignment. |
+| **Systemd** | The init system and service manager for most modern Linux distributions; controls which services start on boot. |
+| **Bare-metal** | Running software directly on physical hardware without a hypervisor or virtualization layer.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-15 06:32 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-15 07:17 PM EST.*
