@@ -21,69 +21,62 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file via `python-dotenv`. Key environment variables:
+All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file at the project root. Key environment variables:
 
 | Variable | Default / Value | Purpose |
-|----------|-----------------|---------|
-| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
-| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | Tier-2 model path |
+|----------|----------------|---------|
+| `ORIN_NANO_MODEL` | Qwen2.5-3B-Instruct-Q4_K_M.gguf | Tier-0 model path |
+| `Z170N_MODEL` | qwen2.5-coder-7b | Tier-1 model ID |
+| `ORIN_MODEL` | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) | Tier-2 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference URL |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference URL |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
-| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
-| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
-| `MAPPER_URL` | `http://orin-nano.home:8003` | Network mapper service |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `get_extra_llm_nodes()` function in `config.py` allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` JSON environment variable, enabling horizontal scaling without code changes.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `llama-server` (port 8080), `raphael-rag` (port 8002), and `qdrant` (port 6333). The `inventory.json` file is the machine-observed truth — refreshed by discovery — and feeds into `profile_infra.yaml` via `${INVENTORY.*}` variable interpolation.
 
-Infrastructure intent is codified in `profile_infra.yaml`, which declares each node's **defined roles**, **services**, and **drift status**. The IaC repo (`~/homelab-iac`) uses `inventory.json` as the single source of truth for node metadata (hostname, IP, hardware specs, MAC address, Docker availability).
+Additional services on the Orin nodes include speech-to-text (`STT_URL` on `orin-nano:8001`), text-to-speech (`TTS_URL` on `orin-nano:8880`), a mapper service (`MAPPER_URL` on `orin-nano:8003`), and a vision endpoint (`VISION_URL` on `agx-orin:8082`). An `EXTRA_LLM_NODES` env var accepts a JSON array of additional inference backends, each with an `id` and `url`, allowing dynamic scaling without config changes.
 
 ## Deployment & Wiring
 
 ### Service Ports
 
-Each inference node runs `llama-server` as a systemd unit. The port map across the architecture:
-
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `orin-nano` | Router (Tier-0) | 8085 | — |
-| `orin-nano` | STT | 8001 | — |
-| `orin-nano` | TTS | 8880 | — |
-| `orin-nano` | Mapper | 8003 | — |
-| `maynard-Z170N` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
+| `orin-nano` | llama-server (Tier-0) | 8085 | systemd |
+| `orin-nano` | STT | 8001 | systemd |
+| `orin-nano` | TTS | 8880 | systemd |
+| `orin-nano` | mapper | 8003 | systemd |
+| `maynard-Z170N` | llama-server (Tier-1) | 8080 | systemd |
+| `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
+| `agx-orin` | qdrant | 6333 | `qdrant.service` |
+| `agx-orin` | vision (future) | 8082 | on-demand |
 
-### Systemd & Drift Detection
+All three GPU nodes run **systemd** as their init system. Services are declared `enabled` in `profile_infra.yaml`, meaning they start on boot. The `maynard-Z170N` node runs bare-metal (no Docker), while `orin-nano` and `agx-orin` have Docker available but inference runs natively via `llama-server`.
 
-`profile_infra.yaml` tracks three states per node: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work). Drift is computed by comparing defined vs. detected. For example, `agx-orin` currently shows `drift: present` because its status is `unreachable` (last seen 2026-12-11), while its defined state is `active`. The `maynard-Z170N` node shows `drift: none` — its detected services and roles match defined intent exactly.
+### Drift Detection
 
-### Request Flow
+`profile_infra.yaml` tracks three states per node: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work). Drift is computed as the delta between defined and detected. Currently:
 
-1. A prompt arrives at `lab-runner` on `ai-master`.
+- `maynard-Z170N`: **no drift** — detected matches defined (Tier-1 role, llama-server on 8080, model `qwen2.5-coder-7b`).
+- `agx-orin`: **drift present** — defined as active, but detected as unreachable (last seen 2026-12-11). The loaded model on port 8080 is `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, matching the defined intent.
+
+### Control Plane Flow
+
+1. A request arrives at `lab-runner` on `ai-master`.
 2. `capability_gate.py` evaluates whether Tier-0 can handle it.
-3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
-4. `history_budget.py` allocates context window space so the selected model isn't overwhelmed.
-5. For knowledge-grounded responses, `raphael-rag` queries Qdrant on `agx-orin` and injects retrieved chunks into the prompt.
-6. The final request hits the appropriate `llama-server` endpoint and the response flows back through `lab-runner`.
-
-### Playbooks & Automation
-
-The wiki planner (`_wiki_planner.py`) defines watch groups that trigger regeneration when source files change. The architecture overview watches `profile_user.yaml`, `README.md`, and `config.py`. The inference server deep-dive watches `router_triage.py`, `config.py`, and `profile_infra.yaml`. This ensures documentation stays synchronized with infrastructure-as-code changes.
+3. If escalation is needed, `router_triage.py` classifies the prompt and selects Tier-1 or Tier-2.
+4. `history_budget.py` allocates context window space across the selected tier.
+5. For knowledge-augmented responses, `raphael-rag` on `agx-orin:8002` queries Qdrant (`agx-orin:6333`) for relevant chunks.
+6. The final prompt is dispatched to the appropriate `llama-server` endpoint.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **VRAM** | Video RAM — memory on a GPU chip. The primary constraint for model size; larger models need more VRAM. |
-| **GGUF** | A file format for storing quantized large language models, used by `llama.cpp` and `llama-server`. |
-| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, trading minor accuracy for large memory savings. |
-| **IaC** | Infrastructure as Code — declaring server configs in version-controlled files (YAML/JSON) rather than manual setup. |
-| **Drift** | The difference between what you *declared* a server should look like and what it *actually* looks like. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt
+| **VRAM** | Video RAM — memory on a GPU chip. The bottleneck for model size; a model must fit entirely in VRAM (or unified memory) to run. |
+| **GGUF** | A binary file format for llama.cpp models. Quantized (
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 04:19 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 05:04 AM EST.*
