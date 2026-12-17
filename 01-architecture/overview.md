@@ -31,67 +31,60 @@ All model paths, host addresses, and service URLs are centralized in `lab-runner
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
 | `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-The `get_extra_llm_nodes()` function in `config.py` allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` JSON environment variable, enabling horizontal scaling without code changes.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **loaded models**, with drift detection comparing defined intent against detected reality. For example, `agx-orin` is defined as `tier-2-deep-strategist` with `llama-server` on port 8080 serving `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`.
 
-Infrastructure intent is codified in `profile_infra.yaml`, which declares each node's roles, services, and expected state. The profile uses a three-state model:
-
-- **Defined**: operator-authored intent (authoritative).
-- **Detected**: machine-observed reality (read-only, refreshed by discovery).
-- **Future**: planned work (excluded from drift calculations).
-
-Drift is computed by comparing `defined` vs. `detected` states. For example, `agx-orin` currently shows drift — its status is `defined: active` but `detected: unreachable` (last seen offline on 2026-12-11).
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional inference backends (each requiring `id` and `url` keys), parsed by `get_extra_llm_nodes()` in `config.py`.
 
 ## Deployment & Wiring
 
 ### Service Ports
 
-Each GPU node runs a `llama-server` systemd unit exposing an OpenAI-compatible API:
+Each GPU node runs `llama-server` as a systemd unit. The full service map:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
 | `orin-nano` | llama-server (Tier-0) | 8085 | `llama-server.service` |
-| `orin-nano` | STT | 8001 | — |
-| `orin-nano` | TTS | 8880 | — |
-| `orin-nano` | Mapper | 8003 | — |
+| `orin-nano` | STT (speech-to-text) | 8001 | — |
+| `orin-nano` | TTS (text-to-speech) | 8880 | — |
+| `orin-nano` | mapper | 8003 | — |
 | `maynard-Z170N` | llama-server (Tier-1) | 8080 | `llama-server.service` |
 | `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
-| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
 
-All services are declared `state: enabled` in `profile_infra.yaml`, meaning they start on boot via systemd.
-
-### Control Plane on `ai-master`
-
-`ai-master` (`192.168.1.20`) hosts the `lab-runner` Python application. It has no GPU and acts purely as an orchestrator. The runner communicates with each tier via HTTP using the URLs defined in `config.py`. SSH access to nodes uses a configured `SSH_USER` and key path for remote management tasks.
+All services are declared `state: enabled` in `profile_infra.yaml` and managed via systemd on their respective nodes.
 
 ### Request Flow
 
-1. A request arrives at `lab-runner` on `ai-master`.
+1. A prompt arrives at `lab-runner` on `ai-master`.
 2. `capability_gate.py` evaluates whether Tier-0 can handle it.
-3. If escalation is needed, `router_triage.py` classifies the prompt and selects Tier-1 or Tier-2.
-4. `history_budget.py` allocates context window space across the conversation.
-5. For knowledge-augmented responses, `raphael-rag` on `agx-orin` queries Qdrant (port 6333) and returns relevant chunks.
-6. The selected inference backend generates the response, which flows back through the control plane.
+3. `router_triage.py` classifies complexity and selects the target tier.
+4. `history_budget.py` allocates context window space.
+5. The request is forwarded to the appropriate `llama-server` endpoint.
+6. For knowledge-augmented tasks, `raphael-rag` on `agx-orin` queries Qdrant and injects retrieved context.
 
-### Infrastructure as Code
+### Drift Detection
 
-The `homelab-iac` repository contains `profile_infra.yaml` and `inventory.json`. The wiki planner (`_wiki_planner.py`) watches these files alongside `config.py` and `README.md` to detect configuration drift and trigger documentation updates. Playbooks reference `profile_infra.yaml` as the source of truth for node roles and service definitions.
+`profile_infra.yaml` tracks three states per node: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work). Drift is flagged when defined and detected diverge. Currently `agx-orin` shows `drift: present` — it is defined as active but detected as unreachable (last seen 2026-12-11).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during inference. |
-| **GGUF** | A file format for storing quantized language models, used by llama.cpp and llama-server. |
-| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, reducing VRAM usage at some quality cost. |
-| **Tier-0 / Tier-1 / Tier-2** | Escalation levels: Tier-0 is fast/cheap triage, Tier-2 is deep reasoning with the largest model. |
-| **Control plane** | The orchestration layer (`lab-runner`) that routes requests without performing inference itself. |
-| **Capability gate** | Logic that decides whether a prompt is simple enough for Tier-0 or needs escalation. |
-| **Router triage** | Classification logic that selects the best inference backend for a given prompt. |
-| **History budget** | A mechanism that manages how much conversation context fits in each tier's window. |
-|
+| Term | Plain-English Definition |
+|------|--------------------------|
+| **VRAM** | Video RAM — memory on a GPU chip used to hold model weights during inference. |
+| **GGUF** | A file format for storing quantized large language models, used by llama.cpp. |
+| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, trading slight accuracy for much smaller memory footprint. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt so the model can answer with up-to-date or domain-specific context. |
+| **Qdrant** | An open-source vector database that stores embeddings and performs similarity search. |
+| **STT** | Speech-to-Text — converting audio input into written text. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
+| **Systemd** | The init system and service manager on most Linux distributions; manages starting, stopping, and monitoring of daemons. |
+| **Drift** | A mismatch between what the operator *defined* should be running and what the machine is *actually* running. |
+| **Control plane** | The orchestration layer (here, `lab-runner`) that decides which tier handles a request, without itself running inference. |
+| **Unified memory** | A shared memory pool used by both CPU and GPU (as on Jetson devices), as opposed to separate VRAM and system RAM. |
+| **IaC** | Infrastructure as Code
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 08:54 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 09:46 AM EST.*
