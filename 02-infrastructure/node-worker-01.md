@@ -30,22 +30,22 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions into the declarative manifest.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable and avoids hardcoding IPs, RAM sizes, or OS versions into the declarative manifest.
 
-| Spec | Source Template |
+| Spec | Source Key |
 |---|---|
-| Model | `${INVENTORY.worker-01.hardware}` |
-| RAM | `${INVENTORY.worker-01.ram_gb}` |
+| Model / hardware | `${INVENTORY.worker-01.hardware}` |
+| Memory | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
 ### Endpoint
 
-| Field | Template |
+| Field | Source Key |
 |---|---|
-| IP Address | `${INVENTORY.worker-01.ip}` |
-| SSH Port | `${INVENTORY.worker-01.ssh_port}` |
+| IP address | `${INVENTORY.worker-01.ip}` |
+| SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
 ### Roles
@@ -56,70 +56,59 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Detected | *(none)* |
 | Future | `seaweedfs-volume` |
 
-The `future` role `seaweedfs-volume` signals a planned transition. When activated, this node would host SeaweedFS volume servers, contributing distributed object storage capacity to the cluster. Per the `state_semantics` in `profile_infra.yaml`, future roles are **excluded from drift calculations** — they represent planned work, not current intent.
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work only.
 
 ### Services
 
-No services are defined, detected, or planned at this time. The telemetry pipeline (`lab-runner/telemetry_payload.py`) will automatically harvest any `services.defined` entries and merge them into the expected-services list for topology reporting. Once services are added to the node's YAML block, they will appear in the next telemetry cycle without manual intervention.
+No services are defined, detected, or planned for this node at present. The telemetry pipeline (`lab-runner/telemetry_payload.py`) will automatically harvest any `services.defined` entries into `expected_services` once they are added, but the list is currently empty.
 
 ---
 
 ## Deployment & Wiring
 
-### Registration Status
+### Registration State
 
-The node is **not registered** (`registered: false`). This means it has not yet been onboarded into the cluster's discovery and management plane. Registration is the prerequisite for:
+The node is **not registered** (`registered: false`). This means it has not been onboarded into the active discovery and management loop. Contrast with nodes like `maynard-Z170N-Gaming-5` and `orin-nano`, which are `registered: true` and actively reporting.
 
-- SSH reachability and Ansible playbook targeting
-- Telemetry collection by `lab-runner`
-- Role assignment and service orchestration
+### Drift & Unreachable Status
 
-### Drift Resolution
+The node's `status.detected` is `unreachable` while `status.defined` is `active`. This drift is expected for an unregistered diskless node — discovery probes cannot reach it until it is powered on, PXE-booted, and network-attached. The telemetry collector (`collect_telemetry()` in `telemetry_payload.py`) will flag it as unreachable in the topology JSON until the node comes online.
 
-Drift is currently **present** because the defined state says `active` while the detected state says `unreachable`. The node is declared in intent but cannot be observed. To resolve drift:
+### Bringing the Node Online
 
-1. **Verify network boot** — confirm PXE/DHCP is serving the Alpine diskless image to this node's MAC address.
-2. **Check inventory.json** — ensure `worker-01` has valid `ip`, `ssh_port`, and `fqdn` entries.
-3. **Set `registered: true`** — once the node is reachable and validated, flip the registration flag in `profile_infra.yaml`.
-4. **Re-run discovery** — the telemetry collector should then detect the node and populate `roles.detected` and `services.detected`.
+To resolve drift and register the node:
+
+1. **PXE boot** — ensure the node's NIC is set to PXE boot and the DHCP/TFTP infrastructure is serving the Alpine diskless image.
+2. **Network reachability** — confirm the node obtains an IP matching `${INVENTORY.worker-01.ip}` and that SSH is available on `${INVENTORY.worker-01.ssh_port}`.
+3. **Register in inventory** — set `registered: true` in `profile_infra.yaml` (or via the inventory tooling) so discovery and telemetry include it.
+4. **Verify detection** — run the discovery pass; `status.detected` should flip to `active` and `drift` should clear to `none`.
+
+### Future: SeaweedFS Volume Service
+
+When the `seaweedfs-volume` role is activated, a service entry will be added under `services.defined` with a unit name, port, and state. The telemetry pipeline will then track it alongside other cluster services. No systemd unit or port assignment exists yet — this is purely planned.
 
 ### Telemetry Integration
 
-The `build_topology_json()` function in `lab-runner/telemetry_payload.py` reads `inventory.json`, iterates all nodes, and merges metadata including role badges and expected services. For `worker-01`, the default metadata assigns:
-
-- **Role badge:** `WORKER`
-- **Purpose:** `Cluster node.`
-- **Expected services:** *(empty list)*
-
-Once services are defined in the node's YAML, the telemetry pipeline will pick them up automatically — it scans `services.defined` entries, extracts unit names or service names, and appends them to the expected-services list for topology output.
-
-### Future: SeaweedFS Volume Server
-
-When the `seaweedfs-volume` role is activated, expect the following additions to the node's YAML:
-
-- A `services.defined` entry for the SeaweedFS volume server unit
-- A port assignment for the volume server gRPC/HTTP endpoint
-- A systemd unit file deployed via Ansible playbook
-- Integration with the cluster's SeaweedFS master for volume registration
-
-This would transform `worker-01` from a bare compute resource into a storage-contributing node, adding horizontally-scalable S3-compatible object storage to the homelab.
+The `build_topology_json()` function in `lab-runner/telemetry_payload.py` reads `inventory.json`, merges node metadata (including `role_badge` and `expected_services`), and produces a topology snapshot. `worker-01` will appear in this output with its `WORKER`-class badge and an empty service list until services are defined.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot an OS over the network without a local disk. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `worker-01.lab.local`). |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a compatibility standard for self-hosted storage like SeaweedFS. |
-| **Drift** | The mismatch between *defined* state (operator intent) and *detected* state (machine reality). Drift signals that a node is misconfigured, offline, or out of sync. |
-| **Telemetry** | Automated collection of runtime data (service status, loaded models, reachability) used to populate the `detected` fields in the inventory. |
-| **SeaweedFS** | An open-source, horizontally-scalable distributed storage system providing S3-compatible object storage, HDFS-like file systems, and volume management. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through declarative, machine-readable configuration files (here, `profile_infra.yaml` and `inventory.json`). |
-| **RAM Disk** | A block device residing in volatile memory (RAM). Diskless nodes like `worker-01` run their entire OS from RAM, discarding all state on reboot. |
-| **gRPC** | Google Remote Procedure Call — a high-performance RPC framework used by SeaweedFS for inter-node communication. |
-| **Ansible Playbook** | A YAML-defined sequence of automation tasks used to configure and manage remote nodes over SSH. |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The machine downloads a boot image via DHCP/TFTP. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host (e.g., `worker-01.lab.local`), including both hostname and domain suffix. |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a de facto standard for S3-compatible storage systems like SeaweedFS. |
+| **Drift** | A mismatch between the *defined* (intended) state and the *detected* (observed) state of a node. Drift signals that reality has diverged from the declarative manifest. |
+| **Diskless** | A node with no local boot disk; the OS loads entirely into RAM over the network. Reboots are instant and stateless. |
+| **SeaweedFS** | An open-source, horizontally-scalable distributed file system with an S3-compatible API, often used for object storage in homelab and production clusters. |
+| **Telemetry** | Automated collection of runtime data (service status, reachability, loaded models) from cluster nodes for monitoring and drift detection. |
+| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **Systemd** | The init system and service manager used by most modern Linux distributions; manages unit files that define how services start, stop, and restart. |
+| **RAM** | Random Access Memory — volatile memory; data is lost on power-off, which is why diskless nodes rely on it entirely. |
+| **NIC** | Network Interface Controller — the hardware component (physical or virtual) that connects a machine to the network. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 03:19 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 04:04 PM EST.*
