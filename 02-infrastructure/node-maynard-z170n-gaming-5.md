@@ -41,12 +41,11 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit file | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
-| State (defined) | enabled |
-| State (detected) | running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Unit | Templated via inventory |
+| State | enabled |
+| Model | qwen2.5-coder-7b |
 
-The service is defined with a templated port and unit reference in the profile, while detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with `state: enabled` in the infrastructure profile, meaning it starts automatically on boot. Detection confirms it is currently **running** on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
 ### Role Assignments
 
@@ -56,7 +55,7 @@ The service is defined with a templated port and unit reference in the profile, 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in full alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
@@ -65,26 +64,25 @@ The node reports **zero drift**:
 - **Defined status:** active
 - **Detected status:** active
 - **Future status:** active
-- **Drift:** none
 
-This means the operator's declared intent in `profile_infra.yaml` matches the machine-observed reality exactly.
+This means the operator's declared intent matches the machine-observed reality exactly. The loaded model on `:8080` is `qwen2.5-coder-7b`, matching the detected service state.
 
 ## Deployment & Wiring
 
-### Network Endpoints
+### Network & Endpoint
 
-| Endpoint | Value |
-|----------|-------|
+| Attribute | Value |
+|-----------|-------|
 | IP Address | 192.168.1.103 |
-| SSH Port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
-| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-| LLM API Port | 8080 |
+| SSH Port | Templated via inventory |
+| FQDN | Templated via inventory |
+| LLM Port | 8080 |
 
-All endpoint values except the LLM port are templated from `inventory.json`, allowing centralized management of connection details.
+All endpoint values are resolved at runtime from `~/homelab-iac/inventory.json` via the `${INVENTORY.maynard-Z170N-Gaming-5.*}` template syntax. This keeps sensitive or environment-specific values out of the committed YAML.
 
-### Systemd Service
+### Systemd & Init
 
-The `llama-server` service is managed as a systemd unit (the node's init system is referenced via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit file name is templated but the service is declared as `enabled`, meaning it starts on boot. The detected state confirms it is currently `running`.
+The node's init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`. The `llama-server` service runs as a systemd unit (templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`) with `state: enabled`, ensuring it starts on boot without manual intervention.
 
 ### IaC Repository Structure
 
@@ -93,37 +91,34 @@ The node's configuration lives across two files in `~/homelab-iac`:
 | File | Purpose |
 |------|---------|
 | `profile_infra.yaml` | Role, service, and drift declarations |
-| `hardware/maynard-z170n-gaming-5.yaml` | Hardware inventory (memory, BIOS, board) |
-| `inventory.json` | Runtime values (IP, SSH port, RAM, OS) |
+| `hardware/maynard-z170n-gaming-5.yaml` | Hardware specs, memory slots, BIOS |
 
-The hardware YAML captures low-level details like BIOS version (F5, dated 04/25/2016), board vendor (Gigabyte Technology Co., Ltd.), and per-slot memory specs. The profile YAML handles higher-level orchestration concerns—roles, services, and drift tracking.
+The hardware YAML captures low-level details (DIMM manufacturer codes, BIOS version, board vendor) for audit and capacity planning. The profile YAML is the authoritative source for role and service intent.
 
 ### Inventory Snapshot
 
-The current inventory snapshot is dated **2026-12-03T13:50:21Z**, meaning all templated values resolve against this point-in-time capture.
+The current inventory snapshot is dated **2026-12-03T13:50:21Z** with schema version **1.0**. All template references resolve against this snapshot.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.home.local`) |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick that slots into the motherboard |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM — the standard RAM type for this platform |
-| **MT/s** | Mega Transfers per second — measures memory data rate |
-| **BIOS** | Basic Input/Output System — firmware that initializes hardware before the OS boots |
-| **x86_64** | 64-bit instruction set architecture used by Intel and AMD desktop CPUs |
-| **GPU** | Graphics Processing Unit — a specialized processor used here for accelerating LLM inference |
-| **systemd** | The init system and service manager on most modern Linux distributions |
-| **Drift** | The difference between declared intent (defined) and observed reality (detected); zero drift means perfect alignment |
-| **Defined / Detected / Future** | Three-state model in `profile_infra.yaml`: *defined* = operator intent, *detected* = machine-observed truth, *future* = planned work excluded from drift |
-| **tier-1-fast-tactician** | Role label indicating this node handles quick, low-latency inference tasks |
-| **bare-metal-inference** | Running LLM inference directly on hardware without containerization or virtualization |
-| **code-scout** | Planned future role for automated code review or scouting workflows |
-| **llama-server** | The inference server process (from llama.cpp) that serves GGUF-format language models via an API |
-| **qwen2.5-coder-7b** | A 7-billion-parameter code-focused language model from the Qwen family, optimized for programming tasks |
-| **GGUF** | A model file format used by llama.cpp for quantized language models |
-| **RAG** | Retrieval-Augmented Generation — a technique that combines LLM output with retrieved knowledge |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `host.lan`) |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM — current standard RAM type |
+| **MT/s** | Mega Transfers per second — memory speed metric |
+| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot |
+| **systemd** | The default init system and service manager on most Linux distributions |
+| **drift** | Mismatch between declared intent (defined) and observed reality (detected) |
+| **tier-1-fast-tactician** | Role label for a low-latency, quick-response inference node |
+| **bare-metal-inference** | Running AI models directly on hardware without containerization |
+| **code-scout** | Planned future role for automated code review/scouting tasks |
+| **qwen2.5-coder-7b** | A 7-billion-parameter language model fine-tuned for code tasks by Alibaba's Qwen team |
+| **llama-server** | A lightweight HTTP server for running GGUF-format language models locally |
+| **GGUF** | The model file format used by llama.cpp and llama-server |
+| **RAG** | Retrieval-Augmented Generation — combining LLM output with retrieved context |
+| **x86_64** | 64-bit processor architecture standard for Intel/AMD CPUs |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 01:35 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 02:27 AM EST.*
