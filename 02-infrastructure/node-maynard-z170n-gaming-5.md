@@ -41,11 +41,12 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit | Templated via inventory |
-| State | enabled |
-| Model | qwen2.5-coder-7b |
+| Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
+| State (defined) | enabled |
+| State (detected) | running |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with `state: enabled` in the infrastructure profile, meaning it starts automatically on boot. Detection confirms it is currently **running** on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with a templated unit name and port, resolved at deploy time from the inventory. The detected state confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
 ### Role Assignments
 
@@ -55,70 +56,76 @@ The service is defined with `state: enabled` in the infrastructure profile, mean
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
-The node reports **zero drift**:
+| Field | Value |
+|-------|-------|
+| Defined status | active |
+| Detected status | active |
+| Drift | **none** |
+| Loaded models | `:8080` → `qwen2.5-coder-7b` |
 
-- **Defined status:** active
-- **Detected status:** active
-- **Future status:** active
+Zero drift means the node's observed reality matches the operator-authored intent exactly. This is the target state for all homelab nodes.
 
-This means the operator's declared intent matches the machine-observed reality exactly. The loaded model on `:8080` is `qwen2.5-coder-7b`, matching the detected service state.
+### Hardware Detail File
+
+A dedicated hardware file exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This captures low-level system facts—board vendor, BIOS version, per-slot memory details—separate from the role/service definitions in `profile_infra.yaml`. The separation keeps hardware discovery data distinct from operational intent.
 
 ## Deployment & Wiring
 
-### Network & Endpoint
+### Network Endpoint
 
-| Attribute | Value |
-|-----------|-------|
-| IP Address | 192.168.1.103 |
-| SSH Port | Templated via inventory |
-| FQDN | Templated via inventory |
-| LLM Port | 8080 |
+| Parameter | Source |
+|-----------|--------|
+| IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` |
+| SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
+| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
 
-All endpoint values are resolved at runtime from `~/homelab-iac/inventory.json` via the `${INVENTORY.maynard-Z170N-Gaming-5.*}` template syntax. This keeps sensitive or environment-specific values out of the committed YAML.
+All endpoint values are resolved from `inventory.json` at provisioning time. The node is reachable and registered (`registered: true`).
 
-### Systemd & Init
+### Service Wiring
 
-The node's init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`. The `llama-server` service runs as a systemd unit (templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`) with `state: enabled`, ensuring it starts on boot without manual intervention.
+The `llama-server` service listens on port **8080** and is managed as a systemd unit (init system referenced via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, meaning it starts on boot. The detected state confirms it is currently `running`.
 
 ### IaC Repository Structure
 
-The node's configuration lives across two files in `~/homelab-iac`:
+```
+~/homelab-iac/
+├── inventory.json              # Source of truth for templated values
+├── profile_infra.yaml          # Node roles, services, drift status
+└── hardware/
+    └── maynard-z170n-gaming-5.yaml  # Low-level hardware discovery
+```
 
-| File | Purpose |
-|------|---------|
-| `profile_infra.yaml` | Role, service, and drift declarations |
-| `hardware/maynard-z170n-gaming-5.yaml` | Hardware specs, memory slots, BIOS |
+The inventory snapshot date is **2026-12-03T13:50:21Z**, indicating the last full discovery pass.
 
-The hardware YAML captures low-level details (DIMM manufacturer codes, BIOS version, board vendor) for audit and capacity planning. The profile YAML is the authoritative source for role and service intent.
+### Comparison with Peer Node
 
-### Inventory Snapshot
-
-The current inventory snapshot is dated **2026-12-03T13:50:21Z** with schema version **1.0**. All template references resolve against this snapshot.
+Unlike `agx-orin` (which shows drift—defined as active but detected unreachable), `maynard-Z170N-Gaming-5` is fully operational with no gaps between intent and reality. The `agx-orin` node runs a larger model (`Qwen4-35B-A3B`) on aarch64 architecture, while this node focuses on fast, code-specialized inference on x86_64 with dedicated GPU acceleration.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `host.lan`) |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
 | **DIMM** | Dual In-line Memory Module — a physical RAM stick |
 | **DDR4** | Fourth-generation Double Data Rate SDRAM — current standard RAM type |
 | **MT/s** | Mega Transfers per second — memory speed metric |
-| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot |
-| **systemd** | The default init system and service manager on most Linux distributions |
-| **drift** | Mismatch between declared intent (defined) and observed reality (detected) |
-| **tier-1-fast-tactician** | Role label for a low-latency, quick-response inference node |
-| **bare-metal-inference** | Running AI models directly on hardware without containerization |
-| **code-scout** | Planned future role for automated code review/scouting tasks |
-| **qwen2.5-coder-7b** | A 7-billion-parameter language model fine-tuned for code tasks by Alibaba's Qwen team |
-| **llama-server** | A lightweight HTTP server for running GGUF-format language models locally |
-| **GGUF** | The model file format used by llama.cpp and llama-server |
-| **RAG** | Retrieval-Augmented Generation — combining LLM output with retrieved context |
-| **x86_64** | 64-bit processor architecture standard for Intel/AMD CPUs |
+| **BIOS** | Basic Input/Output System — firmware that boots the hardware |
+| **GPU** | Graphics Processing Unit — parallel processor used here for AI inference |
+| **systemd** | Linux init system responsible for starting and managing services |
+| **drift** | Mismatch between defined intent and detected reality on a node |
+| **bare-metal** | Running directly on hardware without a hypervisor or VM |
+| **LLM** | Large Language Model — AI model for text/code generation |
+| **GGUF** | File format for quantized LLM weights used by llama.cpp |
+| **RAG** | Retrieval-Augmented Generation — technique combining search with LLM responses |
+| **tier-1-fast-tactician** | Homelab role designation: low-latency, quick-response inference node |
+| **code-scout** | Planned future role: automated code review/scouting agent |
+| **inventory.json** | Central file storing per-node facts (IP, RAM, OS) referenced by templates |
+| **profile_infra.yaml** | Declarative file defining node roles, services, and drift status |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 02:27 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 03:12 AM EST.*
