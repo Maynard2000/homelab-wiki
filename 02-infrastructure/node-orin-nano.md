@@ -49,42 +49,34 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-The router runs a quantized 3B-parameter instruct model — small enough for the Orin Nano's GPU memory budget yet capable of fast intent classification and request triage.
-
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward domain-specific terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via a FastAPI/Uvicorn application. It includes a homelab vocabulary prompt to bias transcription toward domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
 
-The [TTS](/glossary#tts) sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+The TTS sidecar uses **Kokoro-82M** in ONNX format with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the Raphael voice profile. Model and voice bundle files are pre-staged and copied from `ai-master` during deployment.
 
-The RAG stack pairs **Qdrant** (vector database on port 6333) with a dedicated **raphael-rag** API service (port 8002) and a **raphael-mapper** service (port 8003) for AST-based web contract mapping.
+The RAG service anchors a local **Qdrant** vector database instance with persistent storage under `/opt/raphael-rag/qdrant_storage`.
 
 ## Deployment & Wiring
 
 ### Directory Layout
 
-All Tier-0 services are deployed under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+All Tier-0 services deploy under two root directories on the node's NVMe storage:
 
 | Path | Purpose |
 |---|---|
-| `/opt/raphael-multimodal/` | STT & TTS root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + models |
-| `/opt/raphael-multimodal/venv/` | Isolated Python venv |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
-| `/opt/raphael-rag/cache/` | RAG cache |
+| `/opt/raphael-multimodal/` | STT, TTS, venv |
+| `/opt/raphael-rag/` | RAG API, Qdrant storage, cache |
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1), creates the directory structure, builds the Python venv, installs faster-whisper/kokoro-onnx/onnxruntime, copies pre-staged Kokoro ONNX models, writes DSP parameters, and deploys the STT and TTS FastAPI servers.
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano.
+- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1, python3-venv), creates the directory structure, builds an isolated Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI packages, copies the Kokoro model bundle, and writes the STT/TTS server scripts and systemd units.
 
-Both playbooks target `hosts: orin-nano` with `become: true` for privilege escalation.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
 
-### Port Map Summary
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -99,24 +91,25 @@ Both playbooks target `hosts: orin-nano` with `become: true` for privilege escal
 
 ### Drift Status
 
-The node reports **zero drift** — all eight defined services are detected as running, and the loaded model on port 8085 matches the expected Qwen2.5-3B-Instruct quantization. The future role `tier-0-fast-triage-router` is planned but not yet active in the current state.
+The node reports **zero drift** — all eight defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but not yet active in the current state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and mapping. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis). |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and mapping. |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis). |
 | **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
 | **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
 | **NFS** | Network File System — a protocol for sharing files over a network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
 | **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database. |
 | **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
 | **STT** | Speech-to-Text — converting spoken audio into written text (here, via Whisper). |
 | **TTS** | Text-to-Speech — synthesizing spoken audio from written text (here, via Kokoro-82M). |
-| **Venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. |
-| **Zero Drift** | State where all defined/intended services match what is actually running — no gaps or extras. |
+| **Uvicorn** | A lightweight ASGI web server for Python, commonly paired with FastAPI. |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
+| **Zero drift** | The defined (intended) state of a node matches the detected (actual) state exactly — no services are missing, extra, or misconfigured. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 03:59 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 04:44 AM EST.*
