@@ -54,15 +54,15 @@ Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
 
 **`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7,9`)
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
-- Enables TFTP with root at `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-Pi clients
-- Pi devices get a dedicated "Raspberry Pi Boot" PXE prompt
+- Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients.
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them as `rpi`.
+- Enables TFTP with root at `/opt/infra/pxe`.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients.
+- Provides a "Raspberry Pi Boot" PXE prompt.
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
-- Pins `raphael.home` to `192.168.1.2`
+- Pins `raphael.home` to `192.168.1.2`.
 
 ### Installed Packages
 
@@ -72,10 +72,14 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 | Path | Owner | Purpose |
 |------|-------|---------|
-| `/opt/infra` | `maynard` | Base infra directory |
-| `/opt/infra/caddy` | `maynard` | Caddy config/data |
-| `/opt/infra/caddy/data` | `maynard` | Caddy persistent data |
-| `/opt/infra/pxe` | root | TFTP boot files |
+| `/opt/infra` | `maynard` | Base infrastructure dir |
+| `/opt/infra/caddy` | `maynard` | Caddy config root |
+| `/opt/infra/caddy/data` | `maynard` | Caddy data store |
+| `/opt/infra/pxe` | root | TFTP/PXE boot files |
+
+### Autossh Tunnel
+
+A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, authenticated as user `maynard`.
 
 ## 3. Deployment & Wiring
 
@@ -88,43 +92,40 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 ### Ansible Playbook
 
-The `pihole.yml` playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
+The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
 
-1. **Install packages** — apt with cache refresh (3600s TTL)
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams`
-4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`
-5. **Create directory structure** — `/opt/infra` tree owned by `maynard`
+1. **Install packages** — apt installs autossh, docker, tailscale.
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
+3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams` with Cloudflare IPs.
+4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, triggers `pihole-FTL` restart on change.
+5. **Create directory structure** — ensures `/opt/infra` tree exists with correct ownership.
+6. **Configure autossh tunnel** — establishes persistent tunnel to `ai-master:8090`.
 
-### Autossh Tunnel
+Secrets are loaded from `../vars/secrets.yml`.
 
-A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, authenticated as user `maynard`.
+### Node Registration
 
-### Node Profile (profile_infra.yaml)
-
-The node is registered with roles `dns-sinkhole`, `reverse-proxy`, and `pxe-boot-server`. Both defined and detected roles match exactly — no drift. No future roles are planned.
+The node is registered in `profile_infra.yaml` with all three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) defined and detected — no drift. No future roles are planned.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **DNS** | Domain Name System — translates domain names to IP addresses |
-| **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
-| **PXE** | Preboot Execution Environment — boots machines over the network |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
-| **UEFI** | Unified Extensible Firmware Interface — modern BIOS replacement |
+| **FTL** | Fast Telemetry Library — Pi-hole's core DNS engine |
+| **PXE** | Preboot Execution Environment — boots machines over network |
+| **TFTP** | Trivial File Transfer Protocol — simple file transfer for boot |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
 | **BIOS** | Basic Input/Output System — legacy firmware interface |
-| **MAC** | Media Access Control — unique hardware address for network interfaces |
-| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `wiki.home`) |
+| **MAC** | Media Access Control — unique hardware network address |
 | **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **autossh** | Auto-restarting SSH — maintains persistent tunnels through failures |
-| **drift** | Mismatch between defined intent and detected reality |
-| **sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
-| **reverse proxy** | Server that forwards requests to backend services (here, Caddy) |
-| **dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole |
-| **drop-in config** | Additional config file loaded by a service from a designated directory |
-| **netboot.xyz** | Project providing network-bootable OS installers via PXE |
-| **TTL** | Time To Live — how long cached data (or apt cache) remains valid |
+| **FQDN** | Fully Qualified Domain Name — complete domain address |
+| **Drift** | Mismatch between defined intent and detected reality |
+| **Sinkhole** | DNS technique that blocks unwanted domains |
+| **Reverse proxy** | Server that forwards requests to backend services |
+| **Autossh** | SSH wrapper that auto-reconnects dropped tunnels |
+| **Drop-in config** | Additional config file merged into a base service |
+| **Tailscale** | Zero-config VPN mesh for private networking |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 08:50 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 09:38 PM EST.*
