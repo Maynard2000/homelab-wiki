@@ -41,13 +41,14 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit file | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
-| State | enabled |
-| Loaded model | `qwen2.5-coder-7b` |
+| Unit | Templated via inventory |
+| State (defined) | enabled |
+| State (detected) | running |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined as `enabled` in the profile and detected as `running` on the live system. The model served is `qwen2.5-coder-7b`, a 7-billion-parameter code-specialized language model well-suited to the node's tier-1-fast-tactician role.
+The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
-### Role Definitions
+### Role Assignments
 
 | Category | Roles |
 |----------|-------|
@@ -55,70 +56,68 @@ The service is defined as `enabled` in the profile and detected as `running` on 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the schema's `state_semantics`.
 
 ### Drift Status
 
 | Field | Value |
 |-------|-------|
-| Defined status | active |
-| Detected status | active |
+| Status (defined) | active |
+| Status (detected) | active |
 | Drift | none |
+| Loaded models | `:8080` → `qwen2.5-coder-7b` |
 
-Zero drift confirms the node's live state matches its declared intent exactly.
+Zero drift means the node's observed state matches operator intent exactly. This is the target state for all homelab nodes.
 
 ## Deployment & Wiring
 
 ### Network & Access
 
 - **IP Address:** `192.168.1.103`
-- **SSH Port:** templated via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
-- **FQDN:** templated via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
-- **Service Port:** `8080` (llama-server HTTP API)
+- **SSH Port:** Templated via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
+- **FQDN:** Templated via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+- **LLM API:** Port `8080` (OpenAI-compatible endpoint via `llama-server`)
 
-### Systemd Service
+### Service Management
 
-The `llama-server` service is managed as a systemd unit (init system templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit file path is resolved from inventory. The service is set to `enabled`, meaning it starts automatically on boot.
+The node uses a systemd-based init system (templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The `llama-server` service is managed as a systemd unit with `state: enabled`, ensuring it starts automatically on boot. The unit name itself is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`.
 
-### IaC Repository Structure
+### Infrastructure-as-Code Integration
 
-The node's configuration lives across two key files in `~/homelab-iac`:
+The node's full specification lives in two files:
 
-| File | Purpose |
-|------|---------|
-| `profile_infra.yaml` | Declares roles, services, status, and drift |
-| `hardware/maynard-z170n-gaming-5.yaml` | Hardware inventory (memory, BIOS, board) |
-| `inventory.json` | Runtime values (IP, SSH port, RAM, OS, Docker) |
+1. **`profile_infra.yaml`** — Declares roles, services, status tracking, and drift detection. This is the authoritative intent document.
+2. **`hardware/maynard-z170n-gaming-5.yaml`** — Captures low-level hardware discovery data (DIMM slots, BIOS version, board vendor). This is machine-observed and read-only.
 
-The `profile_infra.yaml` uses a schema version `1.0` with an inventory snapshot timestamp of `2026-12-03T13:50:21Z`. All templated values resolve at runtime from `inventory.json`, keeping hardware-specific details out of the profile definition.
+Both files reference `~/homelab-iac/inventory.json` as the single source of truth for runtime values (IP, RAM, OS, etc.), keeping secrets and environment-specific data out of version-controlled YAML.
 
-### GPU & Accelerator
+### Comparison with Homelab Peers
 
-The NVIDIA GeForce GTX 1080 Ti provides GPU acceleration for inference workloads. With 11 GB of VRAM, this card comfortably fits the `qwen2.5-coder-7b` model (approximately 4–5 GB at Q4 quantization) with headroom for context window expansion.
+| Node | Role | GPU | Model |
+|------|------|-----|-------|
+| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | tier-1-fast-tactician | GTX 1080 Ti | qwen2.5-coder-7b |
+| `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) | Qwen4-35B-A3B |
 
-### Expansion Path
-
-Two empty DIMM slots allow memory upgrades up to 64 GB total. The existing G.Skill modules are rated for 3200 MT/s but clock down to 2133 MT/s on the Z170 platform—a known limitation of the Skylake memory controller on this chipset generation.
+The maynard node prioritizes speed over depth—serving a smaller, faster model for code tasks, while the AGX Orin handles heavier strategic workloads.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code—managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name—the complete domain address of a host (e.g., `maynard.homelab.local`) |
-| **VRAM** | Video RAM—memory on a GPU, used for model weights and inference buffers |
-| **DIMM** | Dual In-line Memory Module—a standard RAM stick form factor |
-| **MT/s** | Mega Transfers per second—memory speed rating |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM—the memory standard used here |
-| **Skylake** | Intel's 6th-gen Core microarchitecture (i7-6700K belongs to this family) |
-| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`) |
-| **Tier-1-fast-tactician** | Homelab role designation: a fast, low-latency inference node for quick tasks |
-| **Bare-metal-inference** | Running AI models directly on hardware without containerization overhead |
-| **Code-scout** | Planned future role for automated code review/scouting workflows |
-| **Q4 quantization** | Compressing model weights to 4-bit precision to reduce memory usage |
-| **Systemd** | The init system and service manager on most modern Linux distributions |
-| **Unit file** | A `.service` configuration file that tells systemd how to start/stop a program |
-| **Schema version** | A version tag on config files ensuring parsers handle structure correctly |
+| **DIMM** | Dual In-line Memory Module — the physical RAM stick form factor used in desktop/laptop motherboards. |
+| **DDR4** | Double Data Rate 4 — the fourth generation of SDRAM, offering higher bandwidth than DDR3. |
+| **MT/s** | Mega Transfers per second — measures memory data rate (often loosely called "MHz"). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `host.lan`) resolving to this node. |
+| **IaC** | Infrastructure as Code — managing servers via declarative YAML/JSON rather than manual setup. |
+| **LLM** | Large Language Model — the AI model class served by `llama-server` for text generation. |
+| **SSD** | Solid State Drive — non-volatile storage (not detailed here but implied by the OS install). |
+| **Systemd** | The init system and service manager for Linux; manages `llama-server` as a unit. |
+| **Drift** | The difference between *defined* intent and *detected* reality. Zero drift = perfect alignment. |
+| **Tier-1-fast-tactician** | Role label: a fast, low-latency inference node for quick tasks like code completion. |
+| **Bare-metal-inference** | Running AI models directly on hardware without containerization overhead. |
+| **Code-scout** | Planned future role for automated code review or scouting workflows. |
+| **x86_64** | The 64-bit CPU architecture family (Intel/AMD), as opposed to ARM (aarch64). |
+| **GGUF** | A model file format used by `llama.cpp` and `llama-server` for quantized LLM weights. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 06:07 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 07:53 PM EST.*
