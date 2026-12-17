@@ -45,13 +45,19 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on constrained hardware.
+| Port | Model |
+|---|---|
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+
+The router runs a quantized Qwen2.5-3B instruct model for fast triage decisions, keeping inference lightweight enough for the Orin Nano's edge-class GPU.
 
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` compute type, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via a FastAPI/Uvicorn application. It includes a homelab-specific vocabulary prompt to improve transcription accuracy for technical terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
 
-The TTS sidecar uses **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+
+The RAG stack is anchored by **Qdrant** on port 6333, with the Raphael RAG API on port 8002 providing retrieval endpoints. The Raphael Mapper (port 8003) handles AST-based repository and web contract mapping.
 
 ## Deployment & Wiring
 
@@ -59,12 +65,15 @@ The TTS sidecar uses **Kokoro-82M** via ONNX Runtime with custom DSP parameters 
 
 Two primary playbooks manage orin-nano:
 
-| Playbook | Purpose |
-|---|---|
-| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant |
-| `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
+**`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack:
 
-The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv at `/opt/raphael-multimodal/venv`, and stages the Kokoro-82M ONNX model and voices bundle from `ai-master`. Directory structure lives under `/opt/raphael-multimodal` (STT/TTS) and `/opt/raphael-rag` (RAG + Qdrant storage).
+- Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`)
+- Creates directory structure under `/opt/raphael-multimodal` (STT, TTS) and `/opt/raphael-rag` (Qdrant storage, cache)
+- Builds an isolated Python venv with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI
+- Copies pre-staged Kokoro-82M ONNX model and voice bundles from `ai-master`
+- Writes DSP configuration and server scripts
+
+**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano.
 
 ### Port Map
 
@@ -79,27 +88,31 @@ The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `p
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
+### Systemd & Init
+
+All eight services run as systemd units with `state: enabled`, ensuring they start on boot. The node uses standard systemd init (not Docker-based orchestration for these services), providing direct process management and fast startup.
+
 ### Drift Status
 
-Current state: **zero drift**. All eight defined services are detected as running. The node is fully aligned between operator intent (`defined`) and machine-observed reality (`detected`).
+Current drift is **none** — all defined services are detected as running, and the future role (`tier-0-fast-triage-router`) is excluded from drift calculations per the homelab state semantics.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **STT** | Speech-to-Text — converting audio to written text |
-| **TTS** | Text-to-Speech — converting written text to audio |
-| **RAG** | Retrieval-Augmented Generation — enhancing LLM responses with retrieved context from a vector database |
-| **NFS** | Network File System — protocol for sharing files over a network |
-| **ONNX** | Open Neural Network Exchange — open format for ML models enabling cross-platform inference |
+| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis |
 | **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) |
-| **FQDN** | Fully Qualified Domain Name — complete hostname including domain suffix |
-| **Drift** | Divergence between declared configuration and actual running state |
-| **Venv** | Python virtual environment — isolated dependency space for a project |
-| **Quantized (Q4_K_M)** | Model compressed to 4-bit weights with K-quant mixed precision — smaller, faster, slightly less accurate |
-| **Tier-0** | The fastest, lowest-latency processing tier — handles routing/triage before heavier tiers |
-| **Sensory Hub** | The node responsible for ingesting raw inputs (voice, text) before pipeline processing |
-| **AST** | Abstract Syntax Tree — structured representation of source code used for mapping/analysis |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient LLM inference |
+| **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
+| **ONNX** | Open Neural Network Exchange — an open format for representing ML models |
+| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access |
+| **STT** | Speech-to-Text — converting audio to written text (Whisper model) |
+| **TTS** | Text-to-Speech — converting written text to spoken audio (Kokoro model) |
+| **Venv** | Python virtual environment — an isolated directory for Python packages |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles routing and sensory I/O |
+| **Drift** | The difference between defined (intended) state and detected (actual) state |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 03:52 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 04:37 PM EST.*
