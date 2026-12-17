@@ -23,19 +23,18 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-### Classification Heuristics
+**Classification heuristics (in priority order):**
 
 | Trigger | Result |
 |---------|--------|
-| `@router`, `@3b` | CHAT |
-| `@14b`, `@tactician` | CODE |
-| `@32b`, `@35b`, `@strategist`, `@think`, ≥601 chars | STRATEGY |
-| Keywords: architect, refactor, ansible, playbook, systemd | STRATEGY |
-| Keywords: hardware, status, deploy, git, restart, search | CODE |
-| ≤4 words, no known targets | CHAT |
-| Fallback (3B model call or keyword re-check) | STRATEGY or CODE |
-
----
+| `@router`, `@3b` | `CHAT` |
+| `@14b`, `@tactician` | `CODE` |
+| `@32b`, `@35b`, `@strategist`, `@think`, len ≥ 601 | `STRATEGY` |
+| Keywords: architect, refactor, surgery, multi-file, diagnose, root cause, strategy, design, ansible, playbook, systemd | `STRATEGY` |
+| ≤ 4 words with no known targets | `CHAT` |
+| Tool keywords: hardware, ram, status, health, scan, check, temp, uptime, inventory, search, rag, wiki, log, restart, deploy, git, service, node, gpu, etc. | `CODE` |
+| Fallback: 3B model classification call | Model decides |
+| Default on timeout/error | `CODE` |
 
 ## 2. Configuration & Components
 
@@ -59,31 +58,27 @@ Model paths are also configurable:
 - **Tier-1:** `qwen2.5-coder-7b` (alias)
 - **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+
 ### Hardware Profiles (`profile_infra.yaml`)
 
 The infrastructure profile tracks defined vs. detected state for each node:
 
-| Node | Hardware | Role | Drift |
-|------|----------|------|-------|
-| `orin-nano` | Jetson Nano (aarch64) | Tier-0 router | tracked |
-| `maynard-Z170N-Gaming-5` | i7-6700K + GTX 1080 Ti | Tier-1 tactician | none |
-| `agx-orin` | Jetson AGX Orin (32 GB) | Tier-2 strategist | present |
+| Node | Hardware | Accelerator | RAM |
+|------|----------|-------------|-----|
+| `agx-orin` | Jetson AGX Orin (aarch64) | Orin nvgpu | 32 GB unified |
+| `maynard-Z170N-Gaming-5` | Intel i7-6700K (x86_64) | GTX 1080 Ti (11 GB) | 32 GB DDR4 |
+| `orin-nano` | Jetson Orin Nano (aarch64) | Integrated | 8 GB |
 
-The `agx-orin` currently shows drift (status `unreachable` vs. defined `active`), and its loaded model is confirmed as `Qwen4-35B-A3B-UD-IQ4_XS` on port `8080`.
-
----
+Drift detection compares defined roles/services against detected reality. Currently `agx-orin` shows drift (defined `active`, detected `unreachable`).
 
 ## 3. Deployment & Wiring
 
 ### systemd Service (Tier-1 Example)
 
-The Z170N coder server is managed via an Ansible playbook (`tune-z170n-coder.yml`) that deploys a systemd unit:
+The `z170n.yml` Ansible playbook deploys `llama-server` as a systemd service:
 
 ```ini
-[Unit]
-Description=llama-server (Qwen2.5-Coder-14B)
-After=network.target
-
 [Service]
 Type=simple
 User={{ service_user }}
@@ -102,9 +97,6 @@ ExecStart={{ llama_bin }} \
   --alias qwen2.5-coder-14b
 Restart=always
 RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
 ```
 
 Key flags:
@@ -114,18 +106,17 @@ Key flags:
 - `--cache-type-k q8_0 --cache-type-v q8_0` — quantized KV cache to save VRAM
 - `-fa on` — Flash Attention enabled
 - `--parallel 1` — single concurrent request (VRAM-constrained)
-- `--jinja` — Jinja2 chat template support
+- `--jinja` — use Jinja2 chat template for proper formatting
 
 ### Port Map
 
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
-| `agx-orin` | `8080` | Tier-2 llama-server |
-| `agx-orin` | `8082` | Vision model (on
+| Service | Host | Port |
+|---------|------|------|
+| llama-server (Tier-0) | `orin-nano` | `8085` |
+| llama-server (Tier-1) | `maynard-Z170N` | `8080` |
+| llama-server (Tier-2) | `agx-orin` | `8080` |
+| Vision (on-demand) | `agx-orin` | `8082` |
+| RAG (Q
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 10:02 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 10:48 AM EST.*
