@@ -44,9 +44,9 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
 | State (defined) | enabled |
 | State (detected) | running |
-| Model loaded | `qwen2.5-coder-7b` |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at runtime from the inventory. Detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with a templated unit name and port, resolved at deploy time from the inventory. The detected state confirms the service is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
 ### Role Assignments
 
@@ -56,64 +56,74 @@ The service is defined with a templated unit name and port, resolved at runtime 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the schema's `state_semantics`.
 
 ### Drift Status
 
 | Field | Value |
 |-------|-------|
-| Defined status | active |
-| Detected status | active |
-| Future status | active |
+| Defined | active |
+| Detected | active |
 | Drift | **none** |
+| Loaded models | `:8080 → qwen2.5-coder-7b` |
 
-This node is fully converged. The operator's intent matches observed reality with no discrepancies.
+Zero drift means the node's observed runtime state matches the operator-authored intent exactly. This is the target state for all homelab nodes.
 
 ## Deployment & Wiring
 
-### Network & Endpoint
+### Network & Access
 
-The node is reachable at `192.168.1.103` on its configured SSH port (resolved from inventory). Its FQDN is also templated from `inventory.json`. The `llama-server` API is exposed on port **8080**, making it accessible to other homelab nodes for inference requests.
+| Endpoint | Value |
+|----------|-------|
+| IP Address | `192.168.1.103` |
+| SSH Port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
+| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
+| LLM API Port | 8080 |
 
-### Systemd Unit
+All endpoint values are resolved from `inventory.json` at provisioning time. The node is reachable on the local network at `192.168.1.103`.
 
-The service runs as a systemd unit (templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). The unit is set to `enabled`, meaning it starts automatically on boot. The detected state confirms it is currently `running`.
+### Systemd Service
 
-### Infrastructure-as-Code Integration
+The `llama-server` service is managed as a systemd unit (the node's init system is referenced via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, meaning it starts automatically on boot. The service binds to port 8080 and serves the `qwen2.5-coder-7b` GGUF model.
 
-The node's hardware details are captured in a dedicated file at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`, which stores low-level system facts (DMI data, memory slot details, BIOS version). This file feeds into the templating system that populates `profile_infra.yaml`.
+### IaC Repository Structure
 
-The inventory snapshot date is **2026-12-03T13:50:21Z**, and the schema version is `1.0`. All node definitions follow the same structure: `endpoint` → `hardware_specs` → `roles` → `services` → `status`.
+The node's configuration lives across two key files in `~/homelab-iac`:
 
-### Comparison with Homelab Peers
+| File | Purpose |
+|------|---------|
+| `profile_infra.yaml` | Full node declaration: roles, services, status, drift |
+| `hardware/maynard-z170n-gaming-5.yaml` | Hardware inventory: memory slots, BIOS, board details |
 
-| Node | Role | GPU | Drift |
-|------|------|-----|-------|
-| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | tier-1-fast-tactician | GTX 1080 Ti | none |
-| `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) | present |
+The `profile_infra.yaml` file uses a schema version `1.0` with an inventory snapshot dated `2026-12-03T13:50:21Z`. All templated values resolve against `inventory.json` at apply time.
 
-The maynard node is the only fully converged inference node in the homelab. The AGX Orin, by contrast, is currently unreachable with drift present.
+### GPU & Accelerator
+
+The node's inference workload runs on an **NVIDIA GeForce GTX 1080 Ti**. This Pascal-generation GPU provides the CUDA compute capacity needed for the `qwen2.5-coder-7b` model. The 16 GB system RAM constrains model size selection—7B parameter models fit comfortably within the available VRAM and system memory budget.
+
+### Expansion Path
+
+Two empty DIMM slots (ChannelA-DIMM1, ChannelB-DIMM1) allow memory expansion up to the board's 64 GB maximum. The G.Skill modules are rated for 3200 MT/s but currently clock at 2133 MT/s, likely due to the Z170 chipset's native DDR4 support ceiling. No BIOS update beyond F5 is reflected in the current inventory.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.local`) |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM — the RAM standard used here |
-| **MT/s** | Mega Transfers per second — memory speed metric |
-| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot |
-| **DMI** | Desktop Management Interface — standardized hardware identification data exposed by the motherboard |
-| **Drift** | The gap between *defined* intent (what you declared) and *detected* reality (what the machine actually is) |
-| **Tier-1-fast-tactician** | Homelab role label: a low-latency, quick-response inference node |
-| **Bare-metal inference** | Running AI models directly on hardware without containerization or virtualization |
-| **Code-scout** | Planned future role for automated code review/scouting workflows |
-| **llama-server** | The inference server binary (from llama.cpp) that serves GGUF-format language models via an API |
-| **GGUF** | A model file format optimized for llama.cpp inference |
-| **qwen2.5-coder-7b** | A 7-billion-parameter code-focused language model from the Qwen family |
-| **Schema version** | The version of the YAML structure contract (`1.0` here), ensuring consistent parsing |
-| **Inventory snapshot** | A timestamped capture of all node facts, used as the source of truth for templating |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `host.lan`) |
+| **GGUF** | A binary file format for storing quantized language models, used by llama.cpp |
+| **GPU** | Graphics Processing Unit — a parallel processor used here for AI inference acceleration |
+| **IaC Repo** | The Git repository (`~/homelab-iac`) storing all infrastructure definitions |
+| **LLM** | Large Language Model — an AI model capable of text generation and code completion |
+| **MT/s** | Mega Transfers per second — measures memory bandwidth speed |
+| **Pascal** | NVIDIA's GPU architecture generation (GTX 1080 Ti era, 2016–2017) |
+| **RAG** | Retrieval-Augmented Generation — combining search with LLM responses |
+| **SSH** | Secure Shell — encrypted remote terminal access protocol |
+| **Systemd** | The init system and service manager on most modern Linux distributions |
+| **Tier-1-fast-tactician** | Homelab role label: a fast, low-latency inference node for quick tasks |
+| **VRAM** | Video RAM — memory on the GPU, separate from system RAM |
+| **Zero Drift** | Perfect alignment between defined intent and detected reality — no config divergence |
+| **
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 12:39 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 01:30 PM EST.*
