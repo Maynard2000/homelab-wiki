@@ -31,13 +31,13 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each `.home` entry also has a corresponding `.maynard-homelab.dev` variant (e.g., `pihole.maynard-homelab.dev`), plus a `telemetry.maynard-homelab.dev` entry — all pointing to `192.168.1.2`.
+Each `.home` name also has a corresponding `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus a `telemetry.maynard-homelab.dev` entry — all pointing to `192.168.1.2`.
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by hostname:
+Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`). It listens on port `80` and routes by hostname:
 
-| Virtual Host | Proxies To | Auth |
+| Hostname | Proxied To | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
 | `jellyfin.home` | `family-apps.home:8096` | None |
@@ -45,34 +45,24 @@ Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is the only one gated by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The bare `:80` catch-all also proxies to `host.docker.internal:8080`.
+
+### Autossh Tunnels
+
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on ai-master. This is managed as a systemd service under user `maynard`, ensuring the tunnel survives reboots and network interruptions.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from TFTP root `/opt/infra/pxe`.
-- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry as a redundant DNS record.
-
-### Autossh Tunnel
-
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs under the `maynard` user account and is managed as a systemd service.
-
-### Installed Packages
-
-The playbook installs four packages on the Pi-hole host: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`, matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients, and serves `netboot.xyz.kpxe` or `netboot.xyz.efi` respectively. Raspberry Pi MAC addresses (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `tag:!rpi`.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry as a redundant DNS mapping.
 
 ## 3. Deployment & Wiring
 
-### Playbook Execution
+### Ansible Playbook
 
-The entire stack is deployed via a single Ansible playbook:
-
-```
-ansible-playbook playbooks/pihole.yml
-```
-
-Key variables are defined at the top of the playbook:
+The entire stack is provisioned by `pihole.yml`, targeting `hosts: pihole` with `become: true`. Key variables:
 
 | Variable | Value |
 |---|---|
@@ -81,47 +71,50 @@ Key variables are defined at the top of the playbook:
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-Secrets (basic auth credentials) are loaded from `../vars/secrets.yml`.
+### Package Installation
+
+The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 
 ### Directory Structure
 
-The playbook creates the following layout under `/opt/infra/`:
+The playbook ensures `/opt/infra/` exists with subdirectories for `caddy`, `caddy/data`, and `pxe`, all owned by `maynard`.
 
-```
-/opt/infra/
-├── caddy/
-│   ├── Caddyfile
-│   └── data/
-├── pxe/
-```
+### Service Management
 
-All directories are owned by `maynard:maynard` with `0755` permissions. The `Caddyfile` is written with `0644` permissions.
+- **Pi-hole FTL** — Restarted via handler when dnsmasq drop-ins change.
+- **Caddy** — Runs as a Docker container, managed via `docker-compose`.
+- **Autossh** — Runs as a systemd service under `maynard`.
+- **Tailscale** — Installed and available for mesh VPN; the node joins the tailnet on first run.
 
 ### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
 | Caddy (reverse proxy) | `80` | HTTP |
-| Pi-hole admin UI | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP/SSH |
-| Jellyfin (remote) | `8096` | HTTP |
-| Immich (remote) | `2283` | HTTP |
-| Wiki (remote) | `8080` | HTTP |
-| TFTP (PXE) | `69` | TFTP |
+| Pi-hole FTL (DNS) | `53` | UDP/TCP |
+| Autossh tunnel (Raphael) | `8090` | HTTP |
+| TFTP (PXE boot) | `69` | UDP |
 
-### Service Dependencies
+### Playbook Execution
 
-Pi-hole must be running before Caddy can proxy to it. The dnsmasq drop-in deployment triggers a `Restart pihole-FTL` handler. The autossh tunnel must be active before `raphael.home` is reachable through Caddy. Tailscale must be up for any cross-node mesh routing.
+Run via:
 
-### Drift Detection
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.json \
+  ~/homelab-iac/playbooks/pihole.yml
+```
 
-The `profile_infra.yaml` inventory tracks the Pi-hole node's defined services and detects drift. The `agx-orin` node shows `drift: present` (defined as `active`, detected as `unreachable`), while `maynard-Z170N-Gaming-5` shows `drift: none`. The Pi-hole node's services are considered defined-state authoritative — any detected deviation is flagged for reconciliation.
+The playbook is idempotent — `pihole-FTL --config` commands use `check_mode: false` with `changed_when` guards, and file copies use `ansible.builtin.copy` which only triggers changes on content diff.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home
+| **DNS** | Domain Name System — translates human-readable hostnames (e.g., `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — allows machines to boot from the network instead of local storage. |
+| **TFTP** | Trivial File Transfer Protocol — a lightweight protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern successor to BIOS; used by UEFI-booted systems. |
+| **BIOS** | Basic Input/
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 03:41 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 04:26 AM EST.*
