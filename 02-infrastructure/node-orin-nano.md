@@ -45,15 +45,34 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on constrained edge hardware.
+| Port | Model |
+|---|---|
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
 
-The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+The TTS sidecar uses **Kokoro-82M** via ONNX Runtime with a custom DSP parameter set (`raphael_dsp.json`) featuring pitch lift, pre-emphasis, and multi-tap gain staging tuned for the Great Sage voice profile.
+
+The RAG stack is anchored by **Qdrant** on port 6333, with a dedicated `raphael-rag` API on port 8002 and a `raphael-mapper` service on port 8003 for AST repo and web contract mapping.
 
 ## Deployment & Wiring
+
+### Directory Layout
+
+All Tier-0 services are deployed under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Isolated Python venv
+/opt/raphael-rag/
+├── qdrant_storage/
+├── cache/
+```
 
 ### Ansible Playbooks
 
@@ -61,32 +80,12 @@ Two primary playbooks manage orin-nano:
 
 | Playbook | Purpose |
 |---|---|
-| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant |
+| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG sidecars |
 | `deploy_mapper.yml` | Deploys AST Repo & Web Contract Mapper |
 
-Both target `hosts: orin-nano` with `become: true` for privileged operations.
+The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, sets up an isolated Python venv, installs pip packages (`faster-whisper`, `kokoro-onnx`, `onnxruntime`, `fastapi`, `uvicorn`), copies pre-staged Kokoro model files from `ai-master`, and writes the DSP configuration and server scripts.
 
-### Directory Layout
-
-The migration playbook creates this structure on NVMe storage:
-
-```
-/opt/raphael-multimodal/
-├── stt/          # Whisper STT server
-├── tts/kokoro/   # Kokoro-82M ONNX model + voices
-├── venv/         # Isolated Python virtualenv
-/opt/raphael-rag/
-├── qdrant_storage/
-├── cache/
-```
-
-### System Dependencies
-
-Installed via apt: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
-
-Python packages (in venv): `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-
-### Port Summary
+### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -101,25 +100,23 @@ Python packages (in venv): `fastapi`, `uvicorn[standard]`, `python-multipart`, `
 
 ### Drift Status
 
-**None.** All eight defined services are detected as running. The node is fully converged with its declared intent.
+Current state: **zero drift**. All eight defined services are detected as running. The node is fully registered and operational.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **STT** | Speech-to-Text — converting audio to written text |
-| **TTS** | Text-to-Speech — synthesizing voice from text |
-| **RAG** | Retrieval-Augmented Generation — grounding LLM output in a local vector database |
-| **NFS** | Network File System — file-sharing protocol allowing remote mounts |
-| **ONNX** | Open Neural Network Exchange — portable format for ML models |
-| **DSP** | Digital Signal Processing — audio post-processing (pitch, reverb, etc.) |
-| **AST** | Abstract Syntax Tree — structured representation of source code |
-| **FQDN** | Fully Qualified Domain Name — complete hostname with domain suffix |
-| **NVMe** | Non-Volatile Memory Express — high-speed SSD interface |
-| **Drift** | Divergence between declared config (defined) and actual state (detected) |
-| **Tier-0** | Fastest/lowest-latency layer in the routing hierarchy |
-| **Venv** | Python virtual environment — isolated package namespace |
-| **Q4_K_M** | 4-bit quantization scheme for GGUF models (balanced size/quality) |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, gain, emphasis) to shape voice output. |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `orin-nano.home.local`). |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
+| **NFS** | Network File System — a protocol allowing remote machines to mount shared directories over the network. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, runnable across multiple frameworks. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM queries a vector database for relevant context before generating a response. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (also called ASR, Automatic Speech Recognition). |
+| **TTS** | Text-to-Speech — synthesizing human-like spoken audio from written text input. |
+| **Venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. |
+| **Zero Drift** | A state where all defined/intended services match exactly what is detected running on the machine — no gaps, no extras. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 09:34 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 11:15 PM EST.*
