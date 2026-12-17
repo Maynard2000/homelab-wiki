@@ -30,26 +30,23 @@ The `appliance.yml` Ansible playbook provisions the node using `community.genera
 
 | Category | Packages |
 |---|---|
-| Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
-| Security | `openssl`, `sudo` |
-| Storage & FS | `dosfstools`, `e2fsprogs` |
-| Dev & Tooling | `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv` |
+| Networking & Security | `dnsmasq`, `iptables`, `openssl`, `openssh`, `openssh-client` |
+| Python Tooling | `python3`, `py3-pip`, `py3-virtualenv` |
+| Disk & Filesystem | `dosfstools`, `e2fsprogs` |
+| System & Dev | `bash`, `curl`, `git`, `sudo` |
 
-### Sudoers Configuration
+### Privilege & Sudo Configuration
 
-The playbook enforces two sudo-related tasks:
-
-1. **`/etc/sudoers`** — ensures the `#includedir /etc/sudoers.d` directive is present, validated with `visudo -cf`.
-2. **`/etc/sudoers.d/wheel`** — grants passwordless sudo to user `maynard` and the `wheel` group, with `!requiretty` set. The file is owned by `root:root` with mode `0440`.
+The playbook configures passwordless sudo for the `maynard` user and the `wheel` group by writing a dedicated file at `/etc/sudoers.d/wheel` with mode `0440`. It also ensures the main `/etc/sudoers` file includes the `#includedir /etc/sudoers.d` directive, validated via `visudo -cf`.
 
 ### OpenRC Services
 
-Because the node uses OpenRC instead of `systemd`, service management is handled via `ansible.builtin.service` with OpenRC semantics. The following services are enabled and started at boot:
+Because this node uses OpenRC instead of `systemd`, service management is handled through the `ansible.builtin.service` module (which delegates to OpenRC on Alpine). The following core services are enabled and started at boot:
 
 | Service | Purpose |
 |---|---|
 | `sshd` | Remote SSH access |
-| `acpid` | ACPI event handling |
+| `acpid` | ACPI event handling (power events) |
 | `syslog` | System logging |
 
 ---
@@ -58,27 +55,27 @@ Because the node uses OpenRC instead of `systemd`, service management is handled
 
 ### Ansible Playbook
 
-The node is provisioned by the `appliance.yml` playbook targeting `hosts: appliance` with `become: true`. The playbook executes in order:
+The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook executes three task groups in sequence:
 
-1. **Package installation** — installs all baseline packages via `community.general.apk` with cache update.
-2. **Sudoers hardening** — configures `/etc/sudoers` and `/etc/sudoers.d/wheel`.
-3. **Service enablement** — starts and enables `sshd`, `acpid`, and `syslog` via OpenRC.
+1. **Package Installation** — Uses `community.general.apk` to install all baseline packages with `update_cache: true` to ensure the package index is fresh.
+2. **Sudo Configuration** — Ensures `/etc/sudoers` includes the drop-in directory and writes the `wheel` sudoers file with `!requiretty` and `NOPASSWD: ALL` rules.
+3. **Service Enablement** — Loops over `sshd`, `acpid`, and `syslog`, enabling and starting each via OpenRC.
 
 ### Service Bringup
 
-Per the cluster's Service Bringup SOP, `appliance` is a valid node selection for new services. The standard procedure applies:
+Per the homelab Service Bringup SOP, `appliance` is a valid node selection for deploying new services. The standard procedure applies:
 
-1. Select `appliance` based on service requirements.
-2. Prepare a service directory (e.g., `/opt/<service>`).
-3. Deploy service files and configure OpenRC init scripts (not `systemd` units, which are used on other nodes).
+1. Select `appliance` as the target node based on service requirements.
+2. Create the service directory (e.g., `/opt/<service>`).
+3. Deploy service files and configure OpenRC init scripts (not `systemd` units, which are used on other cluster nodes).
 
 ### Ports & Network
 
-No services are currently registered with defined ports in the node profile. The `dnsmasq` and `iptables` packages are installed but not yet registered as managed services in the inventory. When brought online, `dnsmasq` would typically bind to port `53` (DNS) and `67` (DHCP), and `iptables` operates at the kernel netfilter layer without a user-space port.
+No services are currently registered with defined ports in the node profile. The `dnsmasq` service, once activated, will bind to the standard DNS port **53** (UDP/TCP), and `iptables` operates at the kernel netfilter layer without binding a user-space port.
 
-### Drift & Status
+### Drift Status
 
-The node reports **zero drift**: defined, detected, and future states are all `active`. No models are loaded. The node is stable and ready for service expansion, including its planned `seaweedfs-volume` role.
+The node shows **zero drift**: defined, detected, and future states are all `active`. The detected role matches the defined role (`diskless-alpine-node`), confirming the node is operating exactly as intended.
 
 ---
 
@@ -86,23 +83,23 @@ The node reports **zero drift**: defined, detected, and future states are all `a
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` is the daemon that listens for ACPI events (e.g., power button presses). |
-| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal-footprint appliances. |
-| **Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems over SSH. |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System — translates domain names (e.g., `example.com`) into IP addresses. |
-| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server. Often used in small networks and homelabs. |
-| **Drift** | The difference between a node's *defined* (intended) state and its *detected* (actual) state. Zero drift means the node matches its configuration exactly. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host, including the domain suffix (e.g., `appliance.homelab.local`). |
+| **ACPI** | Advanced Configuration and Power Interface — a standard that allows the OS to manage power, sleep states, and hardware events. The `acpid` daemon listens for ACPI events (e.g., power button press). |
+| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Known for its small footprint, making it ideal for containers and minimal appliances. |
+| **Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems over SSH. No agent is required on target nodes. |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses and network configuration to devices on a network. |
+| **DNS** | Domain Name System — translates human-readable domain names (e.g., `example.com`) into IP addresses. `dnsmasq` provides lightweight DNS and DHCP in a single package. |
+| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server. Commonly used in small networks and homelabs for name resolution and address assignment. |
+| **Drift** | The difference between the *defined* (intended) state and the *detected* (actual) state of a node. Zero drift means the node matches its configuration exactly. |
 | **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **IPTables** | A user-space utility for configuring the Linux kernel's packet filtering rules (netfilter). Used for firewalls, NAT, and port forwarding. |
-| **Netfilter** | The Linux kernel's packet filtering framework. `iptables` is the user-space tool that configures it. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and other Gentoo-derived distributions. An alternative to `systemd`. |
-| **SOP** | Standard Operating Procedure — a documented, step-by-step set of instructions for routine operations. |
-| **SSH** | Secure Shell — a cryptographic protocol for secure remote terminal access to a machine. |
-| **Sudoers** | The configuration file(s) that define which users can run commands as superuser (root) and under what conditions. |
-| **Systemd** | The most common init system and service manager on modern Linux distributions. Not used on `appliance`, which uses OpenRC instead. |
-| **Wheel group** | A Unix group traditionally granted administrative (sudo) privileges. On this node, all `wheel` members have passwordless sudo. |
+| **IPTables** | A user-space utility for configuring the Linux kernel's packet filtering rules (netfilter). Used for firewalling, NAT, and traffic shaping. |
+| **NOPASSWD** | A sudoers directive that allows a user to run commands as root without being prompted for a password. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other distributions. It manages system services and boot processes as an alternative to `systemd`. |
+| **SeaweedFS** | A distributed file system designed for handling large amounts of small files. The `appliance` node has a planned future role as a `seaweedfs-volume` server. |
+| **SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for performing routine operations consistently. |
+| **SSH / SSHD** | Secure Shell — a protocol for secure remote login. `sshd` is the server daemon that accepts incoming SSH connections. |
+| **Systemd** | The init system and service manager used by most mainstream Linux distributions (Debian, Fedora, etc.). The homelab's other nodes use `systemd`; `appliance` uses OpenRC instead. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of a phrase (e.g., DNS, DHCP). |
+| **Wheel Group** | A Unix group traditionally granted administrative (sudo) privileges. On this node, all `wheel` members have passwordless sudo access. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 10:35 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 11:24 PM EST.*
