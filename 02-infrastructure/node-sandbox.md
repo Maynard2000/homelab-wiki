@@ -40,7 +40,7 @@ All sandbox configuration is managed through Ansible playbooks in `~/homelab-iac
 | Playbook | Purpose |
 |---|---|
 | `sandbox-immutable.yml` | Install & configure overlayroot |
-| `setup_sandbox_ssd.yml` | Format & mount USB SSD persistently |
+| `setup_sandbox_ssd.yml` | Format, mount & persist USB SSD |
 | `fix_sandbox_usb_quirk.yml` | Apply USB quirk & reboot |
 | `enable_sandbox_services.yml` | Enable Docker & Samba in overlay |
 | `sandbox_nginx.yml` | Deploy Nginx container on port 8088 |
@@ -51,19 +51,18 @@ All sandbox configuration is managed through Ansible playbooks in `~/homelab-iac
 | Service | Port | Type |
 |---|---|---|
 | Nginx (`nginx:alpine`) | 8088 | Docker container |
-| EE Kanban web | 8088 | systemd (`ee-kanban-web`) |
-| Samba (`smbd`) | — | systemd, share `ee-workspace` |
-| Docker | — | systemd, enabled via overlay |
+| EE Kanban web | 8088 | systemd (`python3 -m http.server`) |
+| Samba (`smbd`) | — | Native, share `ee-workspace` |
+| Docker | — | Native, enabled via overlayroot-chroot |
 
-> **Note:** Both Nginx and EE Kanban web target port 8088. Only one can bind at a time; the active service depends on which playbook was run last.
+The Samba share `[ee-workspace]` maps to `/srv/ee-workspace`, authenticated for user `maynard` with `force user = maynard` and group-writable masks (`0664`/`0775`).
 
-### Samba Share
+### Overlayroot-Chroot Pattern
 
-The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share at `/srv/ee-workspace`, restricted to user `maynard` with `force user = maynard` and group-writable masks (`0664`/`0775`).
+Because the root is read-only, enabling services or editing persistent config files requires the `overlayroot-chroot` pattern. The playbook wraps commands inside `overlayroot-chroot /bin/bash -c '...'` so that changes land in the **base image** (not the ephemeral overlay). This is used for:
 
-### Docker Workloads
-
-The `enable_sandbox_services.yml` playbook starts Docker and launches an `ee-kanban` compose stack from `/mnt/ssd/ee-kanban`. The `sandbox_nginx.yml` playbook deploys a standalone `nginx:alpine` container with restart policy `unless-stopped`.
+- Adding fstab entries (`setup_sandbox_ssd.yml`)
+- Enabling systemd units like `docker.service` and `smbd.service` (`enable_sandbox_services.yml`)
 
 ---
 
@@ -71,66 +70,42 @@ The `enable_sandbox_services.yml` playbook starts Docker and launches an `ee-kan
 
 ### Boot Sequence
 
-1. **Initramfs** loads the overlayroot hook → tmpfs overlay mounted on root.
+1. **Initramfs** loads the overlayroot hook (installed by `update-initramfs -u`).
 2. **Kernel** applies `usb-storage.quirks=174c:55aa:u` from `cmdline.txt`.
-3. **systemd** reads `/etc/fstab` (persisted inside the base image via `overlayroot-chroot`) and mounts `LABEL=ee-ssd` at `/mnt/ssd`.
-4. **systemd** starts enabled services: `docker`, `smbd`, and any custom units.
+3. **Overlay** mounts tmpfs (1536 MB) over the read-only SD card root.
+4. **fstab** (in base image) mounts `LABEL=ee-ssd` at `/mnt/ssd`.
+5. **systemd** starts enabled services (Docker, smbd, ee-kanban-web).
 
-### Persisting Changes on an Immutable Root
+### Key Deployment Details
 
-Because the root resets on reboot, critical configuration must be written into the **base image** using `overlayroot-chroot`:
+- **Nginx container** uses `restart_policy: unless-stopped` and maps host `8088` → container `80`. The playbook verifies HTTP 200 with a retry loop (10 attempts, 2s delay).
+- **EE Kanban web** runs as a systemd unit (`ee-kanban-web.service`) executing `python3 -m http.server 8088` from `/srv/ee-workspace/web`, with `Restart=always`.
+- **Docker Compose** for the Kanban stack is invoked from `/mnt/ssd/ee-kanban` via `docker compose up -d`.
+- **User `maynard`** is added to the `docker` group for socket access.
 
-```bash
-overlayroot-chroot /bin/bash -c '
-  systemctl enable docker.service smbd.service
-'
-```
+### Drift Status
 
-This technique is used in both `enable_sandbox_services.yml` and `setup_sandbox_ssd.yml` (for the fstab entry).
-
-### Key Playbook Workflows
-
-**Initial provisioning order:**
-
-1. `fix_sandbox_usb_quirk.yml` — patch `cmdline.txt`, reboot.
-2. `sandbox-immutable.yml` — install overlayroot, rebuild initramfs, reboot.
-3. `setup_sandbox_ssd.yml` — format SSD, mount, persist fstab in base image.
-4. `enable_sandbox_services.yml` — enable Docker/Samba in base image, start them.
-5. `sandbox_nginx.yml` or `deploy_ee_kanban_sandbox.yml` — deploy workload.
-
-**Updating the base OS:**
-
-```bash
-ansible-playbook sandbox-immutable.yml -e overlay_mode=disabled
-# reboot, apply patches
-ansible-playbook sandbox-immutable.yml  # re-enables overlay
-```
-
-### systemd Units
-
-The `ee-kanban-web.service` runs a Python HTTP server (`python3 -m http.server 8088`) from `/srv/ee-workspace/web` under user `maynard` with `Restart=always`. It is enabled and started via the deploy playbook's handler.
+The node reports **zero drift** — all defined roles match detected state, and the node is `active` across defined, detected, and future states. No services are formally registered in the node YAML's `services` block; they are managed entirely through playbooks.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Meaning |
 |---|---|
-| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. |
-| **tmpfs** | A temporary filesystem stored in RAM; fast but volatile (cleared on reboot). |
-| **overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, discarding changes on reboot. |
-| **initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. |
-| **ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. |
-| **TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. |
-| **USB quirk** | A kernel flag that works around hardware-specific bugs in USB device enumeration or communication. |
-| **fstab** | `/etc/fstab` — the file that tells Linux which filesystems to mount at boot and where. |
-| **systemd** | The default init system and service manager on most modern Linux distributions. |
-| **Samba (smbd)** | A service that provides file-sharing over the SMB/CIFS protocol, allowing Linux to share files with Windows/macOS clients. |
-| **Nginx** | A high-performance web server and reverse proxy, commonly run in lightweight containers. |
-| **Docker Compose** | A tool for defining and running multi-container Docker applications from a YAML file. |
-| **Ansible playbook** | A YAML file containing ordered tasks that Ansible executes on target hosts to configure or deploy software. |
-| **overlayroot-chroot** | A command that enters the *base* (persistent) filesystem rather than the active overlay, allowing permanent changes. |
-| **Drift** | The difference between defined (desired) state and detected (actual) state in infrastructure management. |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated build-test-deploy pipelines |
+| **tmpfs** | Temporary filesystem — RAM-backed storage that vanishes on reboot |
+| **overlayroot** | Debian package that layers a writable overlay over a read-only root |
+| **initramfs** | Initial RAM filesystem — minimal filesystem loaded by kernel at boot |
+| **ext4** | Fourth Extended filesystem — standard Linux journaling filesystem |
+| **TRIM** | SSD command to reclaim unused blocks; disabled over USB (`nodiscard`) |
+| **USB quirk** | Kernel flag to work around device-specific enumeration bugs |
+| **fstab** | `/etc/fstab` — file listing filesystems to mount at boot |
+| **systemd** | Linux init system and service manager |
+| **Samba / smbd** | SMB/CIFS file-sharing daemon for cross-platform network shares |
+| **Docker Compose** | Tool for defining and running multi-container Docker applications |
+| **drift** | Mismatch between defined (desired) state and detected (actual) state |
+| **IaC** | Infrastructure as Code — managing systems via declarative config files |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 08:54 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 09:40 PM EST.*
