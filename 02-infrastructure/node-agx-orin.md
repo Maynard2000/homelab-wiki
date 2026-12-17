@@ -43,26 +43,26 @@ Three services are defined and enabled on the node:
 | raphael-rag | 8002 | `raphael-rag.service` | enabled |
 | llama-server | 8080 | `llama-server.service` | enabled |
 
-A future **vision-model** service is planned (on-demand, port/unit TBD via inventory variables).
+A future **vision-model** service is planned (on-demand, port/unit TBD in inventory).
 
-### Inference Model
+### Loaded Model
 
-The `llama-server` service loads:
-
-```
-:8080 → Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-```
-
-This is a **35-billion-parameter Mixture-of-Experts** model (Qwen4-35B-A3B) quantised to **UD-IQ4_XS** format, split across two GGUF shards. The model file lives at:
+The `llama-server` instance on port **8080** serves:
 
 ```
-/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
 
-### RAG Stack
+This is a multi-part GGUF model stored at `/opt/models/UD-IQ4_XS/`. The binary lives at `/opt/llama.cpp/build/bin/llama-server`.
 
-- **Qdrant** (port 6333) — vector similarity search engine storing embeddings for the homelab knowledge base.
-- **raphael-rag** (port 8002) — API layer that orchestrates retrieval-augmented generation, feeding context to the inference tier.
+### Power & Clock Configuration
+
+The node is locked to **maximum performance** via two mechanisms:
+
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU/GPU cores at full frequency.
+2. **`jetson_clocks`** — pins CPU, GPU, and memory clocks to their maximum supported frequencies, preventing dynamic downclocking.
+
+A dedicated systemd unit (`jetson-clocks.service`) ensures clocks are re-applied on every boot.
 
 ---
 
@@ -72,21 +72,25 @@ This is a **35-billion-parameter Mixture-of-Experts** model (Qwen4-35B-A3B) quan
 
 Two playbooks manage this node:
 
-#### 1. `setup-agx-orin.yml` — Baseline Provisioning
-
-| Task | Detail |
+| Playbook | Purpose |
 |---|---|
-| Passwordless sudo | `/etc/sudoers.d/maynard` for user `maynard` |
-| Network | `eno1` via NM "Wired connection 1", DHCP |
-| Packages | curl, git, htop, tmux, cmake, build-essential, python3-venv |
-| CUDA env | `/etc/profile.d/cuda.sh` sets PATH + LD_LIBRARY_PATH |
-| Power mode | `nvpmodel -m 0` (MAXN) |
-| Clock lock | `jetson-clocks.service` (oneshot, multi-user.target) |
-| Docker | Started and enabled |
+| `setup-agx-orin.yml` | Baseline OS config, packages, CUDA env, power |
+| `tune-agx-architect.yml` | llama-server unit, model path, context size |
 
-#### 2. `tune-agx-architect.yml` — Inference Tuning
+#### `setup-agx-orin.yml` — Baseline Provisioning
 
-This playbook configures `llama-server` for the Architect role:
+This playbook performs initial node hardening and tooling:
+
+- **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
+- **Ethernet** (`eno1`, "Wired connection 1") configured for DHCP with Pi-hole DNS reservation
+- **Package install**: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+- **CUDA environment** exported in `/etc/profile.d/cuda.sh` (adds `/usr/local/cuda/bin` to PATH, `/usr/local/cuda/lib64` to LD_LIBRARY_PATH)
+- **Power mode** set to MAXN and `jetson-clocks.service` deployed
+- **Docker** enabled and started
+
+#### `tune-agx-architect.yml` — Inference Tuning
+
+This playbook configures the llama-server for the Architect (tier-2) role:
 
 | Variable | Value |
 |---|---|
@@ -97,53 +101,52 @@ This playbook configures `llama-server` for the Architect role:
 | `bind_port` | `8080` |
 | `ctx_size` | `65536` |
 
-Key tasks:
-
-1. **Lock hardware clocks** — runs `nvpmodel -m 0` and `jetson_clocks` to pin CPU/GPU at maximum frequency.
-2. **Deploy systemd unit** — writes `/etc/systemd/system/llama-server.service` with description "llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)", ordered after `network.target`.
+The playbook first ensures MAXN power mode and locked clocks, then deploys the systemd unit file to `/etc/systemd/system/llama-server.service`.
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | Qdrant | HTTP/gRPC |
-| 8002 | raphael-rag | HTTP |
-| 8080 | llama-server | HTTP |
+| 6333 | Qdrant (vector DB) | HTTP/gRPC |
+| 8002 | raphael-rag (API) | HTTP |
+| 8080 | llama-server (LLM) | HTTP |
 
 ### Systemd Units
 
-| Unit | Type | Purpose |
+| Unit | Type | Trigger |
 |---|---|---|
-| `jetson-clocks.service` | oneshot | Lock clocks at boot |
-| `llama-server.service` | simple | CUDA inference server |
-| `qdrant.service` | — | Vector DB |
-| `raphael-rag.service` | — | RAG API |
+| `jetson-clocks.service` | oneshot | Boot (multi-user.target) |
+| `llama-server.service` | long-running | Boot (after network.target) |
+| `qdrant.service` | long-running | Boot |
+| `raphael-rag.service` | long-running | Boot |
 
-### Connectivity Notes
+### Drift & Remediation
 
-- SSH access uses the inventory-defined `ssh_port` and `fqdn` for `agx-orin`.
-- The node is **not registered** in the service registry (`registered: false`), meaning it does not self-announce to discovery.
-- All services bind to `0.0.0.0`, making them reachable on the local network.
+Since the node is currently **unreachable**, no live detection occurs. To restore connectivity and re-sync:
+
+1. Verify physical power and network cable on `eno1`
+2. Confirm DHCP lease is active via Pi-hole admin panel
+3. Re-run discovery or execute `tune-agx-architect.yml` to re-apply configuration
+
+The defined state in `profile_infra.yaml` remains the source of truth until detection confirms alignment.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **AGX** | NVIDIA's product line name for high-performance Jetson embedded modules |
-| **ARM64 / aarch64** | 64-bit ARM processor architecture; the instruction set used by the Jetson's CPU |
-| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
-| **Docker** | Container runtime that packages applications with their dependencies into isolated units |
-| **GGUF** | A file format for storing quantised large language models, designed for use with llama.cpp |
-| **GPU** | Graphics Processing Unit — a specialised processor optimised for parallel math workloads |
-| **IQ4_XS** | A quantisation scheme (4-bit with extra-small block size) that reduces model memory usage |
-| **LD_LIBRARY_PATH** | Environment variable telling the dynamic linker where to find shared libraries |
-| **MAXN** | Maximum Performance mode on Jetson devices — unlocks all CPU/GPU cores at full clock |
-| **MoE** | Mixture-of-Experts — a model architecture that activates only a subset of parameters per token, improving efficiency |
-| **nGPU** | NVIDIA GPU kernel driver module on Tegra/Jetson platforms |
-| **NMCLI** | Command-line tool for controlling NetworkManager connections on Linux |
-| **NOP
+| **SoC** | System on a Chip — all core computing components integrated onto a single circuit |
+| **GPU** | Graphics Processing Unit — parallel processor optimized for math-heavy workloads like AI inference |
+| **nvgpu** | NVIDIA GPU kernel driver module for Jetson platforms |
+| **RAG** | Retrieval-Augmented Generation — technique that feeds relevant documents into an LLM prompt to improve accuracy |
+| **GGUF** | GPT-Generated Unified Format — file format for storing quantized LLM weights used by llama.cpp |
+| **UD-IQ4_XS** | Ultra-Dense 4-bit quantization at extra-small block size — a compression scheme reducing model size with minimal quality loss |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU programming |
+| **MAXN** | Maximum Performance power mode on Jetson — unlocks all CPU/GPU cores at full clock speed |
+| **nvpmodel** | NVIDIA power model CLI tool for setting Jetson power modes |
+| **jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory clocks to maximum frequency |
+| **systemd** | Init
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 06:07 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 06:51 AM EST.*
