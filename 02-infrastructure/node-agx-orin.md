@@ -43,26 +43,25 @@ Three services are defined and enabled on the node:
 | raphael-rag | 8002 | `raphael-rag.service` | enabled |
 | llama-server | 8080 | `llama-server.service` | enabled |
 
-A future **vision-model** service is planned (on-demand, port/unit TBD in inventory).
+A future on-demand service is planned:
+
+| Service | Port | Unit | State |
+|---|---|---|---|
+| vision-model | *(TBD)* | *(TBD)* | on-demand |
 
 ### Loaded Model
 
-The `llama-server` instance on port **8080** serves:
+The `llama-server` instance serves:
 
 ```
-Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+:8080 → Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
 
-This is a multi-part GGUF model stored at `/opt/models/UD-IQ4_XS/`. The binary lives at `/opt/llama.cpp/build/bin/llama-server`.
+This is a multi-part GGUF model file stored at `/opt/models/UD-IQ4_XS/` on the node.
 
 ### Power & Clock Configuration
 
-The node is locked to **maximum performance** via two mechanisms:
-
-1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU/GPU cores at full frequency.
-2. **`jetson_clocks`** — pins CPU, GPU, and memory clocks to their maximum supported frequencies, preventing dynamic downclocking.
-
-A dedicated systemd unit (`jetson-clocks.service`) ensures clocks are re-applied on every boot.
+The node runs at **MAXN power mode** (mode 0) with clocks locked to maximum performance via `jetson_clocks`. A dedicated systemd oneshot unit (`jetson-clocks.service`) ensures clocks are re-locked on every boot after `multi-user.target` is reached.
 
 ---
 
@@ -72,63 +71,50 @@ A dedicated systemd unit (`jetson-clocks.service`) ensures clocks are re-applied
 
 Two playbooks manage this node:
 
-| Playbook | Purpose |
+**1. `setup-agx-orin.yml` — Baseline Provisioning**
+
+| Task | Detail |
 |---|---|
-| `setup-agx-orin.yml` | Baseline OS config, packages, CUDA env, power |
-| `tune-agx-architect.yml` | llama-server unit, model path, context size |
+| Sudo | Passwordless sudo for `maynard` user |
+| Network | Ethernet `eno1` via `nmcli`, DHCP reservation |
+| Packages | curl, git, htop, tmux, cmake, build-essential, python3-venv |
+| CUDA | PATH + LD_LIBRARY_PATH in `/etc/profile.d/cuda.sh` |
+| Power | `nvpmodel -m 0` (MAXN) |
+| Clocks | `jetson-clocks.service` oneshot unit |
+| Docker | Started and enabled |
 
-#### `setup-agx-orin.yml` — Baseline Provisioning
+**2. `tune-agx-architect.yml` — Inference Tuning**
 
-This playbook performs initial node hardening and tooling:
-
-- **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
-- **Ethernet** (`eno1`, "Wired connection 1") configured for DHCP with Pi-hole DNS reservation
-- **Package install**: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- **CUDA environment** exported in `/etc/profile.d/cuda.sh` (adds `/usr/local/cuda/bin` to PATH, `/usr/local/cuda/lib64` to LD_LIBRARY_PATH)
-- **Power mode** set to MAXN and `jetson-clocks.service` deployed
-- **Docker** enabled and started
-
-#### `tune-agx-architect.yml` — Inference Tuning
-
-This playbook configures the llama-server for the Architect (tier-2) role:
-
-| Variable | Value |
+| Task | Detail |
 |---|---|
-| `service_user` | `maynard` |
-| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
-| `model_path` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `bind_host` | `0.0.0.0` |
-| `bind_port` | `8080` |
-| `ctx_size` | `65536` |
-
-The playbook first ensures MAXN power mode and locked clocks, then deploys the systemd unit file to `/etc/systemd/system/llama-server.service`.
+| Power | Re-asserts MAXN + `jetson_clocks` |
+| Service | Deploys `llama-server.service` systemd unit |
+| Binary | `/opt/llama.cpp/build/bin/llama-server` |
+| Model | `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| Bind | `0.0.0.0:8080` |
+| Context | 65,536 tokens |
+| User | `maynard` |
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | Qdrant (vector DB) | HTTP/gRPC |
+| 6333 | Qdrant (vector DB) | HTTP |
 | 8002 | raphael-rag (API) | HTTP |
 | 8080 | llama-server (LLM) | HTTP |
 
 ### Systemd Units
 
-| Unit | Type | Trigger |
+| Unit | Type | Purpose |
 |---|---|---|
-| `jetson-clocks.service` | oneshot | Boot (multi-user.target) |
-| `llama-server.service` | long-running | Boot (after network.target) |
-| `qdrant.service` | long-running | Boot |
-| `raphael-rag.service` | long-running | Boot |
+| `qdrant.service` | standard | Vector database |
+| `raphael-rag.service` | standard | RAG retrieval API |
+| `llama-server.service` | standard | CUDA inference server |
+| `jetson-clocks.service` | oneshot | Lock clocks at boot |
 
-### Drift & Remediation
+### Drift & Recovery
 
-Since the node is currently **unreachable**, no live detection occurs. To restore connectivity and re-sync:
-
-1. Verify physical power and network cable on `eno1`
-2. Confirm DHCP lease is active via Pi-hole admin panel
-3. Re-run discovery or execute `tune-agx-architect.yml` to re-apply configuration
-
-The defined state in `profile_infra.yaml` remains the source of truth until detection confirms alignment.
+The node is currently **unreachable** at discovery time (`detected: []` for roles and services). When connectivity is restored, discovery should re-populate detected roles and service states. The `tune-agx-architect.yml` playbook can be re-run idempotently to re-assert the full inference configuration.
 
 ---
 
@@ -136,17 +122,24 @@ The defined state in `profile_infra.yaml` remains the source of truth until dete
 
 | Term | Definition |
 |---|---|
-| **SoC** | System on a Chip — all core computing components integrated onto a single circuit |
-| **GPU** | Graphics Processing Unit — parallel processor optimized for math-heavy workloads like AI inference |
-| **nvgpu** | NVIDIA GPU kernel driver module for Jetson platforms |
-| **RAG** | Retrieval-Augmented Generation — technique that feeds relevant documents into an LLM prompt to improve accuracy |
-| **GGUF** | GPT-Generated Unified Format — file format for storing quantized LLM weights used by llama.cpp |
-| **UD-IQ4_XS** | Ultra-Dense 4-bit quantization at extra-small block size — a compression scheme reducing model size with minimal quality loss |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU programming |
-| **MAXN** | Maximum Performance power mode on Jetson — unlocks all CPU/GPU cores at full clock speed |
-| **nvpmodel** | NVIDIA power model CLI tool for setting Jetson power modes |
-| **jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory clocks to maximum frequency |
-| **systemd** | Init
+| **AGX Orin** | NVIDIA's high-performance embedded SoC module targeting edge AI and robotics workloads |
+| **aarch64** | 64-bit ARM architecture; the instruction set used by the Jetson's CPU |
+| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
+| **GGUF** | A binary file format for storing quantized large language models, used by llama.cpp |
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math workloads |
+| **LD_LIBRARY_PATH** | Environment variable telling the Linux dynamic linker where to find shared libraries |
+| **LLM** | Large Language Model — a neural network trained on text that can generate and reason about language |
+| **MAXN** | Maximum Performance power mode on Jetson devices; unlocks all CPU/GPU cores at highest clocks |
+| **nvgpu** | NVIDIA's kernel-mode GPU driver for Tegra/SoC platforms |
+| **nvpmodel** | NVIDIA command-line tool to set power modes on Jetson devices |
+| **PATH** | Environment variable listing directories the shell searches for executable programs |
+| **Pi-hole** | Network-level ad blocker that also acts as a DHCP server (used here for IP reservations) |
+| **Qdrant** | An open-source vector similarity search engine used for RAG retrieval |
+| **RAG** | Retrieval-Augmented Generation — a technique that feeds relevant documents to an LLM to improve accuracy |
+| **SoC** | System on a Chip — an integrated circuit combining CPU, GPU, memory controller, and I/O on one package |
+| **systemd** | The default init system and service manager on most modern Linux distributions |
+| **UD-IQ4_XS** | A quantization scheme (Ultra-Dense 4-bit Extra Small) reducing model size while preserving quality |
+| **nmcli** | Command-line interface for NetworkManager on Linux |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 06:51 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 07:36 AM EST.*
