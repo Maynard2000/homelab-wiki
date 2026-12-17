@@ -25,66 +25,60 @@ The routing side is intentionally minimal—no external dependencies beyond `url
 
 The `classify_tier()` function in `router_triage.py` follows a strict priority cascade:
 
-1. **Explicit `@mention` overrides** — `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompt length ≥601 characters → STRATEGY.
+1. **Explicit `@mention` overrides** — `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompt length ≥ 601 characters → STRATEGY.
 2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` force STRATEGY.
-3. **Short-prompt CHAT heuristic** — If the prompt is ≤4 words and contains no known hostnames or file extensions, it's classified CHAT.
-4. **Tool keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `rag`, `wiki`, `log`, `restart` route to CODE.
-5. **LLM fallback** — Ambiguous prompts are sent to `qwen2.5-3b-instruct` via the local inference endpoint (`ROUTER_URL`) with `max_tokens: 6`, `temperature: 0.0`, and a 2.5-second timeout. The system prompt instructs the model to reply with exactly one word: CHAT, CODE, or STRATEGY.
-6. **Final fallback** — If the LLM call fails or returns an unparseable response, the function re-checks strategy triggers and defaults to CODE.
+3. **Short-prompt CHAT heuristic** — If the prompt is ≤ 4 words and contains no known hostnames or file extensions, it defaults to CHAT.
+4. **Tool/CODE keyword triggers** — Terms like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `restart`, `log`, `wiki`, `rag` route to CODE.
+5. **LLM fallback** — For anything still ambiguous, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the local inference endpoint (`ROUTER_URL`) with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Final fallback** — If the [LLM](/glossary#llm) call fails or returns no usable token, the function re-checks strategy triggers and defaults to CODE.
 
 ### Kanban Tool Modules
 
-The `ee-kanban-runner/app/tools/` directory houses the executable tool surface. Recent changes touched `architect_ops.py` and `project_rag.py`, indicating active development on architecture-level operations and project-scoped retrieval-augmented generation. Each module is a self-contained Python file exposing functions that the kanban runner invokes as discrete tool calls.
+Each module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions the AI agent can invoke. Recent changes include updates to `dom_verify.py` for domain verification workflows. The modules cover the full operational surface: file and git manipulation, root-cause analysis, trace inspection, replay gating, state locking, architecture contracts, and heartbeat monitoring.
 
-### Key Configuration Points
+### Known Host Targets
 
-- **`ROUTER_URL`** — Imported from `config.py`; points to the local inference server's OpenAI-compatible `/chat/completions` endpoint.
-- **`TRIAGE_SYSTEM`** — The system prompt embedded in `router_triage.py` that constrains the fallback model to single-word tier classification.
-- **Tool module imports** — The kanban runner discovers and loads tool modules from `app/tools/`, making them available as callable functions during agent execution.
+The router recognizes these hostnames as CODE-tier signals when they appear in prompts: `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, `all`.
 
 ## Deployment & Wiring
 
-### Service Deployment via Ansible
+### Ports & Services
 
-Raphael-related services are deployed across the homelab using dedicated Ansible playbooks:
+| Service | Host | Port |
+|---------|------|------|
+| Raphael AST Mapper | `orin-nano` | 8003 |
+| Raphael TTS Server | `thinkpad-p53` | (default) |
 
-| Service | Host | Port | Install Dir |
-|---------|------|------|-------------|
-| Raphael AST Mapper | `orin-nano` | 8003 | `/opt/raphael-mapper` |
-| Raphael TTS Server | `thinkpad-p53` | — | `/opt/raphael-tts` |
+### Ansible Playbooks
 
-The **Raphael AST Mapper** (`deploy_mapper.yml`) runs on `orin-nano` as a systemd service under a dedicated `raphael` system user (nologin shell, no home directory). It creates a Python virtual environment at `/opt/raphael-mapper/venv` and listens on port **8003**.
+**`deploy_mapper.yml`** deploys the Raphael AST Repo & Web Contract Mapper to `orin-nano`. It creates a system user (`raphael`), sets up `/opt/raphael-mapper`, provisions a Python venv, and installs the mapper package. The service runs on port **8003**.
 
-The **Raphael TTS Server** (`deploy_raphael_tts_ubuntu.yml`) deploys to a configurable worker node (default: `thinkpad-p53`). It installs system dependencies including `ffmpeg`, `yt-dlp`, `espeak-ng`, and `python3-venv`. The TTS pipeline uses the **Piper** voice engine with the `en_US-amy-medium` ONNX voice model, downloaded from Hugging Face. The Piper installation lives at `/opt/piper`.
+**`deploy_raphael_tts_ubuntu.yml`** deploys the Raphael TTS Server & Pipeline to a configurable worker node (defaults to `thinkpad-p53`). It installs system dependencies (`ffmpeg`, `yt-dlp`, `espeak-ng`, `python3-venv`), sets up `/opt/raphael-tts` and `/opt/piper`, and downloads the `en_US-amy-medium` Piper voice model via base64-encoded HuggingFace URLs.
+
+**`deploy_ai_master.yml`** handles the core AI master deployment, including systemd unit file creation via `ansible.builtin.copy`.
 
 ### Systemd Integration
 
-Services are managed as systemd units. The `deploy_ai_master.yml` playbook copies systemd unit files to the target host, ensuring services start on boot and can be monitored via `systemctl`. The Raphael user account follows a least-privilege pattern: system user, no login shell, no home directory, with file ownership scoped to the install directory.
-
-### Port Summary
-
-| Service | Port | Protocol |
-|---------|------|----------|
-| Raphael AST Mapper | 8003 | HTTP |
-| Router Triage (inference) | Configured via `ROUTER_URL` | HTTP (OpenAI-compat) |
-
-### Playbook Execution
-
-Playbooks are run from the `homelab-iac` repository. The TTS playbook accepts a `target_worker` variable for flexible host targeting. The mapper playbook targets `orin-nano` explicitly. Both use `become: true` for privilege escalation during installation.
+Services are managed as systemd units. The deploy playbooks use `become: true` for root-level access and create dedicated system users with `/usr/sbin/nologin` shells and no home directories, following least-privilege conventions.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-- **RAG** — Retrieval-Augmented Generation. A technique where an AI model retrieves relevant documents or context before generating a response, improving accuracy over pure parametric knowledge.
-- **TTS** — Text-to-Speech. Converting written text into spoken audio output.
-- **AST** — Abstract Syntax Tree. A tree representation of the syntactic structure of source code, used for static analysis and code mapping.
-- **ONNX** — Open Neural Network Exchange. An open format for representing machine learning models, enabling cross-framework compatibility.
-- **LLM** — Large Language Model. A neural network trained on large text corpora to generate and understand human language.
-- **systemd** — The init system and service manager used by most modern Linux distributions; manages service lifecycle (start, stop, restart, enable on boot).
-- **Ansible** — An automation tool for configuring and deploying software across multiple machines using YAML-based playbooks.
-- **venv** — Python virtual environment. An isolated directory containing a Python installation and packages, preventing dependency conflicts between projects.
-- **`@mention`** — A routing override syntax where a user prefixes a prompt with `@modelname` to force a specific tier or model.
-- **Tier** — A classification level (CHAT, CODE, STRATEGY) that determines which model and toolchain handles a request.
-- **Kan
+| Term | Definition |
+|------|------------|
+| **RAG** | Retrieval-Augmented Generation — a technique where an AI model fetches relevant documents before answering, grounding responses in real data. |
+| **AST** | Abstract Syntax Tree — a structured tree representation of source code used for analysis and mapping. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
+| **LLM** | Large Language Model — the AI model class powering inference (e.g., qwen2.5-3b, 14B, 32B variants). |
+| **Kanban** | A visual workflow management method; here it refers to the task runner that orchestrates tool invocations. |
+| **RCA** | Root Cause Analysis — systematic diagnosis of the underlying cause of a fault or failure. |
+| **Triage** | Rapid classification/prioritization of incoming requests to determine how and where they should be handled. |
+| **Systemd** | The init system and service manager on Linux; manages how daemons start, stop, and restart. |
+| **Ansible** | An automation tool for configuring and deploying software across servers using YAML playbooks. |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
+| **Piper** | A fast, local neural TTS engine used for voice synthesis in the homelab. |
+| **Guardrails** | Constraints and rules that prevent the AI system from taking unintended or unsafe actions. |
+| **Tier** | A routing classification level (CHAT, CODE, STRATEGY) determining which model handles a request. |
+| **`@mention`** | An explicit user directive in a prompt (e.g., `@32b`) that overrides automatic tier classification. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 08:13 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 08:20 AM EST.*
