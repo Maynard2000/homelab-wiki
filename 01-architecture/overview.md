@@ -21,74 +21,72 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file at the project root. Key environment variables:
+All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file via `python-dotenv`. Key environment variables:
 
 | Variable | Default / Value | Purpose |
-|----------|-----------------|---------|
-| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+|----------|----------------|---------|
+| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` | Tier-2 GGUF path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
-| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | Tier-2 model path |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M` | Tier-0 GGUF path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its detected status currently shows `unreachable` (drift: present). `maynard-Z170N-Gaming-5` is fully aligned — defined and detected both show `tier-1-fast-tactician` with `qwen2.5-coder-7b` loaded on port 8080.
+The `get_extra_llm_nodes()` function in `config.py` allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` JSON environment variable, enabling horizontal scaling without code changes.
 
-An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional inference backends, each with an `id` and `url`, parsed by `get_extra_llm_nodes()` in `config.py`. This allows dynamic scaling without code changes.
+Infrastructure-as-Code (IaC) state lives in `profile_infra.yaml`, which declares each node's **defined roles**, **detected state**, and **future plans**. Drift is tracked per-node: for example, `agx-orin` currently shows `drift: present` because its status is `unreachable` (last seen offline 2026-12-11), while `maynard-Z170N-Gaming-5` reports `drift: none` with its Tier-1 model confirmed running.
 
 ## Deployment & Wiring
 
 ### Service Ports
 
-Each GPU node runs `llama-server` as a systemd unit. The port map across the architecture:
+Each inference node runs `llama-server` as a systemd unit. The port map across the AI tier:
 
-| Node | Port | Service |
-|------|------|---------|
-| `orin-nano` | 8085 | Router (Tier-0 triage) |
-| `orin-nano` | 8001 | STT (speech-to-text) |
-| `orin-nano` | 8003 | Mapper |
-| `orin-nano` | 8880 | TTS (text-to-speech) |
-| `maynard-Z170N` | 8080 | llama-server (Tier-1) |
-| `agx-orin` | 8080 | llama-server (Tier-2) |
-| `agx-orin` | 6333 | Qdrant vector DB |
-| `agx-orin` | 8002 | raphael-rag |
+| Node | Service | Port | Unit |
+|------|---------|------|------|
+| `orin-nano` | llama-server (Tier-0) | 8085 | llama-server.service |
+| `orin-nano` | STT | 8001 | — |
+| `orin-nano` | TTS | 8880 | — |
+| `orin-nano` | Mapper | 8003 | — |
+| `maynard-Z170N` | llama-server (Tier-1) | 8080 | llama-server.service |
+| `agx-orin` | llama-server (Tier-2) | 8080 | llama-server.service |
+| `agx-orin` | raphael-rag | 8002 | raphael-rag.service |
+| `agx-orin` | Qdrant | 6333 | qdrant.service |
 
-### Systemd Units
+### Systemd & IaC
 
-From `profile_infra.yaml`, the defined systemd services are:
-
-- **`llama-server.service`** — runs on all three GPU nodes, serving the tier-appropriate GGUF model.
-- **`qdrant.service`** — runs on `agx-orin`, providing the vector store for RAG.
-- **`raphael-rag.service`** — runs on `agx-orin`, exposing the retrieval-augmented generation API on port 8002.
-
-All three services are declared `state: enabled` in the IaC profile, meaning they start on boot.
+All GPU nodes use **systemd** as their init system. Services are declared in `profile_infra.yaml` with `state: enabled`, ensuring they start on boot. The `agx-orin` node also has planned future services (`vision-model`, `ml-offload`) marked `state: on-demand`.
 
 ### Request Flow
 
 1. A prompt arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` assesses complexity — simple queries stay at Tier-0.
-3. `router_triage.py` classifies the prompt and selects the target tier.
-4. `history_budget.py` allocates context window space so the selected model's context isn't exceeded.
-5. The request is dispatched to the appropriate `llama-server` endpoint.
-6. For knowledge-heavy prompts, `raphael-rag` queries Qdrant and injects retrieved context before inference.
+2. `capability_gate.py` evaluates complexity — simple queries stay on Tier-0 (`orin-nano`).
+3. `router_triage.py` classifies the task; coding requests escalate to Tier-1 (`maynard-Z170N`), complex reasoning to Tier-2 (`agx-orin`).
+4. `history_budget.py` trims context to fit the target tier's window.
+5. For knowledge-grounded answers, `raphael-rag` queries Qdrant on `agx-orin` and injects retrieved chunks into the prompt.
 
-### Drift & Health
+### Node Inventory (AI Tier)
 
-The `profile_infra.yaml` tracks **defined vs. detected** state per node. Currently `agx-orin` shows drift (defined: active, detected: unreachable), meaning the Tier-2 node is offline. The `inventory.json` confirms its last seen timestamp is two days stale. The wiki planner tooling (`_wiki_planner.py`) monitors these files and triggers RAG queries when changes are detected, keeping documentation in sync with infrastructure reality.
+| Node | Hardware | RAM | GPU |
+|------|----------|-----|-----|
+| `ai-master` (`192.168.1.20`) | i5-8500T | 15 GB | none |
+| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin nvgpu |
+| `maynard-Z170N` (`192.168.1.40`) | i7-6700K | 15.1 GB | GTX 1080 Ti |
+| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin nvgpu |
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video RAM — memory on a GPU chip. The primary constraint for model size. |
-| **GGUF** | A file format for storing quantized language models, used by llama.cpp. |
-| **Q4_K_M / IQ4_XS** | Quantization schemes — methods to compress model weights into fewer bits, trading slight accuracy for memory savings. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt before inference. |
-| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
-| **llama-server** | The HTTP server from llama.cpp that hosts a GGUF model and exposes an OpenAI-compatible API. |
-| **Tier-0 / Tier-1 / Tier-2** | Layers of the architecture ordered by model size and capability — Tier-0 is smallest/fastest, Tier-2 is largest/deepest. |
-| **Control plane** | The orchestration layer (`lab-runner`) that
+| Term | Plain-English Definition |
+|------|--------------------------|
+| **VRAM** | Video RAM — memory on a GPU chip used to hold model weights during inference. |
+| **IaC** | Infrastructure as Code — declaring server configs in version-controlled files rather than manual setup. |
+| **GGUF** | A file format for storing quantized language models used by llama.cpp. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents before generating an answer, reducing hallucination. |
+| **STT** | Speech-to-Text — converting audio input into transcribed text. |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from written text. |
+| **Drift** | The difference between a node's *defined* state (what IaC says it should be) and its *detected* state (what it actually is). |
+| **Control Plane** |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 10:32 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 12:11 PM EST.*
