@@ -26,37 +26,25 @@ Each node's address is resolved via inventory variables (e.g., `${INVENTORY.ai-m
 
 ## Configuration & Components
 
-### Core Files
+### Core Repository Structure
 
-| File | Purpose |
+The `homelab-iac` repository at `~/homelab-iac` on `ai-master` contains:
+
+| Component | Purpose |
 |:---|:---|
 | `inventory.json` | Host-to-IP mapping, connection details |
 | `profile_infra.yaml` | Role slots, service assignments, infra profiles |
-| `ARCHITECTURE.md` | Canonical architecture reference |
+| Playbooks | Role-specific Ansible playbooks for provisioning |
 
 ### Cluster 3-State Drift Detection
 
-The `lab-runner` tooling evaluates each node's configuration by comparing **defined** vs. **detected** state across two dimensions:
+The `lab-runner` tooling evaluates each node's state programmatically. For every host in the inventory, the system compares:
 
-- **Roles** — what services a node is declared to run vs. what it actually runs.
-- **Services** — declared service bindings vs. live service state.
+- **`roles.defined`** — what roles the node *should* have per `profile_infra.yaml`.
+- **`roles.detected`** — what roles are *actually* running on the node.
+- **`roles.future`** — planned or upcoming role assignments.
 
-When either dimension diverges, the node is flagged `DRIFT`. When both match, it is `SYNCED`. This check is performed programmatically:
-
-```python
-drift = "DRIFT" if (
-    r.get("defined") != r.get("detected") or
-    s.get("defined") != s.get("detected")
-) else "SYNCED"
-```
-
-Each node produces a status line like:
-
-```
-- ai-master [SYNCED]: defined_roles=[control-plane], detected_roles=[control-plane], future_roles=[]
-```
-
-This feeds into the Raphael system prompt builder (`build_system_prompt`), giving the AI real-time awareness of cluster health and role alignment.
+If `roles.defined` does not match `roles.detected`, or if `services.defined` diverges from `services.detected`, the node is flagged as **`DRIFT`**. When all defined and detected states match, the node is marked **`SYNCED`**. This drift detection feeds into the Raphael system prompt via `build_system_prompt()`, giving the AI awareness of infrastructure state in real time.
 
 ### Service Assignments by Node
 
@@ -67,63 +55,64 @@ This feeds into the Raphael system prompt builder (`build_system_prompt`), givin
 | `maynard-Z170N-Gaming-5` | `llama-server` (fast code & ops) |
 | `agx-orin` | `llama-server` (deep reasoning), Qdrant/RAG mirror, vision/ML |
 
-The `profile_infra.yaml` file is the authoritative source for these assignments. It defines which role slots are active, which services bind to which nodes, and what future roles are planned but not yet deployed.
+The `profile_infra.yaml` file is the authoritative source for these assignments. Any change to a node's role or service list must be made here first, then applied via playbook execution.
 
 ---
 
 ## Deployment & Wiring
 
-### Ansible Execution Model
+### Execution Model
 
-All infrastructure changes flow through Ansible playbooks executed from `ai-master`. The workflow is:
+All infrastructure changes follow a **manual approval gate**:
 
-1. **Define** — Update `profile_infra.yaml` or `inventory.json` to reflect desired state.
-2. **Plan** — Run the relevant playbook in check/dry-run mode.
-3. **Approve** — Explicitly approve the playbook execution (no automatic halt or auto-apply).
-4. **Execute** — Run the playbook against target nodes using inventory-resolved addresses.
-5. **Verify** — Drift detection confirms `SYNCED` state post-deployment.
+1. **Edit** `profile_infra.yaml` or `inventory.json` to reflect desired state.
+2. **Review** the diff — no automatic execution or halt occurs.
+3. **Run** the relevant Ansible playbook from `ai-master` to apply changes to target nodes.
 
-### Connection & Address Resolution
+This design prevents accidental cluster-wide disruptions. The Ansible controller never auto-triggers; every provisioning action is an explicit, human-initiated playbook run.
 
-Nodes are never referenced by hardcoded IP. Instead, playbooks use inventory variables:
+### Dynamic Address Resolution
 
-| Variable Pattern | Resolves To |
-|:---|:---|
-| `${INVENTORY.ai-master.ip}` | Current IP of `ai-master` |
-| `${INVENTORY.orin-nano.ip}` | Current IP of `orin-nano` |
-| `${INVENTORY.maynard-Z170N-Gaming-5.ip}` | Current IP of `maynard-Z170N-Gaming-5` |
-| `${INVENTORY.agx-orin.ip}` | Current IP of `agx-orin` |
+Playbooks reference nodes by hostname variable rather than raw IP. For example:
 
-This means if a node's IP changes (e.g., DHCP renewal), only `inventory.json` needs updating — all playbooks and role references remain valid.
+- `${INVENTORY.ai-master.ip}` resolves to the current IP of `ai-master`.
+- `${INVENTORY.orin-nano.ip}` resolves to the current IP of `orin-nano`.
 
-### Drift Detection Integration
+This means IP changes (e.g., from DHCP renewal) only require an update to `inventory.json` — no playbook edits needed.
 
-The drift detection logic lives in `lab-runner/tools/__init__.py` and runs as part of the Raphael tool registry. It reads node configurations, compares defined vs. detected roles and services, and outputs status lines that feed into the system prompt. This gives Raphael contextual awareness of cluster state without requiring manual status checks.
+### Drift Reporting Integration
 
-### Safety Principle
+The `lab-runner/tools/__init__.py` module loads the node registry via `reload_registry()` and generates drift status lines for each host. These lines are embedded into the Raphael system prompt, allowing the AI assistant to report on cluster health and identify misconfigured nodes during conversation.
 
-The system enforces a strict **no automatic halt** policy. Ansible playbooks require explicit approval before execution. This prevents accidental service disruption while still allowing rapid iteration when changes are intentional.
+### Playbook Workflow Summary
+
+| Step | Action | Location |
+|:---|:---|:---|
+| 1 | Define desired state | `profile_infra.yaml` |
+| 2 | Update addresses if needed | `inventory.json` |
+| 3 | Execute playbook | `ai-master` (`~/homelab-iac`) |
+| 4 | Verify drift status | `lab-runner` registry check |
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term / Acronym | Plain-English Definition |
 |:---|:---|
-| **Ansible** | An open-source automation tool for configuring and managing systems using declarative YAML playbooks. |
-| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
-| **DRIFT** | A status flag indicating that a node's defined (declared) state differs from its detected (actual) state. |
-| **SYNCED** | A status flag indicating that a node's defined state matches its detected state — no divergence. |
-| **NFS** | Network File System — a protocol allowing remote hosts to access files over a network as if locally attached. |
-| **STT** | Speech-to-Text — converting spoken audio into written text. |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an AI retrieves relevant documents before generating a response, improving accuracy. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, used here for AI inference. |
-| **ML** | Machine Learning — a subset of AI focused on training models to make predictions or decisions from data. |
-| **Cluster 3-State Model** | The architecture pattern where each node tracks three states: defined roles (desired), detected roles (actual), and future roles (planned). |
-| **Playbook** | An Ansible YAML file defining a set of tasks to execute against target hosts. |
-| **Inventory** | The Ansible configuration file (`inventory.json`) listing all managed hosts and their connection parameters. |
-| **Dry-run** | Executing a playbook in check mode to preview changes without applying them. |
+| **Ansible** | An open-source automation tool that provisions and manages servers using declarative YAML playbooks. |
+| **IaC** | Infrastructure as Code — managing servers and networks through code files rather than manual setup. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an AI retrieves relevant documents before generating a response. |
+| **NFS** | Network File System — a protocol allowing one machine to share files over the network to others. |
+| **STT / TTS** | Speech-to-Text / Text-to-Speech — converting spoken audio to text and vice versa. |
+| **GPU** | Graphics Processing Unit — a specialized chip optimized for parallel computation, used here for AI inference. |
+| **DRIFT** | A status flag indicating that a node's actual configuration does not match its defined/intended configuration. |
+| **SYNCED** | A status flag indicating that a node's actual configuration matches its defined/intended configuration. |
+| **Cluster 3-State Model** | A framework evaluating each node across three dimensions: defined roles (desired), detected roles (actual), and future roles (planned). |
+| **Playbook** | An Ansible file containing a list of tasks to execute on target hosts, written in YAML. |
+| **Inventory** | The Ansible concept of a list of managed hosts and their connection parameters. |
+| **Qdrant** | A vector database used for storing and searching embeddings in RAG pipelines. |
+| **llama-server** | A lightweight server that runs large language models locally for inference. |
+| **DHCP** | Dynamic Host Configuration Protocol — the network service that automatically assigns IP addresses to devices. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 03:30 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 04:15 AM EST.*
