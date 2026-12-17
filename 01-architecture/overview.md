@@ -33,15 +33,13 @@ All model paths, host addresses, and service URLs are centralized in `lab-runner
 | `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
 | `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `profile_infra.yaml` in `homelab-iac` declares each node's **defined roles**, **services**, and **loaded models**, enabling drift detection between intent and reality. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its status block records the loaded model as `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` on port 8080.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, with three enabled services: `llama-server` (port 8080), `raphael-rag` (port 8002), and `qdrant` (port 6333). The `maynard-Z170N-Gaming-5` node is defined with role `tier-1-fast-tactician` and `bare-metal-inference`, running `llama-server` on port 8080 with model `qwen2.5-coder-7b`.
 
-An `EXTRA_LLM_NODES` env var (JSON array) allows dynamic addition of inference backends without code changes — each entry needs an `id` and `url` key.
+An `EXTRA_LLM_NODES` environment variable allows dynamic addition of inference backends via a JSON array of `{id, url}` objects, parsed by `get_extra_llm_nodes()` in `config.py`.
 
 ## Deployment & Wiring
 
-### Service Ports
-
-Each inference node runs `llama-server` as a systemd unit. The full port map:
+### Ports & Services
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
@@ -54,44 +52,38 @@ Each inference node runs `llama-server` as a systemd unit. The full port map:
 | `orin-nano` | mapper | 8003 | — |
 | `maynard-Z170N` | llama-server | 8080 | `llama-server.service` |
 
-### Systemd & Init
-
-All three GPU nodes use **systemd** as their init system. The `profile_infra.yaml` tracks each service's `state` (enabled/disabled) and `drift` status. Currently `agx-orin` shows drift (`defined: active`, `detected: unreachable`), meaning the node is offline but should be running.
-
-### Playbooks & IaC
-
-The `homelab-iac` repository uses `profile_infra.yaml` as the authoritative intent document. The `inventory.json` is auto-discovered and refreshed. State semantics follow a three-way model:
-
-- **defined** — operator-authored intent (authoritative)
-- **detected** — machine-observed reality (read-only, refreshed by discovery)
-- **future** — planned work (excluded from drift calculations)
-
-The wiki planner (`_wiki_planner.py`) references specific source files for each architecture topic, watching `config.py`, `router_triage.py`, and `profile_infra.yaml` for changes that would trigger documentation updates.
+All GPU nodes run **systemd** as their init system. Services are declared `enabled` in `profile_infra.yaml`, meaning they start on boot. The `agx-orin` node currently shows **drift: present** — its defined status is `active` but detected status is `unreachable` (last seen 2026-12-11), indicating it is offline or network-disconnected.
 
 ### Request Flow
 
 1. A prompt arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates complexity — simple queries stay at Tier-0.
-3. `router_triage.py` classifies the task and selects the target tier.
-4. `history_budget.py` allocates context window space.
-5. The request is dispatched to the appropriate `llama-server` endpoint.
-6. For knowledge-heavy tasks, `raphael-rag` queries Qdrant for relevant context before inference.
+2. `capability_gate.py` evaluates whether Tier-0 can handle it.
+3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
+4. `history_budget.py` allocates context window space so the selected model's context limit is respected.
+5. The request is dispatched to the appropriate `llama-server` endpoint (all expose an OpenAI-compatible `/v1` API).
+6. For knowledge-augmented responses, `raphael-rag` on `agx-orin:8002` queries Qdrant (`agx-orin:6333`) and injects retrieved chunks into the prompt.
+
+### Infrastructure as Code
+
+The `homelab-iac` repository maintains `profile_infra.yaml` with a three-state model:
+
+- **Defined**: operator-authored intent (authoritative).
+- **Detected**: machine-observed reality (read-only, refreshed by discovery).
+- **Future**: planned work (excluded from drift calculations).
+
+Drift is computed by comparing `defined` vs. `detected` states. The `inventory.json` file serves as the single source of truth for node hardware specs, IPs, and MAC addresses, referenced by `profile_infra.yaml` via `${INVENTORY.*}` variable interpolation.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
+| Term | Meaning |
+|------|---------|
 | **VRAM** | Video RAM — memory on a GPU chip. The primary constraint for model size. |
 | **GGUF** | A file format for quantized LLM weights used by llama.cpp. |
-| **llama-server** | The HTTP server from llama.cpp that hosts a GGUF model and exposes an OpenAI-compatible API. |
-| **Qdrant** | An open-source vector database used for RAG retrieval. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents before inference to ground responses. |
-| **Tier-0/1/2** | Layers of the architecture ordered by model size and task complexity. Tier-0 is fastest/smallest; Tier-2 is slowest/largest. |
-| **Asymmetric** | Each tier uses different hardware and model sizes, unlike symmetric clusters where all nodes are identical. |
-| **Drift** | The difference between defined intent (`profile_infra.yaml`) and detected reality (live probe results). |
-| **IaC** | Infrastructure as Code — declaring desired system state in version-controlled files rather than manual setup. |
-| **Unified memory** | Memory shared between CPU and GPU on Jetson boards (no separate VRAM pool). |
-| **IQ4_XS** | A
+| **Q4_K_M / IQ4_XS** | Quantization schemes — compress model weights to 4-bit precision to fit in limited VRAM. |
+| **Tier-0 / Tier-1 / Tier-2** | Escalation levels: Tier-0 is the smallest/fastest model for triage; Tier-2 is the largest for complex reasoning. |
+| **Control plane** | The orchestration layer (`lab-runner`) that decides which tier handles a request. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt. |
+| **Qdr
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 11:39 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 12:26 AM EST.*
