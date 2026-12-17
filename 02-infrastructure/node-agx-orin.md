@@ -47,22 +47,28 @@ A future **vision-model** service is planned (port and unit TBD, state: on-deman
 
 ### Inference Model
 
-The `llama-server` service runs:
+The `llama-server` service loads:
 
 ```
 Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
 
-This is a 35-billion-parameter Mixture-of-Experts model quantised to IQ4_XS format, split across two GGUF shards. It is served via llama.cpp compiled with CUDA support for the Orin GPU.
+This is a multi-part GGUF model quantized to IQ4_XS precision, served via llama.cpp with CUDA acceleration. The tune playbook configures it with:
 
-### Power & Clock Configuration
+- **Context size:** 65,536 tokens
+- **Bind address:** `0.0.0.0:8080`
+- **Binary path:** `/opt/llama.cpp/build/bin/llama-server`
+- **Model path:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- **Service user:** `maynard`
 
-The node is locked to **maximum performance** via two mechanisms:
+### Power & Performance Tuning
 
-1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU and GPU clocks.
-2. **`jetson_clocks`** — pins all clock domains (CPU, GPU, memory) to their maximum frequencies, preventing dynamic downclocking.
+The node is locked to maximum performance via two mechanisms:
 
-A dedicated `jetson-clocks.service` systemd unit ensures clock locking survives reboots (oneshot, `RemainAfterExit=yes`, `WantedBy=multi-user.target`).
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (maximum performance)
+2. **`jetson_clocks`** — locks CPU, GPU, and memory clocks to their maximum frequencies
+
+These are applied both at baseline setup and reinforced in the tune playbook.
 
 ---
 
@@ -72,30 +78,35 @@ A dedicated `jetson-clocks.service` systemd unit ensures clock locking survives 
 
 Two playbooks manage this node:
 
-#### 1. `setup-agx-orin.yml` — Baseline Provisioning
-
-| Task | Detail |
+| Playbook | Purpose |
 |---|---|
-| Passwordless sudo | `/etc/sudoers.d/maynard` for user `maynard` |
-| Network | `nmcli` configures `eno1` as "Wired connection 1" (DHCP) |
-| Packages | curl, git, htop, tmux, cmake, build-essential, python3-venv |
-| CUDA env | `/etc/profile.d/cuda.sh` sets PATH + LD_LIBRARY_PATH |
-| Power mode | `nvpmodel -m 0` (MAXN) |
-| Clock lock | `jetson-clocks.service` oneshot unit |
-| Docker | Ensures `docker` service is started and enabled |
+| `setup-agx-orin.yml` | Baseline OS configuration |
+| `tune-agx-architect.yml` | Inference tuning & systemd unit |
 
-#### 2. `tune-agx-architect.yml` — Inference Tuning
+### Baseline Setup (`setup-agx-orin.yml`)
 
-| Variable | Value |
-|---|---|
-| `service_user` | `maynard` |
-| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
-| `model_path` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `bind_host` | `0.0.0.0` |
-| `bind_port` | `8080` |
-| `ctx_size` | `65536` |
+The setup playbook performs these tasks in order:
 
-This playbook re-deploys the `llama-server.service` systemd unit with the Architect role configuration and re-applies MAXN power mode + locked clocks before starting inference.
+1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
+2. **Network configuration** — sets `Wired connection 1` (interface `eno1`) to DHCP via `nmcli`, intended for Pi-hole DHCP reservation
+3. **System updates** — apt cache refresh + safe upgrades
+4. **Package installs** — `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+5. **CUDA environment** — writes `/etc/profile.d/cuda.sh` exporting `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`
+6. **Power mode** — runs `nvpmodel -m 0` (MAXN)
+7. **Clock locking** — creates `jetson-clocks.service` (oneshot, `RemainAfterExit=yes`) to run `jetson_clocks` at boot
+8. **Docker** — ensures Docker daemon is started and enabled
+
+### Architect Tuning (`tune-agx-architect.yml`)
+
+This playbook re-deploys the `llama-server.service` systemd unit with the full Architect configuration:
+
+```ini
+[Unit]
+Description=llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)
+After=network.target
+```
+
+It also re-applies `nvpmodel -m 0` and `jetson_clocks` to guarantee maximum clocks before inference begins.
 
 ### Port Map
 
@@ -103,46 +114,32 @@ This playbook re-deploys the `llama-server.service` systemd unit with the Archit
 |---|---|---|
 | 6333 | Qdrant (vector DB) | HTTP/gRPC |
 | 8002 | raphael-rag (API) | HTTP |
-| 8080 | llama-server (inference) | HTTP |
+| 8080 | llama-server (LLM) | HTTP |
 
-### Systemd Units
+### Drift & Registration
 
-| Unit | Type | Purpose |
-|---|---|---|
-| `qdrant.service` | standard | Vector database |
-| `raphael-rag.service` | standard | RAG retrieval API |
-| `llama-server.service` | standard | CUDA inference server |
-| `jetson-clocks.service` | oneshot | Lock clocks at boot |
-
-### Drift & Reachability
-
-The node is currently **unreachable** during discovery scans. The `profile_infra.yaml` status block confirms:
-
-- **Defined state:** active
-- **Detected state:** unreachable
-- **Drift:** present
-
-When the node comes back online, discovery should re-populate the `detected` roles and services arrays. The RAG knowledge hits (from a prior scan) show all three services running with the Qwen4-35B model loaded, confirming the intended configuration is functional when the node is powered.
+The node is currently **not registered** (`registered: false`) in the IaC inventory and reports **unreachable** at discovery time. All defined services and roles represent the operator's authoritative intent. When the node comes back online, discovery should confirm the three services and two roles, clearing drift.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **SoC** | System on a Chip — all major computing components integrated onto a single circuit board |
-| **GPU** | Graphics Processing Unit — parallel processor optimised for math-heavy workloads like AI inference |
-| **nvgpu** | NVIDIA GPU kernel driver module for Jetson platforms |
-| **RAG** | Retrieval-Augmented Generation — technique that feeds relevant documents to an LLM before generating a response |
-| **GGUF** | File format for llama.cpp models; stores weights + metadata in a single (or sharded) file |
-| **IQ4_XS** | A quantisation scheme compressing model weights to ~4-bit integers with minimal quality loss |
-| **MoE** | Mixture of Experts — architecture where only a subset of parameters activates per token, reducing compute |
-| **ctx_size** | Context size — maximum number of tokens the model can "see" in one prompt |
+| **RAG** | Retrieval-Augmented Generation — a technique that feeds retrieved documents into an LLM prompt to ground responses in factual data |
+| **GGUF** | A binary model file format used by llama.cpp for efficient local inference |
+| **IQ4_XS** | A quantization scheme (4-bit, extra-small) that reduces model size at the cost of minor precision loss |
 | **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
-| **MAXN** | Maximum Performance power mode on Jetson — unlocks all CPU/GPU clock speeds |
-| **nvpmodel** | NVIDIA command-line tool to switch Jetson power modes |
-| **jetson_clocks** | NVIDIA utility that pins all clock domains to maximum frequency |
-| **nmcli** | Command-line interface for NetworkManager
+| **nvgpu** | NVIDIA's kernel-level GPU driver interface on Jetson platforms |
+| **MAXN** | The maximum-performance power mode on Jetson devices (mode 0 in `nvpmodel`) |
+| **jetson_clocks** | A Jetson utility that locks CPU/GPU/memory clocks to maximum frequency for consistent peak performance |
+| **nvpmodel** | NVIDIA's power-model management tool on Jetson; selects predefined power/performance profiles |
+| **nmcli** | Command-line interface for NetworkManager; used to configure network connections |
+| **systemd** | The init system and service manager on Linux; manages unit files for services |
+| **oneshot** | A systemd service type for tasks that run once and exit (as opposed to long-running daemons) |
+| **Drift** | A mismatch between defined intent (what the operator wants) and detected state (what's actually running) |
+| **Tier-1 / Tier-2** | Homelab inference hierarchy — tier-1 is fast/low-latency (small model), tier-2 is deep/reasoning-heavy (large model) |
+| **Qdrant
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 10:07 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 10:53 AM EST.*
