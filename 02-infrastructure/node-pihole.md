@@ -70,14 +70,12 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 ### Directory Structure
 
-| Path | Purpose |
-|------|---------|
-| `/opt/infra` | Base infra directory |
-| `/opt/infra/caddy` | Caddy config & data |
-| `/opt/infra/caddy/data` | Caddy persistent data |
-| `/opt/infra/pxe` | TFTP root for PXE boot |
-
-All owned by user `maynard`.
+| Path | Owner | Purpose |
+|------|-------|---------|
+| `/opt/infra` | `maynard` | Base infra directory |
+| `/opt/infra/caddy` | `maynard` | Caddy config/data |
+| `/opt/infra/caddy/data` | `maynard` | Caddy persistent data |
+| `/opt/infra/pxe` | root | TFTP boot files |
 
 ## 3. Deployment & Wiring
 
@@ -90,24 +88,23 @@ All owned by user `maynard`.
 
 ### Ansible Playbook
 
-The node is provisioned via `pihole.yml`, which targets `hosts: pihole` with `become: true`. Key tasks:
+The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
 
 1. **Install packages** — apt with cache refresh.
 2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams` (JSON array).
-4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`.
-5. **Create directory structure** — `/opt/infra` tree with correct ownership.
-6. **Configure autossh tunnel** — persistent tunnel to `ai-master` on port 8090 for Raphael web runner access.
+3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
+4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
+5. **Create directory structure** — `/opt/infra` tree owned by `maynard`.
 
 Secrets are loaded from `../vars/secrets.yml`.
 
 ### Autossh Tunnel
 
-A named tunnel `raphael-tunnel` maintains an SSH connection to `ai-master.home` forwarding port 8090, giving the lab access to the Raphael web runner UI.
+A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, using user `maynard`. This allows local access to the AI/RAG interface without exposing it directly.
 
 ### Drift Monitoring
 
-The profile tracks defined vs. detected state. Currently all three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are both defined and detected, both services are running, and drift is **none**.
+The `profile_infra.yaml` tracks three states — `defined` (operator intent), `detected` (observed reality), and `future` (planned). For `pihole`, all three align at `active` with **zero drift**. No future roles or services are planned.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -115,20 +112,19 @@ The profile tracks defined vs. detected state. Currently all three roles (`dns-s
 |------|------------|
 | **DNS** | Domain Name System — translates domain names to IP addresses |
 | **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
-| **PXE** | Preboot eXecution Environment — boots machines over the network |
+| **PXE** | Preboot Execution Environment — boots machines over the network |
 | **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
 | **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
 | **BIOS** | Basic Input/Output System — legacy firmware interface |
-| **MAC** | Media Access Control — unique hardware address of a network interface |
-| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `wiki.home`) |
+| **MAC** | Media Access Control — unique hardware address for network interfaces |
+| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `pihole.home`) |
 | **SSH** | Secure Shell — encrypted remote terminal protocol |
 | **autossh** | Auto-restarting SSH — maintains persistent tunnels |
-| **Tailscale** | WireGuard-based mesh VPN for private networking |
-| **Caddy** | Web server / reverse proxy with automatic HTTPS |
-| **dnsmasq** | Lightweight DNS/DHCP server (embedded in Pi-hole) |
-| **Drift** | Mismatch between defined (intended) and detected (actual) state |
-| **Sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
-| **Netboot.xyz** | Network boot menu offering OS installers via PXE |
+| **RAG** | Retrieval-Augmented Generation — AI technique using document retrieval |
+| **drift** | Discrepancy between defined (intended) and detected (actual) state |
+| **dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole |
+| **Caddy** | Web server acting as reverse proxy, routing HTTP requests |
+| **netboot.xyz** | Universal network boot menu for provisioning bare-metal machines |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 05:27 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 06:11 PM EST.*
