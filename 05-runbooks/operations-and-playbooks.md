@@ -23,94 +23,83 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 ### Inventory & Connection Rules
 
-The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be set to `ssh` — never `local` — when targeting remote nodes. A stale `host_vars` override file once silently forced `ansible_connection: local`, causing playbooks to execute on `ai-master` instead of the intended target.
+The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. A critical lesson learned: `ansible_connection` must always be set to `ssh` — never `local` — when targeting remote nodes. Stale `host_vars` files can silently override `hosts.yml` and cause playbooks to execute on `ai-master` instead of the intended target.
 
-**Verified connection pattern:**
-
-```bash
-ansible -i inventory.ini <group> -m ping
-```
-
-Always run this before executing any new or staging playbook.
+| Node | Role / OS | Connection |
+|---|---|---|
+| `ai-master` (`192.168.1.102`) | Control node, Ubuntu | Local (control) |
+| `sandbox-pi` (`192.168.1.99`) | ARM64 Pi, staging | SSH, `id_ed25519_homelab` |
+| `appliance-pi` (`192.168.1.167`) | Alpine, OpenRC | SSH, `apk` + busybox |
+| `infra-pi-01.home` (`:8088`) | EE-Kanban prod | SSH, OpenRC |
 
 ### SSH Key Management
 
-All nodes authenticate via the dedicated key `/home/maynard/.ssh/id_ed25519_homelab`. When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
+All nodes authenticate via `/home/maynard/.ssh/id_ed25519_homelab`. When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
-### Node-Specific Constraints
+### Module Gotchas
 
-| Node | OS / Init | Key Constraint |
-|---|---|---|
-| `sandbox-pi` (`192.168.1.99`) | ARM64 Linux | Verify images support `linux/arm64` |
-| `appliance-pi` (`192.168.1.167`) | Alpine / OpenRC | No `systemd`; use `community.general.apk` |
-| `infra-pi-01` (`home:8088`) | Alpine / OpenRC | Diskless; persist via `apkovl` overlay |
+- Use `community.docker.docker_container` (not `ansible.builtin.docker_container`).
+- Docker port mappings follow `HOST:CONTAINER` order.
+- On Alpine (`appliance-pi`), use `community.general.apk` and `ansible.builtin.service` (OpenRC, no systemd).
+- Avoid port `8080` on `sandbox-pi` — a `python3` service already binds it. Use `8088` for staging.
 
-### Docker Module Usage
+### Pre-Flight Verification
 
-Always use `community.docker.docker_container` (not `ansible.builtin.docker_container`). Port mappings follow `HOST:CONTAINER` syntax. Avoid port `8080` on `sandbox-pi` — a `python3` service already binds it. Use `8088:80` for sandbox staging and verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
+Always ping before running playbooks:
+
+```bash
+ansible -i inventory.ini sandbox -m ping
+```
+
+Check port availability with `ss -tulpn` before assigning sandbox ports. Verify HTTP endpoints from `ai-master` via `delegate_to: localhost`.
 
 ## Deployment & Wiring
 
-### EE-Kanban Dual-Instance Deployment
+### EE-Kanban Dual-Instance CI/CD
 
-The EE-Kanban service runs two planes on `infra-pi-01.home`:
+The EE-Kanban deployment uses a single playbook with environment targeting:
 
-| Plane | Port | Workspace |
-|---|---|---|
-| Prod (`main`) | `8088` | `/mnt/telemetry-data/kanban` |
-| Dev (`develop`) | `8089` | `/mnt/telemetry-data/kanban-dev` |
+| Command | Target |
+|---|---|
+| `ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod` | Prod (`:8088`) |
+| `ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev` | Dev (`:8089`) |
+| `... -e git_branch=fix/<branch>` | Specific PR to Dev |
 
-**Deploy commands:**
-
-```bash
-# Production
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
-
-# Development
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
-
-# Specific PR branch to Dev
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
-  -e target_env=dev -e git_branch=fix/<branch>
-```
-
-### OpenRC Service Persistence
-
-On diskless Alpine nodes, OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`. This ensures services survive reboots without persistent root storage.
+**Prod plane** runs OpenRC services `ee-kanban` + `ee-kanban-worker` on `infra-pi-01.home:8088`, workspace `/mnt/telemetry-data/kanban`. **Dev plane** runs `ee-kanban-dev` + `ee-kanban-dev-worker` on `:8089`, workspace `/mnt/telemetry-data/kanban-dev`. Persistence is committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
 
 ### Self-Healing PR Pipeline
 
-When a task hits `3/3 ESCALATED`, `worker.py` classifies the failure as `project` vs `harness`. For harness bugs:
+1. Tasks hitting `3/3 ESCALATED` trigger `worker.py` to classify `project` vs `harness` bugs.
+2. For harness bugs, `replay_gate.snapshot_project_for_rca()` freezes state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`.
+3. `rca_ops.run_harness_pr_pipeline()` checks out `fix/<rca-id>`, patches the modular file, and runs `pytest -v`.
+4. Patched code syncs to Dev (`:8089`), restarts services via scoped `sudoers`, loads the frozen snapshot, and verifies the task reaches `Done`.
+5. Opens a PR via `GITHUB_TOKEN` (`/mnt/telemetry-data/kanban/.github_env`, mode `0600`). Human reviews and merges to `main`, then deploys `target_env=prod`.
 
-1. `replay_gate.snapshot_project_for_rca()` freezes project state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`
-2. `rca_ops.run_harness_pr_pipeline()` checks out `fix/<rca-id>`, patches the modular file, and runs `pytest -v`
-3. Patched code syncs to Dev (`:8089`), restarts services via scoped `sudoers`, loads the frozen snapshot, and verifies the task reaches `Done`
-4. A PR opens on GitHub via `GITHUB_TOKEN` (stored at `/mnt/telemetry-data/kanban/.github_env`, mode `0600`)
+### Diskless Alpine Deployment Gotchas
 
-### Common Deployment Gotchas
+- **OpenRC `HOME` unset**: Store deploy keys on persistent mSATA mount (`/mnt/telemetry-data/kanban/.ssh/id_ed25519`) and pass `-o StrictHostKeyChecking=no`.
+- **`scp -r` overwrites read-only `.git/objects`**: Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
+- **`pkill -f` self-termination**: Pass a Python snippet via `stdin` that filters `int(p) != os.getpid()`, launches `subprocess.Popen(..., start_new_session=True)`, and sleeps `0.6s` before returning.
+- **Caddy `{uri}` in Ansible `-a` strings**: Triggers Jinja2 errors. Use `ansible -m script` or `blockinfile` instead.
 
-- **`pkill -f` self-termination**: Remote commands matching their own pattern kill the SSH shell. Use a Python snippet via `stdin` that filters `int(p) != os.getpid()` and launches with `start_new_session=True`.
-- **`scp -r` on `.git/objects`**: Read-only `0444` files cause exit code `1`/`255`. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
-- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 template syntax errors. Use `ansible -m script` or `ansible.builtin.blockinfile` instead.
-- **Pi-hole v6 `dns.hosts` format**: Output is unquoted bracketed items. Strip `[`/`]`, split on `,`, and write back via `pihole-FTL --config dns.hosts '<json_array>'`.
+### Manual Project Porting (Prod → Dev)
 
-### Pre-Flight Checklist
-
-1. Verify `ansible_connection: ssh` in both `hosts.yml` and any `host_vars` overrides
-2. Run `ansible -i inventory.ini <group> -m ping`
-3. Check `ss -tulpn` on target for port conflicts
-4. Confirm SSH key is installed: `ssh-copy-id -i ~/.ssh/id_ed25519_homelab.pub maynard@<target>`
+```bash
+ssh maynard@infra-pi-01.home \
+  "python3 /mnt/telemetry-data/kanban-dev/import_project_from_prod.py <PROJECT_ID>"
+```
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and ship code changes |
-| **IaC** | Infrastructure as Code — managing servers and services through declarative, version-controlled files |
-| **OpenRC** | A dependency-based init system used by Alpine Linux (alternative to `systemd`) |
-| **RCA** | Root Cause Analysis — the process of identifying why a failure occurred before applying a fix |
-| **RAG** | Retrieval-Augmented Generation — augmenting LLM responses with relevant context
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
+| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux (replaces systemd). |
+| **RCA** | Root Cause Analysis — the process of identifying the underlying cause of a failure before applying a fix. |
+| **`apkovl`** | Alpine Package Overlay — a tarball that persists custom packages and configuration on diskless Alpine installations. |
+| **`host_vars
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 11:06 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 12:00 AM EST.*
