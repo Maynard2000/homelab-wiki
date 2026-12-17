@@ -40,7 +40,7 @@ Hardware model, RAM, OS, init system, and Docker availability are dynamically re
 | FQDN | `${INVENTORY.ai-master.fqdn}` |
 | Registered | `true` |
 
-All address and spec values resolve at runtime from `inventory.json`. The IaC repo lives at `~/homelab-iac`, and the inventory snapshot is timestamped `2026-12-03T13:50:21Z`.
+All endpoint values resolve at runtime from `inventory.json`. The node is registered and reachable.
 
 ### Services
 
@@ -50,68 +50,66 @@ All address and spec values resolve at runtime from `inventory.json`. The IaC re
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the operator-facing Raphael dashboard — the web UI through which the homelab owner interacts with the fleet. No other services are defined, detected, or planned for this node.
+This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is the only service running on this node, consistent with its orchestration-only role. No inference servers (`llama-server`), vector databases (`qdrant`), or RAG endpoints (`raphael-rag`) are hosted here; those live on the GPU nodes.
 
-### State Semantics
+### Loaded Models
 
-The node's status block follows the homelab's three-state model:
+```
+loaded_models: []
+```
 
-- **Defined** (`active`) — operator-authored intent; authoritative.
-- **Detected** (`active`) — machine-observed reality; refreshed by discovery.
-- **Future** (`active`) — planned state; excluded from drift calculations.
-- **Drift** (`none`) — no divergence between defined and detected.
+Empty by design. `ai-master` does not serve any LLM or vision model. Inference is delegated to:
+
+- **`agx-orin`** — `Qwen4-35B-A3B-UD-IQ4_XS` (currently unreachable, drift present)
+- **`maynard-Z170N-Gaming-5`** — `qwen2.5-coder-7b` (active, running on port `8080`)
 
 ## Deployment & Wiring
 
-### Ports
+### Systemd Unit
 
-`ai-master` exposes exactly one port:
+The `raphael-web` service is managed as a systemd unit (`raphael-web.service`) with `state: enabled`, meaning it starts on boot. The detected state confirms it is actively running on port `8090`.
+
+### Ansible Orchestration
+
+As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, with the inventory source at `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file serves as the declarative state manifest, using a three-state model:
+
+| State | Meaning |
+|---|---|
+| `defined` | Operator-authored intent (authoritative) |
+| `detected` | Machine-observed reality (read-only) |
+| `future` | Planned work (excluded from drift) |
+
+Drift is calculated by comparing `defined` against `detected`. For `ai-master`, drift is **none** — the node is exactly as intended.
+
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
 | `8090` | `raphael-web` | HTTP |
+| `${INVENTORY.ai-master.ssh_port}` | SSH | TCP |
 
-No inference ports (e.g., `8080` for llama-server, `6333` for Qdrant, `8002` for Raphael RAG) are bound on this node. Those ports belong to `agx-orin` and `maynard-Z170N-Gaming-5`.
+Port `8090` is the sole application-facing port. SSH access uses the port defined in inventory.
 
-### Systemd
+### Fleet Position
 
-The service is managed via `raphael-web.service`, a systemd unit file. The unit is set to `enabled`, meaning it starts automatically on boot. The detected state confirms it is currently `running`.
-
-### Ansible Orchestration
-
-As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The `iac_repo` path `~/homelab-iac` contains the playbooks, inventory, and `profile_infra.yaml` that define desired state for all registered nodes.
-
-### Inventory Integration
-
-`ai-master` is registered (`registered: true`) in the inventory. Its hardware specs use variable interpolation (e.g., `${INVENTORY.ai-master.ram_gb}`) rather than hardcoded values, keeping the YAML declarative and the actual values centralized in `inventory.json`. This pattern is consistent across all nodes in the fleet.
-
-### Relationship to Other Nodes
-
-| Node | Role | Relationship |
-|---|---|---|
-| `agx-orin` | edge-ai-worker | Orchestrated by ai-master |
-| `maynard-Z170N-Gaming-5` | bare-metal-inference | Orchestrated by ai-master |
-| `orin-nano` | registered | Orchestrated by ai-master |
-| `pihole` | registered | Orchestrated by ai-master |
-
-`ai-master` does not run inference, does not host vector databases, and does not serve RAG endpoints. It is purely the brain that tells the other nodes what to run and how to configure them.
+`ai-master` sits at the top of the management hierarchy. It does not participate in the inference tier structure (`tier-1-fast-tactician`, `tier-2-deep-strategist`) that governs the GPU nodes. Its architecture reference is documented in `ARCHITECTURE.md` (`DIR-008`), with live addresses and specs resolving dynamically from `inventory.json` and `profile_infra.yaml`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage remote machines over SSH. |
-| **Control plane** | The management layer responsible for orchestrating, deploying, and monitoring workloads — as opposed to the data plane, which handles actual computation. |
-| **Drift** | A divergence between the operator-defined desired state and the machine-detected actual state. `none` means they match. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host (e.g., `ai-master.home.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel workloads like AI inference. `ai-master` has none. |
-| **IaC** | Infrastructure as Code — the practice of managing infrastructure through declarative, version-controlled configuration files rather than manual setup. |
-| **Inventory** | In Ansible, a structured list of managed nodes with their addresses, credentials, and group assignments. Here, `inventory.json`. |
-| **Orchestrator** | The component or node that initiates and coordinates actions across other nodes — here, `ai-master` issuing playbooks. |
-| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target nodes. |
-| **RAG** | Retrieval-Augmented Generation — an AI pattern where a language model's output is grounded by retrieving relevant documents from a vector store. |
-| **Systemd** | The init system and service manager for most modern Linux distributions. Units like `raphael-web.service` are managed by it. |
-| **x86_64** | The 64-bit CPU architecture used by most Intel and AMD desktop/server processors. |
+| **Ansible** | An open-source automation tool for configuring and managing remote systems using YAML-based playbooks. |
+| **Control Plane** | The management layer responsible for orchestrating, deploying, and monitoring other nodes — as opposed to running workloads itself. |
+| **Drift** | The difference between *defined* intent (what the operator wants) and *detected* reality (what the machine is actually doing). Zero drift means perfect alignment. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `ai-master.homelab.local`). |
+| **GPU** | Graphics Processing Unit — a specialized processor used for parallel workloads like AI inference. `ai-master` has none. |
+| **IaC** | Infrastructure as Code — the practice of managing infrastructure through machine-readable definition files rather than manual processes. |
+| **LLM** | Large Language Model — an AI model trained on text data to generate, summarize, or reason about language. |
+| **Orchestrator** | A system or node that coordinates and automates the deployment and lifecycle of services across other machines. |
+| **RAG** | Retrieval-Augmented Generation — a technique that combines LLM output with retrieved documents from a vector database for more accurate answers. |
+| **Raphael Web UI** | The operator-facing dashboard hosted on `ai-master` at port `8090`, providing a visual interface to the homelab. |
+| **Systemd** | The init system and service manager used by most modern Linux distributions; manages services via unit files. |
+| **x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs, as opposed to ARM-based architectures like aarch64. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 12:09 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 12:53 AM EST.*
