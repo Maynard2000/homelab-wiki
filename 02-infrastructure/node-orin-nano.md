@@ -49,14 +49,9 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Key Software Dependencies
+### Key Software Stack
 
-Deployed via Ansible into an isolated Python venv at `/opt/raphael-multimodal/venv`:
-
-- **faster-whisper** — STT engine running `small.en` model at int8 precision
-- **kokoro-onnx** — TTS engine using Kokoro-82M ONNX model
-- **FastAPI + Uvicorn** — HTTP serving layer for all sidecar APIs
-- **onnxruntime** — ONNX inference backend for Kokoro TTS
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. The TTS sidecar uses **Kokoro-82M** in ONNX format with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb). The RAG stack is anchored by **Qdrant** as the vector database. A homelab-specific vocabulary prompt is baked into the STT server to improve transcription accuracy for technical terms like *Raphael*, *SeaweedFS*, *Tailscale*, and *Proxmox*.
 
 ## Deployment & Wiring
 
@@ -64,22 +59,25 @@ Deployed via Ansible into an isolated Python venv at `/opt/raphael-multimodal/ve
 
 Two primary playbooks manage orin-nano:
 
-**`migrate-tier0-to-orin-nano.yml`** deploys the full Tier-0 sensory stack:
+- **`migrate-tier0-to-orin-nano.yml`** — Deploys the Tier-0 sensory, voice, and RAG sidecars. Creates the directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`, sets up an isolated Python venv, installs system audio dependencies (`ffmpeg`, `libsndfile1`), and copies pre-staged Kokoro-82M ONNX model files from `ai-master`.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano.
 
-1. Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`)
-2. Creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`
-3. Builds the Python venv and installs ML packages
-4. Copies pre-staged Kokoro-82M ONNX model and voice bundles
-5. Writes DSP parameter tuning (`raphael_dsp.json`) with fitted pitch/pre-emphasis values
-6. Deploys the faster-whisper STT server with homelab vocabulary prompt
+### Directory Layout
 
-**`deploy_mapper.yml`** deploys the Raphael AST Repo & Web Contract Mapper to orin-nano.
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT & TTS sidecar root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS model & voices |
+| `/opt/raphael-rag/` | RAG API root |
+| `/opt/raphael-rag/qdrant_storage/` | Qdrant data persistence |
+| `/opt/raphael-rag/cache/` | RAG cache layer |
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 2049 | NFS | TCP/UDP |
+| 2049 | NFS | TCP |
 | 6333 | Qdrant | HTTP |
 | 8001 | Raphael STT | HTTP |
 | 8002 | Raphael RAG | HTTP |
@@ -88,37 +86,25 @@ Two primary playbooks manage orin-nano:
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### Directory Layout
-
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/` | STT + TTS sidecars root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS model + voices |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Qdrant data persistence |
-| `/opt/raphael-rag/cache/` | RAG cache layer |
-
 ### Drift Status
 
-The node reports **zero drift** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
+The node reports **zero drift** — all eight defined services are detected as running, and the future role (`tier-0-fast-triage-router`) is excluded from drift calculations per the `state_semantics` policy in `profile_infra.yaml`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, emphasis, gain) |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference |
-| **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
-| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database |
-| **STT** | Speech-to-Text — converting audio input into written text (Whisper model) |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output (Kokoro model) |
-| **Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system-wide conflicts |
-| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory I/O before escalating to heavier tiers |
-| **Drift** | The difference between defined (intended) state and detected (actual) state in infrastructure |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and mapping. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis) to shape output quality. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address (e.g., `orin-nano.homelab.local`) used to reach a host on the network. |
+| **GGUF** | A binary model file format optimized for `llama.cpp`-based inference, supporting quantized weights for efficient GPU/CPU execution. |
+| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other nodes can mount and read/write them. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained machine learning models, enabling cross-platform inference (e.g., Kokoro-82M running via `onnxruntime`). |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM's response is grounded by fetching relevant context from a vector database before generating output. |
+| **SSH** | Secure Shell — an encrypted protocol for remote command-line access to a machine. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (handled here by faster-whisper). |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output (handled here by Kokoro-82M). |
+| **Venv** | Python Virtual Environment — an isolated directory containing a Python interpreter and packages, preventing dependency conflicts between projects. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 10:57 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 12:41 PM EST.*
