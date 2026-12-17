@@ -49,13 +49,15 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Key Software Stack
+The router runs a quantized 3B-parameter instruct model — small enough for the Orin Nano's onboard GPU yet capable of fast intent classification and request triage.
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` quantization, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+### STT Pipeline
 
-The TTS sidecar uses **Kokoro-82M** via ONNX runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap delay) tuned for the "Great Sage" voice profile.
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision. It exposes a FastAPI endpoint at `/v1/audio/transcriptions` and includes a homelab-specific vocabulary prompt to improve recognition of technical terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
 
-The RAG stack runs **Qdrant** as the vector database with a dedicated Raphael RAG API layer and a separate AST Repo & Web Contract Mapper service.
+### TTS Pipeline
+
+Text-to-speech runs **Kokoro-82M** via ONNX Runtime on port 8880. The deployment includes a custom DSP parameter file (`raphael_dsp.json`) with mathematically fitted pitch-lift, pre-emphasis, and multi-tap reverb settings tuned for the "Great Sage" voice character.
 
 ## Deployment & Wiring
 
@@ -65,63 +67,65 @@ Two primary playbooks manage orin-nano:
 
 | Playbook | Purpose |
 |---|---|
-| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant sidecars |
-| `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
+| `migrate-tier0-to-orin-nano.yml` | Full Tier-0 sensory stack (STT, TTS, RAG, Qdrant) |
+| `deploy_mapper.yml` | Raphael AST Repo & Web Contract Mapper |
 
-Both target `hosts: orin-nano` with `become: true` for privilege escalation.
+Both target `hosts: orin-nano` with `become: true` for root-level operations.
 
-### Directory Layout
+### Directory Structure
 
-The `migrate-tier0-to-orin-nano.yml` playbook creates this structure on NVMe:
+The `migrate-tier0-to-orin-nano.yml` playbook creates the following layout on NVMe:
 
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/` | STT & TTS root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + ONNX model |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB persistence |
-| `/opt/raphael-rag/cache/` | RAG cache layer |
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Isolated Python virtualenv
+/opt/raphael-rag/
+├── qdrant_storage/
+├── cache/
+```
 
-All directories are owned by user `maynard` with mode `0755`.
+### Key Dependencies
 
-### Python Environment
-
-A dedicated virtualenv at `/opt/raphael-multimodal/venv` isolates the STT/TTS dependencies: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, and `numpy`. System packages installed include `python3-venv`, `ffmpeg`, `libsndfile1`, and `curl`.
+System packages installed via apt: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`. Python packages installed into the isolated venv: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
 
 ### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
-| 6333 | Qdrant | HTTP |
+| 6333 | Qdrant HTTP API | HTTP |
 | 8001 | Raphael STT | HTTP |
-| 8002 | Raphael RAG | HTTP |
+| 8002 | Raphael RAG API | HTTP |
 | 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router | HTTP |
+| 8085 | Raphael Router (LLM) | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
 ### Drift Status
 
-The node reports **zero drift** — all eight defined services are detected as running, and the loaded model on port 8085 matches the expected Qwen2.5-3B-Instruct quantized GGUF. The future role `tier-0-fast-triage-router` is planned but not yet active in the current state.
+Per `profile_infra.yaml`, orin-nano reports **drift: none** — all defined services are detected and running as expected. The node's status is `active` in both defined and detected states.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **GGUF** | A binary model format optimized for llama.cpp inference engines |
-| **NFS** | Network File System — protocol for sharing files over a network (port 2049) |
-| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper) |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (here, via Kokoro-82M) |
-| **Uvicorn** | A lightning-fast ASGI server for Python, commonly paired with FastAPI |
-| **Venv** | Python virtual environment — an isolated directory for project-specific packages |
-| **Zero drift** | State where all defined/intended services match observed reality with no discrepancies |
+| **STT** | Speech-to-Text — converting audio input into written text |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from written text |
+| **RAG** | Retrieval-Augmented Generation — enhancing LLM responses by fetching relevant context from a vector database before generating |
+| **NFS** | Network File System — a protocol allowing remote file access over a network |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis) |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node on the network |
+| **NVMe** | Non-Volatile Memory Express — a high-speed storage interface protocol for SSDs |
+| **Drift** | The difference between defined (intended) state and detected (actual) state in infrastructure |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory tasks before escalating to heavier compute |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts |
+| **INT8** | 8-bit integer quantization — reducing model precision to save memory and speed up inference with minimal quality loss |
+| **GGUF** | A model file format optimized for llama.cpp inference, supporting quantized weights |
+| **AST** | Abstract Syntax Tree — a tree representation of code structure used for programmatic analysis |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-16 05:17 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-16 07:55 PM EST.*
