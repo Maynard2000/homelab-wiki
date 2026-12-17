@@ -31,7 +31,7 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each `.home` name also has a corresponding `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus a `telemetry.maynard-homelab.dev` entry.
+Each `.home` entry also has a corresponding `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus a `telemetry.maynard-homelab.dev` record.
 
 ### Caddy Reverse Proxy
 
@@ -45,24 +45,24 @@ Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deploye
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by HTTP basic auth (`basic_auth` with credentials from `secrets.yml`). All other routes are open on the LAN.
+The `raphael.home` route is the only one gated by `basic_auth`, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Enables TFTP from `/opt/infra/pxe`. Matches BIOS (client-arch `0`) and EFI x86-64 (client-arch `7`/`9`) to serve `netboot.xyz.kpxe` and `netboot.xyz.efi` respectively. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged `rpi` and excluded from PXE boot via `tag:!rpi`.
-- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` dnsmasq directive as a redundant DNS entry.
+- **`02-pxe.conf`** — Configures TFTP boot for netboot.xyz. It matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7` or `9`) clients, then serves `netboot.xyz.kpxe` or `netboot.xyz.efi` from `/opt/infra/pxe` on `192.168.1.2`. Raspberry Pi MAC addresses (`dc:a6:32:*`, `e4:5f:01:*`, `d8:3a:dd:*`, `2c:cf:67:*`) are explicitly excluded via `tag:!rpi` to prevent conflicts.
+- **`05-raphael-dns.conf`** — Adds a static DNS override: `address=/raphael.home/192.168.1.2`.
 
-### Autossh Tunnel
+### Autossh Tunnels
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. It runs as user `maynard` and is managed as a systemd service.
+The playbook defines an autossh tunnel named `raphael-tunnel` that forwards local port `8090` to the Raphael web runner on ai-master. This tunnel runs under the `maynard` user and is managed as a systemd service.
 
 ## 3. Deployment & Wiring
 
 ### Ansible Playbook
 
-The entire stack is provisioned by `pihole.yml`, targeting `hosts: pihole` with `become: true`. Key variables:
+The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Key variables:
 
 | Variable | Value |
 |---|---|
@@ -77,43 +77,35 @@ The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-c
 
 ### Directory Structure
 
-The playbook creates `/opt/infra/` owned by `maynard`, with subdirectories:
-
-- `/opt/infra/caddy/` — Caddyfile and config
-- `/opt/infra/caddy/data/` — Caddy persistent data
-- `/opt/infra/pxe/` — PXE boot images
+The playbook ensures `/opt/infra/` exists with subdirectories for Caddy config and data, owned by `maynard:maynard` with mode `0755`.
 
 ### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
-| Pi-hole DNS | `53` | UDP/TCP |
-| Caddy reverse proxy | `80` | HTTP |
-| Pi-hole admin UI | `8080` | HTTP |
+| Caddy (reverse proxy) | `80` | HTTP |
+| Pi-hole admin | `8080` | HTTP |
 | Raphael tunnel | `8090` | HTTP |
-| TFTP (PXE) | `69` | UDP |
+| Jellyfin (remote) | `8096` | HTTP |
+| Immich (remote) | `2283` | HTTP |
+| TFTP (PXE) | `69` | TFTP |
 
-### Playbook Task Flow
+### Service Dependencies
 
-1. Install packages (`apt`)
-2. Enable dnsmasq drop-in loading (`pihole-FTL --config`)
-3. Set upstream DNS to Cloudflare (`pihole-FTL --config`)
-4. Deploy dnsmasq drop-in files → notify restart `pihole-FTL`
-5. Create `/opt/infra` directory structure
-6. Deploy `Caddyfile` to `/opt/infra/caddy/`
-7. Configure autossh tunnel for Raphael on port `8090`
+Pi-hole-FTL must be restarted after dnsmasq drop-in changes (handled via Ansible `notify`). Caddy requires Docker to be running. The autossh tunnel depends on Tailscale being up for connectivity to ai-master.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **DNS** | Domain Name System — translates human-readable hostnames (e.g., `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — a protocol allowing machines to boot from the network instead of local storage. |
-| **TFTP** | Trivial File Transfer Protocol — a simple, low-overhead file transfer protocol used by PXE clients to download boot images. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; the firmware interface on UEFI systems. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC hardware initialization. |
-| **MAC** | Media Access Control — a unique hardware address assigned to a network interface (e.g., `dc:a6:32:...`). |
-| **SSH** | Secure Shell — a cryptographic protocol for secure remote terminal
+| **PXE** | Preboot Execution Environment — allows a machine to boot from the network instead of a local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used for UEFI boot on x86_64 systems. |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC booting. |
+| **MAC** | Media Access Control — a unique hardware address assigned to a network interface. |
+| **TLD** | Top-Level Domain — the last segment of a domain name (e.g., `.home`, `.dev`). |
+| **FTL** | Fast Transmission Layer — Pi-hole v6's DNS engine that replaces dnsmasq
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 10:39 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 11:27 AM EST.*
