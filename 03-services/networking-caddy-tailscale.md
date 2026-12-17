@@ -31,13 +31,13 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each `.home` name also has a corresponding `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus a `telemetry.maynard-homelab.dev` entry — all pointing to `192.168.1.2`.
+Each `.home` name also has a corresponding `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus a `telemetry.maynard-homelab.dev` entry — all resolving to `192.168.1.2`.
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deployed by the playbook. It listens on port `80` and routes by `Host` header:
+Caddy runs in Docker and is configured via a `Caddyfile` deployed to `/opt/infra/caddy/Caddyfile` (owned by user `maynard`). It listens on port `80` and routes by hostname:
 
-| Virtual Host | Proxies To | Auth |
+| Virtual Host | Proxied To | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
 | `jellyfin.home` | `family-apps.home:8096` | None |
@@ -45,73 +45,63 @@ Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deploye
 | `raphael.home` | `host.docker.internal:8090` | Basic auth |
 | `wiki.home` | `192.168.1.116:8080` | None |
 
-The `raphael.home` route is the only one gated by HTTP basic auth, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is the only one gated by HTTP basic auth (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`). The bare `:80` catch-all also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged `rpi` and excluded. Non-RPi clients receive `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI) via TFTP from `/opt/infra/pxe`.
-- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry as a redundant DNS override.
+**`02-pxe.conf`** — PXE boot logic:
+- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7` and `9`) clients.
+- Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) via `dhcp-mac=set:rpi`.
+- Enables TFTP with root at `/opt/infra/pxe`.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2`.
 
-### Autossh Tunnels
+**`05-raphael-dns.conf`** — Explicit DNS override:
+- `address=/raphael.home/192.168.1.2` — ensures Raphael resolves correctly even if Pi-hole's built-in DNS cache is stale.
 
-The playbook defines an autossh tunnel named `raphael-tunnel` that forwards local port `8090` to the Raphael web runner on `ai-master.home`. This tunnel runs under the `maynard` user account and is managed as a systemd service.
+### Autossh Tunnel
+
+An autossh tunnel named `raphael-tunnel` maintains a persistent SSH connection from the Pi-hole node to ai-master, forwarding local port `8090` to the Raphael web runner. This is managed as a systemd service under user `maynard`.
 
 ## 3. Deployment & Wiring
 
-### Ansible Playbook
+### Ansible Playbook: `pihole.yml`
 
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Key variables:
+The entire stack is provisioned by a single Ansible playbook targeting the `pihole` host group with `become: true`.
 
-| Variable | Value |
-|---|---|
-| `pihole_ip` | `192.168.1.2` |
-| `family_apps_ip` | `family-apps.home` |
-| `ai_master_ip` | `ai-master.home` |
-| `tunnel_user` | `maynard` |
+**Packages installed:** `autossh`, `docker.io`, `docker-compose`, `tailscale`.
 
-### Package Installation
+**Key tasks in order:**
 
-The playbook installs four packages via `apt`: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+1. Enable Pi-hole v6 dnsmasq drop-in loading via `pihole-FTL --config misc.etc_dnsmasq_d true`.
+2. Set upstream DNS to `["1.1.1.1", "1.0.0.1"]` via `pihole-FTL --config dns.upstreams`.
+3. Deploy dnsmasq drop-in files (`02-pxe.conf`, `05-raphael-dns.conf`) — triggers `Restart pihole-FTL` handler on change.
+4. Create directory structure under `/opt/infra/` (owned by `maynard`): `/opt/infra/caddy`, `/opt/infra/caddy/data`, and supporting paths.
+5. Deploy `Caddyfile` to `/opt/infra/caddy/Caddyfile` with mode `0644`.
+6. Configure autossh tunnel for port `8090` to ai-master.
 
-### Directory Structure
-
-The playbook creates `/opt/infra/` owned by `maynard`, with subdirectories:
-
-- `/opt/infra/caddy/` — Caddyfile and config
-- `/opt/infra/caddy/data/` — Caddy persistent data
-- `/opt/infra/pxe/` — PXE boot images
-
-### Ports Summary
+### Port Map
 
 | Service | Port | Protocol |
 |---|---|---|
-| Pi-hole DNS | `53` | UDP/TCP |
-| Caddy reverse proxy | `80` | HTTP |
-| Pi-hole web UI | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP (SSH fwd) |
-| TFTP (PXE) | `69` | UDP |
+| Caddy (reverse proxy) | `80` | HTTP |
+| Pi-hole admin | `8080` | HTTP |
+| Raphael tunnel | `8090` | SSH fwd |
+| Jellyfin (family-apps) | `8096` | HTTP |
+| Immich (family-apps) | `2283` | HTTP |
+| Wiki (192.168.1.116) | `8080` | HTTP |
+| TFTP (PXE) | `69` | TFTP |
 
-### Secrets
+### Secrets & Variables
 
-Sensitive values (`raphael_auth_user`, `raphael_auth_hash`) are loaded from `../vars/secrets.yml` and injected at deploy time — never hardcoded in the playbook or Caddyfile.
+Sensitive values (`raphael_auth_user`, `raphael_auth_hash`) are loaded from `../vars/secrets.yml`. Infrastructure variables (`pihole_ip`, `family_apps_ip`, `ai_master_ip`, `tunnel_user`) are defined at the top of the playbook.
 
-### Wiki Planner Integration
+### Tailscale
 
-The wiki planner (`_wiki_planner.py`) watches for changes to `pihole`, `caddy`, `tailscale`, and `profile_infra.yaml`, triggering regeneration of this page when any of those sources change.
+Tailscale is installed via the playbook and provides mesh VPN access to the Pi-hole node from anywhere. Combined with the autossh tunnel, this enables remote access to Raphael and all proxied services without exposing ports to the internet.
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| Term | Plain-English Definition |
-|---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple protocol used to deliver boot files to PXE clients. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used by UEFI-booted systems. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs. |
-| **MAC** | Media Access Control — a unique hardware address assigned to a network interface. |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal
+## Learning Corner: Acronyms (TLAs) & Key
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 01:14 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 01:59 PM EST.*
