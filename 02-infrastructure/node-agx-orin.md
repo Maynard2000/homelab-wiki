@@ -43,35 +43,25 @@ Three services are defined and enabled on the node:
 | raphael-rag | 8002 | `raphael-rag.service` | enabled |
 | llama-server | 8080 | `llama-server.service` | enabled |
 
-A future **vision-model** service is planned (on-demand, port/unit TBD in inventory).
+A future **vision-model** service is planned (port and unit TBD, state: on-demand).
 
-### Loaded Model
+### Inference Model
 
-The `llama-server` instance on port **8080** serves:
+The `llama-server` instance loads:
 
 ```
 Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
 
-This is a multi-part GGUF model file (split across two shards) quantized at IQ4_XS precision, optimized for the Jetson's unified memory architecture.
+This is a multi-part GGUF model quantized with UD-IQ4_XS, stored at `/opt/models/UD-IQ4_XS/`. The binary lives at `/opt/llama.cpp/build/bin/llama-server`.
 
 ### Power & Clock Configuration
 
-The node runs at **MAXN** power mode (`nvpmodel -m 0`) with clocks locked to maximum via `jetson_clocks`. A dedicated systemd unit (`jetson-clocks.service`) ensures clock locking persists across reboots:
+The node runs at **MAXN power mode** (mode 0) with locked clocks via `jetson_clocks`. A dedicated systemd unit (`jetson-clocks.service`) ensures clocks are locked on every boot as a `oneshot` service with `RemainAfterExit=yes`.
 
-```ini
-[Unit]
-Description=Lock Jetson AGX Orin clocks to maximum performance
-After=multi-user.target
+### Network
 
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/jetson_clocks
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-```
+Ethernet interface `eno1` is configured via NetworkManager connection profile **"Wired connection 1"** with DHCP (method4: auto). A Pi-hole DHCP reservation is expected for stable addressing.
 
 ---
 
@@ -83,35 +73,32 @@ Two playbooks manage this node:
 
 | Playbook | Purpose |
 |---|---|
-| `setup-agx-orin.yml` | Baseline OS config, packages, CUDA, power |
-| `tune-agx-architect.yml` | llama-server systemd unit + model tuning |
+| `setup-agx-orin.yml` | Baseline: sudo, network, apt, CUDA paths, power mode, Docker |
+| `tune-agx-architect.yml` | Tune llama-server for Architect role |
 
-### Baseline Setup (`setup-agx-orin.yml`)
+#### `setup-agx-orin.yml` — Baseline Configuration
 
-The baseline playbook performs:
+Runs as `maynard` with passwordless sudo. Tasks include:
 
-1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
-2. **Network configuration** — sets "Wired connection 1" on `eno1` to DHCP (auto) for Pi-hole reservation
-3. **Package installation** — `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+1. **Sudoers** — writes `/etc/sudoers.d/maynard` with `NOPASSWD:ALL`
+2. **Network** — configures `eno1` via `nmcli` for DHCP, reloads connection if changed
+3. **Packages** — installs `curl`, `git`, `htmx`, `tmux`, `cmake`, `build-essential`, `python3-venv`
 4. **CUDA environment** — writes `/etc/profile.d/cuda.sh` exporting `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`
-5. **Power mode** — sets MAXN via `nvpmodel -m 0`
-6. **Clock locking** — deploys and enables `jetson-clocks.service`
+5. **Power mode** — executes `nvpmodel -m 0` (MAXN)
+6. **Clock lock** — deploys `jetson-clocks.service` and enables it
 7. **Docker** — ensures Docker daemon is started and enabled
 
-### Architect Tuning (`tune-agx-architect.yml`)
+#### `tune-agx-architect.yml` — Architect Tuning
 
-This playbook deploys the production `llama-server` systemd unit with the following parameters:
+Targets `llama-server` specifically:
 
-| Variable | Value |
-|---|---|
-| `service_user` | `maynard` |
-| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
-| `model_path` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `bind_host` | `0.0.0.0` |
-| `bind_port` | `8080` |
-| `ctx_size` | `65536` |
-
-The playbook also re-applies `nvpmodel -m 0` and `jetson_clocks` before deploying the unit file to `/etc/systemd/system/llama-server.service`.
+- Sets `nvpmodel -m 0` and `jetson_clocks` (idempotent)
+- Deploys a systemd unit at `/etc/systemd/system/llama-server.service` with:
+  - **Bind:** `0.0.0.0:8080`
+  - **Context size:** 65,536 tokens
+  - **Model path:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+  - **Service user:** `maynard`
+  - **Description:** "llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)"
 
 ### Port Map
 
@@ -121,11 +108,9 @@ The playbook also re-applies `nvpmodel -m 0` and `jetson_clocks` before deployin
 | 8002 | raphael-rag (API) | HTTP |
 | 8080 | llama-server (LLM) | HTTP |
 
-### Connectivity Notes
+### Drift & Registration
 
-- The node is **not registered** in the live inventory (`registered: false`) and is currently **unreachable** at discovery time.
-- SSH access uses the standard port defined in `inventory.json` under `INVENTORY.agx-orin.ssh_port`.
-- The `llama-server` binds to `0.0.0.0:8080`, making it accessible from other homelab nodes for inference requests.
+The node is currently **not registered** (`registered: false`) and **unreachable** at discovery time. All detected roles and services are empty in the latest snapshot. The defined intent in `profile_infra.yaml` remains the source of truth — once the node comes back online, discovery should reconcile detected state against defined state.
 
 ---
 
@@ -133,21 +118,23 @@ The playbook also re-applies `nvpmodel -m 0` and `jetson_clocks` before deployin
 
 | Term | Definition |
 |---|---|
-| **AGX** | NVIDIA's product line name for high-performance embedded Jetson modules |
-| **ARM64 / aarch64** | 64-bit ARM processor architecture; the instruction set the Jetson uses |
-| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated computation |
-| **Docker** | Container runtime that packages applications into portable, isolated containers |
-| **GGUF** | A model file format used by llama.cpp for storing quantized language models |
-| **IQ4_XS** | A quantization scheme (4-bit, extra-small) that reduces model size at some quality cost |
-| **LLM** | Large Language Model — a neural network trained on text for generation/reasoning |
-| **MAXN** | Maximum Performance mode on Jetson; unlocks all CPU/GPU cores at full clock |
-| **nvpmodel** | NVIDIA command-line tool to set power/thermal mode on Jetson devices |
-| **nvgpu** | NVIDIA's kernel-level GPU driver namespace on Tegra/ARM platforms |
-| **Pi-hole** | Network-level ad blocker that also acts as a DHCP server |
-| **Qdrant** | An open-source vector similarity search engine used for RAG retrieval |
-| **RAG** | Retrieval-Augmented Generation — combining LLM output with retrieved knowledge |
+| **AGX** | NVIDIA's product line name for high-performance Jetson embedded modules |
 | **SoC** | System on a Chip — all computing components integrated onto a single chip |
-| **
+| **GPU** | Graphics Processing Unit — parallel processor used for AI inference |
+| **nvgpu** | NVIDIA GPU kernel driver for Jetson platforms |
+| **RAG** | Retrieval-Augmented Generation — pattern combining LLM inference with vector-search knowledge retrieval |
+| **GGUF** | File format for llama.cpp models; stores quantized weights and metadata |
+| **UD-IQ4_XS** | Quantization scheme — 4-bit importance-weighted with extra-small grouping, reducing model size |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API |
+| **systemd** | Init system and service manager for Linux; manages unit files for services |
+| **oneshot** | systemd service type for tasks that run once and exit (not a long-running daemon) |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses |
+| **nmcli** | NetworkManager command-line interface for configuring network connections |
+| **MAXN** | Maximum performance power mode on Jetson (mode 0) — all CPU/GPU cores at max frequency |
+| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to maximum for consistent performance |
+| **nvpmodel** | NVIDIA power-model tool to select predefined power/performance profiles on Jetson |
+| **Docker** | Container runtime for packaging and running applications in isolated containers |
+| **Qdrant**
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 03:48 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 04:33 PM EST.*
