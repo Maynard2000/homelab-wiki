@@ -44,9 +44,9 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
 | State (defined) | enabled |
 | State (detected) | running |
-| Model loaded | `qwen2.5-coder-7b` |
+| Loaded model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at runtime from the inventory. The detected state confirms `llama-server` is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with a templated unit name and port, resolved at runtime from the inventory. The detected state confirms the service is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
 ### Role Assignments
 
@@ -56,63 +56,68 @@ The service is defined with a templated unit name and port, resolved at runtime 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is planned but excluded from drift calculations per the homelab's state semantics.
 
 ### Drift Status
 
-| Field | Value |
-|-------|-------|
-| Status (defined) | active |
-| Status (detected) | active |
-| Drift | **none** |
-| Loaded models | `:8080` → `qwen2.5-coder-7b` |
+| Dimension | Defined | Detected | Drift |
+|-----------|---------|----------|-------|
+| Status | active | active | none |
+| Roles | 2 defined | 2 detected | none |
+| Services | llama-server | llama-server | none |
 
-Zero drift means the node's observed state perfectly matches operator-defined intent. This is the ideal state for all homelab nodes.
+The node reports **zero drift** across all dimensions. This is the cleanest state possible in the homelab's declarative model.
 
 ## Deployment & Wiring
 
-### Network & Access
+### Network & Endpoint
 
-The node is reachable at `192.168.1.103` via SSH on the port defined in `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`. Its FQDN is resolved from `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`. The node is registered (`registered: true`), meaning it participates in homelab discovery and monitoring.
+| Property | Value |
+|----------|-------|
+| IP Address | 192.168.1.103 |
+| SSH Port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
+| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
+| LLM API Port | 8080 |
 
-### Service Management
+The node is reachable on the local network at `192.168.1.103`. SSH access and the LLM inference API are both exposed. The SSH port and FQDN are resolved from the inventory file rather than hardcoded.
 
-The `llama-server` service runs as a systemd unit (the init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, ensuring it starts on boot. The service listens on port **8080** and serves the `qwen2.5-coder-7b` GGUF model for code-focused inference.
+### Systemd Service
 
-### Infrastructure as Code
+The `llama-server` service is managed as a systemd unit (the node's init system is referenced via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to **enabled**, meaning it starts automatically on boot. The service binds to port 8080 and loads the `qwen2.5-coder-7b` model at startup.
 
-All node configuration lives in two key files within `~/homelab-iac`:
+### Inventory & IaC Integration
 
-| File | Purpose |
-|------|---------|
-| `profile_infra.yaml` | Node declaration, roles, services, drift tracking |
-| `hardware/maynard-z170n-gaming-5.yaml` | Hardware inventory (memory slots, BIOS, board) |
+The node's hardware details are captured in a dedicated hardware file at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file contains low-level system data—DMI vendor info, BIOS version, memory slot population, and DIMM part numbers—collected via hardware discovery. The `profile_infra.yaml` file references this data through templated variables, maintaining a single source of truth.
 
-The `inventory.json` file provides runtime values that are injected into templates. The `inventory_snapshot` timestamp (`2026-12-03T13:50:21Z`) records when the last snapshot was taken.
+The inventory snapshot date is **2026-12-03T13:50:21Z**, and the schema version is **1.0**.
 
-### GPU & Accelerator
+### GPU & Inference Stack
 
-The node's inference workload is accelerated by the **NVIDIA GeForce GTX 1080 Ti**. This GPU handles model inference for `llama-server`, offloading computation from the i7-6700K CPU. The 11 GB VRAM on the 1080 Ti is sufficient for the 7B-parameter `qwen2.5-coder-7b` model at quantized precision.
+The NVIDIA GeForce GTX 1080 Ti provides GPU acceleration for inference. With 16 GB of system RAM and the 1080 Ti's VRAM, the node is sized to run 7B-parameter models like `qwen2.5-coder-7b` entirely in GPU memory, minimizing latency. The `llama-server` binary serves an OpenAI-compatible API on port 8080, making it consumable by downstream tools and agents in the homelab.
+
+### Expansion Path
+
+Two empty DIMM slots allow RAM expansion up to 64 GB. The `code-scout` future role may require additional memory or a larger model, at which point the available slots and the existing PCIe configuration would be the primary upgrade vectors.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node on the network (e.g., `maynard.local`) |
-| **GGUF** | GPT-Generated Unified Format — a file format for storing quantized language models, used by llama.cpp |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, used here for AI inference |
-| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes |
-| **LLM** | Large Language Model — an AI model trained on text data to generate and complete language |
-| **MT/s** | Mega Transfers per second — a measure of memory data transfer rate |
-| **RAM** | Random Access Memory — volatile memory used for active computations |
-| **SSH** | Secure Shell — a protocol for secure remote terminal access to a machine |
-| **Systemd** | The init system and service manager for most modern Linux distributions |
-| **VRAM** | Video RAM — memory on a GPU, used to hold model weights during inference |
-| **x86_64** | 64-bit processor architecture standard used by Intel and AMD desktop CPUs |
-| **Drift** | The difference between defined (intended) state and detected (actual) state of a node; zero drift means perfect alignment |
-| **Tier-1-fast-tactician** | A homelab role designation for a node optimized for fast, low-latency inference tasks |
-| **Bare-metal inference** | Running AI models directly on physical hardware without containerization or virtualization |
-| **Code-scout** | A planned future role for automated code review or code quality scouting workflows |
+| **BIOS** | Basic Input/Output System — firmware that initializes hardware before the OS boots. |
+| **DDR4** | Double Data Rate 4 — a generation of SDRAM; here running at 2133 MT/s. |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick inserted into a motherboard slot. |
+| **DMI** | Desktop Management Interface — a standard for reporting hardware identity (vendor, board, BIOS). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to this host. |
+| **GPU** | Graphics Processing Unit — a processor optimized for parallel workloads like AI inference. |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup. |
+| **LLM** | Large Language Model — an AI model trained on text, used here for code generation. |
+| **MT/s** | Mega Transfers per second — a measure of memory bandwidth speed. |
+| **PCIe** | Peripheral Component Interconnect Express — the slot standard for GPUs and expansion cards. |
+| **RAM** | Random Access Memory — volatile working memory; 16 GB currently installed. |
+| **SDRAM** | Synchronous Dynamic RAM — the memory technology family used in modern PCs. |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to the node. |
+| **Systemd** | The init system and service manager for most modern Linux distributions. |
+| **VR
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 02:52 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 03:36 AM EST.*
