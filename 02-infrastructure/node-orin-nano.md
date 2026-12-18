@@ -49,67 +49,82 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Key Software Stack
+### Drift Status
 
-The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.). The TTS sidecar uses **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile. The RAG stack uses **Qdrant** as the vector database with local storage at `/opt/raphael-rag/qdrant_storage`.
+- **Defined:** active
+- **Detected:** active
+- **Future:** high-speed-router
+- **Drift:** none
 
 ## Deployment & Wiring
 
-### Directory Layout
-
-All Tier-0 services are deployed under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
-
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/stt` | STT server code |
-| `/opt/raphael-multimodal/tts/kokoro` | Kokoro model & voices |
-| `/opt/raphael-multimodal/venv` | Isolated Python venv |
-| `/opt/raphael-rag` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage` | Vector DB data |
-
 ### Ansible Playbooks
 
-Two primary playbooks manage orin-nano:
+Two primary playbooks target orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full sensory stack: installs system dependencies (ffmpeg, libsndfile1), creates the directory structure, sets up a Python venv with faster-whisper/kokoro-onnx/FastAPI, copies the Kokoro-82M ONNX model and voice bundle, writes DSP parameters, and deploys the STT and TTS server scripts.
+**`migrate-tier0-to-orin-nano.yml`** — Deploys the Tier-0 sensory, voice, and RAG sidecars. Key variables:
 
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
+| Variable | Value |
+|---|---|
+| `multimodal_root` | `/opt/raphael-multimodal` |
+| `rag_root` | `/opt/raphael-rag` |
+| `stt_port` | 8001 |
+| `tts_port` | 8880 |
+| `qdrant_port` | 6333 |
+| `rag_api_port` | 8002 |
 
-Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
+The playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory tree under `/opt/raphael-multimodal` and `/opt/raphael-rag`, sets up an isolated Python venv, and installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI/Uvicorn. It copies the pre-staged Kokoro-82M ONNX model and voices bundle from `ai-master`, writes DSP parameters (`raphael_dsp.json`), and deploys the STT server with a homelab-specific vocabulary prompt for accurate transcription of technical terms.
 
-### Port Map Summary
+**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (service on port 8003).
+
+### Directory Structure
+
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper STT server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices + DSP
+├── venv/         # Isolated Python virtualenv
+/opt/raphael-rag/
+├── qdrant_storage/
+└── cache/
+```
+
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
-| 6333 | Qdrant HTTP API | HTTP |
+| 6333 | Qdrant | HTTP |
 | 8001 | Raphael STT | HTTP |
-| 8002 | Raphael RAG API | HTTP |
+| 8002 | Raphael RAG | HTTP |
 | 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router (LLM) | HTTP |
+| 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### Drift Status
+### Systemd Units
 
-Current state: **zero drift**. All eight defined services are detected as running, and the future role (`tier-0-fast-triage-router`) is already partially realized via the Raphael Router service on port 8085 running Qwen2.5-3B-Instruct.
+All eight services run as systemd units with `state: enabled`, ensuring they start on boot and are managed via `systemctl`. The node uses `become: true` in Ansible for privilege escalation during deployment.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and mapping |
+| **DSP** | Digital Signal Processing — audio manipulation (pitch, emphasis, reverb) applied to TTS output |
 | **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
 | **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference |
 | **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference |
 | **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database |
-| **SSH** | Secure Shell — encrypted remote terminal access protocol |
-| **STT** | Speech-to-Text — converting audio to written text (here, via Whisper) |
-| **TTS** | Text-to-Speech — converting written text to spoken audio (here, via Kokoro-82M) |
-| **Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system conflicts |
-| **Zero drift** | All defined/intended services match observed reality; no configuration gaps |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **STT** | Speech-to-Text — converting spoken audio into written text (handled by faster-whisper) |
+| **TTS** | Text-to-Speech — converting written text into spoken audio (handled by Kokoro-82M) |
+| **Uvicorn** | A fast ASGI server for Python, commonly used to serve FastAPI applications |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory tasks before escalating to heavier tiers |
+| **Drift** | The difference between defined (intended) state and detected (actual) state; zero drift means perfect alignment |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 02:12 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 02:54 AM EST.*
