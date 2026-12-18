@@ -43,68 +43,77 @@ All endpoint values resolve at runtime from `inventory.json`. The node is regist
 
 ### Services
 
-`ai-master` runs a single defined service:
+`ai-master` runs a single managed service:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is the only service on this node, consistent with the node's orchestration-only role. No inference engines (llama-server, qdrant, raphael-rag) are deployed here; those run on `agx-orin` and `maynard-Z170N-Gaming-5`.
+This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is defined as `enabled` in `profile_infra.yaml` and confirmed `running` in detected state. No other services are defined, detected, or planned for this node.
 
-### State Semantics
+### Loaded Models
 
-The node follows the homelab's three-state model defined in `profile_infra.yaml`:
-
-- **Defined** — operator-authored intent; authoritative.
-- **Detected** — machine-observed reality; read-only, refreshed by discovery.
-- **Future** — planned work; excluded from drift calculations.
-
-For `ai-master`, defined and detected states are fully aligned. No future roles or services are planned. Drift is **none**.
+None. The `loaded_models` list is explicitly empty. This is by design — `ai-master` is an orchestration node, not an inference node.
 
 ## Deployment & Wiring
 
-### Systemd
-
-The `raphael-web` service is managed as a systemd unit (`raphael-web.service`) with `state: enabled`, meaning it starts automatically on boot. The init system is resolved dynamically from inventory (`${INVENTORY.ai-master.init}`), consistent with the node's OS configuration.
-
-### Ports
-
-| Port | Service | Direction |
-|---|---|---|
-| `8090` | `raphael-web` | Inbound (operator UI) |
-| `${INVENTORY.ai-master.ssh_port}` | SSH | Inbound (Ansible/orchestration) |
-
-Port `8090` is the sole application-facing port. SSH access is used by the Ansible orchestrator role to push playbooks to other fleet nodes.
-
 ### Ansible Orchestration
 
-As the `ansible-orchestrator`, `ai-master` is the source of truth for fleet configuration. The IaC repository lives at `~/homelab-iac`, with the inventory snapshot dated `2026-12-03T13:50:21Z`. Playbooks issued from this node manage service lifecycle, role assignment, and drift detection across all registered nodes.
+`ai-master` is the Ansible control node. It hosts the `homelab-iac` repository at `~/homelab-iac` and uses `inventory.json` as the single source of truth for all node addresses, credentials, and hardware specs. Playbooks authored on this node drive configuration across the entire fleet.
+
+The `profile_infra.yaml` file uses a three-state model for every node:
+
+- **defined** — operator-authored intent (authoritative)
+- **detected** — machine-observed reality (read-only, refreshed by discovery)
+- **future** — planned work (excluded from drift calculations)
+
+Drift is computed by comparing `defined` against `detected`. For `ai-master`, drift is **none** — the node is fully converged.
+
+### systemd Units
+
+The single service unit on this node is:
+
+- **`raphael-web.service`** — manages the Raphael web UI on port `8090`. Declared `enabled` (starts on boot) and confirmed `running` at discovery time.
+
+### Port Map
+
+| Port | Service | Protocol |
+|---|---|---|
+| `8090` | `raphael-web` | HTTP |
+
+No other ports are defined or detected. SSH access uses the port specified in `${INVENTORY.ai-master.ssh_port}`.
 
 ### Fleet Position
 
-| Node | Role | GPU |
+`ai-master` sits at the top of the homelab hierarchy as the management brain. It does not participate in the inference tier. The inference workloads it orchestrates are distributed across:
+
+| Node | Role | Accelerator |
 |---|---|---|
-| `ai-master` | control-plane, orchestrator | none |
 | `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | GTX 1080 Ti |
 | `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) |
 
-`ai-master` sits above the inference tier. It does not serve models directly but coordinates the nodes that do.
+Both inference nodes run `llama-server` on port `8080`, but `ai-master` itself runs zero model endpoints.
+
+### Inventory Snapshot
+
+The current inventory snapshot is dated `2026-12-03T13:50:21Z`. All variable interpolations (`${INVENTORY.ai-master.*}`) resolve against this snapshot at playbook execution time.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files rather than manual setup. |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution and file transfer. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a specific machine (e.g., `ai-master.homelab.local`). |
-| **Drift** | Divergence between defined intent (what the operator wants) and detected reality (what the machine is actually doing). Zero drift means perfect alignment. |
-| **Systemd** | The init system and service manager for most modern Linux distributions; manages unit files that define how services start, stop, and restart. |
-| **Ansible** | An agentless automation tool that uses SSH to configure and manage remote machines from a central control node. |
-| **Control plane** | The management layer responsible for orchestrating, monitoring, and configuring other nodes — as opposed to the data plane, which handles actual workloads. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference and training. |
-| **Playbook** | An Ansible file (YAML) containing a sequence of tasks to automate configuration or deployment across target hosts. |
-| **Inventory** | A structured record (here, `inventory.json`) of all nodes, their endpoints, hardware specs, and roles — the single source of truth for fleet membership. |
-| **Raphael** | The homelab's operator-facing web dashboard, served by `raphael-web` on port `8090` from `ai-master`. |
+| **Ansible** | An open-source automation tool for configuration management and application deployment. Uses YAML-based playbooks to configure multiple machines over SSH. |
+| **Control plane** | The management layer of a system that orchestrates and coordinates other nodes, as opposed to running workloads directly. |
+| **Drift** | The difference between *defined* intent (what the operator wants) and *detected* reality (what the machine actually reports). Zero drift means full convergence. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `ai-master.home.local`). |
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference. |
+| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **inventory.json** | The central file in `homelab-iac` that stores IP addresses, SSH ports, FQDNs, and hardware specs for every node. Referenced via `${INVENTORY.*}` variable interpolation. |
+| **Orchestrator** | A system or role that automates the coordination, deployment, and lifecycle management of other systems or services. |
+| **profile_infra.yaml** | The canonical YAML file in `homelab-iac` that declares each node's hardware, roles, services, and drift status using a three-state model (defined/detected/future). |
+| **Raphael** | The operator-facing web UI for the homelab, served by `raphael-web.service` on port `8090` from `ai-master`. |
+| **systemd** | The init system and service manager used by most modern Linux distributions. Manages services via unit files (e.g., `raphael-web.service`). |
+| **x86_64** | The 64-bit CPU architecture used by most Intel and AMD desktop/server processors, as opposed to ARM-based architectures like `aarch64`. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 03:38 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 04:23 PM EST.*
