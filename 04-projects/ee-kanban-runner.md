@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The **EE Kanban + Agnostic AI Runner** is a self-contained engineering workflow platform for hardware development cycles spanning **EVT**, **DVT**, and **PVT** phases. It pairs a visual Kanban board with an autonomous AI task runner enforcing a strict three-stage decomposition pipeline:
+The **EE [Kanban](/glossary#kanban) + Agnostic AI Runner** is a self-contained engineering workflow platform for hardware development cycles spanning **EVT**, **DVT**, and **PVT** phases. It pairs a visual Kanban board with an autonomous AI task runner enforcing a strict three-stage decomposition pipeline:
 
 1. **Architect** — High-level design phase where the LLM reasons about system structure.
 2. **Gate** — A validation checkpoint that must pass before implementation begins.
@@ -32,84 +32,76 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 | Feature | Endpoint | Purpose |
 |---|---|---|
-| Multi-Project Mgr | `GET /api/projects` | List active & archived projects |
-| Archive | `POST /api/project/archive` | Snapshot tasks, artifacts, Git |
-| Restore | `POST /api/project/restore` | Restore from archive snapshot |
-| Delete Archive | `POST /api/project/archive/delete` | Permanently remove snapshot |
-| Sandbox Deploy | `POST /api/project/deploy-sandbox` | Sync & restart on `:8095` |
+| List Projects | `GET /api/projects` | Active projects + archives |
+| Archive | `POST /api/project/archive` | Snapshot to `archive/` |
+| Restore | `POST /api/project/restore` | Restore from snapshot |
+| Delete Archive | `POST /api/project/archive/delete` | Remove snapshot |
+| Deploy Sandbox | `POST /api/project/deploy-sandbox` | Sync to `sandbox.home` |
 
-**Real-Time Live Preview** (`🖥️ Live Preview`) provides a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls them back into the active workspace. Deletion is permanent.
+
+**Real-Time Live Preview** (`🖥️ Live Preview`) is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches.
+
+**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` via `POST /api/project/deploy-sandbox` and restarts the detached preview HTTP server on `:8095`.
 
 ### Persistent Storage Layout
 
-All stateful data resides on the USB mSATA SSD:
+All stateful data resides on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
 
-- `/mnt/telemetry-data/kanban/.board_state.json` — Kanban board state
-- `/mnt/telemetry-data/kanban/config.json` — Runner configuration
-- `/mnt/telemetry-data/kanban/archive/` — Timestamped archive snapshots
-- `/mnt/telemetry-data/kanban/projects/<PROJECT_ID>` — Per-project Git repos
-
-### Sandbox Storage
-
-On `sandbox.home`, deployed artifacts land at `/mnt/ssd/ee-sandbox/<PROJECT_ID>`. The detached preview HTTP server binds to port `8095` and serves rendered prototypes for remote QA.
+| Path | Contents |
+|---|---|
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runtime configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
 ## Deployment & Wiring
 
-### Ports & Services
-
-| Service | Port | Host |
-|---|---|---|
-| Kanban board & API | `8088` | `infra-pi-01` |
-| Sandbox preview | `8095` | `sandbox.home` |
-| DNS / TLS ingress | `443` | `pihole.home` |
-
 ### Service Management
 
-The Kanban runner runs as an **OpenRC** service named `ee-kanban` on `infra-pi-01`. Because the host is diskless (Alpine PXE boot), the service definition and all runtime dependencies are baked into the overlay archive `infra-pi-01.apkovl.tar.gz`, which is served by `pihole.home` at boot time. This ensures the service survives every reboot without manual intervention.
+The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime dependencies are baked into the overlay archive `infra-pi-01.apkovl.tar.gz`, which is served by `pihole.home` at boot time. This ensures the Kanban runner survives every reboot without local persistent storage on the Pi itself.
+
+### Ports & Network
+
+| Service | Port | Protocol |
+|---|---|---|
+| Kanban API & UI | `8088` | HTTP |
+| Sandbox Preview | `8095` | HTTP |
+| Caddy TLS Proxy | `443` | HTTPS |
 
 ### Deploying Updates
 
-Updates are pushed via Ansible from the homelab IaC repo:
+Updates are pushed via Ansible from the homelab IaC repository:
 
 ```bash
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook syncs the latest runner code to `/opt/ee-kanban-runner` and restarts the `ee-kanban` OpenRC service.
+This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the overlay archive reflects any dependency changes.
 
-### Sandbox Deployment Flow
+### Sandbox Artifact Transfer
 
-1. From the Kanban UI, trigger `POST /api/project/deploy-sandbox`.
-2. The runner tars the project directory (excluding `.git`) and ships it over SSH to `sandbox.home`.
-3. Artifacts extract to `/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
-4. The detached preview HTTP server restarts on `:8095`, serving the live prototype.
-
-### Archive & Restore Workflow
-
-Archives capture a full snapshot of tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring replays that snapshot back into the active workspace, enabling safe experimentation with rollback capability.
+Project artifacts are transferred to the staging plane over SSH using `tar --exclude=.git` to strip version control history. Files land in `/mnt/ssd/ee-sandbox/<PROJECT_ID>` where a detached HTTP server serves them on port `8095`. This separation keeps the control plane lightweight while giving the staging plane full disk access for larger prototype assets.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design intent |
 | **DVT** | Design Validation Test — mid-phase testing with production-like components |
 | **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
-| **LLM** | Large Language Model — AI model used for code generation and design reasoning |
-| **API** | Application Programming Interface — HTTP endpoints for programmatic control |
-| **Git** | Distributed version control system for tracking code changes |
-| **SSH** | Secure Shell — encrypted protocol for remote file transfer and command execution |
-| **TLS** | Transport Layer Security — encryption protocol for HTTPS connections |
-| **DNS** | Domain Name System — translates hostnames to IP addresses |
+| **LLM** | Large Language Model — AI model powering the task decomposition pipeline |
+| **API** | Application Programming Interface — HTTP endpoints for board/project control |
+| **DNS** | Domain Name System — resolves hostnames like `kanban.home` to IPs |
+| **TLS** | Transport Layer Security — encrypts HTTPS traffic via wildcard certificates |
 | **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **OpenRC** | Init system used by Alpine Linux to manage services at boot |
-| **SSD** | Solid-State Drive — persistent flash storage |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **Ansible** | Automation tool that executes playbooks to configure remote hosts |
-| **Caddy** | Web server that handles TLS termination and reverse proxying |
-| **QA** | Quality Assurance — automated testing and validation of code behavior |
-| **srcdoc** | HTML attribute for embedding inline HTML content in an iframe |
-| **Overlay archive** | Alpine's `.apkovl.tar.gz` — persists packages and config across PXE reboots |
+| **OpenRC** | Dependency-based init system used by Alpine Linux for service management |
+| **SSH** | Secure Shell — encrypted protocol for remote file transfer and commands |
+| **IaC** | Infrastructure as Code — managing homelab config via version-controlled files |
+| **SSD** | Solid State Drive — persistent USB mSATA storage for board state and repos |
+| **QA** | Quality Assurance — behavioral sandbox testing layer for generated code |
+| **HTTP** | HyperText Transfer Protocol — underlying protocol for the Kanban API |
+| **HTTPS** | HTTP over TLS — encrypted variant used for external access via Caddy |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 12:08 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 12:56 AM EST.*
