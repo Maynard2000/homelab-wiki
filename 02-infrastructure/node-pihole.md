@@ -48,44 +48,21 @@ Each `.home` entry also has a corresponding `.maynard-homelab.dev` variant.
 
 Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via `misc.etc_dnsmasq_d true`.
 
-### dnsmasq Drop-In Configs
+### dnsmasq Drop-in Configs
 
-Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two drop-in files are deployed to `/etc/dnsmasq.d/`:
 
 **`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7, 9`)
+- Matches BIOS (client-arch 0), EFI x86_64 (client-arch 7, 9)
 - Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
 - Enables TFTP with root at `/opt/infra/pxe`
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi devices
-- Pi devices get a "Raspberry Pi Boot" prompt instead
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-Pi devices
+- Pi devices get a dedicated "Raspberry Pi Boot" prompt
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
 - Pins `raphael.home` to `192.168.1.2`
-
-### Installed Packages
-
-The Ansible playbook (`pihole.yml`) installs:
-
-- `autossh` — persistent SSH tunnel management
-- `docker.io` / `docker-compose` — container runtime
-- `tailscale` — mesh VPN overlay
-
-### Directory Structure
-
-| Path | Owner | Purpose |
-|------|-------|---------|
-| `/opt/infra` | `maynard` | Base infrastructure dir |
-| `/opt/infra/caddy` | `maynard` | Caddy config/data |
-| `/opt/infra/caddy/data` | `maynard` | Caddy persistent data |
-| `/opt/infra/pxe` | root | TFTP boot files |
-
-### Autossh Tunnel
-
-A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, managed by `autossh` under user `maynard`.
-
-## 3. Deployment & Wiring
 
 ### Services & Ports
 
@@ -93,26 +70,47 @@ A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Rap
 |---------|------|------|-------|
 | `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
 | `caddy` | 80 | `caddy.service` | enabled/running |
-| `autossh` (tunnel) | 8090 | systemd (tunnel) | running |
+
+### Installed Packages
+
+The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+
+### Directory Structure
+
+The playbook creates `/opt/infra/` owned by user `maynard`, with subdirectories for Caddy (`/opt/infra/caddy`, `/opt/infra/caddy/data`) and PXE (`/opt/infra/pxe`).
+
+## 3. Deployment & Wiring
 
 ### Ansible Playbook
 
-The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
+The node is provisioned via `pihole.yml`, targeting `hosts: pihole` with `become: true`. It loads secrets from `../vars/secrets.yml` and defines all configuration as vars (IPs, upstreams, host entries, dnsmasq configs, autossh tunnels).
+
+Key task flow:
 
 1. **Install packages** — apt with cache refresh
 2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
-3. **Configure upstreams** — `pihole-FTL --config dns.upstreams`
-4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`
-5. **Create directory structure** — `/opt/infra` tree owned by `maynard`
-6. **Set up autossh tunnel** — persistent connection to `ai-master`
+3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams`
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler to restart `pihole-FTL`
+5. **Create directory structure** — `/opt/infra/` tree
+6. **Configure autossh tunnel** — persistent tunnel to `ai-master` on port 8090
 
-Secrets are loaded from `../vars/secrets.yml`.
+### Autossh Tunnel
 
-### Profile Registration
+A tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master.home`, allowing local access to the AI/RAG interface through the pihole node.
 
-In `profile_infra.yaml`, the node is `registered: true` with all three roles matching between defined and detected states. No future roles are planned. The node has no loaded models (it is not an AI compute node).
+### Network Wiring
 
----
+| Item | Detail |
+|------|--------|
+| Node IP | `192.168.1.2` |
+| DNS port | 53 (TCP/UDP) |
+| HTTP port | 80 |
+| Tunnel port | 8090 → `ai-master` |
+| TFTP root | `/opt/infra/pxe` |
+
+### Drift Monitoring
+
+The `profile_infra.yaml` tracks defined vs. detected state. For `pihole`, all three roles (dns-sinkhole, reverse-proxy, pxe-boot-server) are both defined and detected. Both services are defined as enabled and detected as running. Drift is **none**.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -122,18 +120,15 @@ In `profile_infra.yaml`, the node is `registered: true` with all three roles mat
 | **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
 | **PXE** | Preboot Execution Environment — boots machines over the network |
 | **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
+| **UEFI/EFI** | Unified Extensible Firmware Interface — modern replacement for BIOS |
 | **BIOS** | Basic Input/Output System — legacy firmware interface |
-| **MAC** | Media Access Control — unique hardware address for network interfaces |
-| **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **VPN** | Virtual Private Network — encrypted tunnel between networks |
-| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `pihole.home`) |
-| **Drift** | Mismatch between defined intent and detected reality |
+| **dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole |
+| **autossh** | Auto-restarting SSH tunnel utility for persistent port forwarding |
+| **Caddy** | Web server acting as a reverse proxy, handling HTTP routing |
+| **Drift** | Mismatch between defined (intended) and detected (actual) state |
 | **Sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
-| **Reverse Proxy** | Server that forwards requests to backend services (here, Caddy) |
-| **Autossh** | Auto-restarting SSH wrapper for maintaining persistent tunnels |
-| **Tailscale** | WireGuard-based mesh VPN for private networking |
-| **Netboot.xyz** | Project providing network-bootable OS installers via PXE |
+| **MAC prefix** | First half of a MAC address, used to identify device manufacturers |
+| **netboot.xyz** | Network boot menu that lets machines boot OS installers over PXE |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 07:52 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 09:32 PM EST.*
