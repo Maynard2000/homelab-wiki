@@ -30,7 +30,7 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions directly into the node definition.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions into the declarative manifest.
 
 | Spec | Source |
 |---|---|
@@ -40,67 +40,67 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-### Endpoint
+Because the node is diskless, the OS field likely references a minimal Alpine Linux image loaded into a RAM disk (tmpfs) at boot. The init system and Docker availability are declared but not yet confirmed by discovery — both `roles.detected` and `services.detected` are empty, consistent with the node being unreachable.
 
-Network identity is likewise templated:
+### Endpoint & Registration
 
-| Field | Source |
+The node is **not yet registered** (`registered: false`). Its endpoint details — IP address, SSH port, and FQDN — are all templated from inventory and have not been resolved to concrete values in the current profile snapshot. This means the node exists in the declarative intent but has not been brought online or discovered by the telemetry pipeline.
+
+| Endpoint Field | Value |
 |---|---|
-| IP address | `${INVENTORY.worker-01.ip}` |
-| SSH port | `${INVENTORY.worker-01.ssh_port}` |
+| Address | `${INVENTORY.worker-01.ip}` |
+| SSH Port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Registration State
+### Role Roadmap
 
-The node is marked `registered: false` in `profile_infra.yaml`. This means it has not yet been formally onboarded into the cluster's discovery and telemetry pipeline. Compare with `maynard-Z170N-Gaming-5` and `orin-nano`, both of which carry `registered: true` and report live telemetry.
+| Phase | Role | Notes |
+|---|---|---|
+| Defined (now) | diskless-alpine-worker | Stateless compute |
+| Future (planned) | seaweedfs-volume | S3-compatible storage |
 
-### Roles
-
-| Phase | Roles |
-|---|---|
-| Defined | diskless-alpine-worker |
-| Detected | *(none)* |
-| Future | seaweedfs-volume |
-
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work only.
-
-### Services
-
-No services are defined, detected, or planned at this time. The telemetry collector (`lab-runner/telemetry_payload.py`) will automatically merge any `services.defined` entries into the node's `expected_services` list once populated, using the `unit` field as the canonical target name.
+The `future` role is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. Only `defined` vs. `detected` mismatches trigger drift alerts.
 
 ---
 
 ## Deployment & Wiring
 
-### Network Boot & Diskless Setup
+### Network Boot & Provisioning
 
-As a diskless Alpine node, `worker-01` relies on network boot (PXE/iPXE) to load its kernel and initramfs into RAM. The root filesystem is either:
+As a diskless node, `worker-01` requires network-based provisioning. The typical flow:
 
-- An **initramfs overlay** that discards all writes on reboot, or
-- A **network-mounted root** (NFS/iSCSI) for persistent scratch space.
+1. **PXE boot** — the node's NIC requests an address and boot image via DHCP/TFTP.
+2. **RAM disk load** — Alpine Linux (or a custom initramfs) loads entirely into memory.
+3. **Configuration injection** — cloud-init or a custom script pulls node-specific config (hostname, SSH keys, inventory metadata) from a central source.
+4. **Service registration** — once online, the node reports to the telemetry pipeline (`lab-runner/telemetry_payload.py`), which collects runtime state and compares it against `profile_infra.yaml`.
 
-No systemd units, Docker containers, or port mappings are currently declared for this node.
+### Telemetry Integration
 
-### Telemetry & Discovery
+The telemetry collector (`telemetry_payload.py`) reads `inventory.json` and merges node metadata. For `worker-01`, the default payload assigns:
 
-Because `registered: false`, the node does not appear in live telemetry collection. The `build_topology_json()` function in `lab-runner/telemetry_payload.py` reads `inventory.json` and merges node metadata, but unregistered nodes will show `detected: unreachable` until they are:
+- `role_badge`: `"WORKER"`
+- `purpose`: `"Cluster node."`
+- `expected_services`: `[]` (empty — no services defined)
 
-1. Added to the discovery scan range.
-2. Reachable over SSH on the templated `ssh_port`.
-3. Reporting their role badges and service states.
+Since the node is currently unreachable, no telemetry is being collected. The topology JSON builder (`build_topology_json`) will include the node in its output once `inventory.json` is populated with a live entry.
 
-### Bringing the Node Online
+### Drift Resolution
 
-To resolve drift and activate the node:
+To clear the current drift state:
 
-1. **Verify network boot** — confirm PXE/DHCP is serving the correct Alpine image to the node's MAC address.
-2. **Register in inventory** — set `registered: true` in `profile_infra.yaml` once the node is reachable.
-3. **Confirm discovery** — run telemetry collection and verify `detected` status flips to `active`.
-4. **Assign services** — populate `services.defined` with unit names and ports as workloads are deployed.
+1. **Bring the node online** — ensure PXE/DHCP infrastructure is serving the boot image and the node can reach the network.
+2. **Resolve inventory templates** — populate `inventory.json` with concrete values for IP, SSH port, FQDN, hardware model, RAM, OS, init, and Docker fields.
+3. **Set `registered: true`** — once the node is reachable and verified, flip the registration flag in `profile_infra.yaml`.
+4. **Confirm discovery** — run the telemetry pipeline and verify that `roles.detected` and `services.detected` populate correctly.
 
 ### Future: SeaweedFS Volume
 
-When the `seaweedfs-volume` role is activated, expect new entries in `services.defined` for the SeaweedFS volume server (typically port `8080` for the volume server, `9333` for the master). These will follow the same templated pattern used by other nodes (e.g., `maynard-Z170N-Gaming-5`'s `llama-server` on port `8080`).
+When the `seaweedfs-volume` role is activated, the node will need:
+
+- A SeaweedFS volume server binary or container.
+- Network-accessible storage targets (the diskless constraint means data lives on remote mounts or is replicated).
+- A systemd unit or equivalent service definition added to `services.defined` in `profile_infra.yaml`.
+- Port assignments for the volume server (typically 8080 for S3 API, 9333 for master).
 
 ---
 
@@ -109,15 +109,16 @@ When the `seaweedfs-volume` role is activated, expect new entries in `services.d
 | Term | Plain-English Definition |
 |---|---|
 | **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.lab.local`) that uniquely identifies a host on the network. |
-| **SSH** | Secure Shell — a protocol for encrypted remote login and command execution. |
-| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a standard for distributed storage systems like SeaweedFS. |
-| **Drift** | A mismatch between the operator-defined intent (`defined`) and the machine-observed reality (`detected`). Drift signals misconfiguration or downtime. |
-| **Init** | The first process launched at boot (PID 1), responsible for starting all other services. Common inits: systemd, OpenRC, BusyBox init. |
-| **SeaweedFS** | An open-source distributed object storage system designed for billions of files, offering an S3-compatible API with horizontal scalability. |
-| **Telemetry** | Automated collection of runtime data (service states, loaded models, reachability) used to compare declared intent against observed reality. |
-| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual configuration. |
-| **RAM disk / initramfs** | A temporary filesystem loaded into memory at boot. Writes are lost on reboot, making it ideal for stateless/diskless nodes. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as an industry standard for storing files via HTTP. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.homelab.local`). |
+| **Drift** | A mismatch between what the operator *intends* (`defined`) and what the machine *actually reports* (`detected`). |
+| **TFTP** | Trivial File Transfer Protocol — a simple protocol used during PXE boot to download boot images. |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices joining a network automatically. |
+| **tmpfs** | A temporary filesystem that lives in RAM; data is lost on reboot — ideal for diskless nodes. |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup. |
+| **SeaweedFS** | An open-source distributed file system designed for small files at scale, with an S3-compatible API. |
+| **Init system** | The first process started at boot (PID 1) that manages all other services — e.g., systemd, OpenRC. |
+| **Telemetry** | Automated collection of runtime data (status, services, models) from nodes for monitoring and drift detection. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 06:18 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 08:00 PM EST.*
