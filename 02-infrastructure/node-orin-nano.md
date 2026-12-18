@@ -49,15 +49,20 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-The router runs a quantized 3B-parameter instruction-tuned model — small enough for the Orin Nano's GPU yet capable of fast intent classification and request triage.
+The router runs a quantized 3B-parameter instruct model — small enough for the Orin Nano's GPU memory budget yet capable of fast intent classification and request triage.
 
-### Key Software Stack
+### STT Sidecar Details
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward technical terms (Raphael, SeaweedFS, Tailscale, Qdrant, etc.).
+The STT service (`raphael-stt`, port 8001) runs a **faster-whisper** server using the `small.en` model at `int8` precision. It exposes:
 
-The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+- `GET /health` — liveness check
+- `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint
 
-The RAG stack pairs **Qdrant** (vector database on port 6333) with a dedicated `raphael-rag` API service on port 8002, backed by local NVMe storage at `/opt/raphael-rag/qdrant_storage`.
+A homelab vocabulary prompt is baked in to bias recognition toward domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, Proxmox, etc.).
+
+### TTS Sidecar Details
+
+The TTS service (`raphael-tts`, port 8880) runs **Kokoro-82M** via `kokoro-onnx` with ONNX Runtime. The model bundle (`kokoro-v1.0.onnx` + `voices-v1.0.bin`) is pre-staged and copied from the control node. A custom DSP profile (`raphael_dsp.json`) applies pitch lift, pre-emphasis, and multi-tap reverb to shape the voice output.
 
 ## Deployment & Wiring
 
@@ -67,33 +72,33 @@ Two primary playbooks manage orin-nano:
 
 | Playbook | Purpose |
 |---|---|
-| `migrate-tier0-to-orin-nano.yml` | Full Tier-0 deployment (STT, TTS, RAG) |
-| `deploy_mapper.yml` | AST Repo & Web Contract Mapper |
+| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant |
+| `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
 
-Both target `hosts: orin-nano` with `become: true` for root privileges.
+Both target `hosts: orin-nano` with `become: true` (root escalation).
 
 ### Directory Layout
 
-The `migrate-tier0-to-orin-nano.yml` playbook creates this structure on NVMe:
+The `migrate-tier0-to-orin-nano.yml` playbook creates the following structure on NVMe:
 
 ```
 /opt/raphael-multimodal/
 ├── stt/          # faster-whisper server
 ├── tts/
-│   └── kokoro/   # Kokoro-82M ONNX model + voices
-├── venv/         # Isolated Python virtualenv
+│   └── kokoro/   # ONNX model + voices + DSP config
+├── venv/         # isolated Python virtualenv
 /opt/raphael-rag/
 ├── qdrant_storage/
-├── cache/
+└── cache/
 ```
+
+All directories are owned by user `maynard` with mode `0755`.
 
 ### System Dependencies
 
-Installed via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+The playbook installs via apt: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`. Python packages are installed into the isolated venv: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
 
-Python packages installed into the isolated venv: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-
-### Network Ports Summary
+### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -108,28 +113,26 @@ Python packages installed into the isolated venv: `fastapi`, `uvicorn[standard]`
 
 ### Drift Status
 
-**Drift: none.** All eight defined services are detected running. The node is fully aligned with its declared intent in `profile_infra.yaml`.
+Per `profile_infra.yaml`, orin-nano reports **drift: none** — all defined services are detected and running. The node's status is `active` in both defined and detected states, confirming clean alignment between intent and reality.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector database before answering, reducing hallucination. |
-| **STT** | Speech-to-Text — converting audio (voice input) into written text. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination. |
+| **STT** | Speech-to-Text — converting audio input into written text. |
 | **TTS** | Text-to-Speech — converting written text into spoken audio output. |
 | **NFS** | Network File System — a protocol allowing a machine to mount remote directories over the network as if local. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) to shape sound quality. |
-| **NVMe** | Non-Volatile Memory Express — a high-speed storage interface for SSDs, much faster than SATA. |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference, storing weights in compact integer precision. |
-| **Q4_K_M** | A quantization scheme: 4-bit weights with K-quant and medium grouping — balances size vs. quality. |
-| **INT8** | 8-bit integer quantization — reduces model precision from 32-bit floats to 8-bit integers for faster, smaller inference. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models that can run across different inference engines. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) to alter sound quality. |
+| **GGUF** | A binary file format used by llama.cpp for storing quantized large language models. |
+| **Q4_K_M** | A quantization scheme: 4-bit weights with K-quant mixed precision — balances model size vs. quality. |
+| **INT8** | 8-bit integer quantization — reduces model memory and speeds inference at minor accuracy cost. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address (e.g., `orin-nano.homelab.local`). |
 | **Drift** | The difference between declared intent (defined) and observed reality (detected). Zero drift = perfect alignment. |
-| **Tier-0** | The fastest, lowest-latency layer of the pipeline — handles routing and sensory I/O before heavier reasoning. |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `orin-nano.homelab.local`). |
-| **aarch64** | The 64-bit ARM processor architecture — used by Jetson devices, Raspberry Pi 4+, and Apple Silicon. |
-| **FastAPI / Uvicorn** | FastAPI is a Python web framework; Uvicorn is the ASGI server that runs it. Together they serve HTTP APIs. |
-| **ASGI** | Asynchronous Server Gateway Interface —
+| **Tier-0** | The fastest, lowest-latency processing tier — handles quick triage before escalating to heavier compute. |
+| **Sensory Hub** | The node responsible for ingesting raw human input (voice, text) and converting it into machine-processable form. |
+| **Vector DB** |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 12:36 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 01:21 PM EST.*
