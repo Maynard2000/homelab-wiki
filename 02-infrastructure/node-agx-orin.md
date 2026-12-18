@@ -43,24 +43,26 @@ Three services are defined and enabled on the node:
 | raphael-rag | 8002 | `raphael-rag.service` | enabled |
 | llama-server | 8080 | `llama-server.service` | enabled |
 
-A future **vision-model** service is planned (on-demand, port/unit TBD via inventory variables).
+A future **vision-model** service is planned with `on-demand` state; its port and unit are templated via inventory variables and not yet provisioned.
 
-### Inference Model
+### Loaded Model
 
-The `llama-server` service loads the model file `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` on port **8080**. This is a multi-part GGUF quantized model (UD-IQ4_XS quantization scheme) split across two shards. The model path on disk is:
+The `llama-server` instance on port **8080** serves:
 
 ```
-/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
+
+This is a multi-part GGUF model stored at `/opt/models/UD-IQ4_XS/`. The binary lives at `/opt/llama.cpp/build/bin/llama-server` and binds to `0.0.0.0:8080` with a context size of **65,536 tokens**.
 
 ### Power & Clock Configuration
 
-The node is locked to **maximum performance** via two mechanisms:
+The node is locked to maximum performance via two mechanisms:
 
-1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU/GPU cores at full frequency.
-2. **`jetson_clocks`** — locks CPU, GPU, and memory clocks to their maximum supported frequencies, preventing dynamic downclocking.
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to **MAXN** (maximum performance).
+2. **`jetson_clocks`** — locks CPU, GPU, and memory clocks to their maximum frequencies.
 
-A dedicated systemd oneshot unit (`jetson-clocks.service`) ensures clocks are re-locked on every boot after `multi-user.target`.
+A dedicated systemd oneshot unit (`jetson-clocks.service`) ensures clocks are re-applied on every boot after `multi-user.target`.
 
 ---
 
@@ -86,7 +88,7 @@ This playbook performs initial node configuration:
 
 #### 2. `tune-agx-architect.yml` — Inference Tuning
 
-This playbook configures `llama-server` for the Architect (tier-2) role:
+This playbook configures `llama-server` for the Architect role:
 
 | Variable | Value |
 |---|---|
@@ -97,7 +99,7 @@ This playbook configures `llama-server` for the Architect (tier-2) role:
 | `bind_port` | `8080` |
 | `ctx_size` | `65536` |
 
-The playbook first ensures MAXN power mode and locked clocks (`nvpmodel -m 0`, `jetson_clocks`), then deploys the systemd unit file to `/etc/systemd/system/llama-server.service`.
+The playbook first ensures MAXN power mode and locked clocks (`nvpmodel -m 0`, `jetson_clocks`), then deploys the `llama-server.service` systemd unit to `/etc/systemd/system/llama-server.service`.
 
 ### Port Map
 
@@ -105,37 +107,30 @@ The playbook first ensures MAXN power mode and locked clocks (`nvpmodel -m 0`, `
 |---|---|---|
 | 6333 | qdrant (vector DB) | HTTP |
 | 8002 | raphael-rag (API) | HTTP |
-| 8080 | llama-server (inference) | HTTP |
+| 8080 | llama-server (LLM) | HTTP |
 
-### Systemd Units Summary
+### Drift & Reachability
 
-| Unit | Type | Purpose |
-|---|---|---|
-| `jetson-clocks.service` | oneshot | Lock clocks at boot |
-| `llama-server.service` | long-running | CUDA inference server |
-| `qdrant.service` | long-running | Vector database |
-| `raphael-rag.service` | long-running | RAG API backend |
-
-### Drift & Remediation
-
-Since the node is currently **unreachable**, no live detection occurs. When connectivity is restored, re-running both playbooks will reconcile any configuration drift. The `profile_infra.yaml` defined state is the source of truth; detected state is read-only and refreshed by discovery scans.
+The node is currently **unregistered** (`registered: false`) and **unreachable** at discovery time. All detected roles and services are empty in the latest snapshot. The defined intent in `profile_infra.yaml` remains the authoritative source. Once the node comes back online, discovery should confirm the three services and the loaded model.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **AGX** | NVIDIA's product line name for its high-performance embedded Jetson modules (Advanced GPU eXplorer) |
-| **SoC** | System on a Chip — all computing components integrated onto a single circuit |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU acceleration |
-| **RAG** | Retrieval-Augmented Generation — technique that feeds retrieved documents into an LLM to ground its responses |
-| **GGUF** | GPT-Generated Unified Format — the file format used by llama.cpp for storing quantized model weights |
-| **UD-IQ4_XS** | A specific quantization scheme (Ultra-Dense 4-bit eXtra Small) that compresses model weights to reduce memory usage |
-| **nvpmodel** | NVIDIA's command-line tool for setting power modes on Jetson devices |
-| **jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory clocks to maximum frequency for sustained performance |
-| **MAXN** | Maximum Performance mode (mode 0) on Jetson — all cores active at full clock speed |
-| **nmcli** | Network Manager command-line interface for configuring network connections on Linux |
+| **AGX** | NVIDIA's product line name for its high-performance Jetson embedded modules (Advanced GPU eXplorer). |
+| **ARM64 / aarch64** | A 64-bit processor architecture originally designed for mobile/embedded devices; the Jetson uses this instead of x86. |
+| **CUDA** | NVIDIA's parallel computing platform and API that lets software use the GPU for general-purpose processing. |
+| **Docker** | A container platform that packages applications into isolated, portable units. |
+| **GGUF** | A file format for storing large language models optimized for the llama.cpp inference framework. |
+| **GPU** | Graphics Processing Unit — a specialized processor excellent at parallel math, repurposed here for AI inference. |
+| **IQ4_XS** | A quantization scheme (4-bit extra-small) that compresses model weights to reduce memory usage with minimal quality loss. |
+| **LLM** | Large Language Model — an AI model trained on text that can generate, reason about, and summarize language. |
+| **MAXN** | The Jetson's maximum-performance power mode (mode 0), unlocking all CPU/GPU cores at full clock speed. |
+| **nGPU** | NVIDIA GPU — the kernel-level driver interface for NVIDIA graphics hardware on Tegra/Jetson platforms. |
+| **nvpmodel** | NVIDIA's command-line tool for switching the Jetson's power mode (performance vs. power-saving profiles). |
+| **Pi-hole** | A network-level ad blocker that acts as a DNS server; the Jetson's DHCP reservation ensures a stable IP for it
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 09:23 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 10:10 PM EST.*
