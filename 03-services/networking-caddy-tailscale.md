@@ -36,40 +36,52 @@ Each hostname also has a `.maynard-homelab.dev` alias (e.g., `pihole.maynard-hom
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deployed by the playbook. It listens on port `80` and routes by `Host` header:
+Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. It listens on `:80` and routes by hostname:
 
-| Hostname | Proxy Target |
+| Hostname | Proxied To |
 |---|---|
 | `pihole.home` | `host.docker.internal:8080` |
 | `jellyfin.home` | `family-apps.home:8096` |
 | `immich.home` | `family-apps.home:2283` |
-| `raphael.home` | `host.docker.internal:8090` (basic auth) |
+| `raphael.home` | `host.docker.internal:8090` (auth) |
 | `wiki.home` | `192.168.1.116:8080` |
 
-The `raphael.home` route is gated by HTTP basic auth (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is the only one protected by **basic auth**, using credentials stored in `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from TFTP root `/opt/infra/pxe`.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7,9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` and `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`.
 - **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry.
 
 ### Autossh Tunnel
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on ai-master. The tunnel runs under the `maynard` user account.
-
-### Installed Packages
-
-The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs under the `maynard` user account.
 
 ## 3. Deployment & Wiring
 
-### Playbook
+### Packages & Services
 
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
+The `pihole.yml` playbook installs four packages via `apt`:
 
-### Key Variables
+- `autossh` — persistent SSH tunnel
+- `docker.io` + `docker-compose` — Caddy container runtime
+- `tailscale` — mesh VPN
+
+### Directory Structure
+
+The playbook creates under `/opt/infra/`, owned by `maynard`:
+
+| Path | Purpose |
+|---|---|
+| `/opt/infra/caddy/` | Caddyfile and config |
+| `/opt/infra/caddy/data/` | Caddy runtime data |
+| `/opt/infra/pxe/` | TFTP boot images |
+
+### Playbook Execution
+
+The playbook targets `hosts: pihole` with `become: true` (root). It loads secrets from `../vars/secrets.yml`. Key variables:
 
 | Variable | Value |
 |---|---|
@@ -78,34 +90,21 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-### Directory Structure
-
-The playbook creates under `/opt/infra/`:
-
-- `/opt/infra/` — base directory (owned by `maynard`)
-- `/opt/infra/caddy/` — Caddyfile and config
-- `/opt/infra/caddy/data/` — Caddy persistent data
-- `/opt/infra/pxe/` — PXE boot images
-
 ### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
-| Caddy reverse proxy | `80` | HTTP |
-| Pi-hole admin UI | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP (SSH-forwarded) |
-| Jellyfin (family-apps) | `8096` | HTTP |
-| Immich (family-apps) | `2283` | HTTP |
-| Wiki (192.168.1.116) | `8080` | HTTP |
+| Caddy (reverse proxy) | `80` | HTTP |
+| Pi-hole admin / web | `8080` | HTTP |
+| Raphael tunnel | `8090` | HTTP |
+| Jellyfin (remote) | `8096` | HTTP |
+| Immich (remote) | `2283` | HTTP |
 | TFTP (PXE) | `69` | TFTP |
+| DNS (Pi-hole) | `53` | DNS |
 
-### Handlers
+### Change Detection
 
-Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler to apply DNS configuration immediately.
-
-### Tailscale
-
-Tailscale is installed and provides the encrypted mesh overlay. The autossh tunnel to ai-master traverses this mesh, ensuring the Raphael runner is reachable without exposing ports on the public internet.
+The playbook uses `changed_when` guards on `pihole-FTL --config` commands to avoid false-positive change reports. dnsmasq drop-in changes trigger a `Restart pihole-FTL` handler.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -113,11 +112,12 @@ Tailscale is installed and provides the encrypted mesh overlay. The autossh tunn
 |---|---|
 | **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
 | **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol — lightweight file transfer used by PXE clients to download boot images. |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; used by UEFI-mode systems. |
-| **BIOS** | Basic Input/Output System — legacy firmware interface for booting PCs. |
+| **TFTP** | Trivial File Transfer Protocol — lightweight protocol used by PXE to download boot images. |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; the firmware standard for recent PCs. |
+| **BIOS** | Basic Input/Output System — legacy firmware interface for older PCs. |
 | **MAC** | Media Access Control address — unique hardware identifier for a network interface. |
-| **SSH**
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access and tunneling. |
+| **VPN** | Virtual Private Network — encrypted tunnel connecting devices across un
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 09:19 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 10:04 AM EST.*
