@@ -29,67 +29,61 @@ All model paths, host addresses, and service URLs are centralized in `lab-runner
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
 | `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | Tier-2 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference base |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
 | `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its detected status currently shows `unreachable` (drift: present). The `maynard-Z170N-Gaming-5` node shows zero drift — its detected state matches defined intent exactly.
+The `get_extra_llm_nodes()` function in `config.py` supports dynamic node discovery via the `EXTRA_LLM_NODES` JSON environment variable, allowing additional inference backends to be registered at runtime without code changes.
 
-An `EXTRA_LLM_NODES` env var accepts a JSON array of additional inference backends (each requiring `id` and `url` keys), parsed by `get_extra_llm_nodes()` in `config.py`. This allows hot-adding nodes without code changes.
+Infrastructure intent is declared in `profile_infra.yaml`, which tracks each node's **defined roles**, **detected state**, and **future plans**. For example, `agx-orin` is defined as `tier-2-deep-strategist` and `edge-ai-worker`, with future roles of `vision-inference` and `ml-offload`. Drift detection compares defined vs. detected state — currently `agx-orin` shows drift (defined: active, detected: unreachable).
 
 ## Deployment & Wiring
 
 ### Service Ports
 
-Each inference node runs `llama-server` as a systemd unit. The port map:
+Each GPU node runs `llama-server` as a systemd unit. The full service map:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
 | `orin-nano` | llama-server (Tier-0) | 8085 | `llama-server.service` |
-| `orin-nano` | STT | 8001 | — |
-| `orin-nano` | TTS | 8880 | — |
+| `orin-nano` | STT (speech-to-text) | 8001 | — |
+| `orin-nano` | TTS (text-to-speech) | 8880 | — |
 | `orin-nano` | Mapper | 8003 | — |
 | `maynard-Z170N` | llama-server (Tier-1) | 8080 | `llama-server.service` |
 | `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
 | `agx-orin` | Qdrant | 6333 | `qdrant.service` |
+| `ai-master` | PXE HTTP | 8081 | — |
 
-All services are declared `state: enabled` in `profile_infra.yaml`, meaning systemd starts them on boot.
+### Request Flow
 
-### Control Plane on `ai-master`
+1. A request arrives at `lab-runner` on `ai-master`.
+2. `capability_gate.py` evaluates complexity. Simple queries stay on Tier-0 (`orin-nano:8085`).
+3. `router_triage.py` classifies the prompt — coding tasks escalate to Tier-1 (`z170n.home:8080`), deep reasoning to Tier-2 (`agx-orin.home:8080`).
+4. `history_budget.py` allocates context window tokens so multi-turn conversations don't overflow the target tier's memory.
+5. Before dispatch, `raphael-rag` (port 8002) queries Qdrant (port 6333) for relevant documents, injecting retrieved context into the prompt.
 
-`lab-runner` on `ai-master` is the orchestrator. It does not run inference itself — it routes. The flow:
+### Node Hardware Summary
 
-1. A request arrives at `lab-runner` (via `web.py` / `runner.py`).
-2. `capability_gate.py` assesses complexity. Simple queries stay at Tier-0 (`orin-nano`).
-3. `router_triage.py` classifies the prompt and selects the appropriate backend URL from `config.py`.
-4. `history_budget.py` allocates context window tokens so multi-turn conversations don't overflow the target model's limit.
-5. For knowledge-augmented queries, `raphael-rag` on `agx-orin` (port 8002) queries Qdrant (port 6333) and returns relevant chunks.
+| Node | Hardware | RAM | GPU |
+|------|----------|-----|-----|
+| `ai-master` (`192.168.1.20`) | Intel i5-8500T | 15 GB | None |
+| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin (nvgpu) |
+| `maynard-Z170N` (`192.168.1.40`) | Intel i7-6700K | 15.1 GB | GTX 1080 Ti |
+| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin (nvgpu) |
 
-### Infrastructure as Code
+All GPU nodes run Ubuntu (22.04 or 26.04) with systemd. The `ai-master` control plane also uses systemd and has Docker available for containerized tooling. `maynard-Z170N` runs bare-metal inference without Docker.
 
-The `homelab-iac` repo maintains `inventory.json` (auto-discovered node state) and `profile_infra.yaml` (operator-authored intent). Drift is calculated by comparing `defined` vs. `detected` fields. The `state_semantics` block in the profile defines three states:
+### Current Drift Status
 
-- **defined**: Operator-authored intent; authoritative.
-- **detected**: Machine-observed reality; read-only, refreshed by discovery.
-- **future**: Planned work; excluded from drift calculations.
-
-Future roles for `agx-orin` include `vision-inference` and `ml-offload`, with a planned `vision-model` service on-demand.
+Per `profile_infra.yaml`, `agx-orin` is currently **offline** (last seen 2026-12-11) with drift flagged: its defined state is `active` but detected state is `unreachable`. Tier-1 (`maynard-Z170N`) and Tier-0 (`orin-nano`) are both online with no drift.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|------|--------------------------|
-| **VRAM** | Video RAM — memory on a GPU chip used to hold model weights during inference. |
-| **GGUF** | A file format for quantized LLM weights used by llama.cpp / llama-server. |
-| **llama-server** | The HTTP server from llama.cpp that loads a GGUF model and exposes an OpenAI-compatible API. |
-| **Qdrant** | An open-source vector database used for storing and querying embeddings for RAG. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents before generating a response. |
-| **STT** | Speech-to-Text — converting audio input into transcribed text. |
-| **TTS** | Text-to-Speech — synthesizing audio output from text. |
-| **Drift** | The difference between what an operator *defined* as desired state and what was *detected* as actual state. |
-| **Control plane** | The orchestration layer that routes requests without performing inference itself. |
-| **Unified memory**
+| Term | Definition |
+|------|------------|
+| **VRAM** | Video RAM — memory on a GPU chip. The hard constraint that limits which model fits on which node. |
+| **GGUF** | A file format for storing quant
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 06:27 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 07:20 PM EST.*
