@@ -46,7 +46,7 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | State (detected) | running |
 | Loaded model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at runtime from the inventory. Detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with a templated unit name and port, resolved at runtime from the inventory. The detected state confirms the service is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
 ### Role Assignments
 
@@ -56,67 +56,70 @@ The service is defined with a templated unit name and port, resolved at runtime 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
 | Field | Value |
 |-------|-------|
-| Defined status | active |
-| Detected status | active |
-| Future status | active |
-| Drift | **none** |
+| Defined | active |
+| Detected | active |
+| Drift | none |
 
-Zero drift indicates the node's observed state matches operator intent exactly. No remediation is required.
+The node reports zero drift. Operator-authored intent matches machine-observed reality across all tracked dimensions: registration, service state, and loaded models.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Endpoint
 
 | Parameter | Source |
 |-----------|--------|
 | IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → 192.168.1.103 |
 | SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
 | FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-| LLM port | 8080 |
+| LLM port | 8080 (detected) |
 
-All endpoint values are resolved from `~/homelab-iac/inventory.json` at playbook execution time. The node is registered (`registered: true`), meaning discovery and configuration management tooling will target it.
+All endpoint values are resolved from `~/homelab-iac/inventory.json` at playbook execution time. The node is registered (`registered: true`), meaning it is discoverable and reachable by the homelab orchestration layer.
 
 ### Systemd Service
 
-The `llama-server` service runs as a systemd unit (the node's init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, ensuring it starts on boot. The service serves the `qwen2.5-coder-7b` GGUF model on port 8080, accessible to other homelab nodes for inference requests.
+The `llama-server` service is managed as a systemd unit. The unit name is templated via inventory, but the service is set to `enabled` state, ensuring it starts on boot. The detected runtime confirms the unit is active and serving inference requests on port 8080.
 
 ### Hardware Detail File
 
-A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—providing a hardware ground truth separate from the role/service definitions in `profile_infra.yaml`.
+A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—and serves as the ground truth for hardware discovery and validation.
 
-### Inventory Snapshot
+### Model Serving
 
-The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All templated values reflect this snapshot. Any changes to the node's IP, SSH port, or service configuration require updating `inventory.json` and re-running the relevant Ansible playbooks to propagate.
+The node currently serves a single model:
 
-### Expansion Notes
+- **qwen2.5-coder-7b** — a 7-billion parameter code-focused language model, loaded on port 8080 via `llama-server`.
 
-- **RAM**: Two empty DIMM slots (ChannelA-DIMM1, ChannelB-DIMM1) allow up to 64 GB total. Adding matched pairs would improve dual-channel throughput and enable larger models.
-- **Future role**: The `code-scout` designation implies potential additional services or model deployments on this node, which would require new service entries in `profile_infra.yaml` and corresponding systemd units.
+This model aligns with the node's tier-1-fast-tactician role, prioritizing fast, low-latency code completion over deep reasoning (which is handled by tier-2 nodes like `agx-orin`).
+
+### Expansion Path
+
+Two empty DIMM slots (ChannelA-DIMM1, ChannelB-DIMM1) allow memory expansion up to 64 GB. The GTX 1080 Ti provides GPU acceleration for inference. The planned `code-scout` role may require additional model loading or companion services, which could leverage the available memory headroom.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **FQDN** | Fully Qualified Domain Name—the complete domain name identifying a node on the network (e.g., `maynard.local`). |
-| **GGUF** | A binary model file format used by llama.cpp for storing quantized language model weights. |
-| **GPU** | Graphics Processing Unit—a processor optimized for parallel math, used here for accelerating model inference. |
-| **IaC** | Infrastructure as Code—the practice of managing servers via declarative config files rather than manual setup. |
-| **LLM** | Large Language Model—an AI model trained on text data to generate and complete language. |
-| **MT/s** | Mega Transfers per second—a measure of memory bandwidth speed. |
-| **RAG** | Retrieval-Augmented Generation—an architecture combining a knowledge base with an LLM for grounded answers. |
-| **SSH** | Secure Shell—a protocol for encrypted remote terminal access to a machine. |
-| **Systemd** | The init system and service manager on most modern Linux distributions; manages unit files that define how services start. |
-| **Unit** | A systemd configuration file describing a service, mount, timer, or other system resource. |
-| **x86_64** | The 64-bit CPU architecture family used by Intel and AMD desktop/server processors. |
-| **Drift** | The difference between defined (intended) state and detected (actual) state on a node. Zero drift means perfect alignment. |
-| **Tier-1-fast-tactician** | A homelab role designation for a node optimized for fast, low-latency inference responses. |
-| **Bare-metal inference** | Running model inference directly on hardware without containerization or virtualization overhead. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node on the network |
+| **GPU** | Graphics Processing Unit — a specialized processor used here for accelerating ML inference |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **LLM** | Large Language Model — an AI model capable of generating and completing text/code |
+| **MT/s** | Mega Transfers per second — memory speed rating; higher means faster data access |
+| **RAG** | Retrieval-Augmented Generation — a technique combining search with LLM generation |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from initial letters (e.g., RAM, GPU) |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick inserted into a motherboard slot |
+| **Drift** | Discrepancy between defined (intended) state and detected (actual) state of a node |
+| **Tier-1-fast-tactician** | Role designation for a node optimized for fast, low-latency inference tasks |
+| **Bare-metal** | Running directly on physical hardware without a hypervisor or VM layer |
+| **Systemd** | The init system and service manager on modern Linux; handles starting/stopping services |
+| **x86_64** | 64-bit processor architecture standard used by Intel and AMD desktop/server CPUs |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM — the current standard RAM type for this platform |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 04:21 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 05:06 AM EST.*
