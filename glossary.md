@@ -1,9 +1,9 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 3 Terms · Updated: 2026-12-18 04:55 AM EST
+> **Auto-Compiled by Raphael** · 3 Terms · Updated: 2026-12-18 01:48 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
-| <a id="onnx"></a>**ONNX** | Open Neural Network Exchange. An open format for representing machine learning models, enabling | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) |
-| <a id="stt"></a>**STT** | Speech-to-Text. Converting spoken audio into written text. | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) |
-| <a id="tts"></a>**TTS** | Text-to-Speech. Converting written text into spoken audio. | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree. A tree representation of the syntactic structure of source code, used by the AST Mapper for code analysis. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="rca"></a>**RCA** | Root Cause Analysis. A systematic process for identifying the underlying cause of a fault or problem | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="tts"></a>**TTS** | Text-to-Speech. Converting written text into spoken audio. The Raphael TTS server uses the Piper engine to generate speech. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
