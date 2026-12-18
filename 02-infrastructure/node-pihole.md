@@ -50,19 +50,19 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via `pihole-FTL --co
 
 ### dnsmasq Drop-in Files
 
-Two drop-in configs are deployed to `/etc/dnsmasq.d/`:
+Two custom drop-in configs are deployed to `/etc/dnsmasq.d/`:
 
 **`02-pxe.conf`** — PXE boot support:
 
-- Matches BIOS (arch 0), EFI x86_64 (arch 7/9) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them `rpi`.
+- Matches BIOS (client-arch 0), EFI x86_64 (client-arch 7, 9).
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`).
 - Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) to non-RPi clients.
-- RPi clients get a "Raspberry Pi Boot" prompt instead.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients.
+- Pi clients get a "Raspberry Pi Boot" prompt instead.
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
-- Pins `raphael.home` to `192.168.1.2`.
+- `address=/raphael.home/192.168.1.2`
 
 ### Installed Packages
 
@@ -72,10 +72,10 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 | Path | Owner | Purpose |
 |------|-------|---------|
-| `/opt/infra` | `maynard` | Base infra directory |
-| `/opt/infra/caddy` | `maynard` | Caddy config/data |
-| `/opt/infra/caddy/data` | `maynard` | Caddy persistent data |
-| `/opt/infra/pxe` | root | TFTP boot files |
+| `/opt/infra` | `maynard` | Base infrastructure dir |
+| `/opt/infra/caddy` | `maynard` | Caddy config root |
+| `/opt/infra/caddy/data` | `maynard` | Caddy data store |
+| `/opt/infra/pxe` | — | PXE boot file root |
 
 ## 3. Deployment & Wiring
 
@@ -88,44 +88,53 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 ### Ansible Playbook
 
-The node is managed by `pihole.yml`, which targets `hosts: pihole` with `become: true`. Key tasks:
+The node is managed by `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
 
 1. **Install packages** — apt with cache refresh.
 2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
 3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams` with JSON array.
-4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler to restart `pihole-FTL`.
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`.
 5. **Create directory structure** — `/opt/infra` tree owned by `maynard`.
-6. **Configure autossh tunnel** — persistent SSH tunnel to `ai-master` on port 8090 for Raphael web runner access.
-
-Secrets are loaded from `../vars/secrets.yml`.
 
 ### Autossh Tunnel
 
-A named tunnel `raphael-tunnel` maintains a persistent connection to `ai-master.home` forwarding port 8090, providing access to the Raphael web runner interface from the network gateway.
+A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, using user `maynard`.
+
+### Secrets
+
+The playbook loads `../vars/secrets.yml` for sensitive values (tunnel credentials, API keys).
 
 ### Drift Monitoring
 
-The profile tracks three states — `defined` (operator intent), `detected` (machine reality), and `future` (planned). All three report `active` with zero drift, meaning the node matches its declared configuration exactly.
+The `profile_infra.yaml` tracks three-state semantics:
+
+- **Defined** — operator-authored intent (all three roles declared).
+- **Detected** — machine-observed reality (all three roles confirmed running).
+- **Future** — planned additions (currently empty).
+
+Drift is **none** — defined and detected states are in perfect alignment.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **DNS** | Domain Name System — translates domain names to IP addresses |
-| **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine (replaces legacy dnsmasq-only mode) |
-| **PXE** | Preboot eXecution Environment — protocol for booting machines over the network |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot files |
-| **UEFI/EFI** | Unified Extensible Firmware Interface — modern replacement for BIOS |
+| **FTL** | Faster Than Light — Pi-hole's core DNS engine daemon |
+| **PXE** | Preboot eXecution Environment — boots machines over network |
+| **TFTP** | Trivial File Transfer Protocol — simple file transfer for boot |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
 | **BIOS** | Basic Input/Output System — legacy firmware interface |
-| **MAC** | Media Access Control — unique hardware address of a network interface |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IPs to devices |
+| **MAC** | Media Access Control — unique hardware network address |
 | **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **autossh** | Auto-restarting SSH — maintains persistent tunnels through connection drops |
-| **Tailscale** | WireGuard-based mesh VPN for private networking between nodes |
-| **Drift** | Discrepancy between declared config (`defined`) and actual state (`detected`) |
-| **Sinkhole** | DNS technique that blocks unwanted domains by returning a null/blackhole response |
-| **Reverse Proxy** | Server that forwards requests to backend services based on hostname/path rules |
-| **Drop-in config** | Additional config file loaded into a service's config directory without modifying the main file |
-| **netboot.xyz** | Project providing network-bootable OS installers via PXE |
+| **TLS** | Transport Layer Security — encryption for network traffic |
+| **FQDN** | Fully Qualified Domain Name — complete domain address |
+| **RAG** | Retrieval-Augmented Generation — AI technique using knowledge bases |
+| **Drift** | Discrepancy between declared config and observed reality |
+| **Sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
+| **Reverse Proxy** | Server that forwards requests to backend services |
+| **Drop-in** | Additional config file loaded by a service at startup |
+| **Autossh** | Auto-restarting SSH tunnel wrapper for persistent connections |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 05:57 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 06:42 AM EST.*
