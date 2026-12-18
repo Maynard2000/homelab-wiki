@@ -42,13 +42,14 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Endpoint
 
-Network identity is likewise templated:
-
-| Field | Source |
+| Field | Value |
 |---|---|
-| IP address | `${INVENTORY.worker-01.ip}` |
+| Address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
+| Registered | `false` |
+
+The `registered: false` flag means the node has not yet completed its first successful registration handshake with the cluster's discovery layer. This is consistent with the `unreachable` detected status — the node is declared in IaC but has not been observed live.
 
 ### Roles
 
@@ -58,45 +59,47 @@ Network identity is likewise templated:
 | Detected | *(none)* |
 | Future | `seaweedfs-volume` |
 
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work only.
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work — a SeaweedFS volume server that would add distributed, S3-compatible object storage to the cluster.
 
 ### Services
 
-No services are defined, detected, or planned at this time. The telemetry pipeline (`lab-runner/telemetry_payload.py`) will automatically harvest any `services.defined` entries whose `unit` field is populated and not templated, appending them to the node's `expected_services` list for monitoring.
+No services are defined, detected, or planned in the current profile. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. This is expected for a diskless worker: services are typically injected at boot time via initramfs scripts or remote orchestration rather than baked into the profile.
 
 ---
 
 ## Deployment & Wiring
 
-### Registration Status
+### Network Boot & Registration
 
-The node is marked `registered: false` in `profile_infra.yaml`. This means it has not yet been onboarded into the active discovery and management loop. Contrast with nodes like `maynard-Z170N-Gaming-5` and `orin-nano`, which are `registered: true` and actively reporting.
+As a diskless node, `worker-01` relies on network boot (PXE/iPXE) to pull its Alpine Linux image into RAM. The boot process typically involves:
+
+1. **DHCP + TFTP** — the node receives an IP and downloads a bootloader.
+2. **PXE image load** — a minimal Alpine netboot image is loaded into RAM.
+3. **Initramfs scripts** — custom scripts mount remote storage (NFS, iSCSI, or SeaweedFS FUSE once that role is active) and start any workload containers or processes.
+
+Because `registered: false`, the node has not yet completed step 3's registration callback to the cluster inventory. Until this handshake succeeds, the node will remain in `unreachable` state and drift will persist.
 
 ### Drift Resolution
 
-Drift is currently `present` because the defined state says `active` while the detected state says `unreachable`. To resolve:
+To clear drift, the node must:
 
-1. **Verify network boot** — confirm PXE/DHCP is serving the Alpine diskless image to the node's MAC address.
-2. **Check inventory.json** — ensure `worker-01` has a valid `ip`, `ssh_port`, and `fqdn` entry so the endpoint resolves.
-3. **Run discovery** — once reachable, the discovery pass should detect the `diskless-alpine-worker` role and flip `detected` to `active`, clearing drift.
+1. **Become reachable** — confirm network connectivity and that the discovery agent (or telemetry collector) can reach the node's `${INVENTORY.worker-01.ip}:${INVENTORY.worker-01.ssh_port}`.
+2. **Report its role** — the detected roles array should populate with `diskless-alpine-worker` once the node identifies itself.
+3. **Report services** — if any services are started at boot, they should appear in `services.detected`.
 
-### Telemetry Integration
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node metadata and merges it with inventory. The `_merged_meta()` function reads `expected_services` from the node entry and appends any units found in `services.defined` that aren't already listed. Since `worker-01` has no defined services, this merge is a no-op — but the mechanism is in place for when services are added.
 
-The `build_topology_json()` function in `lab-runner/telemetry_payload.py` reads `inventory.json`, iterates all nodes, and merges metadata. For `worker-01`, the default metadata assigns:
+### Playbook & IaC Integration
 
-- `role_badge`: `"WORKER"`
-- `purpose`: `"Cluster node."`
-- `expected_services`: `[]` (empty, matching the profile)
+The node is declared in `~/homelab-iac/profile_infra.yaml` under the `nodes` key. Any Ansible playbooks or automation targeting `worker-01` should reference it by hostname and use the templated inventory variables rather than hardcoded values. The `iac_repo` path (`~/homelab-iac`) is the single source of truth for all node declarations.
 
-Once services are defined in `profile_infra.yaml`, the telemetry collector will pick them up automatically — no manual wiring needed.
+### Future: SeaweedFS Volume Server
 
-### Future: SeaweedFS Volume
+When the `seaweedfs-volume` role is activated, the node will run a SeaweedFS volume server process. This would:
 
-When the `seaweedfs-volume` role is activated, expect:
-
-- A new service entry in `services.defined` with a SeaweedFS volume server unit.
-- A dedicated port for the volume server (likely `8080` or a cluster-specific port).
-- Persistent storage requirements that will conflict with the diskless model — this role likely requires either a local disk or a network-attached volume, representing an architectural pivot from the current stateless design.
+- Add a new entry to `services.defined` with the volume server's port and systemd unit.
+- Require persistent (or semi-persistent) storage for volume data — a tension with the diskless architecture that will need resolution (e.g., RAM-backed volumes with replication, or a small local SSD for volume chunks).
+- Expose an S3-compatible API endpoint for object storage operations across the cluster.
 
 ---
 
@@ -104,18 +107,18 @@ When the `seaweedfs-volume` role is activated, expect:
 
 | Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network without a local OS or disk. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.homelab.local`) identifying a host on a network. |
-| **Drift** | A mismatch between the *defined* (intended) state and the *detected* (observed) state of a node. Indicates configuration has diverged from reality. |
-| **Diskless** | A node that boots and runs entirely from RAM over the network, with no persistent local storage. |
-| **SeaweedFS** | An open-source distributed object store providing an S3-compatible API, designed for horizontal scalability. |
-| **S3** | Simple Storage Service — Amazon's object storage API, now a de facto standard for distributed storage interfaces. |
-| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files rather than manual setup. |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation of three characters (e.g., PXE, S3, IaC). |
-| **RAM** | Random Access Memory — volatile memory used for running workloads; cleared on reboot. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices joining a network automatically. |
-| **MAC** | Media Access Control — a unique hardware identifier burned into a network interface, used for PXE boot targeting. |
+| **PXE** | Preboot Execution Environment — a protocol allowing a computer to boot from a network interface rather than local storage. |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices on a network automatically. |
+| **TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used during network boot to download bootloaders and images. |
+| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `worker-01.homelab.local`). |
+| **Drift** | A mismatch between the *defined* (intended) state and the *detected* (observed) state of a node. |
+| **SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. |
+| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a de facto standard for S3-compatible storage systems. |
+| **Initramfs** | Initial RAM filesystem — a temporary root filesystem loaded into memory during boot, used to prepare the real root filesystem or run early-stage scripts. |
+| **SeaweedFS** | An open-source distributed storage system designed for storing large amounts of small files, with S3-compatible API support. |
+| **Diskless** | A node that has no local boot disk; it boots entirely from the network and runs in RAM. |
+| **Telemetry**
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 08:51 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 09:41 PM EST.*
