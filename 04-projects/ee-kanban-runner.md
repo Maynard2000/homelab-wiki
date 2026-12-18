@@ -28,70 +28,65 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ## Configuration & Components
 
-### Key API Endpoints
+### Key Features & API Endpoints
 
-| Endpoint | Method | Purpose |
+| Feature | Endpoint | Purpose |
 |---|---|---|
-| `/api/projects` | `GET` | List active projects & archives |
-| `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git |
-| `/api/project/restore` | `POST` | Restore from archive snapshot |
-| `/api/project/archive/delete` | `POST` | Permanently remove archive |
-| `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart |
+| Multi-Project Mgr | `GET /api/projects` | List active & archived projects |
+| Archive | `POST /api/project/archive` | Snapshot tasks, artifacts, Git |
+| Restore | `POST /api/project/restore` | Restore from archive snapshot |
+| Delete Archive | `POST /api/project/archive/delete` | Permanently remove snapshot |
+| Sandbox Deploy | `POST /api/project/deploy-sandbox` | Sync & restart on `:8095` |
 
-### Multi-Project & Archive Manager
+**Real-Time Live Preview** (`🖥️ Live Preview`) provides a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
 
-The **📁 Projects & Archives** panel manages the full project lifecycle. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls those back into the active workspace. Deleted archives are permanently removed — no trash bin.
+### Persistent Storage Layout
 
-### Real-Time Live Preview
+All stateful data resides on the USB mSATA SSD:
 
-The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback as the AI generates or modifies prototype code.
+- `/mnt/telemetry-data/kanban/.board_state.json` — Kanban board state
+- `/mnt/telemetry-data/kanban/config.json` — Runner configuration
+- `/mnt/telemetry-data/kanban/archive/` — Timestamped archive snapshots
+- `/mnt/telemetry-data/kanban/projects/<PROJECT_ID>` — Per-project Git repos
 
-### Sandbox Deployment
+### Sandbox Storage
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, keeping the Kanban host stable.
-
-### Hardware Telemetry Integration
-
-The `metrics_ring.py` module in the `lab-runner` stack reads GPU utilization from `/sys/devices/gpu.0/load` or Intel DRM frequency scaling paths (`gt_cur_freq_mhz` / `gt_max_freq_mhz`), power draw via INA3221 I²C sensors, and thermal zone temperatures. This feeds real-time hardware health data alongside the Kanban workflow.
+On `sandbox.home`, deployed artifacts land at `/mnt/ssd/ee-sandbox/<PROJECT_ID>`. The detached preview HTTP server binds to port `8095` and serves rendered prototypes for remote QA.
 
 ## Deployment & Wiring
 
+### Ports & Services
+
+| Service | Port | Host |
+|---|---|---|
+| Kanban board & API | `8088` | `infra-pi-01` |
+| Sandbox preview | `8095` | `sandbox.home` |
+| DNS / TLS ingress | `443` | `pihole.home` |
+
 ### Service Management
 
-The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, all persistent state is baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. The service binary lives at `/opt/ee-kanban-runner` and reads its configuration from `config.json` in the persistent data path.
-
-### Ports & Network
-
-| Service | Port | Protocol |
-|---|---|---|
-| Kanban board & API | `8088` | HTTP |
-| Sandbox preview | `8095` | HTTP |
-| Caddy TLS ingress | `443` | HTTPS |
+The Kanban runner runs as an **OpenRC** service named `ee-kanban` on `infra-pi-01`. Because the host is diskless (Alpine PXE boot), the service definition and all runtime dependencies are baked into the overlay archive `infra-pi-01.apkovl.tar.gz`, which is served by `pihole.home` at boot time. This ensures the service survives every reboot without manual intervention.
 
 ### Deploying Updates
 
-Updates are pushed via Ansible from the homelab IaC repository:
+Updates are pushed via Ansible from the homelab IaC repo:
 
 ```bash
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the persistent data directory at `/mnt/telemetry-data/kanban` remains intact.
+This playbook syncs the latest runner code to `/opt/ee-kanban-runner` and restarts the `ee-kanban` OpenRC service.
 
-### Sandbox SSH Wiring
+### Sandbox Deployment Flow
 
-Artifact transfer to `sandbox.home` uses SSH with `tar --exclude=.git` to avoid pushing repository history. Files land in `/mnt/ssd/ee-sandbox/<PROJECT_ID>`, where a detached HTTP server serves them on port `8095`. The sandbox is stateless from the control plane's perspective — it only receives and serves.
+1. From the Kanban UI, trigger `POST /api/project/deploy-sandbox`.
+2. The runner tars the project directory (excluding `.git`) and ships it over SSH to `sandbox.home`.
+3. Artifacts extract to `/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
+4. The detached preview HTTP server restarts on `:8095`, serving the live prototype.
 
-### Persistence Strategy
+### Archive & Restore Workflow
 
-| Data | Path | Medium |
-|---|---|---|
-| Board state & config | `/mnt/telemetry-data/kanban` | USB mSATA SSD |
-| Per-project Git repos | `projects/<PROJECT_ID>` | USB mSATA SSD |
-| Archive snapshots | `archive/<ID>_<TS>/` | USB mSATA SSD |
-| OS overlay | `infra-pi-01.apkovl.tar.gz` | `pihole.home` |
-
-The diskless PXE boot model means the OS is ephemeral. Everything that matters — board state, project repos, archives — survives reboots because it lives on the persistent SSD or is restored from the overlay archive on the Pi-hole host.
+Archives capture a full snapshot of tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring replays that snapshot back into the active workspace, enabling safe experimentation with rollback capability.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -99,22 +94,22 @@ The diskless PXE boot model means the OS is ephemeral. Everything that matters �
 |---|---|
 | **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
 | **DVT** | Design Validation Test — mid-phase testing with production-like components |
-| **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **TDD** | Test-Driven Development — writing tests before code to enforce correctness |
-| **LLM** | Large Language Model — AI model used for code generation and reasoning |
-| **API** | Application Programming Interface — HTTP endpoints for programmatic access |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
+| **LLM** | Large Language Model — AI model used for code generation and design reasoning |
+| **API** | Application Programming Interface — HTTP endpoints for programmatic control |
 | **Git** | Distributed version control system for tracking code changes |
-| **SSH** | Secure Shell — encrypted protocol for remote file transfer and commands |
+| **SSH** | Secure Shell — encrypted protocol for remote file transfer and command execution |
 | **TLS** | Transport Layer Security — encryption protocol for HTTPS connections |
 | **DNS** | Domain Name System — translates hostnames to IP addresses |
 | **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **OpenRC** | Dependency-based init system used by Alpine Linux |
+| **OpenRC** | Init system used by Alpine Linux to manage services at boot |
+| **SSD** | Solid-State Drive — persistent flash storage |
 | **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **SSD** | Solid State Drive — persistent flash storage medium |
-| **I²C** | Inter-Integrated Circuit — low-speed bus for sensor communication |
-| **GPU** | Graphics Processing Unit — parallel compute hardware |
-| **Caddy** | Web server with automatic HTTPS and reverse proxy capabilities |
-| **srcdoc** | HTML attribute
+| **Ansible** | Automation tool that executes playbooks to configure remote hosts |
+| **Caddy** | Web server that handles TLS termination and reverse proxying |
+| **QA** | Quality Assurance — automated testing and validation of code behavior |
+| **srcdoc** | HTML attribute for embedding inline HTML content in an iframe |
+| **Overlay archive** | Alpine's `.apkovl.tar.gz` — persists packages and config across PXE reboots |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 11:16 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 12:08 AM EST.*
