@@ -49,36 +49,41 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Key Software Stack
+### Key Software Dependencies
 
-The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+Deployed via Ansible into `/opt/raphael-multimodal/` with an isolated Python venv:
 
-The TTS sidecar uses **Kokoro-82M** (ONNX format) with custom DSP parameters tuned for the "Great Sage" voice profile — including pitch lift (1.08), pre-emphasis (0.085), and a three-tap delay configuration with specific gain values.
-
-The RAG stack is anchored by **Qdrant** as the vector database, with a dedicated Raphael RAG API service handling retrieval logic.
+- **faster-whisper** — STT engine running `small.en` model at int8 precision
+- **kokoro-onnx** — TTS engine using Kokoro-82M ONNX model with custom DSP parameters
+- **FastAPI + Uvicorn** — HTTP serving layer for all sidecar APIs
+- **onnxruntime** — ONNX model inference backend
+- **ffmpeg, libsndfile1** — Audio processing system libraries
 
 ## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks manage orin-nano:
+Two primary playbooks target orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG). Creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`, sets up an isolated Python venv, installs system dependencies (ffmpeg, libsndfile1), and stages the Kokoro-82M ONNX model and voices bundle.
-
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
+| Playbook | Purpose |
+|---|---|
+| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant sidecars |
+| `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
 
 ### Directory Layout
 
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/` | STT & TTS root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + DSP |
-| `/opt/raphael-multimodal/venv/` | Python virtualenv |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+The `migrate-tier0-to-orin-nano.yml` playbook creates this structure on NVMe:
 
-### Port Map
+| Path | Contents |
+|---|---|
+| `/opt/raphael-multimodal/` | Root for STT & TTS |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M model + voices |
+| `/opt/raphael-rag/` | RAG API root |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB persistence |
+| `/opt/raphael-rag/cache/` | RAG cache layer |
+
+### Network Ports
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -91,28 +96,38 @@ Two primary playbooks manage orin-nano:
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### Drift Status
+### Systemd & Drift Status
 
-The node reports **zero drift** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
+All eight services are managed as systemd units with `state: enabled`. Discovery confirms all are **running** with **zero drift** between defined intent and detected reality. The node status is `active` across defined and detected states.
+
+### Kokoro DSP Parameters
+
+The TTS sidecar uses a mathematically fitted DSP configuration (`raphael_dsp.json`):
+
+- Pitch lift: 1.08
+- Pre-emphasis: 0.085
+- 3-tap reverb (8.0ms, 15.5ms, 24.0ms)
+- Stereo width: 6.8ms
+- MSE loss: 0.20101
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **STT** | Speech-to-Text — converting audio input into written text |
-| **TTS** | Text-to-Speech — synthesizing spoken audio from text |
-| **RAG** | Retrieval-Augmented Generation — enhancing LLM responses by fetching relevant context from a vector database before generating |
-| **AST** | Abstract Syntax Tree — a structured tree representation of source code used for analysis |
-| **NFS** | Network File System — a protocol for sharing files over a network |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, emphasis, delay) |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference |
-| **Q4_K_M** | A 4-bit quantization scheme balancing model size and quality |
-| **Drift** | The difference between defined (intended) state and detected (actual) state on a node |
-| **Tier-0** | The fastest, lowest-latency processing tier — handles quick routing and sensory tasks |
-| **Venv** | Python virtual environment — an isolated directory for Python packages |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host |
-| **SoC** | System on a Chip — an integrated circuit combining all computing components on a single board |
+| **STT** | Speech-to-Text — converting audio to written text |
+| **TTS** | Text-to-Speech — converting written text to audio |
+| **RAG** | Retrieval-Augmented Generation — grounding LLM responses in retrieved documents |
+| **NFS** | Network File System — protocol for sharing files over a network |
+| **ONNX** | Open Neural Network Exchange — open format for ML models |
+| **DSP** | Digital Signal Processing — mathematical audio manipulation |
+| **MSE** | Mean Squared Error — measure of model fit quality |
+| **AST** | Abstract Syntax Tree — structured representation of source code |
+| **Drift** | Divergence between defined intent and detected reality |
+| **Tier-0** | Fastest/lowest-latency routing layer in the pipeline |
+| **Venv** | Python virtual environment — isolated dependency space |
+| **NVMe** | Non-Volatile Memory Express — high-speed storage interface |
+| **FQDN** | Fully Qualified Domain Name — complete hostname with domain |
+| **IaC** | Infrastructure as Code — managing systems via declarative config |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 05:08 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 05:53 AM EST.*
