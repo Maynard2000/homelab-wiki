@@ -39,38 +39,29 @@ Three services are defined and enabled on `agx-orin`:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
-| llama-server | 8080 | `llama-server.service` | enabled |
-| raphael-rag | 8002 | `raphael-rag.service` | enabled |
 | qdrant | 6333 | `qdrant.service` | enabled |
+| raphael-rag | 8002 | `raphael-rag.service` | enabled |
+| llama-server | 8080 | `llama-server.service` | enabled |
 
-A future **vision-model** service is planned (on-demand, port TBD).
+A future **vision-model** service is planned (on-demand, port/unit TBD via inventory variables).
 
 ### Inference Model
 
-The `llama-server` instance loads **Qwen4-35B-A3B-UD-IQ4_XS**, a 35-billion-parameter model quantized to UD-IQ4_XS format and split across two GGUF shards. The model path is:
+The `llama-server` instance loads **Qwen4-35B-A3B-UD-IQ4_XS**, a 35-billion-parameter model quantized to 4-bit using the UD-IQ4_XS scheme. The model is split into two GGUF shards:
 
-```
-/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-```
+- `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- `Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf`
 
-Key inference parameters (from the tuning playbook):
-
-| Parameter | Value |
-|---|---|
-| Context size | 65,536 tokens |
-| Bind address | `0.0.0.0` |
-| Bind port | 8080 |
-| Binary path | `/opt/llama.cpp/build/bin/llama-server` |
-| Service user | `maynard` |
+Model path on disk: `/opt/models/UD-IQ4_XS/`. Context window is set to **65,536 tokens**, enabling long-document reasoning and multi-step chain-of-thought tasks.
 
 ### Power & Performance Tuning
 
-The node is locked to **maximum performance** via two mechanisms:
+The node runs at maximum performance via two mechanisms:
 
-1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU and GPU clocks.
-2. **`jetson_clocks`** — locks CPU, GPU, and memory frequencies to their maximum supported values, preventing dynamic downclocking.
+1. **nvpmodel mode 0 (MAXN)** — sets the SoC power envelope to its highest performance state.
+2. **jetson_clocks** — locks CPU, GPU, and memory clocks to maximum frequencies.
 
-Both are applied at boot via a dedicated `jetson-clocks.service` (oneshot, `RemainAfterExit=yes`) and re-applied by the `tune-agx-architect.yml` playbook before deploying the inference unit.
+A dedicated `jetson-clocks.service` (oneshot, `RemainAfterExit=yes`) ensures clock locking persists across reboots, triggered after `multi-user.target`.
 
 ---
 
@@ -80,60 +71,68 @@ Both are applied at boot via a dedicated `jetson-clocks.service` (oneshot, `Rema
 
 Two playbooks manage `agx-orin`:
 
-**`setup-agx-orin.yml`** — Baseline provisioning:
+#### 1. `setup-agx-orin.yml` — Baseline Provisioning
 
-- Configures passwordless sudo for user `maynard`
-- Sets up `Wired connection 1` (interface `eno1`) via DHCP for Pi-hole reservation
-- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- Configures CUDA environment (`/etc/profile.d/cuda.sh`) — adds `/usr/local/cuda/bin` to `PATH` and `/usr/local/cuda/lib64` to `LD_LIBRARY_PATH`
-- Sets power mode to MAXN and creates `jetson-clocks.service` for boot-time clock locking
-- Ensures Docker is started and enabled
+| Task | Detail |
+|---|---|
+| Sudo access | Passwordless NOPASSWD for user `maynard` |
+| Network | Ethernet `eno1` via NM "Wired connection 1", DHCP |
+| Packages | curl, git, htop, tmux, cmake, build-essential, python3-venv |
+| CUDA env | `/etc/profile.d/cuda.sh` sets PATH + LD_LIBRARY_PATH |
+| Power | `nvpmodel -m 0` + `jetson-clocks.service` |
+| Docker | Ensured started and enabled |
 
-**`tune-agx-architect.yml`** — Inference role tuning:
+#### 2. `tune-agx-architect.yml` — Inference Tuning
 
-- Re-applies `nvpmodel -m 0` and `jetson_clocks`
-- Deploys the `llama-server.service` systemd unit configured for the Architect role (Qwen4-35B, 65k context, CUDA inference)
+This playbook deploys the production `llama-server.service` unit:
+
+| Variable | Value |
+|---|---|
+| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
+| `model_path` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| `bind_host` | `0.0.0.0` |
+| `bind_port` | `8080` |
+| `ctx_size` | `65536` |
+| `service_user` | `maynard` |
+
+The playbook also re-applies `nvpmodel -m 0` and `jetson_clocks` before deploying the unit file to `/etc/systemd/system/llama-server.service`.
 
 ### Port Map
 
-| Port | Service | Protocol |
+| Port | Service | Purpose |
 |---|---|---|
-| 8080 | llama-server (LLM inference) | HTTP |
-| 8002 | raphael-rag (RAG API) | HTTP |
-| 6333 | qdrant (vector store) | HTTP |
+| 6333 | qdrant | Vector similarity search |
+| 8002 | raphael-rag | RAG API endpoint |
+| 8080 | llama-server | LLM inference (OpenAI-compat) |
 
-### Systemd Units
+### Systemd Unit Summary
 
-| Unit file | Purpose |
-|---|---|
-| `llama-server.service` | CUDA inference server for Qwen4-35B |
-| `raphael-rag.service` | RAG knowledge-retrieval API |
-| `qdrant.service` | Vector database engine |
-| `jetson-clocks.service` | Boot-time clock lock (oneshot) |
+| Unit | Type | Purpose |
+|---|---|---|
+| `llama-server.service` | long-running | CUDA inference server |
+| `qdrant.service` | long-running | Vector database |
+| `raphael-rag.service` | long-running | RAG retrieval API |
+| `jetson-clocks.service` | oneshot | Lock clocks at boot |
 
-All service units reside in `/etc/systemd/system/` and are managed via Ansible `copy` tasks with `mode: "0644"`.
+### Drift & Remediation
+
+Current drift: the node is **unreachable** at discovery time (`status.detected: unreachable`). All three services show `detected: []` in `profile_infra.yaml`. Once the node comes back online, a discovery refresh should confirm all services match defined intent. If drift persists, re-run `setup-agx-orin.yml` followed by `tune-agx-architect.yml` to reconcile state.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **AGX** | NVIDIA's product line designation for high-performance Jetson modules (Advanced GPU eXperience) |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU acceleration |
-| **GGUF** | A binary file format for storing quantized large language models, used by llama.cpp |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math workloads |
-| **IQ4_XS** | A quantization scheme (importance-weighted 4-bit, extra-small) that reduces model size while preserving accuracy |
-| **LLM** | Large Language Model — a neural network trained on text to generate and reason about language |
-| **MAXN** | Maximum Performance power mode on Jetson devices (mode 0), unlocking all hardware clocks |
-| **nGPU** | NVIDIA GPU — the integrated graphics/accelerator core on Jetson SoCs |
-| **nvpmodel** | NVIDIA's command-line tool for setting power modes on Jetson devices |
-| **Pi-hole** | A network-level ad blocker that acts as a DNS server; the Jetson's DHCP reservation ensures a stable IP |
-| **RAG** | Retrieval-Augmented Generation — a technique that feeds retrieved documents into an LLM to improve factual accuracy |
-| **SoC** | System on a Chip — an integrated circuit combining CPU, GPU, memory controller, and I/O on one die |
-| **UD** | Unsloth Dynamic — a quantization method that preserves important weights during compression |
-| **UD-IQ4_XS** | Unsloth Dynamic importance-weighted 4-bit quantization, extra-small variant |
-| **jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory frequencies to maximum for sustained performance |
+| **SoC** | System on a Chip — all computing components integrated into a single chip |
+| **GPU** | Graphics Processing Unit — parallel processor optimized for math-heavy workloads |
+| **nvgpu** | NVIDIA GPU kernel driver for Jetson platforms |
+| **RAG** | Retrieval-Augmented Generation — technique that feeds retrieved documents into an LLM prompt for grounded answers |
+| **GGUF** | GPT-Generated Unified Format — file format for storing quantized LLM weights used by llama.cpp |
+| **UD-IQ4_XS** | Ultra-Dense 4-bit quantization scheme (extra-small) — compresses model weights to ~4 bits per parameter |
+| **Qwen4-35B-A3B** | A 35-billion-parameter model from the Qwen4 family with 3B active parameters (Mixture-of-Experts style) |
+| **Context window** | Maximum number of tokens (word-pieces) the model can "see" at once — here 65,536 |
+| **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 08:48 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 09:33 AM EST.*
