@@ -43,69 +43,67 @@ All endpoint values resolve at runtime from `inventory.json`. The node is regist
 
 ### Services
 
-`ai-master` runs a single defined service:
+`ai-master` runs a single managed service:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard that presents homelab status, node health, and model availability. It is managed as a systemd unit (`raphael-web.service`) and is the only service running on this node.
+The Raphael web UI is the operator-facing dashboard served on port 8090. It is the only service defined, detected, and running on this node. No future services are planned.
 
-### Loaded Models
+### Model Workloads
 
-```
-loaded_models: []
-```
+`loaded_models` is an empty list. This node does not load or serve any LLM or inference model. For comparison:
 
-No models are loaded on `ai-master`. This is by design — inference is delegated to GPU nodes.
+| Node | Model | Port |
+|---|---|---|
+| `maynard-Z170N-Gaming-5` | `qwen2.5-coder-7b` | `8080` |
+| `agx-orin` | `Qwen4-35B-A3B-UD-IQ4_XS` | `8080` |
+| `ai-master` | *(none)* | — |
 
 ## Deployment & Wiring
 
-### Systemd
-
-The `raphael-web` service is managed via a dedicated systemd unit file (`raphael-web.service`). The unit is set to `enabled`, meaning it starts automatically on boot. The detected state confirms it is actively `running` on port `8090`.
-
 ### Ansible Orchestration
 
-As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file serves as the declarative state manifest — it defines what each node *should* look like (defined state), what it *actually* looks like (detected state), and what is *planned* (future state).
+As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac` and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file (schema version `1.0`) defines the declarative intent for every node, including `ai-master` itself.
 
-### Drift Detection
+### Systemd Unit
 
-The `state_semantics` block in `profile_infra.yaml` establishes three tiers:
+The `raphael-web` service is managed as a systemd unit (`raphael-web.service`) with state `enabled`, meaning it starts on boot. The detected state confirms it is currently `running` on port `8090`.
 
-- **defined** — Operator-authored intent; authoritative.
-- **detected** — Machine-observed reality; read-only, refreshed by discovery.
-- **future** — Planned work; excluded from drift calculations.
+### Drift Monitoring
 
-For `ai-master`, all three tiers agree: status is `active`, roles are `control-plane` and `ansible-orchestrator`, and the single service `raphael-web` is running. Drift is `none`.
+The `profile_infra.yaml` state semantics define three dimensions:
 
-### Fleet Position
+- **Defined** — operator-authored intent; authoritative.
+- **Detected** — machine-observed reality; read-only, refreshed by discovery.
+- **Future** — planned work; excluded from drift calculations.
 
-`ai-master` sits at the top of the management hierarchy. It does not serve inference traffic directly. Instead, it coordinates:
+For `ai-master`, all three dimensions agree: status is `active`, roles match (`control-plane`, `ansible-orchestrator`), and the single service (`raphael-web`) is both defined and detected as running. Drift is **none**.
 
-- `maynard-Z170N-Gaming-5` — tier-1 fast tactician, runs `llama-server` on port `8080` with `qwen2.5-coder-7b`
-- `agx-orin` — tier-2 deep strategist, runs `qdrant` (6333), `raphael-rag` (8002), and `llama-server` (8080)
+### Inventory Snapshot
 
-The control plane issues configuration to these nodes and monitors their health through the discovery mechanism that populates the `detected` fields in `profile_infra.yaml`.
+The current inventory snapshot timestamp is `2026-12-03T13:50:21Z`. All variable interpolations (`${INVENTORY.ai-master.*}`) resolve against this snapshot.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **Ansible** | An open-source automation tool for configuring and managing remote machines using YAML-based playbooks. |
-| **Control Plane** | The management layer responsible for orchestrating, monitoring, and configuring other nodes — as opposed to doing the actual compute work. |
-| **Drift** | A mismatch between the *defined* (intended) state and the *detected* (actual) state of a node. Zero drift means everything matches intent. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host (e.g., `ai-master.home.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel workloads like AI inference. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **LLM** | Large Language Model — an AI model trained on vast text data to generate and reason about language. |
-| **Orchestrator** | The component or node that coordinates and automates tasks across multiple systems. |
-| **Raphael** | The custom web UI and RAG (Retrieval-Augmented Generation) system built for this homelab, providing the operator dashboard and knowledge retrieval pipeline. |
-| **RAG** | Retrieval-Augmented Generation — an architecture pattern where an LLM's response is grounded by retrieving relevant documents from a vector store before generating output. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **Systemd** | The init system and service manager used by most modern Linux distributions; manages unit files that define how services start, stop, and restart. |
-| **Unit** | In systemd, a unit is a file that defines a resource (service, timer, mount, etc.) and how it should be managed. |
-| **x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs. |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration files rather than manual setup. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a specific host (e.g., `ai-master.home.local`). |
+| **LLM** | Large Language Model — a neural network trained on text data to generate and reason about language. |
+| **RAM** | Random Access Memory — volatile memory used by the CPU for active workloads. |
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, commonly used for AI inference. |
+| **Drift** | The difference between defined intent (what should be) and detected reality (what is). Zero drift means perfect alignment. |
+| **Systemd** | The init system and service manager for most modern Linux distributions; manages unit files that define how services start, stop, and restart. |
+| **Ansible** | An agentless automation tool that uses SSH and YAML playbooks to configure and manage remote machines. |
+| **Playbook** | An Ansible file containing a list of tasks or roles to execute on target hosts. |
+| **Inventory** | An Ansible concept — a structured list of hosts and their connection variables (IP, SSH port, etc.). |
+| **Control Plane** | The management layer responsible for orchestrating and coordinating other nodes, as opposed to running primary workloads. |
+| **Orchestrator** | A system or role that automates the deployment, configuration, and lifecycle management of other systems. |
+| **Unit** | In systemd, a unit file defines a single resource (service, mount, timer) that systemd can manage. |
+| **RAG** | Retrieval-Augmented Generation — an architecture pattern where an LLM retrieves relevant documents from a vector store before generating a response. |
+| **Schema Version** | A version tag on a configuration file indicating which structural format it follows, enabling backward-compatible evolution. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 11:55 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 12:45 AM EST.*
