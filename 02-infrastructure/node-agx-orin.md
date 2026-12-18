@@ -45,27 +45,28 @@ Three services are defined and enabled on the node:
 
 A future **vision-model** service is planned (port and unit TBD, state: on-demand).
 
-### Inference Model
+### Loaded Model
 
-The `llama-server` service loads:
+The `llama-server` instance serves:
 
 ```
-Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+:8080 → Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ```
 
-This is a multi-part GGUF model quantized to IQ4_XS, served via llama.cpp with CUDA acceleration. The tune playbook configures it with:
+This is a **quantized** (IQ4_XS) variant of the Qwen4-35B-A3B model, split across two GGUF shards. The model path on disk is:
 
-- **Context size:** 65,536 tokens
-- **Bind address:** `0.0.0.0:8080`
-- **Binary path:** `/opt/llama.cpp/build/bin/llama-server`
-- **Model path:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+```
+/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+```
 
-### Power & Performance Tuning
+### Power & Clock Configuration
 
-The node runs at **MAXN power mode** (mode 0) with locked clocks for maximum sustained throughput. Two mechanisms enforce this:
+The node runs at **maximum performance** via two mechanisms:
 
-1. **`jetson-clocks.service`** — a oneshot systemd unit that runs `/usr/bin/jetson_clocks` at boot, locking CPU/GPU/EMC clocks to their maximum frequencies.
-2. **`tune-agx-architect.yml` playbook** — re-applies `nvpmodel -m 0` and `jetson_clocks` whenever the Architect role is (re)configured.
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (mode 0), unlocking all CPU and GPU clocks.
+2. **`jetson_clocks`** — locks CPU, GPU, and memory clocks to their maximum frequencies, preventing dynamic downclocking.
+
+A dedicated systemd oneshot unit (`jetson-clocks.service`) applies `jetson_clocks` at every boot after `multi-user.target`, ensuring consistent performance across reboots.
 
 ---
 
@@ -75,51 +76,59 @@ The node runs at **MAXN power mode** (mode 0) with locked clocks for maximum sus
 
 Two playbooks manage this node:
 
-| Playbook | Purpose |
+#### 1. `setup-agx-orin.yml` — Baseline Provisioning
+
+This playbook performs initial node configuration:
+
+| Task | Detail |
 |---|---|
-| `setup-agx-orin.yml` | Baseline OS config, packages, CUDA, power |
-| `tune-agx-architect.yml` | llama-server unit + model tuning |
+| Passwordless sudo | Grants `maynard` NOPASSWD via `/etc/sudoers.d/maynard` |
+| Network config | Sets `Wired connection 1` (eno1) to DHCP for Pi-hole reservation |
+| Package install | curl, git, htop, tmux, cmake, build-essential, python3-venv |
+| CUDA environment | Writes `/etc/profile.d/cuda.sh` with PATH and LD_LIBRARY_PATH |
+| Power mode | Runs `nvpmodel -m 0` (MAXN) |
+| Clock lock | Creates and enables `jetson-clocks.service` |
+| Docker | Ensures Docker daemon is started and enabled |
 
-**`setup-agx-orin.yml`** performs:
+#### 2. `tune-agx-architect.yml` — Inference Tuning
 
-- Passwordless sudo for user `maynard`
-- Ethernet (`eno1`) configured via NetworkManager for DHCP reservation (Pi-hole)
-- APT cache refresh + safe upgrades
-- Baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- CUDA environment variables written to `/etc/profile.d/cuda.sh`
-- MAXN power mode + `jetson-clocks.service` creation
-- Docker service enabled and started
+This playbook configures `llama-server` for the Architect role:
 
-**`tune-agx-architect.yml`** performs:
+| Variable | Value |
+|---|---|
+| `service_user` | `maynard` |
+| `llama_bin` | `/opt/llama.cpp/build/bin/llama-server` |
+| `model_path` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| `bind_host` | `0.0.0.0` |
+| `bind_port` | `8080` |
+| `ctx_size` | `65536` |
 
-- Re-applies MAXN power mode and locked clocks
-- Deploys the `llama-server.service` systemd unit with full CUDA inference configuration for the Qwen4-35B Architect role
+The playbook first ensures MAXN power mode and locked clocks, then deploys a systemd unit file to `/etc/systemd/system/llama-server.service` with the description *"llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)"*.
 
-### systemd Unit: llama-server
-
-The deployed unit file (`/etc/systemd/system/llama-server.service`) is described as:
-
-```ini
-[Unit]
-Description=llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)
-After=network.target
-```
-
-It binds to `0.0.0.0:8080` with a 65,536-token context window, running as user `maynard`.
-
-### Network & Ports
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | Qdrant (vector DB) | HTTP |
+| 6333 | Qdrant (vector DB) | HTTP/gRPC |
 | 8002 | raphael-rag (API) | HTTP |
 | 8080 | llama-server (LLM) | HTTP |
 
-The node connects via Ethernet on interface `eno1` using DHCP with a Pi-hole reservation for consistent addressing.
+### Systemd Units Summary
 
-### Drift & Recovery
+| Unit | Type | Purpose |
+|---|---|---|
+| `jetson-clocks.service` | oneshot | Lock clocks at boot |
+| `llama-server.service` | long-running | CUDA inference server |
+| `qdrant.service` | long-running | Vector database |
+| `raphael-rag.service` | long-running | RAG API backend |
 
-Since `profile_infra.yaml` reports the node as **unreachable**, any configuration changes must be validated once connectivity is restored. The defined state (three enabled services, MAXN clocks, Qwen4-35B model) is the target. Run both playbooks in sequence after reconnecting to ensure alignment.
+### Drift & Remediation
+
+Since the node is currently **unreachable**, detected services and roles are empty in `profile_infra.yaml`. Once connectivity is restored, a discovery run should confirm all three services are running and the Qwen4-35B model is loaded on port 8080. If drift persists, verify:
+
+- SSH connectivity and key authentication for `maynard`
+- That `nvpmodel` and `jetson_clocks` are available (JetPack installed)
+- That systemd units are enabled (`systemctl is-enabled <unit>`)
 
 ---
 
@@ -127,21 +136,14 @@ Since `profile_infra.yaml` reports the node as **unreachable**, any configuratio
 
 | Term | Definition |
 |---|---|
-| **AGX Orin** | NVIDIA's high-performance embedded SoC/module for edge AI and robotics workloads |
-| **aarch64** | 64-bit ARM architecture; the instruction set used by Jetson AGX Orin |
-| **SoC** | System on a Chip — all core computing components integrated onto a single chip |
-| **nvgpu** | NVIDIA GPU kernel driver module for Jetson platforms |
-| **RAG** | Retrieval-Augmented Generation — combining LLM inference with vector-store lookups for grounded answers |
-| **Qdrant** | Open-source vector similarity search engine used as the RAG knowledge store |
-| **GGUF** | File format for llama.cpp models; stores quantized weights and metadata |
-| **IQ4_XS** | A quantization scheme (4-bit, extra-small) reducing model size at some quality cost |
-| **llama.cpp** | Lightweight C++ inference framework for running GGUF models on CPU/GPU |
-| **MAXN** | Maximum Performance mode on Jetson (`nvpmodel -m 0`); unlocks all CPU/GPU cores at full clock |
-| **jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to maximum for sustained performance |
-| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated computation |
-| **systemd** | Init system and service manager on Linux; manages unit files for daemons |
-| **oneshot** | A systemd service type that runs once and exits (used for boot-time tasks) |
-| **Ansible** | Agentless automation tool using YAML playbooks to configure remote
+| **AGX Orin** | NVIDIA's high-performance embedded SoC (System on Chip) module targeting edge AI and robotics workloads. |
+| **aarch64** | 64-bit ARM architecture; the instruction set used by the Jetson AGX Orin. |
+| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing. |
+| **DHCP** | Dynamic Host Configuration Protocol; assigns IP addresses automatically on a network. |
+| **Drift** | Discrepancy between defined intent (what should be) and detected state (what is). |
+| **GGUF** | A model file format used by llama.cpp for storing quantized large language models. |
+| **IQ4_XS** | A quantization scheme (4-bit, extra-small) that reduces model size at some accuracy cost. |
+| **LD_LIBRARY_PATH** | Environment variable telling the dynamic
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 07:43 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 08:32 PM EST.*
