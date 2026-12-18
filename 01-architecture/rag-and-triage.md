@@ -29,89 +29,81 @@ Both `router_triage.py` and `capability_gate.py` share the `ROUTER_URL` endpoint
 
 This script classifies prompts using a **multi-layer decision cascade**:
 
-**Layer 1 — Explicit directives.** User-supplied `@`-mentions override everything: `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, or `@think` → STRATEGY. Prompts ≥ 601 characters also auto-escalate to STRATEGY.
+**Layer 1 — Explicit directives.** User-supplied `@`-mentions override everything: `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, or `@think` → STRATEGY. Prompts ≥ 601 characters also force STRATEGY.
 
-**Layer 2 — Keyword triggers.** Strategy keywords (`architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd`) force STRATEGY. Tool-related keywords (`hardware`, `status`, `scan`, `check`, `deploy`, `git`, `wiki`, `rag`, `gpu`, `service`, `node`) force CODE. Short prompts (≤ 4 words) with no known host or file target default to CHAT.
+**Layer 2 — Keyword triggers.** Strategy keywords (`architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd`) escalate to STRATEGY. Tool-related keywords (`hardware`, `status`, `scan`, `check`, `deploy`, `git`, `wiki`, `rag`, `service`, `gpu`, etc.) map to CODE. Short prompts (≤ 4 words) with no known target host or file extension default to CHAT.
 
-**Layer 3 — LLM fallback.** If no keyword match fires, the prompt is sent to `qwen2.5-3b-instruct` via `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0`. The model returns exactly one word: CHAT, CODE, or STRATEGY.
+**Layer 3 — LLM fallback.** If no keyword match fires, the prompt is sent to `qwen2.5-3b-instruct` via `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0`. The system prompt instructs the model to reply with exactly one word: CHAT, CODE, or STRATEGY.
 
-**Layer 4 — Hard fallback.** If the LLM call fails or times out (2.5 s), a final keyword check defaults to STRATEGY or CODE.
+**Layer 4 — Default.** If the LLM call fails or returns an unparseable response, the script falls back to keyword matching and defaults to CODE.
 
 ### capability_gate.py — Intent & Tool Matching
 
-After triage, `evaluate_capability_gate()` determines whether the prompt needs live cluster data or is purely conceptual. It produces a JSON verdict:
+The gate evaluates each prompt against the **tool registry** (`tools.REGISTRY`) to produce a structured JSON verdict:
 
-| Field | Values | Meaning |
-|-------|--------|---------|
-| `intent` | `REASONING` | No tools needed |
-| `intent` | `ACTION_AVAILABLE` | Tool match found |
-| `intent` | `ACTION_MISSING` | No tool can help |
-| `mutating` | `bool` | Write/deploy/delete flag |
+- **`REASONING`** — Purely conceptual questions needing no live cluster data, file scan, or history lookup.
+- **`ACTION_AVAILABLE`** — The request requires live data *and* a matching tool exists in the registry.
+- **`ACTION_MISSING`** — The user commands an action no registered tool can perform.
 
-**Candidate selection** (`_top_candidates`) uses a lightweight TF-style scorer: it extracts stemmed keywords from the prompt (weight 3 if in tool name, 2 if in description) and context (weight 1), then returns the top 8 matches from `REGISTRY`.
+It also sets a **`mutating`** flag (true only for explicit write/edit/deploy/delete/commit requests) and a `missing_capability` phrase when applicable.
 
-**Fast-path shortcuts** bypass the LLM entirely for known patterns — e.g., incident keywords (`oom`, `status=9`, `root cause`) auto-match `rag_search`, `read_file`, `grep_repo`. Confirmation cues (`yes`, `confirm`, `go ahead`) are detected when the previous assistant message offered a tool execution.
+**Candidate selection** (`_top_candidates`) uses a lightweight TF-style scoring: it extracts stemmed keywords from the prompt (weight 3 for name matches, 2 for description matches) and prior context (weight 1), then returns the top-8 tools. The gate prompt is sent to the same 3B model via `ROUTER_URL` with a strict JSON output schema.
 
-The router model name is resolved dynamically via `ROUTER_URL/models`, falling back to `qwen2.5-3b-instruct`.
+**Special-case shortcuts** bypass the LLM for known patterns — e.g., prompts mentioning `lesson`, `oom`, `incident`, or `root cause` auto-match `rag_search`, `read_file`, and `grep_repo`. Confirmation cues (`yes`, `confirm`, `go ahead`) are detected to handle multi-turn tool staging flows.
 
 ### sync_rag.py — Vector Index Pipeline
 
-The RAG sync tool rebuilds or incrementally updates a **Qdrant** vector index from three sources:
+The RAG sync tool rebuilds or incrementally updates the **Qdrant** vector index from three sources:
 
-| Source | Path | Method |
-|--------|------|--------|
-| `homelab-iac` | `~/homelab-iac` | Local filesystem scan |
-| `lab-runner` | `~/lab-runner` | Local filesystem scan |
-| `otterwiki` | `WIKI_HOST` via SSH | Remote `run_ssh` to `/opt/otterwiki/app-data/repository` |
+| Source | Path / Method |
+|--------|---------------|
+| `homelab-iac` repo | `~/homelab-iac` (local) |
+| `lab-runner` repo | `~/lab-runner` (local) |
+| OtterWiki | SSH to `WIKI_HOST`, reads `/opt/otterwiki/app-data/repository` |
 
-Only `.md`, `.yaml`, `.yml`, and `.py` files are indexed. Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, and `archive` are skipped. All text passes through `redact_text()` before indexing.
+Only `.md`, `.yaml`, `.yml`, and `.py` files are indexed. Directories like `.git`, `.venv`, `__pycache__`, and `node_modules` are skipped. Each document is SHA-256 hashed (first 16 chars) and compared against a local cache at `~/.cache/raphael_rag_hashes.json` — only changed or new files are re-indexed. Deleted files are detected and removed from the index. All text passes through `redact_text()` before indexing to strip secrets.
 
-**Incremental updates** use SHA-256 hashes cached in `~/.cache/raphael_rag_hashes.json`. Only files whose digest changed are re-indexed; stale entries (deleted files) are removed. A `reset=True` flag forces a full rebuild.
+The index endpoint is `RAG_URL/index`, configured via `config.py`.
 
-The Qdrant endpoint is configured via `RAG_URL` in `config.py`. The sync tool resolves the RAG node's hostname from `inventory.json` for display purposes.
+### history_budget.py — Context Window Management
+
+Referenced in the wiki planner's watch list and file set, `history_budget.py` ensures conversation history stays within the model's token limit before dispatch. It is a dependency of `runner.py` and `_wiki_planner.py`.
 
 ## 3. Deployment & Wiring
 
 ### Ports & Endpoints
 
-| Service | Config Key | Protocol |
-|---------|-----------|----------|
-| Router LLM | `ROUTER_URL` | OpenAI-compat HTTP |
-| Qdrant vector DB | `RAG_URL` | HTTP REST |
-| OtterWiki | `WIKI_HOST` | SSH (remote) |
+| Endpoint | Role |
+|----------|------|
+| `ROUTER_URL` (`/chat/completions`, `/models`) | 3B triage + gate inference |
+| `RAG_URL` (`/index`) | Qdrant vector store |
+| `WIKI_HOST` (SSH) | OtterWiki repo access |
 
-### Wiki Planner Watch List
+All three are defined in `config.py` and consumed by the respective modules.
 
-The `_wiki_planner.py` module tracks file changes to trigger wiki regeneration. The `architecture/02-rag-and-triage.md` page watches:
+### Wiki Planner Integration
 
-- `capability_gate.py`, `router_triage.py`, `history_budget.py`
-- `web.py`, `runner.py`, `sync_rag.py`
+`_wiki_planner.py` declares the Capability Gate page (`architecture/02-rag-and-triage.md`) with a watch list of all pipeline files: `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, and `sync_rag.py`. When any watched file changes, the planner triggers a wiki regeneration with RAG context from the canonical source files.
 
-Changes to any of these files flag the wiki page for re-synchronization.
+### Telemetry
 
-### Data Flow Summary
+`telemetry_payload.py` tags the control plane node with `role_badge: "CONTROL PLANE"` (vs. `"WORKER"`), ensuring the routing layer is distinguishable in monitoring dashboards.
 
-```
-User Prompt
-  → router_triage.py (tier: CHAT/CODE/STRATEGY)
-  → capability_gate.py (intent + tool match)
-  → history_budget.py (context trimming)
-  → runner.py (dispatch to model or tool)
-  → [optional] rag_search → Qdrant (via sync_rag.py index)
-```
+### Execution Flow Summary
 
-The entire Tier-0 pipeline runs on the 3B model, keeping VRAM free for larger reasoning models on the control plane node.
+1. User prompt arrives at `runner.py`.
+2. `router_triage.py` assigns a tier (CHAT/CODE/STRATEGY).
+3. `capability_gate.py` evaluates intent and matches tools from the registry.
+4. `history_budget.py` trims context to fit the model window.
+5. The prompt is dispatched to the appropriate model or tool loop.
+6. For grounded answers, `rag_search` queries the Qdrant index maintained by `sync_rag.py`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping small models on separate GPU memory from large ones. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt so the LLM answers from real data. |
-| **TF-style scorer** | Term-Frequency scoring — counting keyword occurrences to rank relevance without a full embedding model. |
-| **Qdrant** | An open-source vector database that stores document embeddings for similarity search. |
-| **OpenAI-compatible** | An API that mimics OpenAI's `/chat/completions` and `/models` endpoints, allowing any conforming client to swap providers. |
-| **Tier-0** | The first processing layer — lightweight routing/triage before heavier models engage. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt so the model answers with grounded,
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 01:50 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 03:16 AM EST.*
