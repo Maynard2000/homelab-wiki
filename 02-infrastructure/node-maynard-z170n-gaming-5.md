@@ -41,12 +41,12 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit | Templated via inventory |
+| Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
 | State (defined) | enabled |
 | State (detected) | running |
-| Model | `qwen2.5-coder-7b` |
+| Loaded model | `qwen2.5-coder-7b` |
 
-The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
+The service is defined with a templated unit name and port, resolved at deploy time from the inventory. The detected state confirms `llama-server` is actively running on port 8080 and serving the `qwen2.5-coder-7b` model.
 
 ### Role Assignments
 
@@ -56,60 +56,57 @@ The service is defined with `state: enabled`, meaning it should start on boot. D
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles match perfectly—no drift. The `code-scout` role is planned but excluded from drift calculations per the schema's `state_semantics`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
 | Field | Value |
 |-------|-------|
-| Defined status | active |
-| Detected status | active |
+| Defined | active |
+| Detected | active |
+| Future | active |
 | Drift | **none** |
-| Loaded models | `:8080` → `qwen2.5-coder-7b` |
 
-Zero drift means the node's observed state matches the operator-authored intent exactly. This is the ideal state for all homelab nodes.
+This node is fully converged. The operator's declared intent matches the machine-observed reality exactly.
 
 ## Deployment & Wiring
 
 ### Network & Endpoint
 
-The node is reachable at `192.168.1.103` over SSH (port templated via inventory). Its FQDN is also resolved from the inventory file. The node is marked `registered: true`, meaning discovery and monitoring systems are actively tracking it.
+The node is reachable at `192.168.1.103` on the homelab LAN. SSH port and FQDN are resolved from `inventory.json` via template variables. The `llama-server` API is exposed on port **8080**, making it available to other homelab services (such as `raphael-rag` on `agx-orin`) for inference requests.
 
-### Systemd Service
+### Service Management
 
-The `llama-server` service runs as a systemd unit (the exact unit name is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). The service is set to `enabled`, ensuring it starts automatically on boot. It binds to port **8080** and serves the `qwen2.5-coder-7b` GGUF model.
+The `llama-server` service is managed as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit file name is templated from inventory, keeping the profile portable across environments. The init system for this node is recorded in `inventory.json` under the `init` key.
 
-### Hardware Detail File
+### Hardware Inventory File
 
-A dedicated hardware YAML exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, DIMM slot population, and part numbers—providing a hardware-level inventory complement to the role/service definitions in `profile_infra.yaml`.
+A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system details—vendor strings, BIOS version, DIMM slot population, and part numbers—providing a hardware-level source of truth separate from the service-level `profile_infra.yaml`.
 
-### Inventory Templating
+### Integration Points
 
-All node-specific values (IP, SSH port, RAM, OS, init system, Docker flag, service port/unit) are templated rather than hardcoded. This keeps `profile_infra.yaml` portable and avoids duplicating values that live in `inventory.json`. Updating a single inventory entry propagates across all references.
-
-### Expansion Path
-
-With two empty DIMM slots and a 64 GB maximum capacity, the node has room for up to 48 GB additional RAM. The GTX 1080 Ti (11 GB VRAM) is the current GPU constraint for model size. The planned `code-scout` role may require additional services or model variants, which would be added under the `future` services block.
+- **Upstream consumers**: Other nodes (e.g., `agx-orin` running `raphael-rag` on port 8002) can route inference requests to this node's `llama-server` endpoint at `192.168.1.103:8080`.
+- **Model**: `qwen2.5-coder-7b` — a 7-billion parameter code-focused language model, well-suited to the GTX 1080 Ti's 11 GB VRAM.
+- **Expansion path**: Two empty DIMM slots allow RAM upgrades up to 64 GB total, which could support larger models or additional services.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **BIOS** | Basic Input/Output System — firmware that initializes hardware before the OS boots. |
-| **DDR4** | Double Data Rate 4 — current-generation SDRAM standard; this node runs DDR4 at 2133 MT/s. |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick that slots into the motherboard. |
-| **Drift** | The difference between *defined* (intended) state and *detected* (observed) state. Zero drift = perfect alignment. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to this node's IP. |
-| **GGUF** | A binary model file format used by llama.cpp for quantized language models. |
-| **GPU** | Graphics Processing Unit — here, a GTX 1080 Ti used for GPU-accelerated inference. |
-| **IaC** | Infrastructure as Code — managing servers via declarative YAML/JSON rather than manual setup. |
-| **IP** | Internet Protocol address — `192.168.1.103` on the local network. |
-| **MT/s** | Mega Transfers per second — memory speed metric; higher = faster data throughput. |
-| **SSH** | Secure Shell — encrypted remote terminal access; port is templated in inventory. |
-| **Systemd** | The init system and service manager for most modern Linux distributions. |
-| **Tier-1-fast-tactician** | Role label: a fast, low-latency inference node for quick code tasks. |
-| **VRAM** | Video RAM — memory on the GPU; the 1080 Ti has 11 GB, limiting model size. |
-| **x86_64** | 64-bit Intel/AMD architecture — the CPU instruction set family this node uses. |
+| **DIMM** | Dual In-line Memory Module — the physical form factor of RAM sticks that plug into a motherboard. |
+| **DDR4** | Double Data Rate 4 Synchronous Dynamic RAM — the current-generation (pre-DDR5) memory standard. |
+| **MT/s** | Mega Transfers per second — measures memory bandwidth; 2133 MT/s means 2133 million data transfers per second. |
+| **VRAM** | Video RAM — memory on a GPU, used for model weights and inference buffers. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `host.lan`) identifying a machine on the network. |
+| **Drift** | The difference between *defined* (operator intent) and *detected* (machine reality) state. Zero drift means perfect convergence. |
+| **Tier-1-fast-tactician** | Homelab role designation for a node optimized for fast, low-latency inference—typically smaller models on dedicated GPUs. |
+| **Bare-metal inference** | Running model inference directly on hardware without containerization or virtualization overhead. |
+| **Code-scout** | Planned future role for automated code review, analysis, or scouting workflows. |
+| **Systemd unit** | A service definition file managed by systemd (Linux init system), controlling how a service starts, stops, and restarts. |
+| **IaC** | Infrastructure as Code — managing server configurations through declarative files (YAML/JSON) rather than manual setup. |
+| **Inventory** | A JSON file (`inventory.json`) holding per-node facts (IP, RAM, OS) referenced by templates in `profile_infra.yaml`. |
+| **llama-server** | A lightweight HTTP server for running GGUF-format language models, providing an OpenAI-compatible API. |
+| **GGUF** | A model file format optimized for CPU/GPU inference with the llama.cpp ecosystem. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 09:25 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 10:12 PM EST.*
