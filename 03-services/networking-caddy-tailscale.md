@@ -32,50 +32,79 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each hostname also has a `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), providing a parallel DNS namespace.
+Each `.home` entry also has a corresponding `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`.
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by `Host` header:
+Caddy runs as a Docker container with its Caddyfile deployed to `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by hostname:
 
 | Hostname | Proxied To |
 |---|---|
 | `pihole.home` | `host.docker.internal:8080` |
 | `jellyfin.home` | `family-apps.home:8096` |
 | `immich.home` | `family-apps.home:2283` |
-| `raphael.home` | `host.docker.internal:8090` (basic auth) |
+| `raphael.home` | `host.docker.internal:8090` (auth) |
 | `wiki.home` | `192.168.1.116:8080` |
 
-The `raphael.home` route is the only one gated by **basic auth**, using credentials from `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`). All other routes are open on the LAN.
+The `raphael.home` route is gated by HTTP basic auth (`basic_auth` directive with credentials from `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are excluded via `dhcp-mac` tag. Boot files (`netboot.xyz.kpxe`, `netboot.xyz.efi`) are served via TFTP from `/opt/infra/pxe`.
-- **`05-raphael-dns.conf`** — Pins `raphael.home` to `192.168.1.2` at the dnsmasq level.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86-64 (`client-arch 7, 9`) clients. Excludes Raspberry Pi MAC addresses (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from TFTP root `/opt/infra/pxe`.
+- **`05-raphael-dns.conf`** — Adds a static DNS address for `raphael.home` → `192.168.1.2`.
 
-### Autossh Tunnel
+### Autossh Tunnels
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs as user `maynard` and is managed via systemd.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel user is `maynard`. This allows Caddy (running on pihole) to reach the Raphael runner via `host.docker.internal:8090`.
+
+### Tailscale
+
+Tailscale is installed via `apt` and provides encrypted mesh VPN access to the homelab from remote locations. It operates alongside the local LAN networking without interfering with DNS or proxy routing.
 
 ## 3. Deployment & Wiring
 
-### Packages & Prerequisites
+### Ansible Playbook: `pihole.yml`
 
-The `pihole.yml` playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale` via apt.
+The entire stack is provisioned by a single Ansible playbook targeting the `pihole` host group with `become: true`.
 
-### Directory Structure
+**Packages installed:** `autossh`, `docker.io`, `docker-compose`, `tailscale`.
 
-The playbook creates under `/opt/infra/` (owned by `maynard`):
+**Directory structure created under `/opt/infra/`:**
 
-- `/opt/infra/caddy/` — Caddyfile and config
-- `/opt/infra/caddy/data/` — Caddy persistent data
-- `/opt/infra/pxe/` — TFTP boot images
+| Path | Purpose |
+|---|---|
+| `/opt/infra` | Root infra directory |
+| `/opt/infra/caddy` | Caddyfile and config |
+| `/opt/infra/caddy/data` | Caddy data volume |
+| `/opt/infra/pxe` | TFTP root for PXE images |
 
-### Playbook Execution
+All directories are owned by the `tunnel_user` (`maynard`).
 
-The playbook targets `hosts: pihole` with `become: true`. It loads secrets from `../vars/secrets.yml`. Key variables:
+**Key playbook tasks in order:**
+
+1. Install packages via `apt`.
+2. Enable Pi-hole v6 dnsmasq drop-in loading (`pihole-FTL --config misc.etc_dnsmasq_d true`).
+3. Set upstream DNS servers to Cloudflare (`pihole-FTL --config dns.upstreams`).
+4. Deploy dnsmasq drop-in files (`02-pxe.conf`, `05-raphael-dns.conf`) — triggers handler to restart `pihole-FTL`.
+5. Create `/opt/infra` directory structure.
+6. Deploy Caddyfile to `/opt/infra/caddy/Caddyfile`.
+7. Configure autossh tunnel for Raphael (port `8090`).
+
+**Secrets:** The playbook loads `../vars/secrets.yml` for sensitive values including `raphael_auth_user` and `raphael_auth_hash` used in Caddy's basic auth.
+
+### Port Summary
+
+| Port | Service | Protocol |
+|---|---|---|
+| `53` | Pi-hole DNS | UDP/TCP |
+| `80` | Caddy reverse proxy | HTTP |
+| `69` | TFTP (PXE) | UDP |
+| `8080` | Pi-hole web UI | HTTP |
+| `8090` | Raphael tunnel | SSH |
+
+### Variable Reference
 
 | Variable | Value |
 |---|---|
@@ -84,38 +113,10 @@ The playbook targets `hosts: pihole` with `become: true`. It loads secrets from 
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-### Port Summary
-
-| Service | Port | Protocol |
-|---|---|---|
-| Caddy (reverse proxy) | `80` | HTTP |
-| Pi-hole admin | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP (SSH fwd) |
-| Jellyfin | `8096` | HTTP |
-| Immich | `2283` | HTTP |
-| TFTP (PXE) | `69` | TFTP |
-| DNS | `53` | UDP/TCP |
-
-### Handlers
-
-Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler to apply DNS changes immediately.
-
----
-
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple protocol used by PXE clients to download boot images. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used for UEFI boot. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for booting PCs. |
-| **MAC** | Media Access Control — a unique hardware address assigned to a network interface. |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access and tunneling. |
-| **TLS** | Transport Layer Security — encrypts network traffic (Caddy handles TLS termination). |
-| **FTL** | FTLDNS — Pi-hole's DNS engine (Faster Than Light DNS), the core resolver daemon. |
-| **dnsmasq** | A lightweight DNS/DHCP server; Pi-hole
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 01:03 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 01:48 PM EST.*
