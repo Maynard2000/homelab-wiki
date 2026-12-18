@@ -49,15 +49,13 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-The router runs a quantized 3B-parameter instruction-tuned model — small enough for the Orin Nano's GPU yet capable of fast intent classification and request triage.
-
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward technical terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
 
-The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the "Great Sage" voice profile.
+The TTS sidecar uses **Kokoro-82M** in ONNX format with a custom DSP profile (`raphael_dsp.json`) containing mathematically fitted parameters: pitch lift of 1.08, pre-emphasis of 0.085, and a three-tap delay filter tuned for an MSE loss of 0.201.
 
-The RAG service (port 8002) pairs with the local **Qdrant** instance (port 6333) for vector storage and semantic retrieval.
+The RAG stack anchors on **Qdrant** for vector storage with a dedicated `raphael-rag` API service.
 
 ## Deployment & Wiring
 
@@ -68,30 +66,28 @@ Two primary playbooks manage orin-nano:
 | Playbook | Purpose |
 |---|---|
 | `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant |
-| `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
+| `deploy_mapper.yml` | Deploys AST Repo & Web Contract Mapper |
 
-Both target `hosts: orin-nano` with `become: true` (root privileges).
+Both target `hosts: orin-nano` with `become: true` (root escalation).
 
 ### Directory Layout
 
-The `migrate-tier0-to-orin-nano.yml` playbook creates this structure on NVMe:
+The `migrate-tier0-to-orin-nano.yml` playbook creates the following structure on NVMe:
 
-```
-/opt/raphael-multimodal/
-├── stt/          # faster-whisper server
-├── tts/
-│   └── kokoro/   # Kokoro-82M ONNX model + voices
-├── venv/         # Isolated Python virtualenv
-/opt/raphael-rag/
-├── qdrant_storage/
-├── cache/
-```
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT & TTS root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + models |
+| `/opt/raphael-rag/` | RAG API root |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+| `/opt/raphael-rag/cache/` | RAG cache |
 
-### System Dependencies
+All directories are owned by user `maynard`.
 
-Installed via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
+### Python Environment
 
-Python packages installed into the isolated venv: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+An isolated virtualenv at `/opt/raphael-multimodal/venv` hosts all ML dependencies: `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`, `soundfile`, and `numpy`. System packages installed include `ffmpeg`, `libsndfile1`, `python3-venv`, and `python3-pip`.
 
 ### Port Map Summary
 
@@ -108,7 +104,7 @@ Python packages installed into the isolated venv: `fastapi`, `uvicorn[standard]`
 
 ### Drift Status
 
-The node reports **zero drift** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is not yet active but the router service (port 8085) is already operational with the Qwen2.5-3B model loaded, suggesting this role is functionally in place pending formal promotion.
+**Drift: none.** All eight defined services are detected as running. The node's status is fully aligned between intent (`defined: active`) and observed reality (`detected: active`).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -116,18 +112,23 @@ The node reports **zero drift** — all defined services are detected and runnin
 |---|---|
 | **STT** | Speech-to-Text — converting audio input into written text |
 | **TTS** | Text-to-Speech — synthesizing spoken audio from text |
-| **RAG** | Retrieval-Augmented Generation — enhancing LLM responses with retrieved context from a vector database |
+| **RAG** | Retrieval-Augmented Generation — enhancing LLM responses by fetching relevant context from a vector database before generation |
+| **RAG Host** | The node that runs the vector database and retrieval API for RAG workflows |
+| **Sensory Hub** | The node responsible for ingesting raw sensory input (voice, text) and routing it into the pipeline |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles quick triage/routing decisions |
+| **Tier-1** | Mid-tier inference node for tactical reasoning (here: `maynard-Z170N-Gaming-5`) |
+| **Tier-2** | Deep strategic reasoning tier for large models (here: `agx-orin`) |
 | **NFS** | Network File System — protocol for sharing files over a network |
-| **ONNX** | Open Neural Network Exchange — open format for AI models, enabling cross-platform inference |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) |
-| **FQDN** | Fully Qualified Domain Name — complete hostname with domain suffix |
-| **NVMe** | Non-Volatile Memory Express — high-speed storage interface for SSDs |
-| **Drift** | Discrepancy between defined (intended) state and detected (actual) state |
-| **Sidecar** | A lightweight companion service running alongside a primary application |
-| **Quantized (Q4_K_M)** | Model compressed to 4-bit with K-quant mixed precision — smaller, faster, slightly less accurate |
-| **INT8** | 8-bit integer computation — reduces memory and speeds inference vs. floating-point |
-| **AST** | Abstract Syntax Tree — structured representation of source code used for analysis |
-| **Tier-0** | The fastest, lowest-latency processing layer — handles routing and triage before heavier models |
+| **Qdrant** | An open-source vector similarity search engine used as the RAG memory store |
+| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, filters, emphasis) |
+| **MSE** | Mean Squared Error — a metric measuring how well a model's output matches a target |
+| **INT8** | 8-bit integer quantization — reduces model size and speeds inference at minor accuracy cost |
+| **GGUF** | A model file format optimized for llama.cpp inference engines |
+| **Drift** | Discrepancy between defined intent and detected reality in the IaC state model |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled configuration |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host |
+| **NVMe** | Non-Volatile Memory Express —
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 10:59 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 11:52 PM EST.*
