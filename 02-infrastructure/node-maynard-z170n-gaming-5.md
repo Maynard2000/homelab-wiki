@@ -41,14 +41,13 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
-| State (defined) | enabled |
-| State (detected) | running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Unit | Templated via inventory |
+| State | enabled |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at runtime from the inventory. Detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined as **enabled** in the infrastructure profile and detected as **running** on port 8080. The loaded model is confirmed as `qwen2.5-coder-7b` serving on `:8080`.
 
-### Role Assignments
+### Roles
 
 | Category | Roles |
 |----------|-------|
@@ -56,7 +55,7 @@ The service is defined with a templated unit name and port, resolved at runtime 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the state semantics in `profile_infra.yaml`.
+Defined and detected roles are in full alignment—no role drift exists. The **code-scout** role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
@@ -64,63 +63,60 @@ Defined and detected roles are in perfect alignment—no drift. The `code-scout`
 |-------|-------|
 | Defined status | active |
 | Detected status | active |
+| Future status | active |
 | Drift | **none** |
 
-This node is fully converged: what the operator declared matches what the machine reports.
+This node is fully converged. The operator's declared intent matches the machine-observed reality with no discrepancies.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Endpoint
 
-| Property | Source |
-|----------|--------|
-| IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → 192.168.1.103 |
-| SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
-| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-| LLM API port | 8080 |
+The node is reachable at `192.168.1.103`. SSH port and FQDN are managed through `inventory.json` and templated into the infrastructure profile. The node is **registered: true**, meaning it is actively tracked by the homelab's discovery and monitoring pipeline.
 
-All endpoint values are resolved from `~/homelab-iac/inventory.json` at playbook execution time. The node is reachable and registered (`registered: true`).
+### Service Wiring
 
-### Systemd Service
+The `llama-server` service listens on port **8080** and is managed as a systemd unit (the unit name is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). The service state is set to **enabled**, ensuring it starts on boot.
 
-The `llama-server` service is managed as a systemd unit (the node's init system is referenced via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, meaning it starts on boot. The service binds to port 8080 and serves the `qwen2.5-coder-7b` GGUF model via llama.cpp's built-in HTTP server.
+### Hardware Detail File
 
-### IaC Repository Structure
+A dedicated hardware YAML file exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level hardware discovery data including:
 
-```
-~/homelab-iac/
-├── inventory.json              # Runtime variable resolution
-├── profile_infra.yaml          # Node declarations & drift tracking
-└── hardware/
-    └── maynard-z170n-gaming-5.yaml  # Hardware discovery snapshot
-```
+- System vendor and product name (Gigabyte Z170N-Gaming 5)
+- BIOS version and date (F5, 04/25/2016)
+- Full DIMM slot inventory with manufacturer codes, part numbers, and speeds
 
-The hardware YAML captures low-level system facts (DMI data, memory slot population, BIOS version) from discovery. The `profile_infra.yaml` consumes these facts and layers operator-defined intent on top—roles, services, and expected state.
+This file serves as the ground-truth hardware reference, separate from the role/service definitions in `profile_infra.yaml`.
 
-### Expansion Path
+### Inventory Source
 
-With two empty DIMM slots and a 64 GB maximum capacity, memory can be doubled or quadrupled without replacing existing modules. The GTX 1080 Ti (11 GB VRAM) comfortably fits the 7B-parameter coder model; larger models would require quantization or offloading.
+All templated values resolve from `~/homelab-iac/inventory.json`. The current inventory snapshot is dated **2026-12-03T13:50:21Z**. The IaC repository lives at `~/homelab-iac`.
+
+### Expansion Notes
+
+- **RAM**: Two empty DIMM slots (ChannelA-DIMM1, ChannelB-DIMM1) allow up to 64 GB total. Adding matched pairs would improve model-serving headroom.
+- **GPU**: The GTX 1080 Ti (11 GB VRAM) is the primary accelerator. The 7B parameter coder model fits comfortably; larger models would require quantization or offloading.
+- **Future role**: The `code-scout` designation implies potential additional services or model endpoints beyond the current single `llama-server` instance.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code—managing systems through declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name—the complete hostname including domain suffix |
-| **GGUF** | A binary format for storing quantized language models, used by llama.cpp |
-| **DIMM** | Dual In-line Memory Module—a physical RAM stick |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM—the memory standard used here |
-| **MT/s** | Mega Transfers per second—memory speed metric |
-| **VRAM** | Video RAM—memory on a GPU, critical for model inference |
-| **Drift** | Discrepancy between declared intent (defined) and observed reality (detected) |
-| **Tier-1-fast-tactician** | Homelab role designation: a low-latency, quick-response inference node |
-| **Bare-metal inference** | Running model inference directly on hardware without containerization overhead |
-| **Code-scout** | Planned future role for automated code review/scouting workflows |
-| **Systemd** | The init system and service manager for most modern Linux distributions |
-| **llama-server** | The HTTP server built into llama.cpp that serves GGUF models via an OpenAI-compatible API |
-| **qwen2.5-coder-7b** | A 7-billion-parameter language model fine-tuned for code generation by Alibaba's Qwen team |
-| **DMI** | Desktop Management Interface—standard for reporting hardware identity (vendor, board, BIOS) |
-| **Schema version** | A version tag on config files ensuring parsers handle structure correctly |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.local`) |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM — current standard RAM type |
+| **MT/s** | Mega Transfers per second — memory speed metric |
+| **VRAM** | Video RAM — memory on a GPU, critical for model inference |
+| **systemd** | Linux init system and service manager; handles starting/stopping services |
+| **drift** | Discrepancy between declared intent (defined) and observed reality (detected) |
+| **tier-1-fast-tactician** | Homelab role: low-latency, quick-response inference node |
+| **bare-metal-inference** | Running AI models directly on hardware without containerization |
+| **code-scout** | Planned role for automated code review/scouting workflows |
+| **llama-server** | A lightweight HTTP server for running LLMs locally (part of llama.cpp ecosystem) |
+| **qwen2.5-coder-7b** | A 7-billion parameter language model fine-tuned for code tasks by Alibaba's Qwen team |
+| **YAML** | Yet Another Markup Language — human-readable config file format |
+| **RAG** | Retrieval-Augmented Generation — technique combining LLMs with external knowledge retrieval |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 06:35 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 07:20 AM EST.*
