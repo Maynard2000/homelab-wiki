@@ -30,25 +30,26 @@ Each node runs a lightweight Python agent (stdlib-only, no pip dependencies) tha
 
 | Table | Contents |
 |:------|:---------|
-| `node_inventory` | Static hardware specs (DMI, CPU topology, RAM slots, block devices, NIC speeds). Upserted on boot and every 6 hours. |
-| `node_metrics` | 30s rolling averages: `cpu_pct`, `cpu_mhz`, `ram_pct`, `tmpfs_pct`, `disk_iops`, `net_mbps`, `gpu_pct`, `vram_pct`, `gpu_watts`, `temp_c`, `storage_temp_c`, `throttled`, `top_cpu_proc`, `top_mem_proc`. |
-| `node_events` | Activity/state-change markers (`ts`, `end_ts`, `event_type`, `label`, `meta_json`) emitted by Raphael workflows and the `homelab-iac` Ansible callback plugin for Grafana annotations and AI time-window labeling. |
+| `node_inventory` | Static hardware specs (DMI, CPU topology, RAM slots, block devices, NIC speeds) |
+| `node_metrics` | 30s rolling averages (`cpu_pct`, `ram_pct`, `gpu_pct`, `temp_c`, etc.) |
+| `node_events` | Activity/state-change markers for Grafana annotations |
+
+The `node_inventory` table is upserted on boot and every 6 hours. The `node_metrics` table captures `cpu_pct`, `cpu_mhz`, `ram_pct`, `tmpfs_pct`, `disk_iops`, `net_mbps`, `gpu_pct`, `vram_pct`, `gpu_watts`, `temp_c`, `storage_temp_c`, `throttled`, `top_cpu_proc`, and `top_mem_proc`. The `node_events` table records `ts`, `end_ts`, `event_type`, `label`, and `meta_json` emitted by Raphael workflows and the `homelab-iac` Ansible callback plugin.
 
 ### Collector API (`:8091`)
 
 | Method | Path | Purpose |
 |:-------|:-----|:--------|
 | `GET` | `/api/health` | Service health check |
-| `GET` | `/api/nodes` | List all enrolled nodes + latest hardware inventory JSON |
-| `GET` | `/api/nodes/<node_id>` | Fetch hardware inventory for a single node |
-| `GET` | `/api/series?mins=60` | Query recent time-series metric rows across all nodes |
-| `POST` | `/api/inventory` | Upsert static hardware inventory for a node |
-| `POST` | `/api/ingest` | Insert a 30-second averaged metric sample |
-| `POST` | `/api/events` | Record an activity or state-change annotation span |
+| `GET` | `/api/nodes` | List enrolled nodes + inventory |
+| `GET` | `/api/series?mins=60` | Query recent metric rows |
+| `POST` | `/api/inventory` | Upsert hardware inventory |
+| `POST` | `/api/ingest` | Insert 30s metric sample |
+| `POST` | `/api/events` | Record activity annotation |
 
-### Payload Builder (`telemetry_payload.py`)
+### Telemetry Payload Builder (`telemetry_payload.py`)
 
-The `lab-runner` module `telemetry_payload.py` orchestrates topology-aware payload construction. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `homelab-iac/profile_infra.yaml`, scoring metrics against thresholds in `telemetry_cfg/thresholds.json`. The `build_topology_json()` function reads the Ansible inventory, computes per-node health scores, and optionally collects live utilization probes.
+The `lab-runner` module `telemetry_payload.py` assembles topology and health data. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `~/homelab-iac/profile_infra.yaml`, scoring metrics against thresholds in `telemetry_cfg/thresholds.json`. It uses `topology.py` for inventory, `eval_thresholds.py` for health scoring, `hw_profile_loader.py` for hardware specs, and `live_util_probe.py` for live utilization collection.
 
 ## Deployment & Wiring
 
@@ -56,33 +57,40 @@ The `lab-runner` module `telemetry_payload.py` orchestrates topology-aware paylo
 
 | Host | Service | Port |
 |:-----|:--------|:-----|
-| `infra-pi-01` (`192.168.1.110`) | Telemetry collector API | `:8091` |
+| `infra-pi-01` (`192.168.1.110`) | telemetry-server | `:8091` |
 | `infra-pi-01` (`192.168.1.110`) | Grafana | `:3000` |
-| `192.168.1.2` | Caddy reverse proxy | `:443` |
+| Caddy proxy (`192.168.1.2`) | HTTPS reverse proxy | `:443` |
 
 ### Hardware & Netboot Notes
 
-- **USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
-- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot artifact, ensuring telemetry state survives diskless reboots.
+**USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
 
-### Ansible & Raphael Integration
+**Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot archive, ensuring telemetry state survives diskless reboots.
 
-The `homelab-iac` Ansible callback plugin emits events to `/api/events`, enabling Grafana annotation overlays during deployments. Raphael workflows consume `/api/nodes/<node_id>` for hardware spec refreshes (`REFRESH SPECS`) and use `/api/series` for time-window analysis during AI right-sizing decisions.
+### Data Flow Summary
+
+1. Agents POST to `POST /api/ingest` every 30 seconds with averaged metrics.
+2. Raphael and Ansible emit annotations via `POST /api/events`.
+3. Grafana queries `telemetry.db` read-only through the `frser-sqlite-datasource` plugin.
+4. Caddy terminates TLS at `maynard-homelab.dev` and proxies to Grafana on `:3000`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |:-----|:-----------|
-| **WAL** | Write-Ahead Logging — a SQLite journaling mode that allows concurrent readers and a single writer without blocking, ideal for telemetry ingest alongside dashboard reads. |
-| **DMI** | Desktop Management Interface — standardized hardware identification data (manufacturer, serial, board info) exposed by the BIOS/UEFI. |
-| **UAS** | USB Attached SCSI — a protocol enabling higher USB storage throughput; disabled here via quirks to avoid xHCI controller resets on the ASMedia bridge. |
-| **xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard; VL805 is the specific chip on Raspberry Pi 4/5. |
-| **PXE** | Preboot Execution Environment — network booting protocol used by diskless Alpine Pis to load their OS image. |
-| **LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless/alpine-virtual installations. |
-| **VRAM** | Video RAM — dedicated memory on a GPU; tracked here for AI workload sizing. |
-| **Caddy** | A web server acting as reverse proxy, handling TLS termination for `maynard-homelab.dev` and forwarding to Grafana. |
-| **Hub-and-Spoke** | A topology where all agents (spokes) report to a central server (hub), simplifying collection and storage. |
-| **Rolling Average** | A statistical window that averages the last N samples (here, 30 seconds) to smooth out spikes before storage. |
+| **WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes |
+| **DMI** | Desktop Management Interface — firmware data source for hardware identification |
+| **UAS** | USB Attached SCSI — a protocol that can cause instability on certain bridge chips |
+| **xHCI** | eXtensible Host Controller Interface — the USB 3.x controller standard |
+| **PXE** | Preboot Execution Environment — network booting protocol used for diskless nodes |
+| **LBU** | Alpine Linux's `lbu` (lbu commit/package) — manages persistent overlay on diskless installs |
+| **VRAM** | Video RAM — dedicated memory on a GPU |
+| **IOPS** | Input/Output Operations Per Second — disk throughput metric |
+| **TLS** | Transport Layer Security — encryption protocol terminated by Caddy |
+| **TLA** | Three-Letter Acronym — shorthand abbreviations like CPU, RAM, NIC |
+| **Hub-and-spoke** | Architecture where all nodes report to a central collector (hub) |
+| **Rolling average** | Metric computed over a sliding time window (here, 30 seconds) |
+| **Stdlib-only** | Python code using only the standard library — no external pip packages |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 05:26 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 06:11 AM EST.*
