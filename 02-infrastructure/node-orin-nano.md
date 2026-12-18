@@ -45,13 +45,17 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage decisions at the edge.
+| Port | Model |
+|---|---|
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+
+The router runs a quantized 3B-parameter instruct model — small enough for the Orin Nano's GPU memory budget yet capable of fast intent classification and request triage.
 
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) written to `raphael_dsp.json`. Both run inside an isolated Python venv at `/opt/raphael-multimodal/venv`.
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
 
-The RAG service (`raphael-rag`) pairs with the local **Qdrant** instance for vector storage, rooted at `/opt/raphael-rag/qdrant_storage`.
+The TTS sidecar uses **Kokoro-82M** (ONNX format) with custom DSP parameters tuned for the "Great Sage" voice profile — including pitch lift, pre-emphasis, and multi-tap reverb gains.
 
 ## Deployment & Wiring
 
@@ -61,10 +65,10 @@ Two primary playbooks manage orin-nano:
 
 | Playbook | Purpose |
 |---|---|
-| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant |
+| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, and RAG sidecars |
 | `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
 
-Both target `hosts: orin-nano` with `become: true` (root escalation).
+Both target `hosts: orin-nano` with `become: true` for root privileges.
 
 ### Directory Layout
 
@@ -72,20 +76,22 @@ The `migrate-tier0-to-orin-nano.yml` playbook creates this structure on NVMe:
 
 ```
 /opt/raphael-multimodal/
-├── stt/          # faster-whisper server
-├── tts/
-│   └── kokoro/   # Kokoro-82M ONNX model + voices
-├── venv/         # isolated Python environment
+├── stt/          # Whisper STT server
+├── tts/kokoro/   # Kokoro-82M ONNX model + voices
+└── venv/         # Isolated Python virtualenv
+
 /opt/raphael-rag/
-├── qdrant_storage/
-└── cache/
+├── qdrant_storage/  # Vector DB persistence
+└── cache/           # RAG cache layer
 ```
 
 ### System Dependencies
 
-Installed via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`. Python packages installed via pip into the venv: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+Installed via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
 
-### Port Map Summary
+Python packages (in venv): `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+
+### Network Ports Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -100,25 +106,28 @@ Installed via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `cu
 
 ### Drift Status
 
-Current state: **zero drift**. All eight defined services are detected as running. The future role `tier-0-fast-triage-router` is planned but not yet reflected in drift calculations.
+The node reports **zero drift** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference |
-| **NFS** | Network File System — protocol for sharing files over a network (port 2049) |
-| **ONNX** | Open Neural Network Exchange — an open format for representing ML models |
-| **RAG** | Retrieval-Augmented Generation — technique that grounds LLM output in retrieved documents |
-| **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **STT** | Speech-to-Text — converting audio to written text (Whisper model) |
-| **TTS** | Text-to-Speech — converting text to spoken audio (Kokoro model) |
-| **Uvicorn** | A fast ASGI server for running Python web applications |
-| **Venv** | Python virtual environment — an isolated directory for Python packages |
-| **Zero drift** | State where defined intent matches detected reality with no discrepancies |
+| **STT** | Speech-to-Text — converting audio input into written text |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from text |
+| **RAG** | Retrieval-Augmented Generation — enhancing LLM responses with retrieved context from a vector database |
+| **NFS** | Network File System — protocol for sharing files over a network |
+| **ONNX** | Open Neural Network Exchange — open format for representing ML models |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals |
+| **AST** | Abstract Syntax Tree — structured representation of source code |
+| **FQDN** | Fully Qualified Domain Name — complete hostname with domain suffix |
+| **NVMe** | Non-Volatile Memory Express — high-speed storage interface |
+| **Drift** | Discrepancy between defined (intended) state and detected (actual) state |
+| **Sidecar** | A lightweight companion service running alongside a primary service |
+| **Tier-0** | The fastest, lowest-latency processing tier — first point of contact |
+| **Quantized (Q4_K_M)** | Model compressed to 4-bit weights with K-quant mixed precision — smaller memory footprint, slight quality trade-off |
+| **INT8** | 8-bit integer quantization — reduces model size and speeds inference on compatible hardware |
+| **Uvicorn** | ASGI web server for Python — serves FastAPI applications |
+| **ASGI** | Asynchronous Server Gateway Interface — Python standard for async web servers |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 06:38 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 07:23 AM EST.*
