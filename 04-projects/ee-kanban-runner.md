@@ -30,7 +30,7 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ### Key Features & API Endpoints
 
-The runner exposes a REST API for project lifecycle management and real-time preview:
+The runner exposes a REST API for project lifecycle management:
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -38,40 +38,41 @@ The runner exposes a REST API for project lifecycle management and real-time pre
 | `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git |
 | `/api/project/restore` | `POST` | Restore from archive snapshot |
 | `/api/project/archive/delete` | `POST` | Permanently remove archive |
-| `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart |
+| `/api/project/deploy-sandbox` | `POST` | Sync to sandbox, restart `:8095` |
 
-**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides full lifecycle control. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls them back into the active workspace. Deletion is permanent.
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides timestamped archive snapshots into `archive/<ID>_<TS>/` with full restore capability for tasks, artifacts, and Git repos.
 
-**Real-Time Live Preview** (`🖥️ Live Preview`) is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during atomic dev decomposition without leaving the Kanban board.
+**Real-Time Live Preview** (`🖥️ Live Preview`) offers a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
 
-**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` via the deploy endpoint and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, keeping the Pi's resources focused on board state and Git operations.
+**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`.
 
 ### Persistent Storage Layout
 
-All stateful data lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
+All stateful data resides on the USB mSATA SSD:
 
 | Path | Contents |
 |---|---|
-| `.board_state.json` | Kanban board state |
-| `config.json` | Runner configuration |
-| `archive/` | Timestamped project snapshots |
-| `projects/<PROJECT_ID>` | Per-project Git repos |
+| `/mnt/telemetry-data/kanban/` | Board state, config, archives |
+| `/mnt/telemetry-data/kanban/projects/` | Per-project Git repos |
+| `/mnt/ssd/ee-sandbox/` | Deployed sandbox artifacts |
 
-The `apkovl` overlay on `pihole.home` ensures the OpenRC service definition and runner binary survive diskless PXE reboots of `infra-pi-01`.
+### LLM Agnosticism
+
+The runner accepts any OpenAI-compatible endpoint, making it portable across cloud providers (OpenAI, Anthropic via proxy) and local inference backends (Ollama, vLLM). This avoids vendor lock-in for the AI decomposition pipeline.
 
 ## Deployment & Wiring
 
-### Ports & Network
+### Service Management
+
+The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` is diskless (PXE-booted), the service definition and all runtime state are baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without local storage.
+
+### Network Ports
 
 | Service | Port | Protocol |
 |---|---|---|
 | Kanban board & API | `8088` | HTTP |
 | Sandbox preview | `8095` | HTTP |
 | Caddy TLS ingress | `443` | HTTPS |
-
-### Service Management
-
-The runner runs as an **OpenRC** service named `ee-kanban` on Alpine Linux. It is not managed by systemd. The service definition is baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`, ensuring it auto-starts after every PXE boot cycle.
 
 ### Deploying Updates
 
@@ -81,33 +82,41 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the runner code to `/opt/ee-kanban-runner` and restarting the OpenRC service. Sandbox artifacts are deployed separately via the `/api/project/deploy-sandbox` endpoint, which SSHes into `sandbox.home`, transfers a tarball (excluding `.git`), and restarts the preview server on `:8095`.
+This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the overlay archive reflects any configuration changes.
+
+### Sandbox Deployment Flow
+
+1. Developer triggers `POST /api/project/deploy-sandbox` from the Kanban UI.
+2. Runner tars project files (excluding `.git`) and SCPs to `sandbox.home`.
+3. Artifacts land in `/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
+4. Detached HTTP server restarts on `:8095`, serving the live prototype.
+5. `pihole.home` DNS resolves `sandbox.home` to the staging host.
 
 ### Hardware Telemetry Integration
 
-The `metrics_ring.py` module in the lab-runner collects GPU load, power draw (via INA3221 I²C sensors), and thermal zone temperatures from `/sys/class/thermal/thermal_zone*/temp`. This feeds hardware health monitoring into the broader homelab observability stack, relevant when running AI inference workloads on edge hardware like the AGX Orin.
+The `metrics_ring.py` module on edge devices (e.g., AGX Orin) collects GPU load, power draw via INA3221 sensors, and thermal zone temperatures, feeding hardware health data into the Kanban workflow for context-aware task execution.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design intent |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
 | **DVT** | Design Validation Test — mid-phase confirming the design meets specs |
 | **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **Kanban** | Visual workflow board with columns representing task states |
-| **LLM** | Large Language Model — AI model powering the Architect and Dev stages |
-| **OpenRC** | Init system used by Alpine Linux for service management |
+| **TDD** | Test-Driven Development — writing tests before code to enforce correctness |
+| **LLM** | Large Language Model — AI model powering the decomposition pipeline |
 | **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **apkovl** | Alpine Package Keeper Overlay — persistent config archive for diskless Alpine |
-| **mSATA** | Mini-SATA form factor SSD, used here as persistent USB-attached storage |
-| **IaC** | Infrastructure as Code — managing servers via declarative configs (Ansible) |
-| **TLS** | Transport Layer Security — encryption protocol for HTTPS connections |
-| **DNS-01** | DNS-based challenge method for issuing wildcard TLS certificates |
-| **Caddy** | Web server handling TLS termination and reverse proxying |
-| **INA3221** | I²C power monitor chip used for hardware power telemetry |
-| **AGX Orin** | NVIDIA edge AI compute module with integrated GPU |
-| **REST API** | Representational State Transfer API — HTTP-based interface for automation |
-| **srcdoc** | HTML attribute for embedding inline HTML content in an iframe |
+| **OpenRC** | Dependency-based init system used by Alpine Linux |
+| **APKOVl** | Alpine Package Keep-Out Overlay — persistent config archive for diskless Alpine |
+| **IaC** | Infrastructure as Code — managing servers via declarative config (Ansible) |
+| **DNS** | Domain Name System — resolves hostnames to IP addresses |
+| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
+| **SCP** | Secure Copy Protocol — file transfer over SSH |
+| **GPU** | Graphics Processing Unit — parallel compute hardware |
+| **INA3221** | Texas Instruments power monitor IC for current/voltage sensing |
+| **AGX Orin** | NVIDIA Jetson edge AI computer with integrated GPU |
+| **REST API** | Representational State Transfer API — HTTP-based interface for programmatic access |
+| **Split-DNS** | DNS configuration that resolves internal hostnames differently than public ones |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 04:37 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 05:21 AM EST.*
