@@ -30,7 +30,7 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ### Key Features & API Endpoints
 
-The runner exposes a REST API for project lifecycle management:
+The platform exposes a REST API for project lifecycle management:
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -38,27 +38,28 @@ The runner exposes a REST API for project lifecycle management:
 | `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git |
 | `/api/project/restore` | `POST` | Restore from archive snapshot |
 | `/api/project/archive/delete` | `POST` | Permanently remove archive |
-| `/api/project/deploy-sandbox` | `POST` | Sync to sandbox, restart `:8095` |
+| `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart |
 
-**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides timestamped archive snapshots into `archive/<ID>_<TS>/` with full restore capability for tasks, artifacts, and Git repos.
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides full lifecycle control. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls them back into the active workspace. Deletion is permanent.
 
-**Real-Time Live Preview** (`🖥️ Live Preview`) offers a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
+**Real-Time Live Preview** (`🖥️ Live Preview`) is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches.
 
-**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`.
+**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` via `POST /api/project/deploy-sandbox` and restarts the detached preview HTTP server on `:8095`.
 
 ### Persistent Storage Layout
 
-All stateful data resides on the USB mSATA SSD:
+All stateful data lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
 
 | Path | Contents |
 |---|---|
-| `/mnt/telemetry-data/kanban/` | Board state, config, archives |
-| `/mnt/telemetry-data/kanban/projects/` | Per-project Git repos |
-| `/mnt/ssd/ee-sandbox/` | Deployed sandbox artifacts |
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runtime configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
-### LLM Agnosticism
+### Metrics & Hardware Telemetry
 
-The runner accepts any OpenAI-compatible endpoint, making it portable across cloud providers (OpenAI, Anthropic via proxy) and local inference backends (Ollama, vLLM). This avoids vendor lock-in for the AI decomposition pipeline.
+The `metrics_ring.py` runner collects GPU utilization, power draw, and thermal data from hardware sensors. It reads GPU load from `/sys/devices/gpu.0/load` or falls back to Intel DRM frequency ratios (`gt_cur_freq_mhz` / `gt_max_freq_mhz`). Power telemetry is gathered via INA3221 I²C sensors (`/sys/bus/i2c/drivers/ina3221/`), and thermal data from `/sys/class/thermal/thermal_zone*/temp`. This feeds the homelab's Prometheus/Grafana stack for hardware health monitoring.
 
 ## Deployment & Wiring
 
@@ -66,7 +67,7 @@ The runner accepts any OpenAI-compatible endpoint, making it portable across clo
 
 The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` is diskless (PXE-booted), the service definition and all runtime state are baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without local storage.
 
-### Network Ports
+### Ports & Network
 
 | Service | Port | Protocol |
 |---|---|---|
@@ -76,7 +77,7 @@ The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi
 
 ### Deploying Updates
 
-Updates are pushed via Ansible from the homelab IaC repository:
+Updates are pushed via Ansible from the homelab IaC repo:
 
 ```bash
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
@@ -84,39 +85,34 @@ cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 
 This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the overlay archive reflects any configuration changes.
 
-### Sandbox Deployment Flow
+### Sandbox SSH Sync
 
-1. Developer triggers `POST /api/project/deploy-sandbox` from the Kanban UI.
-2. Runner tars project files (excluding `.git`) and SCPs to `sandbox.home`.
-3. Artifacts land in `/mnt/ssd/ee-sandbox/<PROJECT_ID>`.
-4. Detached HTTP server restarts on `:8095`, serving the live prototype.
-5. `pihole.home` DNS resolves `sandbox.home` to the staging host.
-
-### Hardware Telemetry Integration
-
-The `metrics_ring.py` module on edge devices (e.g., AGX Orin) collects GPU load, power draw via INA3221 sensors, and thermal zone temperatures, feeding hardware health data into the Kanban workflow for context-aware task execution.
+Sandbox deployment uses SSH-based `tar` piping. The control plane packages project files (excluding `.git`) and transfers them to `sandbox.home:/mnt/ssd/ee-sandbox/<PROJECT_ID>`, then restarts the detached HTTP server on port `8095`. This keeps the staging environment isolated from the control plane's Git history while providing instant live preview access.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase confirming the design meets specs |
-| **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **TDD** | Test-Driven Development — writing tests before code to enforce correctness |
-| **LLM** | Large Language Model — AI model powering the decomposition pipeline |
+| **DVT** | Design Validation Test — mid-phase testing with production-like components |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
+| **TDD** | Test-Driven Development — writing tests before implementation code |
+| **LLM** | Large Language Model — AI model used for code generation and reasoning |
+| **API** | Application Programming Interface — REST endpoints for programmatic control |
+| **REST** | Representational State Transfer — architectural style for web API design |
+| **DNS** | Domain Name System — translates hostnames to IP addresses |
+| **TLS** | Transport Layer Security — encrypts network traffic (HTTPS) |
 | **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
 | **OpenRC** | Dependency-based init system used by Alpine Linux |
-| **APKOVl** | Alpine Package Keep-Out Overlay — persistent config archive for diskless Alpine |
-| **IaC** | Infrastructure as Code — managing servers via declarative config (Ansible) |
-| **DNS** | Domain Name System — resolves hostnames to IP addresses |
-| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
-| **SCP** | Secure Copy Protocol — file transfer over SSH |
+| **IaC** | Infrastructure as Code — managing servers via declarative configs (Ansible) |
+| **SSD** | Solid-State Drive — persistent flash storage |
 | **GPU** | Graphics Processing Unit — parallel compute hardware |
-| **INA3221** | Texas Instruments power monitor IC for current/voltage sensing |
-| **AGX Orin** | NVIDIA Jetson edge AI computer with integrated GPU |
-| **REST API** | Representational State Transfer API — HTTP-based interface for programmatic access |
-| **Split-DNS** | DNS configuration that resolves internal hostnames differently than public ones |
+| **I²C** | Inter-Integrated Circuit — low-speed serial bus for sensor communication |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution |
+| **Caddy** | Web server providing automatic HTTPS with built-in TLS management |
+| **QA** | Quality Assurance — automated testing and validation layer |
+| **Git** | Distributed version control system for source code management |
+| **srcdoc** | HTML iframe attribute for inline document rendering |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 05:21 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 06:06 AM EST.*
