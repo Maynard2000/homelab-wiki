@@ -1,11 +1,15 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 5 Terms · Updated: 2026-12-17 08:23 PM EST
+> **Auto-Compiled by Raphael** · 9 Terms · Updated: 2026-12-18 12:24 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree. A tree representation of the syntactic structure of source code, used for static analysis. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
-| <a id="llm"></a>**LLM** | Large Language Model. A neural network trained on massive text corpora to generate and understand language. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
-| <a id="onnx"></a>**ONNX** | Open Neural Network Exchange. An open format for representing machine learning models, enabling cross-framework interoperability. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
-| <a id="rca"></a>**RCA** | Root Cause Analysis. A method of problem decomposition to identify the fundamental cause of a fault or failure. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree. A tree representation of the syntactic structure of source code. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="dns"></a>**DNS** | Domain Name System. The internet's phonebook, translating domain names to IP addresses. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="idempotent"></a>**Idempotent** | An operation that produces the same result whether run once or multiple times, preventing side effects from duplicates. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="kanban"></a>**Kanban** | A visual workflow management method using boards and cards to track work items through stages. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation. A technique where an AI model retrieves relevant documents before generating a response. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="rca"></a>**RCA** | Root Cause Analysis. A method of problem diagnosis to identify the fundamental cause of a fault. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="systemd"></a>**Systemd** | The init system and service manager on most Linux distributions, responsible for starting, stopping, and managing daemons. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
 | <a id="tts"></a>**TTS** | Text-to-Speech. Converting written text into spoken audio output. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
+| <a id="venv"></a>**Venv** | Python Virtual Environment. An isolated directory containing a Python installation and packages, preventing dependency conflicts. | [`01-architecture/tool-registry`](/01-architecture/tool-registry) |
