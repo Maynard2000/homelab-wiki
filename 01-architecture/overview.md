@@ -24,7 +24,7 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file via `python-dotenv`. Key environment variables:
 
 | Variable | Default / Value | Purpose |
-|----------|-----------------|---------|
+|----------|----------------|---------|
 | `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
 | `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | Tier-2 model path |
@@ -33,57 +33,55 @@ All model paths, host addresses, and service URLs are centralized in `lab-runner
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
 | `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `get_extra_llm_nodes()` function in `config.py` supports dynamic node discovery via the `EXTRA_LLM_NODES` JSON environment variable, allowing additional inference backends to be registered at runtime without code changes.
+The `profile_infra.yaml` in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its drift is currently `present` (status: unreachable). `maynard-Z170N-Gaming-5` shows drift `none` — fully aligned with its defined state.
 
-Infrastructure intent is declared in `profile_infra.yaml`, which tracks each node's **defined roles**, **detected state**, and **future plans**. For example, `agx-orin` is defined as `tier-2-deep-strategist` and `edge-ai-worker`, with future roles of `vision-inference` and `ml-offload`. Drift detection compares defined vs. detected state — currently `agx-orin` shows drift (defined: active, detected: unreachable).
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional inference backends, each requiring `id` and `url` keys, allowing dynamic scaling without code changes.
 
 ## Deployment & Wiring
 
-### Service Ports
+### Ports & Services
 
-Each GPU node runs `llama-server` as a systemd unit. The full service map:
+Each GPU node runs `llama-server` as a systemd unit. The RAG stack on `agx-orin` adds two more services:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `orin-nano` | llama-server (Tier-0) | 8085 | `llama-server.service` |
-| `orin-nano` | STT (speech-to-text) | 8001 | — |
-| `orin-nano` | TTS (text-to-speech) | 8880 | — |
+| `orin-nano` | llama-server (router) | 8085 | llama-server.service |
+| `orin-nano` | STT | 8001 | — |
+| `orin-nano` | TTS | 8880 | — |
 | `orin-nano` | Mapper | 8003 | — |
-| `maynard-Z170N` | llama-server (Tier-1) | 8080 | `llama-server.service` |
-| `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
-| `ai-master` | PXE HTTP | 8081 | — |
+| `maynard-Z170N` | llama-server | 8080 | llama-server.service |
+| `agx-orin` | llama-server | 8080 | llama-server.service |
+| `agx-orin` | Qdrant | 6333 | qdrant.service |
+| `agx-orin` | raphael-rag | 8002 | raphael-rag.service |
+
+All Jetson nodes run Ubuntu 22.04.5 LTS with systemd init. `maynard-Z170N-Gaming-5` runs Ubuntu 26.04.1 LTS. The `ai-master` control plane also runs Ubuntu 26.04.1 LTS with Docker enabled.
 
 ### Request Flow
 
-1. A request arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates complexity. Simple queries stay on Tier-0 (`orin-nano:8085`).
-3. `router_triage.py` classifies the prompt — coding tasks escalate to Tier-1 (`z170n.home:8080`), deep reasoning to Tier-2 (`agx-orin.home:8080`).
-4. `history_budget.py` allocates context window tokens so multi-turn conversations don't overflow the target tier's memory.
-5. Before dispatch, `raphael-rag` (port 8002) queries Qdrant (port 6333) for relevant documents, injecting retrieved context into the prompt.
+1. A prompt arrives at `lab-runner` on `ai-master`.
+2. `capability_gate.py` evaluates complexity — simple queries stay on Tier-0 (`orin-nano:8085`).
+3. `router_triage.py` classifies the prompt; coding tasks escalate to Tier-1 (`z170n.home:8080`), deep reasoning to Tier-2 (`agx-orin.home:8080`).
+4. `history_budget.py` trims context to fit the target tier's window.
+5. For knowledge-augmented responses, `raphael-rag` on `agx-orin:8002` queries Qdrant (`:6333`) and injects retrieved chunks into the prompt.
 
-### Node Hardware Summary
+### Infrastructure as Code
 
-| Node | Hardware | RAM | GPU |
-|------|----------|-----|-----|
-| `ai-master` (`192.168.1.20`) | Intel i5-8500T | 15 GB | None |
-| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin (nvgpu) |
-| `maynard-Z170N` (`192.168.1.40`) | Intel i7-6700K | 15.1 GB | GTX 1080 Ti |
-| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin (nvgpu) |
-
-All GPU nodes run Ubuntu (22.04 or 26.04) with systemd. The `ai-master` control plane also uses systemd and has Docker available for containerized tooling. `maynard-Z170N` runs bare-metal inference without Docker.
-
-### Current Drift Status
-
-Per `profile_infra.yaml`, `agx-orin` is currently **offline** (last seen 2026-12-11) with drift flagged: its defined state is `active` but detected state is `unreachable`. Tier-1 (`maynard-Z170N`) and Tier-0 (`orin-nano`) are both online with no drift.
+The `homelab-iac` repo maintains `inventory.json` (auto-discovered node state) and `profile_infra.yaml` (operator-defined intent). Drift detection compares defined vs. detected states. Future roles like `vision-inference` and `ml-offload` are declared on `agx-orin` but not yet active.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **VRAM** | Video RAM — memory on a GPU chip. The hard constraint that limits which model fits on which node. |
-| **GGUF** | A file format for storing quant
+| **VRAM** | Video RAM — dedicated memory on a GPU used to load model weights and run inference. |
+| **GGUF** | A file format for storing quantized large language models, used by llama.cpp and llama-server. |
+| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, reducing VRAM usage at some quality cost. |
+| **Tier-0 / Tier-1 / Tier-2** | Escalation levels: Tier-0 is lightweight triage, Tier-1 handles mid-complexity coding, Tier-2 performs deep strategic reasoning. |
+| **Control plane** | The orchestration layer (`lab-runner`) that decides which tier handles a request — it does not run inference itself. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt to ground the model's response. |
+| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
+| **llama-server** | The HTTP server from llama.cpp that hosts a GGUF model and exposes an OpenAI-compatible API. |
+| **Drift** | The difference between an operator's defined intent (`profile_infra.yaml`) and a node's detected actual state. |
+| **Unified memory** | On Jetson devices, CPU
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 07:20 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 08:10 PM EST.*
