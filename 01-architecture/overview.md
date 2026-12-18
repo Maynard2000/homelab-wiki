@@ -24,58 +24,65 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`, which loads from a `.env` file via `python-dotenv`. Key environment variables:
 
 | Variable | Default / Value | Purpose |
-|----------|-----------------|---------|
-| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` | Tier-2 GGUF path |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
-| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M` | Tier-0 GGUF path |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
+|----------|----------------|---------|
+| `ORIN_NANO_MODEL` | Qwen2.5-3B-Instruct-Q4_K_M.gguf | Tier-0 model path |
+| `Z170N_MODEL` | qwen2.5-coder-7b | Tier-1 model ID |
+| `ORIN_MODEL` | Qwen4-35B-A3B-UD-IQ4_XS (2-part GGUF) | Tier-2 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `llama-server` (port 8080), `raphael-rag` (port 8002), and `qdrant` (port 6333). The `maynard-Z170N-Gaming-5` node is defined as `tier-1-fast-tactician` with a `llama-server` on port 8080 running `qwen2.5-coder-7b`.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `llama-server` (port 8080), `qdrant` (port 6333), and `raphael-rag` (port 8002). The `inventory.json` file provides machine-discovered hardware specs (RAM, GPU, OS, Docker availability) refreshed by periodic discovery.
 
-The `inventory.json` file provides the machine-observed reality — hostname, IP, hardware specs, OS, and online/offline status — refreshed by discovery. The state semantics distinguish three layers: **defined** (operator-authored intent, authoritative), **detected** (machine-observed, read-only), and **future** (planned work, excluded from drift calculations).
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional inference endpoints, allowing dynamic scaling without code changes.
 
 ## Deployment & Wiring
 
-### Service Ports
+### Ports & Services
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
+| `orin-nano` | llama-server (Tier-0) | 8085 | systemd |
+| `orin-nano` | STT (speech-to-text) | 8001 | systemd |
+| `orin-nano` | TTS (text-to-speech) | 8880 | systemd |
+| `orin-nano` | mapper | 8003 | systemd |
+| `maynard-Z170N` | llama-server (Tier-1) | 8080 | systemd |
+| `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
+| `agx-orin` | Qdrant vector DB | 6333 | `qdrant.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `maynard-Z170N` | llama-server | 8080 | `llama-server.service` |
-| `orin-nano` | router | 8085 | (router service) |
-| `orin-nano` | STT | 8001 | (speech-to-text) |
-| `orin-nano` | TTS | 8880 | (text-to-speech) |
-| `orin-nano` | mapper | 8003 | (network mapper) |
 
-All inference nodes run **systemd** services. The `agx-orin` node currently shows drift: its defined status is `active` but detected status is `unreachable` (last seen offline 2026-12-11). The `maynard-Z170N-Gaming-5` node shows no drift — defined and detected states both report `active` with `qwen2.5-coder-7b` loaded on port 8080.
+All inference backends expose an OpenAI-compatible `/v1/chat/completions` API, allowing `lab-runner` to treat them interchangeably via the `router_triage.py` dispatcher.
 
-### Control Plane Flow
+### Systemd & Drift Detection
 
-1. A request arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates whether Tier-0 can handle it.
-3. If escalation is needed, `router_triage.py` classifies the prompt and dispatches to Tier-1 (`z170n.home`) or Tier-2 (`agx-orin.home:8080`).
-4. `history_budget.py` manages context window allocation so that multi-turn conversations don't exceed a tier's memory.
-5. RAG context is fetched from `raphael-rag` (`agx-orin:8002`), which queries Qdrant (`agx-orin:6333`).
+Each node's services are managed as **systemd units** (Ubuntu 22.04/26.04). The `profile_infra.yaml` tracks three states per node:
 
-### Infrastructure as Code
+- **Defined**: operator-authored intent (authoritative).
+- **Detected**: machine-observed reality (read-only, refreshed by discovery).
+- **Future**: planned work, excluded from drift calculations.
 
-The `homelab-iac` repository maintains `profile_infra.yaml` as the authoritative intent file. It references `inventory.json` for live node data and uses variable interpolation (e.g., `${INVENTORY.agx-orin.ip}`) to avoid hardcoding addresses. Future planned services — such as `vision-inference` and `ml-offload` on `agx-orin` — are declared under the `future` key and excluded from drift calculations until activated.
+When `defined` ≠ `detected`, drift is flagged. For example, `agx-orin` currently shows `drift: present` because its status is `unreachable` (last seen offline on 2026-12-11), while its defined state is `active`.
+
+### Playbooks & IaC
+
+The `homelab-iac` repository contains `profile_infra.yaml` and `inventory.json` as the source of truth. The `lab-runner` tools (including `_wiki_planner.py`) reference these files to plan wiki generation, sync RAG context, and validate service state. The wiki planner watches `config.py`, `profile_infra.yaml`, and `inventory.json` for changes, triggering regeneration of architecture documentation pages.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |------|--------------------------|
-| **VRAM** | Video RAM — memory on a GPU chip. The bottleneck that limits which model size fits on a given node. |
-| **GGUF** | A file format for quantized (compressed) language models used by llama.cpp and llama-server. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt so the model has up-to-date context. |
-| **Qdrant** | An open-source vector database that stores embeddings and performs similarity search; runs on `agx-orin` port 6333. |
-| **llama-server** | The HTTP server from llama.cpp that loads a GGUF model and exposes an OpenAI-compatible API. |
-| **Tier-0 / Tier-1
+| **VRAM** | Video RAM — dedicated memory on a GPU used to load model weights. |
+| **GGUF** | A file format for storing quantized large language models, used by llama.cpp. |
+| **Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4 bits, reducing VRAM usage at some quality cost. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt to improve accuracy. |
+| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
+| **Triage** | Quickly classifying a request to decide which tier (model) should handle it. |
+| **Drift** | A mismatch between what the operator *defined* (intended state) and what the machine *detected* (actual state). |
+| **IaC** | Infrastructure as Code — declaring server configs in version-controlled files rather than manual setup. |
+| **Control Plane** | The orchestration layer (`lab-runner`) that routes requests, gates capabilities, and manages context budgets. |
+| **Unified Memory** | On Jetson devices, CPU and GPU share the same physical RAM pool (e.g., 30 GB on AGX Orin). |
+| **Systemd** | The init system and service manager on most Linux distributions
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 03:58 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 04:43 AM EST.*
