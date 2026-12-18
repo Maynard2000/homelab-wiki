@@ -1,13 +1,13 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-18 07:40 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `201/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-18 07:42 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `202/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| 3-Tier Asymmetric AI Architecture | [`01-architecture/overview`](/01-architecture/overview) | 2026-12-18 06:58 AM EST |
+| 3-Tier Asymmetric AI Architecture | [`01-architecture/overview`](/01-architecture/overview) | 2026-12-18 07:42 AM EST |
 | Capability Gate, Context Budget & RAG Pipeline | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) | 2026-12-18 07:00 AM EST |
 | Raphael Tool Registry & Guardrails | [`01-architecture/tool-registry`](/01-architecture/tool-registry) | 2026-12-18 07:02 AM EST |
 
