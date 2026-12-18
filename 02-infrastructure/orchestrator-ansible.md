@@ -26,80 +26,56 @@ Each node's address is resolved via inventory variables (e.g., `${INVENTORY.ai-m
 
 ## Configuration & Components
 
-### Core Files
+### Core Repository Structure
 
-| File | Purpose |
-|:---|:---|
-| `inventory.json` | Hostname-to-IP mapping, connection details |
-| `profile_infra.yaml` | Role slots, service assignments, infra profiles |
-| `ARCHITECTURE.md` | Canonical architecture reference |
+The `homelab-iac` repository contains the Ansible playbooks, inventory definitions, and infrastructure profiles that govern all node provisioning. Key components include:
 
-### Cluster 3-State Drift Detection
+- **`inventory.json`** — The canonical host registry. Each entry maps a hostname to its IP address, SSH connection parameters, and group memberships. This file is the single lookup table for all network addressing across the cluster.
+- **`profile_infra.yaml`** — The role-slot definition file. It declares which services and roles are assigned to each node, including both current (`defined`) and planned (`future`) assignments. This file drives the 3-state drift detection logic.
+- **`ARCHITECTURE.md`** — Documents the architectural intent, role slots, and design decisions for the provisioning layer.
 
-The provisioning system evaluates each node across three dimensions:
+### Drift Detection Logic
 
-1. **Defined Roles** — what the node *should* be running per `profile_infra.yaml`.
-2. **Detected Roles** — what the node is *actually* running (discovered at runtime).
-3. **Future Roles** — planned or upcoming role assignments not yet active.
+The `lab-runner` tooling implements the Cluster 3-State evaluation. For each node, the system compares:
 
-Drift logic is implemented in the `lab-runner` tooling. For each host, the system compares `roles.defined` against `roles.detected` and `services.defined` against `services.detected`. If either pair diverges, the node is flagged `DRIFT`; otherwise it is marked `SYNCED`. This produces a status line per node:
+1. **Defined roles** — what `profile_infra.yaml` declares the node should run.
+2. **Detected roles** — what is actually observed running on the node.
+3. **Future roles** — planned or staged role assignments not yet active.
 
-```
-- hostname [SYNCED]: defined_roles=[...], detected_roles=[...], future_roles=[...]
-```
-
-This mechanism ensures the homelab owner always has an at-a-glance view of infrastructure health without manual auditing.
-
-### Raphael Control Plane Integration
-
-The `raphael-web` service runs on `ai-master` and acts as the Raphael brain. The `lab-runner` tooling builds system prompts by pulling from a tool registry (`REGISTRY`) and injecting live cluster state — including the 3-State architecture summary — so Raphael always reasons against current infrastructure reality, not stale documentation.
+If `defined_roles ≠ detected_roles` or `defined_services ≠ detected_services`, the node is flagged as `DRIFT`. Otherwise it is `SYNCED`. This evaluation runs as part of the `lab-runner` system prompt builder, producing a structured status report for each node.
 
 ### Service Assignments by Node
 
-| Hostname | Key Services |
+| Hostname | Services & Roles |
 |:---|:---|
 | `ai-master` | `raphael-web`, Ansible controller |
 | `orin-nano` | `raphael-router`, `raphael-stt`, `raphael-tts`, `raphael-rag`, Qdrant, OtterWiki, NFS |
 | `maynard-Z170N-Gaming-5` | `llama-server` (fast code & ops tasks) |
 | `agx-orin` | `llama-server` (high-context deep reasoning), Qdrant/RAG mirror, vision/ML offload |
 
+The `orin-nano` node carries the densest service load, acting as the sensory hub for voice interfaces (STT/TTS), the vector database (Qdrant), the RAG pipeline (`raphael-rag`), wiki serving (OtterWiki), and network-attached storage (NFS).
+
 ---
 
 ## Deployment & Wiring
 
-### Playbook Execution Model
+### Ansible Execution Model
 
-All infrastructure changes flow through Ansible playbooks in `~/homelab-iac`. The execution model enforces a **no-automatic-halt** policy: the system never stops or rolls back on its own. Instead, any change — whether a new service deployment, role reassignment, or IP update — requires explicit playbook approval before execution. This prevents accidental outages while still allowing rapid iteration.
+All provisioning changes flow through explicit Ansible playbook execution on `ai-master`. The system enforces a **no-automatic-halt** policy — infrastructure changes are never triggered by automated monitoring or alerting. Instead, drift detection surfaces discrepancies, and a human operator must approve and run the appropriate playbook to reconcile state.
 
-### Dynamic Address Resolution
+### Playbook Workflow
 
-Playbooks reference nodes by hostname and resolve addresses at runtime:
+1. **Inventory resolution** — Ansible reads `inventory.json` to resolve all target hosts and connection details.
+2. **Profile loading** — `profile_infra.yaml` is parsed to determine role assignments and service expectations for each node.
+3. **Playbook execution** — Targeted playbooks apply configuration changes to specific nodes or groups.
+4. **Drift re-evaluation** — After execution, the 3-state model re-checks defined vs. detected state to confirm `SYNCED` status.
 
-```yaml
-# Example variable reference pattern
-${INVENTORY.orin-nano.ip}
-${INVENTORY.agx-orin.ip}
-```
+### Key Design Principles
 
-This means `inventory.json` is the only file that needs updating when a node's IP changes. All playbooks, role assignments, and service configurations pick up the new address automatically.
-
-### Drift Check Workflow
-
-1. `lab-runner` reads node configuration from the registry.
-2. For each host, it compares defined vs. detected roles and services.
-3. It generates a status report with `DRIFT` or `SYNCED` flags.
-4. This report is injected into Raphael's system prompt via `build_system_prompt()`, giving the AI real-time infrastructure awareness.
-
-### Repository Structure
-
-The `homelab-iac` repository lives at `~/homelab-iac` on `ai-master`. It contains:
-
-- Ansible playbooks for provisioning and configuration management.
-- `inventory.json` for host-to-address mapping.
-- `profile_infra.yaml` for role and service definitions.
-- `ARCHITECTURE.md` as the canonical architecture document.
-
-The `lab-runner` tooling (separate from `homelab-iac`) provides the drift detection and Raphael integration layer, reading from the same infrastructure definitions to maintain consistency between provisioning state and AI awareness.
+- **Stateless controller**: `ai-master` runs the Ansible control plane but is not a workload target. This isolates provisioning from runtime.
+- **Dynamic addressing**: All IPs resolve from `inventory.json` variables. No playbook contains hardcoded addresses.
+- **Explicit approval**: No automatic remediation. Drift is reported, not auto-corrected.
+- **Role-slot abstraction**: Nodes are identified by their functional role (Control Plane, Sensory Hub, Tier-1, Tier-2) rather than hardware identity, enabling hardware swaps without playbook rewrites.
 
 ---
 
@@ -107,21 +83,21 @@ The `lab-runner` tooling (separate from `homelab-iac`) provides the drift detect
 
 | Term | Definition |
 |:---|:---|
-| **Ansible** | An open-source automation tool for configuring, provisioning, and managing infrastructure using declarative YAML playbooks. |
-| **NFS** | Network File System — a protocol allowing nodes to share files over the network. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an AI retrieves relevant documents before generating a response, improving accuracy. |
+| **Ansible** | An open-source automation tool for configuring and managing remote systems using declarative YAML playbooks. |
+| **NFS** | Network File System — a protocol for accessing files over a network as if they were locally attached. |
+| **RAG** | Retrieval-Augmented Generation — an AI pattern where a language model retrieves relevant documents before generating a response, improving accuracy. |
 | **STT** | Speech-to-Text — converting spoken audio into written text. |
 | **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **GPU** | Graphics Processing Unit — a specialized processor used for parallel workloads like AI inference. |
 | **ML** | Machine Learning — a subset of AI focused on training models to learn patterns from data. |
-| **DRIFT** | A status flag indicating that a node's defined configuration does not match its detected (actual) state. |
-| **SYNCED** | A status flag indicating that a node's defined and detected states are in agreement. |
-| **Cluster 3-State Model** | An architecture pattern where each node is tracked across three dimensions: defined roles (desired), detected roles (actual), and future roles (planned). |
-| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target nodes. |
-| **Inventory** | The Ansible concept of a file or list defining which hosts exist and how to connect to them. |
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference. |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
 | **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **Qdrant** | An open-source vector database used for storing and searching embeddings, commonly paired with RAG systems. |
-| **`llama-server`** | A server application that runs large language models locally for inference, used on GPU-equipped nodes. |
+| **DRIFT** | A status flag indicating that a node's defined configuration does not match its detected (actual) configuration. |
+| **SYNCED** | A status flag indicating that a node's defined and detected configurations match. |
+| **Cluster 3-State Model** | An architecture pattern where each node is tracked across three dimensions: defined roles (intended), detected roles (actual), and future roles (planned). |
+| **Role Slot** | A functional designation assigned to a node (e.g., "Control Plane", "Tier-1 Fast Tactician") that defines its responsibilities within the cluster. |
+| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target hosts. |
+| **Inventory** | The Ansible registry of all managed hosts, their addresses, and connection parameters. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-17 06:22 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-17 08:05 PM EST.*
