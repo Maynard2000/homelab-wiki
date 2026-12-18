@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the Raphael pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation ([RAG](/glossary#rag)).
+The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the Raphael pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation (RAG).
 
 Architecturally, orin-nano fulfills three defined roles:
 
@@ -49,13 +49,16 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 |---|---|
 | 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-The router runs a quantized 3B-parameter instruction-tuned model — small enough for the Orin Nano's GPU memory budget yet capable of fast intent classification and request triage.
+The router runs Qwen2.5-3B quantized at Q4_K_M — a small enough footprint for the Orin Nano's GPU while still capable of fast intent classification and request triage.
 
-### STT & TTS Sidecars
+### Key Software Dependencies
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Qdrant, Proxmox, etc.).
+The STT and TTS sidecars run inside an isolated Python virtualenv at `/opt/raphael-multimodal/venv`. Core packages include:
 
-The TTS sidecar uses **Kokoro-82M** (ONNX runtime) with a custom DSP parameter set (`raphael_dsp.json`) featuring pitch lift, pre-emphasis, multi-tap reverb, and stereo widening tuned for a natural voice profile.
+- **faster-whisper** — optimized Whisper inference (model: `small.en`, int8 compute)
+- **kokoro-onnx** — Kokoro-82M TTS engine via ONNX Runtime
+- **FastAPI + Uvicorn** — async HTTP servers for all Raphael sidecars
+- **ffmpeg, libsndfile1** — audio codec and I/O libraries
 
 ## Deployment & Wiring
 
@@ -63,32 +66,22 @@ The TTS sidecar uses **Kokoro-82M** (ONNX runtime) with a custom DSP parameter s
 
 Two primary playbooks manage orin-nano:
 
-| Playbook | Purpose |
+1. **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack: creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`, sets up the Python venv, installs STT/TTS packages, copies the Kokoro-82M ONNX model and voice bundle, writes DSP parameters, and deploys the faster-whisper STT server with a homelab-specific vocabulary prompt.
+
+2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano.
+
+### Directory Layout
+
+| Path | Purpose |
 |---|---|
-| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG, and Qdrant |
-| `deploy_mapper.yml` | Deploys Raphael AST Repo & Web Contract Mapper |
-
-Both target `hosts: orin-nano` with `become: true` (root escalation).
-
-### Directory Structure
-
-The `migrate-tier0-to-orin-nano.yml` playbook creates the following layout on NVMe:
-
-| Path | Contents |
-|---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecars |
-| `/opt/raphael-multimodal/stt/` | Whisper server (`server.py`) |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro ONNX model + voices |
-| `/opt/raphael-multimodal/venv/` | Isolated Python venv |
+| `/opt/raphael-multimodal/` | STT & TTS sidecar root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + DSP config |
 | `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB persistence |
+| `/opt/raphael-rag/qdrant_storage/` | Qdrant vector data |
 | `/opt/raphael-rag/cache/` | RAG cache layer |
 
-### System Dependencies
-
-The playbook installs via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`. Python packages are installed into the isolated venv: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
-
-### Port Map Summary
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -101,26 +94,27 @@ The playbook installs via `apt`: `python3-venv`, `python3-pip`, `ffmpeg`, `libsn
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### Drift Status
+### Systemd & Drift Status
 
-Per `profile_infra.yaml`, the node reports **drift: none** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
+All eight services are managed as systemd units with `state: enabled`. Discovery confirms all are running — drift is **none**. The node's status is fully aligned between defined intent and detected reality.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination and enabling domain-specific knowledge. |
-| **STT** | Speech-to-Text — converting audio input into written text. Here powered by faster-whisper. |
-| **TTS** | Text-to-Speech — converting written text into spoken audio. Here powered by Kokoro-82M. |
-| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other machines can mount them as local storage. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference without framework dependencies. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis) to alter sound quality. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific machine (e.g., `orin-nano.local`). |
-| **Drift** | The difference between declared intent (defined state) and observed reality (detected state). Zero drift means the node matches its configuration exactly. |
-| **Venv** | Python virtual environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts between projects. |
-| **Tier-0** | The fastest, lowest-latency layer in the Raphael pipeline — handles quick triage and routing before escalating to heavier compute nodes. |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference, allowing large models to run with reduced memory at the cost of minor quality loss. |
-| **Q4_K_M** | A specific quantization level (4-bit K-quant, medium) — balances model size against output quality. |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, emphasis, reverb taps) to shape TTS output. |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `orin-nano.home.local`). |
+| **GGUF** | A quantized model file format optimized for llama.cpp inference. |
+| **NFS** | Network File System — a protocol for sharing directories over the network (port 2049). |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
+| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database. |
+| **STT** | Speech-to-Text — converting audio input into written text (handled here by faster-whisper). |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from text (handled here by Kokoro-82M). |
+| **Tier-0** | The fastest, lowest-latency layer in the Raphael pipeline — handles triage, voice I/O, and routing before escalating to heavier tiers. |
+| **Uvicorn** | A lightweight ASGI HTTP server for Python — serves FastAPI applications. |
+| **Venv** | Python virtual environment — an isolated package directory preventing dependency conflicts. |
+| **Vector DB** | A database optimized for storing and querying high-dimensional embeddings (here, Qdrant). |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 12:43 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 01:27 AM EST.*
