@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-19 04:14 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `21/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-19 04:16 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `22/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -43,7 +43,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Project: EE Kanban & Hardware TDD Runner | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) | 2026-12-19 03:30 AM EST |
+| Project: EE Kanban & Hardware TDD Runner | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) | 2026-12-19 04:16 AM EST |
 
 ## 05 — Standard Operating Procedures
 *Deployment playbooks, bring-up SOPs, and recovery runbooks.*
