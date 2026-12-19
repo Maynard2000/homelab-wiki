@@ -33,40 +33,47 @@ The platform separates responsibilities across two planes with DNS-level ingress
 | Feature | Endpoint | Purpose |
 |---|---|---|
 | List Projects | `GET /api/projects` | Active projects + archives |
-| Archive | `POST /api/project/archive` | Snapshot tasks, artifacts, Git |
-| Restore | `POST /api/project/restore` | Restore from archive snapshot |
-| Delete Archive | `POST /api/project/archive/delete` | Permanently remove snapshot |
-| Deploy Sandbox | `POST /api/project/deploy-sandbox` | Sync to `sandbox.home:8095` |
+| Archive | `POST /api/project/archive` | Snapshot tasks & Git repo |
+| Restore | `POST /api/project/restore` | Restore from archive |
+| Delete Archive | `POST /api/project/archive/delete` | Remove snapshot |
+| Deploy Sandbox | `POST /api/project/deploy-sandbox` | Sync to `sandbox.home` |
 
 ### Multi-Project & Archive Manager
 
-The **📁 Projects & Archives** panel provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls those back into the active workspace. Deletion is permanent—no trash bin.
+The **📁 Projects & Archives** panel provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoring pulls them back into the active workspace. Deletion is permanent.
 
 ### Real-Time Live Preview
 
-The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during atomic development tasks without leaving the Kanban board.
+The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during the atomic dev decomposition phase.
 
 ### Sandbox Deployment
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, keeping the Kanban host lean.
+The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, preventing any sandbox instability from affecting board state or Git history.
 
-### Persistence & Diskless Boot Strategy
+### Persistent Storage Layout
 
-Because `infra-pi-01` boots diskless via Alpine PXE, all stateful data lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`. The OpenRC overlay (`infra-pi-01.apkovl.tar.gz`) is stored on `pihole.home` and fetched at boot, ensuring the `ee-kanban` service is registered and starts automatically after every PXE boot cycle.
+All persistent data lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
+
+| Path | Contents |
+|---|---|
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runner configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Service Management
+
+The runner operates as an **OpenRC** service named `ee-kanban` on `infra-pi-01`. Because the host boots diskless via Alpine PXE, the service definition and all runtime dependencies are baked into the overlay archive `infra-pi-01.apkovl.tar.gz`, which is served by `pihole.home` at boot time. This means the service survives reboots without any local disk persistence beyond the USB mSATA SSD.
+
+### Ports & Network
 
 | Service | Port | Protocol |
 |---|---|---|
-| EE Kanban (control) | `8088` | HTTP/HTTPS |
+| Kanban board & API | `8088` | HTTP |
 | Sandbox preview | `8095` | HTTP |
-| Caddy (ingress) | `443` | HTTPS (TLS) |
-
-### Service Management
-
-The `ee-kanban` service runs under **OpenRC** (not systemd), consistent with the Alpine Linux base on `infra-pi-01`. The service binary lives at `/opt/ee-kanban-runner` and is registered via the `apkovl` overlay.
+| DNS redirect | `80` | HTTP → 302 |
 
 ### Deploying Updates
 
@@ -78,32 +85,31 @@ cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 
 This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner` and restarting the OpenRC service.
 
-### Sandbox SSH Sync
+### Sandbox Artifact Transfer
 
-Project artifacts are transferred to `sandbox.home` using SSH with `tar --exclude=.git` to avoid shipping repository history. Files land in `/mnt/ssd/ee-sandbox/<PROJECT_ID>`, and the preview HTTP server is restarted on port `8095` in a detached process.
+Project artifacts are transferred to the staging plane over SSH using `tar --exclude=.git`, ensuring Git history stays on the control plane only. Artifacts land at `/mnt/ssd/ee-sandbox/<PROJECT_ID>` on `sandbox.home`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — first hardware build phase to verify design intent |
-| **DVT** | Design Validation Test — second phase confirming manufacturability |
-| **PVT** | Production Validation Test — final phase validating production-line readiness |
-| **TDD** | Test-Driven Development — writing tests before implementation code |
-| **LLM** | Large Language Model — AI model powering the Architect and Dev stages |
-| **API** | Application Programming Interface — HTTP endpoints for board/project control |
-| **PXE** | Preboot Execution Environment — network boot protocol used by `infra-pi-01` |
-| **DNS** | Domain Name System — resolves hostnames like `kanban.home` to IPs |
-| **TLS** | Transport Layer Security — encryption protocol for HTTPS connections |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
+| **DVT** | Design Validation Test — mid-phase testing with production-like components |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
+| **LLM** | Large Language Model — AI model used for task decomposition and code generation |
+| **API** | Application Programming Interface — HTTP endpoints for programmatic control |
+| **Git** | Distributed version control system for tracking code and project history |
+| **DNS** | Domain Name System — translates hostnames to IP addresses |
+| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
+| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
+| **OpenRC** | Lightweight init system used by Alpine Linux for service management |
+| **SSD** | Solid State Drive — persistent storage medium (here, USB mSATA) |
 | **SSH** | Secure Shell — encrypted protocol for remote file transfer and commands |
-| **IaC** | Infrastructure as Code — managing homelab config via version-controlled files |
-| **OpenRC** | Init system used by Alpine Linux for service management |
-| **APKOVl** | Alpine Package Overlay — persistent config archive for diskless Alpine boots |
-| **SSD** | Solid-State Drive — persistent USB mSATA storage for board state and repos |
-| **Git** | Distributed version control system for tracking project code changes |
-| **srcdoc** | HTML attribute for embedding inline HTML content in an iframe |
-| **Caddy** | Web server handling TLS termination and reverse-proxy ingress |
-| **QA** | Quality Assurance — behavioral sandbox testing layer for decomposed tasks |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files |
+| **QA** | Quality Assurance — automated testing layer for behavioral correctness |
+| **srcdoc** | HTML iframe attribute for inline document rendering without external URLs |
+| **Caddy** | Web server handling TLS termination and reverse proxy duties |
+| **DNS-01** | ACME challenge type proving domain ownership via DNS record for TLS certs |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 05:46 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 06:31 AM EST.*
