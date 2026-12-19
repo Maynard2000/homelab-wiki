@@ -40,35 +40,42 @@ The runner exposes a REST API for project lifecycle management:
 | `/api/project/archive/delete` | `POST` | Permanently remove archive |
 | `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart |
 
-### Multi-Project & Archive Manager
-
-The **📁 Projects & Archives** UI provides timestamped archive snapshots. Archiving captures tasks, artifacts, and the full Git repo into `archive/<ID>_<TS>/`. Restoration reverses this, pulling everything back into the active workspace. Deleted archives are permanently removed.
-
 ### Real-Time Live Preview
 
-The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during atomic development tasks.
+A docked split-pane drawer provides live local browser `srcdoc` rendering with a `</> Code` toggle and auto-refresh on `AI-Dev` file writes/patches. This gives immediate visual feedback during the atomic development phase without leaving the Kanban interface.
 
 ### Sandbox Deployment
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, preventing development artifacts from destabilizing the Kanban host.
+The `POST /api/project/deploy-sandbox` endpoint syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This enables remote staging of prototypes for stakeholder review or hardware-in-the-loop testing without exposing the control plane.
 
-### Hardware Telemetry Integration
+### Persistent Storage Layout
 
-The runner's metrics layer (`metrics_ring.py`) reads GPU load from `/sys/devices/gpu.0/load` or Intel DRM frequency scaling paths (`/sys/class/drm/card*/gt_cur_freq_mhz`), INA3221 power rail sensors via I²C hwmon, and thermal zone temperatures. This feeds resource utilization data into the board for capacity-aware task scheduling.
+All stateful data resides on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
+
+| Path | Contents |
+|---|---|
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runner configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
+
+### Metrics & Hardware Telemetry
+
+The `metrics_ring.py` module collects GPU utilization, power draw (via INA3221 I²C sensors), and thermal zone temperatures from the host hardware. It reads from `/sys/devices/gpu.0/load`, `/sys/class/drm/card*/gt_cur_freq_mhz`, and `/sys/class/thermal/thermal_zone*/temp`, outputting structured metrics for Prometheus-style scraping or dashboarding.
 
 ## Deployment & Wiring
 
 ### Service Management
 
-The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, the service definition and all persistent state are baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. On each boot, the overlay is fetched, and the service starts automatically from `/opt/ee-kanban-runner`.
+The runner operates as an **OpenRC** service named `ee-kanban` on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime dependencies are baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without manual intervention.
 
-### Port Map
+### Ports & Network
 
 | Service | Port | Protocol |
 |---|---|---|
-| Kanban board & API | `8088` | HTTP |
+| EE Kanban (control) | `8088` | HTTP/HTTPS |
 | Sandbox preview | `8095` | HTTP |
-| Caddy TLS ingress | `443` | HTTPS |
+| Caddy reverse proxy | `443` | HTTPS (TLS) |
 
 ### Deploying Updates
 
@@ -78,38 +85,38 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles file synchronization, service restarts, and any configuration changes needed to bring the runner up to date.
+This playbook handles file synchronization, service restarts, and any configuration changes required for the new version.
 
-### Storage Layout
+### SSH Artifact Transfer
 
-| Path | Purpose |
-|---|---|
-| `/opt/ee-kanban-runner` | Application code (OpenRC) |
-| `/mnt/telemetry-data/kanban` | Persistent state (USB mSATA) |
-| `/mnt/ssd/ee-sandbox/` | Sandbox artifacts (remote) |
-
-The persistent USB mSATA SSD at `/mnt/telemetry-data/kanban` survives PXE re-provisioning cycles, ensuring board state, archives, and Git repos are never lost during infrastructure resets.
+Project artifacts are transferred to the sandbox plane using `tar --exclude=.git` piped over SSH, keeping Git history on the control plane while deploying only runtime files to the staging environment.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **EVT** | *Engineering Validation Test* — First hardware build phase to verify design intent and core functionality. |
-| **DVT** | *Design Validation Test* — Second phase confirming the design meets all specifications under real conditions. |
-| **PVT** | *Production Validation Test* — Final phase validating the manufacturing process at scale. |
-| **TDD** | *Test-Driven Development* — Writing unit tests before (or alongside) implementation code. |
-| **LLM** | *Large Language Model* — AI model (e.g., GPT, Llama) used for code generation and reasoning. |
-| **PXE** | *Preboot Execution Environment* — Network boot protocol allowing diskless machines to load an OS image. |
-| **OpenRC** | Dependency-based init system used by Alpine Linux (alternative to systemd). |
-| **APKOVl** | *Alpine Package Keeper Overlay* — A tarball capturing persistent state for diskless Alpine boots. |
-| **IaC** | *Infrastructure as Code* — Managing infrastructure through declarative, version-controlled configs. |
-| **DNS-01** | A TLS certificate validation method using DNS TXT records (supports wildcard certs). |
-| **INA3221** | A Texas Instruments I²C power monitor IC for measuring voltage/current on rails. |
-| **DRM** | *Direct Rendering Manager* — Linux kernel subsystem for GPU/display management. |
-| **mSATA** | A compact SATA form factor used for SSDs in embedded/single-board computers. |
-| **REST API** | An architectural style using HTTP methods (GET, POST) for stateless client-server communication. |
-| **srcdoc** | An HTML iframe attribute allowing inline HTML content without an external file. |
-| **Split-DNS** | Serving different DNS responses based on the requester's network location. |
+| **EVT** | Engineering Validation Test — early hardware build phase to verify design functionality |
+| **DVT** | Design Validation Test — mid-phase testing with production-like components |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
+| **LLM** | Large Language Model — AI model used for code generation and design reasoning |
+| **API** | Application Programming Interface — REST endpoints for programmatic control |
+| **REST** | Representational State Transfer — architectural style for web-based APIs |
+| **DNS** | Domain Name System — resolves hostnames to IP addresses |
+| **TLS** | Transport Layer Security — encrypts network traffic (HTTPS) |
+| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
+| **OpenRC** | Dependency-based init system used by Alpine Linux |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution |
+| **Git** | Distributed version control system for source code history |
+| **QA** | Quality Assurance — automated testing and validation layer |
+| **SSD** | Solid State Drive — persistent flash storage medium |
+| **GPU** | Graphics Processing Unit — parallel compute hardware |
+| **I²C** | Inter-Integrated Circuit — low-speed serial bus for sensor communication |
+| **INA3221** | Texas Instruments power monitor IC on I²C bus |
+| **Caddy** | Web server providing automatic HTTPS and reverse proxying |
+| **HTTP** | HyperText Transfer Protocol — foundation of web communication |
+| **srcdoc** | HTML attribute for embedding inline document content in iframes |
+| **CAD** | Computer-Aided Design — software for hardware design and simulation |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 07:16 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 08:00 AM EST.*
