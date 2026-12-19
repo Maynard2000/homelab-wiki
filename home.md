@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-19 04:09 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `164/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-19 04:11 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `165/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -21,7 +21,7 @@
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-19 04:04 PM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-19 04:07 PM EST |
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-19 04:09 PM EST |
-| Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-19 03:29 PM EST |
+| Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-19 04:11 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-19 03:32 PM EST |
 | Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-19 03:34 PM EST |
 | Orchestrator Ansible & Provisioning Roles | [`02-infrastructure/orchestrator-ansible`](/02-infrastructure/orchestrator-ansible) | 2026-12-19 03:38 PM EST |
