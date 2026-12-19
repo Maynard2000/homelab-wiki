@@ -27,92 +27,82 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 | Priority | Rule | Result |
 |----------|------|--------|
-| 1 | `@router` or `@3b` mention | `CHAT` |
-| 2 | `@14b` or `@tactician` mention | `CODE` |
-| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
-| 4 | Strategy keywords (architect, refactor, playbook…) | `STRATEGY` |
-| 5 | ≤4 words with no known targets | `CHAT` |
-| 6 | Tool keywords (status, deploy, git, gpu…) | `CODE` |
-| 7 | Fallback: 3B model classification call | Model decides |
-| 8 | Default fallback | `CODE` |
+| 1 | `@`-mention match | Direct tier |
+| 2 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 3 | ≤4 words, no known targets | `CHAT` |
+| 4 | Tool keywords (status, deploy, git…) | `CODE` |
+| 5 | 3B model fallback call | Model decides |
+| 6 | Default fallback | `CODE` |
+
+---
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment (`config.py`)
+### Environment Variables (`config.py`)
 
-All endpoints and model identifiers are driven by environment variables with sensible defaults:
+All endpoints are configurable via environment variables with sensible defaults:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model alias |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 model path |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 endpoint |
+| `LLM_HOST` / `LLM_PORT` | `127.0.0.1` / `8080` | Primary LLM endpoint |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 backend |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 backend |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model |
+| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
+| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
 
-Additional services are co-located on the same hosts:
+Model paths are also configurable: `ORIN_NANO_MODEL` points to the GGUF file on `orin-nano`, `Z170N_MODEL` to the coder model on the Z170N, and `ORIN_MODEL` to the 35B MoE model on `agx-orin`.
 
-- **Vision** (`:8082` on `agx-orin`): On-demand `Qwen2.5-VL-7B` via systemd socket activation.
-- **RAG** (`:8002` on `agx-orin`): `raphael-rag.service` with Qdrant vector store (`:6333`).
-- **STT** (`:8001` on `orin-nano`): Speech-to-text transcription endpoint.
-- **TTS** (`:8880` on `orin-nano`): Text-to-speech synthesis endpoint.
-- **Mapper** (`:8003` on `orin-nano`): Infrastructure mapper service.
+### Tier-1: Z170N Coder Server
 
-The `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional `{id, url}` objects, allowing dynamic expansion beyond the three core tiers.
+The `maynard-Z170N-Gaming-5` runs an Intel i7-6700K with an NVIDIA GTX 1080 Ti (11 GB VRAM). It serves `Qwen2.5-Coder-7B` (detected) or `Qwen2.5-Coder-14B-Instruct` (defined intent) on port `8080`. The Ansible playbook (`tune-z170n-coder.yml`) configures:
 
-### Infrastructure Profile (`profile_infra.yaml`)
+- **GPU offload:** `--n-gpu-layers 99` (all layers to GPU)
+- **Context:** `--ctx-size 24576` tokens
+- **KV cache:** `--cache-type-k q8_0 --cache-type-v q8_0` (quantized cache to fit VRAM)
+- **Flash Attention:** `-fa on`
+- **Parallelism:** `--parallel 1` (single request at a time)
+- **Jinja templating:** `--jinja --chat-template-file {{ template_path }}`
+- **Alias:** `--alias qwen2.5-coder-14b`
 
-Each node's defined roles, services, and loaded models are tracked declaratively. Current state shows:
+### Tier-2: AGX Orin Strategist
 
-- **`agx-orin`**: Active with `Qwen4-35B-A3B-UD-IQ4_XS` loaded on `:8080`. Drift detected (currently unreachable despite defined active state).
-- **`maynard-Z170N-Gaming-5`**: Active with `qwen2.5-coder-7b` loaded on `:8080`. No drift.
-- **`orin-nano`**: Registered and active, hosting the router and edge services.
+The `agx-orin` (NVIDIA Jetson AGX Orin, 32 GB unified RAM) runs `Qwen4-35B-A3B-UD-IQ4_XS` on port `8080` with the same context and cache settings. It also hosts:
+
+- **Qdrant** vector DB on port `6333`
+- **Raphael RAG** service on port `8002`
+- **Vision model** (`Qwen2.5-VL-7B`) on port `8082` (on-demand, systemd socket-activated)
+
+### Tier-0: Orin Nano Router
+
+The `orin-nano` runs the 3B triage model on port `8085` and also hosts STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`).
+
+---
 
 ## 3. Deployment & Wiring
 
-### systemd Service (Tier-1 Example)
+### Systemd Service Template
 
-The `z170n.yml` Ansible playbook deploys `llama-server` as a systemd service with these key flags:
+Each `llama-server` instance runs as a systemd service (`Type=simple`, `Restart=always`, `RestartSec=5`). The unit file is templated via Ansible with variables for `llama_bin`, `model_path`, `bind_host`, `bind_port`, `ctx_size`, `template_path`, and `service_name`.
 
-```ini
-[Service]
-Type=simple
-User={{ service_user }}
-ExecStart={{ llama_bin }} \
-  -m {{ model_path }} \
-  --host {{ bind_host }} \
-  --port {{ bind_port }} \
-  --n-gpu-layers 99 \
-  --ctx-size {{ ctx_size }} \
-  --parallel 1 \
-  --jinja \
-  --chat-template-file {{ template_path }} \
-  --cache-type-k q8_0 \
-  --cache-type-v q8_0 \
-  -fa on \
-  --alias qwen2.5-coder-14b
-Restart=always
-RestartSec=5
-```
+### Ansible Playbooks
 
-Key flags explained:
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `z170n.yml` | `maynard-Z170N-Gaming-5` | Deploy/tune Tier-1 coder |
+| `tune-z170n-coder.yml` | `maynard-Z170N-Gaming-5` | Update model params |
 
-- `--n-gpu-layers 99`: Offload all layers to GPU (VRAM permitting).
-- `--ctx-size`: Context window (24,576 tokens per homelab-iac README).
-- `--cache-type-k q8_0` / `--cache-type-v q8_0`: Quantized KV cache to reduce VRAM pressure.
-- `-fa on`: Flash Attention enabled for faster inference.
-- `--parallel 1`: Single concurrent request (avoids VRAM contention).
-- `--jinja`: Use Jinja2 chat template for proper message formatting.
+Both playbooks use a `Restart llama-server` handler that triggers `daemon_reload` and service restart on config changes.
 
 ### Port Map
 
 | Host | Port | Service |
 |------|------|---------|
-| `orin-nano` | `8085` | Triage router |
+| `orin-nano` | `8085` | Triage router (3B) |
 | `orin-nano` | `8001` | STT |
-| `orin-nano` | `8880` | TTS |
-| `orin-nano` | `8003` | Mapper
+| `orin-nano`
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 02:29 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 03:14 PM EST.*
