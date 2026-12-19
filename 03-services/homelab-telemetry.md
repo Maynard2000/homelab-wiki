@@ -46,47 +46,56 @@ Each node runs a lightweight Python agent (stdlib-only, no pip dependencies) tha
 | `POST` | `/api/ingest` | Insert a 30-second averaged metric sample |
 | `POST` | `/api/events` | Record an activity or state-change annotation span |
 
-### Payload Builder (`telemetry_payload.py`)
+### Telemetry Payload Builder (`lab-runner/telemetry_payload.py`)
 
-The `telemetry_payload.py` script in `lab-runner` assembles topology and telemetry payloads. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `homelab-iac/profile_infra.yaml`, scoring metrics against thresholds in `telemetry_cfg/thresholds.json`. It pulls live utilization via `live_util_probe` and hardware specs via `hw_profile_loader`.
+The `telemetry_payload.py` script in the `lab-runner` project orchestrates topology-aware telemetry collection. It merges node metadata from two sources:
+
+- **`telemetry_cfg/node_metadata.json`** — base metadata (role badge, purpose, expected services).
+- **`homelab-iac/profile_infra.yaml`** — infrastructure profile defining per-node services; the script merges defined service units into `expected_services` automatically.
+
+It also loads:
+- `telemetry_cfg/thresholds.json` for metric scoring and node health computation.
+- Hardware profiles via `hw_profile_loader` for right-sizing context.
+- Live utilization probes via `live_util_probe` when `live=True` is passed to `build_topology_json()`.
 
 ## Deployment & Wiring
 
-### Ports & Network
+### Ports
 
-| Host | Port | Role |
-|:-----|:-----|:-----|
-| `infra-pi-01` (`192.168.1.110`) | `:8091` | Telemetry collector API |
-| `infra-pi-01` (`192.168.1.110`) | `:3000` | Grafana dashboard |
-| Caddy (`192.168.1.2`) | `:443` | Reverse proxy → `maynard-homelab.dev` |
+| Service | Port | Host |
+|:--------|:-----|:-----|
+| Telemetry Collector API | `8091` | `infra-pi-01` (`192.168.1.110`) |
+| Grafana | `3000` | `infra-pi-01` (`192.168.1.110`) |
+| Caddy Reverse Proxy | `443` | `192.168.1.2` |
 
 ### Hardware & Netboot Notes
 
 - **USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
-- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot artifact, ensuring the telemetry agent survives reboots on diskless nodes.
+- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot artifact, ensuring telemetry survives diskless reboots.
 
-### Integration Points
+### Data Flow Summary
 
-- **Ansible Callback Plugin**: The `homelab-iac` project emits `node_events` rows via `POST /api/events` during playbook runs, giving Grafana annotation overlays for deployment windows.
-- **Raphael Workflows**: The `REFRESH SPECS` command calls `GET /api/nodes/<node_id>` to pull current hardware inventory for AI right-sizing decisions.
-- **Topology JSON**: `build_topology_json()` in `telemetry_payload.py` reads the inventory JSON (`INV_JSON`), merges threshold configs, and produces a structured payload consumed by the lab-runner UI and AI analysis pipelines.
+1. Agents POST 30-second averaged metrics to `infra-pi-01:8091/api/ingest`.
+2. The collector writes to SQLite in WAL mode for concurrent read performance.
+3. Grafana reads the database directly via the `frser-sqlite-datasource` plugin.
+4. Caddy at `192.168.1.2` terminates TLS and proxies `https://maynard-homelab.dev` to Grafana.
+5. Raphael and Ansible workflows POST events to `/api/events` for annotation and AI correlation.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |:-----|:-----------|
-| **WAL** | Write-Ahead Logging — a SQLite journaling mode that allows concurrent readers and a single writer without locking the entire database. |
-| **DMI** | Desktop Management Interface — standard for reporting hardware identity (motherboard, BIOS, memory slots) via `dmidecode`. |
+| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking conflicts. |
+| **DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, board info). |
 | **UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirk to avoid xHCI resets on the ASMedia bridge. |
-| **xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard; VL805 is a common Raspberry Pi variant. |
-| **PXE** | Preboot Execution Environment — network booting protocol used by diskless Alpine Pis to load their root filesystem. |
+| **xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard. |
+| **PXE** | Preboot Execution Environment — network booting protocol used for diskless Alpine nodes. |
 | **LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless/alpine systems. |
-| **VRAM** | Video RAM — dedicated memory on a GPU; tracked here for AI workload right-sizing. |
-| **IOPS** | Input/Output Operations Per Second — a measure of storage throughput. |
-| **Caddy** | A web server acting as reverse proxy, handling TLS termination for `maynard-homelab.dev`. |
-| **frser-sqlite-datasource** | A Grafana plugin enabling direct SQL queries against SQLite databases without an intermediate API. |
-| **stdlib-only** | Python code using only the standard library — no third-party pip packages required, reducing dependency surface. |
-| **Rolling Average** | A metric computed over a sliding time window (here, 30 seconds) to smooth out instantaneous spikes. |
+| **VRAM** | Video RAM — dedicated memory on a GPU, tracked here for AI workload right-sizing. |
+| **TLA** | Three-Line Algorithm or commonly "Three-Letter Acronym" — in this context, shorthand abbreviations for technical terms. |
+| **Hub-and-Spoke** | A network topology where all agents (spokes) report to a central server (hub), simplifying collection and management. |
+| **Rolling Average** | A statistical mean computed over a sliding time window (here, 30 seconds) to smooth out instantaneous spikes. |
+| **frser-sqlite-datasource** | A Grafana plugin that allows SQLite databases to be queried directly as a data source without an intermediate API. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 05:50 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 06:35 AM EST.*
