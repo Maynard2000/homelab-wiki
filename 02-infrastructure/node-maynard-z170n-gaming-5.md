@@ -42,11 +42,10 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Service name | `llama-server` |
 | Port | 8080 |
 | Unit | Templated via inventory |
-| State (defined) | enabled |
-| State (detected) | running |
-| Model loaded | `qwen2.5-coder-7b` |
+| State | enabled |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated port and unit name in `profile_infra.yaml`, while discovery confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded. The `loaded_models` field records the binding as `:8080 -> qwen2.5-coder-7b`.
+The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is currently **running** and serving the `qwen2.5-coder-7b` model on port 8080. The loaded model mapping is `:8080 -> qwen2.5-coder-7b`.
 
 ### Role Assignments
 
@@ -56,78 +55,63 @@ The service is defined with a templated port and unit name in `profile_infra.yam
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is listed under `future` and is excluded from drift calculations per the schema's `state_semantics`.
+Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is planned but excluded from drift calculations per the state semantics in `profile_infra.yaml`.
 
 ### Drift Status
 
-The node reports **zero drift**:
+| Field | Value |
+|-------|-------|
+| Defined status | active |
+| Detected status | active |
+| Drift | **none** |
 
-- **Defined status:** active
-- **Detected status:** active
-- **Future status:** active
-- **Drift:** none
-
-This means the machine's observed state matches the operator-authored intent exactly. No reconciliation is required.
+This node is fully compliant with its declared intent. All defined services are detected, all roles match, and the loaded model aligns with expectations.
 
 ## Deployment & Wiring
 
-### Network & Endpoint
+### Network & Access
 
-| Attribute | Value |
-|-----------|-------|
-| Hostname | `maynard-Z170N-Gaming-5` |
-| IP Address | 192.168.1.103 |
-| SSH Port | Templated via inventory |
-| FQDN | Templated via inventory |
-| LLM API Port | 8080 |
+The node is reachable at `192.168.1.103` on the homelab LAN. SSH access is configured via the templated `ssh_port` from inventory. The FQDN is also inventory-managed, allowing DNS-based routing within the lab.
 
-The node is reachable on the local network at `192.168.1.103`. SSH access and FQDN are managed through the inventory file, keeping sensitive or environment-specific values out of the declarative YAML.
+### Service Management
 
-### Systemd Service
+The `llama-server` service runs as a systemd unit (the `init` system is templated via inventory). The unit name itself is resolved from `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, keeping the profile portable across environments. The service is set to `enabled`, ensuring it survives reboots without manual intervention.
 
-The `llama-server` service is managed as a systemd unit (the node's init system is templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to **enabled**, ensuring it starts on boot. The unit name itself is templated in `profile_infra.yaml` via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, allowing flexibility if the unit name changes across environments.
+### Port Map
+
+| Service | Port | Protocol |
+|---------|------|----------|
+| llama-server | 8080 | HTTP (API) |
+
+Port 8080 exposes an OpenAI-compatible API endpoint for inference requests. This is the sole externally-facing service on this node.
 
 ### Hardware Detail File
 
-A dedicated hardware YAML exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, memory slot population, DIMM part numbers—discovered from the machine itself. It serves as the ground-truth hardware reference separate from the role/service declarations in `profile_infra.yaml`.
-
-### IaC Repository Layout
-
-```
-~/homelab-iac/
-├── inventory.json              # Environment-specific values
-├── profile_infra.yaml          # Node roles, services, drift status
-└── hardware/
-    └── maynard-z170n-gaming-5.yaml  # Discovered hardware specs
-```
-
-The inventory snapshot date is **2026-12-03T13:50:21Z**, indicating the last time discovery refreshed the detected state.
+A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, memory slot population, DIMM part numbers—providing a ground-truth reference for hardware audits and upgrade planning.
 
 ### Expansion Path
 
-With two empty DIMM slots and a 64 GB maximum capacity, the node has headroom to double or quadruple its current 16 GB RAM. This would enable serving larger models or running additional inference workloads without hardware replacement. The GTX 1080 Ti (11 GB VRAM) is the current GPU constraint for model size selection.
+With two empty DIMM slots and a 64 GB maximum capacity, this node can be upgraded to 64 GB by populating ChannelA-DIMM1 and ChannelB-DIMM1 with matching DDR4 modules. This would enable serving larger models or running multiple models concurrently, though the GTX 1080 Ti's 11 GB VRAM remains the primary constraint for GPU-offloaded inference.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM — current mainstream RAM standard |
-| **MT/s** | Mega Transfers per second — memory speed rating |
-| **VRAM** | Video RAM — memory on a GPU, critical for model loading |
-| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot |
-| **systemd** | The init system and service manager on most modern Linux distributions |
-| **drift** | Divergence between declared intent (defined) and observed reality (detected) |
-| **tier-1-fast-tactician** | Role label for a node optimized for fast, low-latency inference |
+| **FQDN** | Fully Qualified Domain Name—the complete domain address (e.g., `host.lab.local`) |
+| **VRAM** | Video Random Access Memory—dedicated memory on a GPU |
+| **DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM |
+| **MT/s** | Mega Transfers per second—memory speed metric |
+| **BIOS** | Basic Input/Output System—firmware that initializes hardware at boot |
+| **DIMM** | Dual In-line Memory Module—a physical RAM stick |
+| **systemd** | The default init system and service manager on most Linux distributions |
+| **drift** | Discrepancy between declared intent (defined) and observed reality (detected) |
+| **tier-1-fast-tactician** | Role designation for a low-latency, quick-response inference node |
 | **bare-metal-inference** | Running AI models directly on hardware without containerization |
-| **code-scout** | Planned future role for automated code review/scouting tasks |
-| **llama-server** | A lightweight HTTP server for running GGUF-format language models |
-| **GGUF** | A model file format optimized for CPU/GPU inference with llama.cpp |
-| **qwen2.5-coder-7b** | A 7-billion-parameter code-focused language model from the Qwen family |
-| **templated** | A value referencing an external source (e.g., `${INVENTORY.*}`) resolved at runtime |
-| **inventory.json** | The file storing environment-specific values (IPs, ports, paths) for templ
+| **code-scout** | Planned role for automated code review/scouting workflows |
+| **IaC** | Infrastructure as Code—managing systems through declarative config files |
+| **llama-server** | A lightweight HTTP server for running llama.cpp-based language models |
+| **qwen2.5-coder-7b** | A 7-billion parameter code-focused language model from the Qwen family |
+| **x86_64** | 64-bit processor architecture (Intel/AMD) |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 12:45 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 01:34 AM EST.*
