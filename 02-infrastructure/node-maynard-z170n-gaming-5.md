@@ -41,12 +41,11 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
-| State (defined) | enabled |
-| State (detected) | running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Unit | Templated via inventory |
+| State | enabled |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at runtime from the inventory. Detection confirms the service is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with `state: enabled`, meaning it starts on boot. Detection confirms it is currently **running** on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
 ### Role Assignments
 
@@ -56,7 +55,7 @@ The service is defined with a templated unit name and port, resolved at runtime 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles match perfectly—no role drift. The `code-scout` role is aspirational and excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
@@ -64,62 +63,48 @@ Defined and detected roles are in full alignment—no role drift exists. The `co
 |-------|-------|
 | Defined status | active |
 | Detected status | active |
-| Future status | active |
 | Drift | **none** |
+| Loaded models | `:8080 → qwen2.5-coder-7b` |
 
-This node is fully compliant: operator intent matches observed reality with no discrepancies.
+Zero drift means the node's observed state matches the operator-authored intent exactly. This is the target state for all homelab nodes.
 
 ## Deployment & Wiring
 
-### Network & Endpoint
+### Network Endpoint
 
-| Parameter | Source |
-|-----------|--------|
-| IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → 192.168.1.103 |
-| SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
-| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-| LLM port | 8080 (detected) |
-
-All endpoint values are templated from `inventory.json`, keeping the infrastructure profile portable across environments.
-
-### Systemd Service
-
-The `llama-server` service runs as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit name is resolved from inventory at deploy time. The service listens on port **8080** and serves the `qwen2.5-coder-7b` GGUF model via llama.cpp's built-in HTTP server.
+The node is reachable at `192.168.1.103` with SSH and FQDN resolved from `inventory.json`. The `llama-server` API is exposed on port **8080**, following the homelab convention for LLM inference endpoints (shared with `agx-orin`).
 
 ### Hardware Detail File
 
-A dedicated hardware YAML file exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—providing a hardware inventory layer separate from the service/role definitions in `profile_infra.yaml`.
+A dedicated hardware YAML exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, DIMM slot population, and memory speeds—providing a ground-truth reference for hardware audits and upgrade planning.
 
-### Registration
+### Inventory Snapshot
 
-The node is marked `registered: true` in `profile_infra.yaml`, confirming it is an active, managed member of the homelab fleet. It is discovered by the IaC tooling and its state is periodically reconciled against the defined intent.
+The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All templated values (`${INVENTORY.*}`) resolve against this snapshot, ensuring reproducible configuration across deployments.
 
 ### Expansion Path
 
-With two empty DIMM slots and a 64 GB maximum capacity, this node has headroom for additional RAM. The current 16 GB configuration is sufficient for the 7B-parameter model but could support larger models if memory is upgraded. The GTX 1080 Ti (11 GB VRAM) is the primary constraint on model size for GPU-accelerated inference.
+With two empty DIMM slots and a 64 GB maximum capacity, the node can be upgraded to 64 GB by populating ChannelA-DIMM1 and ChannelB-DIMM1 with matching DDR4 modules. This would support larger models or additional concurrent workloads. The GTX 1080 Ti (11 GB VRAM) currently constrains model size to the 7B parameter range.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
-| **GGUF** | GPT-Generated Unified Format — the file format used by llama.cpp for storing quantized models |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, used here for AI inference |
-| **VRAM** | Video RAM — memory on a GPU card; limits how large a model can fit for GPU inference |
-| **DIMM** | Dual In-line Memory Module — a physical RAM stick that plugs into a motherboard slot |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM — the standard RAM type for this platform |
-| **MT/s** | Mega Transfers per second — measures memory data rate |
-| **BIOS** | Basic Input/Output System — low-level firmware that initializes hardware before the OS boots |
-| **Drift** | The difference between what's *defined* (intended config) and what's *detected* (actual state) |
-| **Tier-1-fast-tactician** | Role label meaning this node handles quick, latency-sensitive inference tasks |
-| **Bare-metal inference** | Running AI models directly on hardware without containerization or virtualization |
-| **Code-scout** | Planned future role for automated code review or code-quality analysis |
-| **Systemd** | The init system and service manager for most modern Linux distributions |
-| **llama-server** | The HTTP server built into llama.cpp that serves GGUF models via an API |
-| **qwen2.5-coder-7b** | A 7-billion-parameter language model fine-tuned for code tasks, from Alibaba's Qwen family |
-| **x86_64** | The 64-bit CPU architecture used by Intel and AMD desktop processors |
-| **Inventory** | A JSON file (`inventory.json`) holding per-node facts that templates reference at deploy time |
+| **Bare-metal** | Software running directly on physical hardware without a hypervisor or VM layer. |
+| **BIOS** | Basic Input/Output System—firmware that initializes hardware at boot. |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM; the current mainstream RAM standard. |
+| **DIMM** | Dual In-line Memory Module—a physical RAM stick that slots into the motherboard. |
+| **Drift** | Mismatch between defined (intended) state and detected (actual) state of a node. |
+| **FQDN** | Fully Qualified Domain Name—the complete domain name resolving to this host. |
+| **GPU** | Graphics Processing Unit—a parallel processor used here for AI inference acceleration. |
+| **IaC** | Infrastructure as Code—managing systems through declarative config files in version control. |
+| **LLM** | Large Language Model—a neural network trained on text for generation/completion tasks. |
+| **MT/s** | Mega Transfers per second—memory bandwidth speed metric. |
+| **SSH** | Secure Shell—encrypted protocol for remote terminal access. |
+| **Systemd unit** | A service managed by systemd, Linux's init system (start/stop/enable). |
+| **Tier-1-fast-tactician** | Homelab role label: a fast, low-latency inference node for quick tasks. |
+| **VRAM** | Video RAM—memory on the GPU, critical for model size limits. |
+| **x86_64** | 64-bit Intel/AMD processor architecture. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 04:02 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 04:47 PM EST.*
