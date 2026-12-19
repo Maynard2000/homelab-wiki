@@ -47,64 +47,68 @@ A future **vision-model** service is planned (on-demand, port TBD).
 
 ### Inference Model
 
-The `llama-server` instance loads **Qwen4-35B-A3B-UD-IQ4_XS**, a 35-billion-parameter model quantized to 4-bit using the UD-IQ4_XS scheme. The model is split across two GGUF shards:
+The `llama-server` instance loads **Qwen4-35B-A3B-UD-IQ4_XS**, a 35-billion-parameter model quantized to 4-bit using the UD-IQ4_XS method. The model is split across two GGUF shards:
 
 - `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 - `Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf`
 
-Stored at `/opt/models/UD-IQ4_XS/`, the server binary lives at `/opt/llama.cpp/build/bin/llama-server`. Context window is set to **65,536 tokens**, enabling deep multi-step reasoning. The server binds to `0.0.0.0:8080` for network-wide access.
+Model path: `/opt/models/UD-IQ4_XS/`
+
+Binary path: `/opt/llama.cpp/build/bin/llama-server`
+
+Context window: **65,536 tokens** — enabling deep multi-step reasoning and long-document analysis.
 
 ### Power & Performance Tuning
 
-The node runs at **MAXN power mode** (mode 0) with clocks locked to maximum via `jetson_clocks`. This is enforced at two levels:
+The node is locked to maximum performance via two mechanisms:
 
-1. **Boot-time systemd unit** (`jetson-clocks.service`) — a oneshot service that runs `/usr/bin/jetson_clocks` after `multi-user.target`, ensuring clocks are locked on every boot.
-2. **Ansible playbook** (`tune-agx-architect.yml`) — re-applies `nvpmodel -m 0` and `jetson_clocks` during tuning runs, guaranteeing consistent performance even after manual intervention.
+1. **`nvpmodel -m 0`** — sets the Jetson power mode to MAXN (maximum performance, all CPU cores and GPU clocks unlocked).
+2. **`jetson_clocks`** — locks CPU, GPU, and memory clocks at their maximum frequencies, preventing dynamic downclocking.
 
-### CUDA Environment
+Both are applied at boot via a dedicated `jetson-clocks.service` systemd unit (oneshot, `RemainAfterExit=yes`, `WantedBy=multi-user.target`).
 
-CUDA paths are configured via `/etc/profile.d/cuda.sh`, which exports:
+### Network Configuration
 
-- `PATH` — includes `/usr/local/cuda/bin`
-- `LD_LIBRARY_PATH` — includes `/usr/local/cuda/lib64`
-
-This ensures all user sessions and services can locate CUDA binaries and shared libraries without manual setup.
+The Ethernet interface (`eno1`) is configured via NetworkManager (`nmcli`) with DHCP (`method4: auto`). The connection name is **"Wired connection 1"**, set up for a Pi-hole DHCP reservation so the node receives a stable IP address.
 
 ---
 
 ## Deployment & Wiring
 
-### Network Configuration
-
-The node's Ethernet interface (`eno1`) is managed via **NetworkManager** under the connection profile "Wired connection 1". It uses DHCP (`method4: auto`) with a **Pi-hole DHCP reservation** ensuring a stable IP assignment. The Ansible playbook configures this via `community.general.nmcli` and reloads the connection if changes are detected.
-
-### Service User
-
-All services run under the `maynard` user account, which has passwordless sudo configured via `/etc/sudoers.d/maynard`.
-
 ### Ansible Playbooks
 
-Two playbooks manage this node:
+Two playbooks manage `agx-orin`:
 
 | Playbook | Purpose |
 |---|---|
-| `setup-agx-orin.yml` | Baseline: sudo, network, apt, CUDA, power, Docker |
-| `tune-agx-architect.yml` | Power lock, llama-server systemd unit deploy |
+| `setup-agx-orin.yml` | Baseline node provisioning |
+| `tune-agx-architect.yml` | Inference tuning & llama-server deploy |
 
-**`setup-agx-orin.yml`** performs initial provisioning:
+#### `setup-agx-orin.yml` — Baseline Configuration
 
-- Configures passwordless sudo for `maynard`
-- Sets up DHCP-based Ethernet on `eno1`
-- Updates apt cache and applies safe upgrades
-- Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
-- Deploys CUDA environment variables
-- Sets MAXN power mode and creates the `jetson-clocks.service` boot unit
-- Ensures Docker is started and enabled
+This playbook performs initial node setup:
 
-**`tune-agx-architect.yml`** handles inference tuning:
+1. **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
+2. **Ethernet DHCP** configuration on `eno1` (Wired connection 1)
+3. **System updates** — apt cache refresh + safe upgrades
+4. **Package installs** — `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`
+5. **CUDA environment** — `/etc/profile.d/cuda.sh` sets `PATH` and `LD_LIBRARY_PATH` for `/usr/local/cuda`
+6. **Power mode** — `nvpmodel -m 0` (MAXN)
+7. **Clock locking** — deploys and enables `jetson-clocks.service`
+8. **Docker** — ensures Docker daemon is started and enabled
 
-- Locks power mode and clocks (`nvpmodel -m 0`, `jetson_clocks`)
-- Deploys the `llama-server.service` systemd unit with the Architect role configuration (Qwen4-35B, 65536 context, bind `0.0.0.0:8080`)
+#### `tune-agx-architect.yml` — Architect Role Tuning
+
+This playbook configures `llama-server` for the tier-2 deep strategist role:
+
+1. **Power lock** — re-applies `nvpmodel -m 0` and `jetson_clocks`
+2. **Systemd unit deploy** — writes `/etc/systemd/system/llama-server.service` with:
+   - Description: `llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)`
+   - Binds to `0.0.0.0:8080`
+   - Context size: `65536`
+   - Model: first shard of Qwen4-35B-A3B-UD-IQ4_XS
+   - Runs as user `maynard`
+   - `After=network.target`
 
 ### Port Map
 
@@ -112,11 +116,11 @@ Two playbooks manage this node:
 |---|---|---|
 | 8080 | llama-server (LLM inference) | HTTP |
 | 8002 | raphael-rag (RAG API) | HTTP |
-| 6333 | qdrant (vector DB) | HTTP/gRPC |
+| 6333 | qdrant (vector store) | HTTP/gRPC |
 
 ### Drift & Recovery
 
-Since `profile_infra.yaml` reports the node as **unreachable** with `drift: present`, the defined state (all three services enabled, Qwen4-35B loaded) represents the authoritative intent. When the node comes back online, discovery should confirm alignment. If services are not running, re-running `tune-agx-architect.yml` will redeploy the systemd unit and restore the inference configuration.
+The node currently reports `drift: present` with `detected: unreachable`. This means discovery cannot confirm the defined services are running. The defined state (`active`) remains the authoritative intent. Once the node is back online, re-running discovery should reconcile detected state with defined state and clear drift.
 
 ---
 
@@ -124,13 +128,14 @@ Since `profile_infra.yaml` reports the node as **unreachable** with `drift: pres
 
 | Term | Definition |
 |---|---|
-| **AGX** | NVIDIA's product line name for its high-performance embedded Jetson modules (Advanced GPU eXperience) |
-| **ARM64 / aarch64** | 64-bit ARM processor architecture; the instruction set used by the Jetson's CPU |
+| **AGX** | NVIDIA's product line name for its high-performance embedded Jetson modules (e.g., Jetson AGX Orin) |
 | **CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU acceleration |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network |
-| **GGUF** | GPT-Generated Unified Format — a file format for storing quantized language models used by llama.cpp |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math workloads like AI inference |
-| **gRPC** | Google Remote Procedure Call — a high-performance RPC framework; Qdrant exposes
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to network devices |
+| **GGUF** | A binary file format for storing large language models, optimized for use with llama.cpp |
+| **GPU** | Graphics Processing Unit — a specialized processor excelling at parallel math workloads |
+| **LD_LIBRARY_PATH** | Environment variable telling the Linux dynamic linker where to find shared libraries |
+| **LLM** | Large Language Model — a neural network trained on text, capable of generation and reasoning |
+| **MAXN** | Maximum Power Now — the highest performance power mode on Jetson devices (`nvp
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 06:14 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 06:59 PM EST.*
