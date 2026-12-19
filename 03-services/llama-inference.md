@@ -27,51 +27,37 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 | Priority | Rule | Result |
 |----------|------|--------|
-| 1 | `@router` or `@3b` mention | `CHAT` |
-| 2 | `@14b` or `@tactician` mention | `CODE` |
-| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
-| 4 | Strategy keywords (architect, refactor, ansible, etc.) | `STRATEGY` |
-| 5 | ≤4 words with no known targets | `CHAT` |
-| 6 | Tool keywords (status, deploy, git, etc.) | `CODE` |
-| 7 | Fallback: 3B model classification call | Model decides |
-| 8 | Default fallback | `CODE` |
+| 1 | `@`-mention match | Direct tier |
+| 2 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 3 | ≤4 words, no known targets | `CHAT` |
+| 4 | Tool keywords (status, deploy, git…) | `CODE` |
+| 5 | 3B model fallback call | Model decides |
+| 6 | Default fallback | `CODE` |
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment Variables
+### Model Paths & Environment
 
-All model identifiers and endpoints are managed through `config.py` with `.env` overrides:
+All model identifiers and endpoints are centralized in `config.py` and overridable via `.env`:
 
-| Variable | Default Value |
-|----------|---------------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
-| `Z170N_LLM_URL` | `http://z170n.home` |
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model alias |
+| `ORIN_MODEL` | `…/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 endpoint |
 
-Additional service endpoints on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). On `agx-orin`, the RAG service runs on `:8002` and a vision model (on-demand) on `:8082`.
+Additional services on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper (`:8003`). On `agx-orin`: RAG (`:8002`), Qdrant vector DB (`:6333`), and an on-demand vision model (`:8082`).
 
-### Hardware Profiles
+### Tier-1 systemd Unit (Z170N)
 
-| Host | CPU / SoC | GPU / Accelerator |
-|------|-----------|-------------------|
-| `orin-nano` | ARM (Jetson Nano class) | Integrated |
-| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | NVIDIA GTX 1080 Ti (11 GB) |
-| `agx-orin` | NVIDIA Jetson AGX Orin (aarch64) | Orin nvgpu (32 GB unified) |
-
-### Extra LLM Nodes
-
-The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference backends without code changes.
-
-## 3. Deployment & Wiring
-
-### systemd Service (Tier-1: Z170N)
-
-The `llama-server` on `maynard-Z170N-Gaming-5` is managed via a systemd unit deployed by the `tune-z170n-coder.yml` Ansible playbook. Key flags:
+The `llama-server` service on the 1080 Ti host is managed via Ansible playbook `tune-z170n-coder.yml`:
 
 ```ini
+[Service]
+Type=simple
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -89,26 +75,39 @@ Restart=always
 RestartSec=5
 ```
 
-Notable settings:
-- **`--n-gpu-layers 99`**: Offloads all layers to GPU (1080 Ti has 11 GB VRAM).
-- **`--cache-type-k q8_0` / `--cache-type-v q8_0`**: Quantized KV cache to fit within VRAM at larger context sizes.
-- **`-fa on`**: Enables Flash Attention for faster inference.
-- **`--parallel 1`**: Single concurrent request to avoid VRAM contention.
-- **`Restart=always` / `RestartSec=5`**: Auto-recovery on crash.
+Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `--cache-type-k/v q8_0` uses 8-bit quantized KV cache to fit within 11 GB VRAM, `-fa on` enables Flash Attention, and `--parallel 1` limits concurrent sequences.
 
-The playbook uses a handler (`Restart llama-server`) that triggers `daemon_reload` and service restart on config changes.
+### Tier-2 (AGX Orin)
 
-### Port Map
+The AGX Orin runs `Qwen4-35B-A3B-UD-IQ4_XS` (a Mixture-of-Experts model with 3B active parameters) on 32 GB unified RAM. It serves on port `8080` with a 24,576-token context window and `q8_0` KV cache. The profile confirms the model is loaded and active.
+
+## 3. Deployment & Wiring
+
+### Ports & Endpoints
 
 | Host | Port | Service |
 |------|------|---------|
 | `orin-nano` | `8085` | Triage router |
 | `orin-nano` | `8001` | STT (speech-to-text) |
 | `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper |
 | `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
 | `agx-orin` | `8080` | Tier-2 llama-server |
-| `agx-orin` | `8082` | Vision model (on-demand)
+| `agx-orin` | `8082` | Vision model (on-demand) |
+| `agx-orin` | `8002` | Raphael RAG |
+| `agx-orin` | `6333` | Qdrant vector DB |
+
+### Ansible Playbooks
+
+- **`z170n.yml`** — Deploys and configures the Tier-1 `llama-server` systemd unit on the Z170N host.
+- **`tune-z170n-coder.yml`** — Manages the coder-specific unit with full flag configuration and a `Restart llama-server` handler that triggers `daemon_reload` + `state: restarted`.
+
+### Service Management
+
+All `llama-server` instances run as systemd services (`llama-server.service`) with `Restart=always` and `RestartSec=5`. The `profile_infra.yaml` tracks defined vs. detected state per node, flagging drift (e.g., `agx-orin` currently shows `drift: present` with status `unreachable`).
+
+### Caller Integration
+
+Clients reference backends via `config.py` URLs. The `EXTRA_LLM_NODES`
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 03:54 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 04:39 AM EST.*
