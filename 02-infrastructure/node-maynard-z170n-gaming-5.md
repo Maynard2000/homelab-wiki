@@ -41,12 +41,12 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 |----------|-------|
 | Service name | `llama-server` |
 | Port | 8080 |
-| Unit | Templated via inventory |
+| Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
 | State (defined) | enabled |
 | State (detected) | running |
-| Model loaded | `qwen2.5-coder-7b` |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated port and unit name in `profile_infra.yaml`, while discovery confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded. The loaded model is recorded in the status block as `:8080 -> qwen2.5-coder-7b`.
+The service is defined with a templated unit name and port, resolved at deploy time from the inventory. Detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
 ### Role Assignments
 
@@ -56,7 +56,7 @@ The service is defined with a templated port and unit name in `profile_infra.yam
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is listed under future and is excluded from drift calculations per the schema's state semantics.
+Defined and detected roles are in full alignment. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
@@ -64,56 +64,56 @@ Defined and detected roles are in full alignment—no role drift exists. The `co
 |-------|-------|
 | Defined status | active |
 | Detected status | active |
-| Future status | active |
-| Drift | **none** |
+| Drift | none |
+| Loaded models | `:8080 → qwen2.5-coder-7b` |
 
-This node is fully converged. The operator's intent matches observed reality with no discrepancies.
+Zero drift means the node's observed state matches operator intent exactly. No reconciliation is needed.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Access
 
-The node is reachable at `192.168.1.103` on the homelab LAN. SSH port and FQDN are resolved from `inventory.json` at runtime via template variables. The `llama-server` API is exposed on port **8080**, making it available to other homelab services and clients for inference requests.
+| Endpoint | Value |
+|----------|-------|
+| IP address | 192.168.1.103 |
+| SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
+| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
+| LLM API port | 8080 |
 
-### Systemd Service
+All endpoint values are templated from `inventory.json`, keeping the profile declarative and environment-agnostic.
 
-The service unit name is templated (`${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`), meaning the actual systemd unit file name is resolved from inventory at provisioning time. The service is set to **enabled** state, ensuring it starts on boot. The init system for this node is also templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`, indicating the node uses a discoverable init system (likely systemd given the unit-based service definition).
+### Systemd Unit
 
-### Hardware Inventory File
+The `llama-server` service runs as a systemd unit (the node's init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, meaning it starts automatically on boot. The unit name itself is templated, allowing flexibility across environments without modifying the profile.
 
-A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system details—board vendor, BIOS version, memory slot population, DIMM part numbers, and speeds—providing a hardware-level source of truth separate from the service-level declarations in `profile_infra.yaml`.
+### Hardware Detail File
+
+A dedicated hardware YAML exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, DIMM slot population, and part numbers—providing a hardware inventory layer separate from the service/role definitions in `profile_infra.yaml`.
+
+### Inventory Snapshot
+
+The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All `${INVENTORY.*}` references resolve against this snapshot, ensuring consistent state across deployments.
 
 ### Docker Status
 
-Docker availability is templated via `${INVENTORY.maynard-Z170N-Gaming-5.docker}`. The node's role as `bare-metal-inference` suggests it runs inference workloads directly on hardware without containerization, though the Docker flag is tracked for completeness.
-
-### Integration Points
-
-- **Model serving**: `llama-server` on port 8080 serves `qwen2.5-coder-7b` for code-focused inference.
-- **GPU acceleration**: The GTX 1080 Ti provides CUDA-accelerated inference for the loaded model.
-- **Inventory resolution**: All templated values resolve from `~/homelab-iac/inventory.json` at playbook execution time.
-- **Drift detection**: Automated discovery compares defined vs. detected state; this node currently reports zero drift.
+Docker availability on this node is declared via `${INVENTORY.maynard-Z170N-Gaming-5.docker}`. The node's role as `bare-metal-inference` indicates it runs workloads directly on hardware rather than in containers, though Docker may still be present for auxiliary tooling.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a specific host (e.g., `maynard.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel workloads like ML inference. |
-| **CUDA** | Compute Unified Device Architecture — NVIDIA's platform and programming model for GPU-accelerated computing. |
-| **DDR4** | Double Data Rate 4 — the fourth generation of synchronous dynamic random-access memory. |
-| **DIMM** | Dual In-line Memory Module — the physical form factor of RAM sticks inserted into motherboard slots. |
-| **MT/s** | Mega Transfers per second — a measure of memory bandwidth; higher values mean faster data throughput. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **LLM** | Large Language Model — an AI model trained on vast text data to generate and complete language. |
-| **Drift** | The difference between defined (intended) configuration and detected (actual) state on a node. |
-| **Systemd** | The init system and service manager used by most modern Linux distributions; manages unit files. |
-| **Bare-metal** | Running software directly on physical hardware without a hypervisor or container layer. |
+| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot before the OS loads. |
+| **DDR4** | Double Data Rate 4 — a generation of SDRAM offering higher bandwidth than DDR3. |
+| **DIMM** | Dual In-line Memory Module — the physical stick of RAM inserted into a motherboard slot. |
+| **Drift** | The difference between *defined* (intended) state and *detected* (actual) state. Zero drift = perfect alignment. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.homelab.local`). |
+| **GPU** | Graphics Processing Unit — a processor optimized for parallel workloads like AI inference. |
+| **IaC** | Infrastructure as Code — managing systems through declarative config files rather than manual setup. |
+| **LLM** | Large Language Model — an AI model trained on text to generate, complete, and reason about language. |
+| **MT/s** | Mega Transfers per second — the effective data rate of a memory module. |
+| **systemd** | The init system and service manager used by most modern Linux distributions. |
 | **Tier-1-fast-tactician** | A homelab role designation for a node optimized for fast, low-latency inference responses. |
-| **Code-scout** | A planned future role for automated code review or scouting workflows on this node. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files. |
-| **YAML** | YAML Ain't Markup Language — a human-readable data serialization format commonly used for configuration files. |
-| **BIOS** | Basic Input/Output System — firmware used to perform hardware initialization during the boot process. |
+| **YAML** | YAML Ain't Markup Language — a human-readable data serialization format used for configuration files. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 02:35 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 03:20 PM EST.*
