@@ -21,71 +21,76 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`. Environment-specific overrides are loaded from a `.env` file in the same directory via `python-dotenv`. Key configuration variables:
+All model paths, host addresses, and service URLs are centralized in `lab-runner/config.py`. Environment variables (loaded from `.env`) override defaults, making the system portable across environments.
+
+### Key Configuration Variables
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ORIN_NANO_MODEL` | Qwen2.5-3B-Instruct-Q4_K_M.gguf | Tier-0 model path |
-| `Z170N_MODEL` | qwen2.5-coder-7b | Tier-1 model ID |
-| `ORIN_MODEL` | Qwen4-35B-A3B-UD-IQ4_XS (GGUF) | Tier-2 model path |
-| `ROUTER_URL` | `orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `z170n.home` | Tier-1 inference endpoint |
-| `ORIN_LLM_URL` | `agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `RAG_URL` | `agx-orin.home:8002` | RAG retrieval endpoint |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
+| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` (2-part GGUF) | Tier-2 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, with services for `qdrant` (port 6333), `raphael-rag` (port 8002), and `llama-server` (port 8080). The `maynard-Z170N-Gaming-5` is defined as `tier-1-fast-tactician` with a single `llama-server` service.
+The `get_extra_llm_nodes()` function allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` JSON environment variable, enabling horizontal scaling without code changes.
 
-An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional inference backends, each with an `id` and `url`, allowing dynamic scaling without config changes.
+### Infrastructure Profile (`profile_infra.yaml`)
+
+The IaC profile declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, with three enabled services (Qdrant, raphael-rag, llama-server). The profile tracks drift between defined intent and detected reality — currently `agx-orin` shows drift (defined: active, detected: unreachable).
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Service Ports
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `orin-nano` (`192.168.1.41`) | llama-server (Tier-0) | 8085 | systemd |
-| `orin-nano` | STT (speech-to-text) | 8001 | systemd |
-| `orin-nano` | TTS (text-to-speech) | 8880 | systemd |
-| `orin-nano` | mapper | 8003 | systemd |
-| `maynard-Z170N` (`192.168.1.40`) | llama-server (Tier-1) | 8080 | systemd |
-| `agx-orin` (`192.168.1.42`) | llama-server (Tier-2) | 8080 | `llama-server.service` |
-| `agx-orin` | Qdrant vector DB | 6333 | `qdrant.service` |
+| `agx-orin` | llama-server | 8080 | `llama-server.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
+| `orin-nano` | Router (Tier-0) | 8085 | — |
+| `orin-nano` | STT | 8001 | — |
+| `orin-nano` | TTS | 8880 | — |
+| `orin-nano` | Mapper | 8003 | — |
+| `maynard-Z170N-Gaming-5` | llama-server | 8080 | `llama-server.service` |
 
-All inference backends expose an OpenAI-compatible `/v1/chat/completions` API, allowing `lab-runner` to treat them interchangeably.
+### Systemd Units
 
-### Systemd & IaC
-
-Each GPU node runs its inference server as a **systemd service** (`llama-server.service`), enabled at boot. The `profile_infra.yaml` tracks three states per node:
-
-- **Defined**: operator-authored intent (authoritative).
-- **Detected**: machine-observed reality (read-only, refreshed by discovery).
-- **Future**: planned work, excluded from drift calculations.
-
-Drift is flagged when `defined` and `detected` diverge. For example, `agx-orin` currently shows `drift: present` with `detected: unreachable` (last seen 2026-12-11), while `maynard-Z170N-Gaming-5` shows `drift: none` with its Tier-1 model confirmed running on port 8080.
+All GPU nodes use **systemd** as their init system. Inference backends run as dedicated systemd services (`llama-server.service`) that load their respective GGUF models at boot. The `profile_infra.yaml` declares these units with `state: enabled`, ensuring they start on boot and restart on failure.
 
 ### Request Flow
 
-1. A prompt arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates whether Tier-0 suffices.
-3. `router_triage.py` classifies complexity and selects the target tier.
-4. `history_budget.py` allocates context window space.
-5. The request is forwarded to the chosen backend's `/v1` endpoint.
-6. For knowledge-heavy prompts, `raphael-rag` on `agx-orin` retrieves context from Qdrant before inference.
+1. A request arrives at `lab-runner` on `ai-master`.
+2. `capability_gate.py` evaluates complexity — simple queries stay at Tier-0.
+3. `router_triage.py` classifies the prompt and selects the target tier.
+4. `history_budget.py` allocates context window space to avoid truncation.
+5. The request is dispatched to the appropriate `llama-server` endpoint.
+6. For knowledge-intensive queries, `raphael-rag` retrieves context from Qdrant before inference.
+
+### Node Hardware Summary
+
+| Node | Hardware | RAM | GPU |
+|------|----------|-----|-----|
+| `ai-master` (`192.168.1.20`) | Intel i5-8500T | 15 GB | None |
+| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin (nvgpu) |
+| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | Intel i7-6700K | 15.1 GB | GTX 1080 Ti |
+| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin (nvgpu) |
+
+The Jetson nodes use **unified memory** (CPU and GPU share the same RAM pool), which is why `agx-orin`'s 30 GB can serve a 35B-parameter model at IQ4_XS quantization. The GTX 1080 Ti has 11 GB dedicated VRAM, constraining it to 7B-class models. `ai-master` has no GPU and serves exclusively as the control plane.
+
+### Drift & Future Plans
+
+Per `profile_infra.yaml`, `agx-orin` currently shows **drift** (defined as active, detected as unreachable). Future roles planned include `vision-inference` and `ml-offload` on `agx-orin`, and `code-scout` on `maynard-Z170N-Gaming-5`. The `orin-nano` is registered and active, serving as the Tier-0 workhorse with additional auxiliary services (STT, TTS, Mapper).
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video RAM — memory on a GPU chip. The primary bottleneck for model size. |
-| **GGUF** | A quantized model file format used by llama.cpp / llama-server. |
-| **Qdrant** | An open-source vector database used for semantic search and RAG retrieval. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents before inference to ground responses. |
-| **IaC** | Infrastructure as Code — declaring server state in version-controlled files (e.g., YAML). |
-| **Drift** | Mismatch between declared (defined) state and observed (detected) state on a node. |
-| **Triage** | Quickly classifying a request's complexity to decide which tier should handle it. |
-| **STT / TTS** | Speech-to-Text / Text-to-Speech — audio I/O services running on `orin-nano`. |
-| **Unified Memory** |
+| Term | Meaning |
+|------|---------|
+| **VRAM** | Video RAM — dedicated memory on a GPU. In unified-memory systems
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 11:58 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 12:43 PM EST.*
