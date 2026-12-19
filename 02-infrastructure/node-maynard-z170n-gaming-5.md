@@ -39,14 +39,14 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 
 | Property | Value |
 |----------|-------|
-| Service name | `llama-server` |
+| Service name | llama-server |
 | Port | 8080 |
-| Unit file | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
+| Unit | `${INVENTORY...services.llm.unit}` |
 | State (defined) | enabled |
 | State (detected) | running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Loaded model | qwen2.5-coder-7b |
 
-The service is defined as a systemd unit (templated via inventory) and is set to `enabled`, meaning it starts on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
+The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
 
 ### Role Assignments
 
@@ -56,58 +56,54 @@ The service is defined as a systemd unit (templated via inventory) and is set to
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles match perfectly, contributing to the **zero drift** status. The `code-scout` role is future-only and excluded from drift calculations per the schema's `state_semantics`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the schema's `state_semantics`.
 
 ### Drift Status
 
-| Field | Value |
-|-------|-------|
-| Defined | active |
-| Detected | active |
-| Future | active |
-| Drift | none |
+The node reports **zero drift**:
 
-The node is fully converged—no configuration gaps between intent and reality.
+- **Defined status:** active
+- **Detected status:** active
+- **Future status:** active
+- **Drift:** none
+
+This means the machine's observed state matches the operator-authored intent exactly. No reconciliation is needed.
+
+### Hardware Detail File
+
+A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, memory slot population, DIMM part numbers—discovered via hardware probing. It serves as the ground truth for physical inventory and feeds into the templated `memory_gb` and other fields in `profile_infra.yaml`.
 
 ## Deployment & Wiring
 
 ### Network & Access
 
-- **IP Address:** 192.168.1.103
-- **SSH Port:** Templated via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
-- **FQDN:** Templated via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
-- **LLM API Endpoint:** `192.168.1.103:8080`
+| Attribute | Value |
+|-----------|-------|
+| IP Address | 192.168.1.103 |
+| SSH Port | `${INVENTORY...ssh_port}` |
+| FQDN | `${INVENTORY...fqdn}` |
+| LLM API Port | 8080 |
 
-### Service Management
+The node is reachable on the local network at `192.168.1.103`. SSH access is configured via the inventory-defined port. The `llama-server` API is exposed on port 8080 for inference requests.
 
-The `llama-server` runs as a systemd service. The unit file path is resolved from inventory at deploy time. To manage:
+### Systemd Unit
 
-```bash
-# Check status
-systemctl status <llm-unit>
+The service runs as a systemd unit (templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`). The node's init system is declared in inventory and confirmed as the active init. The unit is set to `enabled`, ensuring the inference server starts automatically on boot without manual intervention.
 
-# Restart service
-systemctl restart <llm-unit>
+### IaC Integration
 
-# View logs
-journalctl -u <llm-unit> -f
-```
+The node participates in the homelab's Infrastructure-as-Code pipeline:
 
-### Infrastructure-as-Code Flow
+1. **Inventory source:** `~/homelab-iac/inventory.json` provides all templated values (IP, RAM, OS, ports, units).
+2. **Profile declaration:** `profile_infra.yaml` defines intent—roles, services, expected state.
+3. **Hardware probe:** `hardware/maynard-z170n-gaming-5.yaml` captures physical specs.
+4. **Discovery:** Automated detection refreshes the `detected` fields, comparing against `defined` to calculate drift.
 
-1. **Inventory source:** `~/homelab-iac/inventory.json` holds node-specific values (IP, RAM, OS, ports, units).
-2. **Profile declaration:** `profile_infra.yaml` references inventory via `${INVENTORY.*}` templates.
-3. **Hardware facts:** `homelab-iac/hardware/maynard-z170n-gaming-5.yaml` stores discovered hardware details (DIMM layout, BIOS version, board vendor).
-4. **Discovery refresh:** The `detected` fields are machine-observed and read-only, refreshed by automated discovery runs.
-
-### GPU Considerations
-
-The GTX 1080 Ti (Pascal architecture, 11 GB VRAM) is the sole accelerator. This constrains model size to approximately 7B parameters at Q4 quantization—consistent with the currently loaded `qwen2.5-coder-7b`. The node's tier-1 designation reflects its role as the fastest available inference endpoint for latency-sensitive tasks within the homelab.
+The inventory snapshot date is `2026-12-03T13:50:21Z`, indicating the last full reconciliation pass.
 
 ### Expansion Path
 
-- **RAM:** Two empty DIMM slots available (up to 64 GB total). Adding modules would benefit CPU-side inference or larger context windows.
-- **Future role:** The `code-scout` designation implies potential additional services (e.g., static analysis, code review pipelines) that may require new systemd units or Docker containers.
+With two empty DIMM slots and a 64 GB maximum capacity, the node can be upgraded to 32 GB or 64 GB by populating ChannelA-DIMM1 and ChannelB-DIMM1. This would enable serving larger models or running multiple models concurrently. The GTX 1080 Ti (11 GB VRAM) currently constrains model size to the 7B parameter class; larger models would require CPU offloading or a GPU upgrade.
 
 ---
 
@@ -115,19 +111,20 @@ The GTX 1080 Ti (Pascal architecture, 11 GB VRAM) is the sole accelerator. This 
 
 | Term | Definition |
 |------|------------|
-| **FQDN** | Fully Qualified Domain Name—the complete domain address of a host (e.g., `maynard.homelab.local`) |
-| **IaC** | Infrastructure as Code—managing servers via declarative config files rather than manual setup |
-| **LLM** | Large Language Model—AI model trained on text to generate/comprehend language |
-| **MT/s** | Mega Transfers per second—memory bandwidth speed metric |
-| **RAM** | Random Access Memory—volatile working memory for running processes |
-| **SSH** | Secure Shell—encrypted protocol for remote terminal access |
-| **systemd** | Linux init system and service manager; handles starting/stopping daemons |
-| **VRAM** | Video RAM—dedicated memory on a GPU, critical for model loading |
-| **Drift** | Discrepancy between declared intent (`defined`) and observed reality (`detected`) |
-| **Tier-1-fast-tactician** | Homelab role label: fastest inference node for quick, tactical responses |
-| **Bare-metal** | Running directly on hardware without a hypervisor or VM layer |
-| **Zero drift** | Perfect alignment between what's declared and what's actually running |
-| **Q4 quantization** | 4-bit weight compression reducing model size/VRAM needs at slight quality cost |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM — current mainstream RAM standard |
+| **MT/s** | Mega Transfers per second — memory speed metric |
+| **VRAM** | Video RAM — memory on a GPU, critical for model loading |
+| **LLM** | Large Language Model — AI model that generates text/code |
+| **API** | Application Programming Interface — how other services call this node |
+| **Drift** | Mismatch between defined intent and detected reality on a node |
+| **Systemd** | Linux init system and service manager |
+| **Bare-metal** | Running directly on hardware without a hypervisor or VM |
+| **Tier-1-fast-tactician** | Homelab role: low-latency, quick-response inference node |
+| **Code-scout** | Planned role: automated code review/scouting agent |
+| **Schema version** | Version tag on the profile format ensuring backward-compatible parsing |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 12:21 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 01:06 PM EST.*
