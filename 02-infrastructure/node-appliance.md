@@ -31,26 +31,27 @@ The `appliance.yml` Ansible playbook provisions the node using `community.genera
 | Category | Packages |
 |---|---|
 | Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
-| Security | `openssl`, `sudo` |
 | Storage & FS | `dosfstools`, `e2fsprogs` |
-| Dev & Tooling | `bash`, `curl`, `git`, `python3`, `py3-pip`, `py3-virtualenv` |
+| Python tooling | `python3`, `py3-pip`, `py3-virtualenv` |
+| Security | `openssl`, `sudo` |
+| Utilities | `bash`, `curl`, `git` |
 
-### Sudoers Configuration
+### Sudo & Access Control
 
-The playbook enforces two sudo-related tasks:
+The playbook enforces two critical access-control tasks:
 
-1. **Sudoers include directive** — Ensures `/etc/sudoers` contains the line `#includedir /etc/sudoers.d`, validated with `visudo -cf`.
-2. **Passwordless sudo for `maynard` and `wheel`** — Writes `/etc/sudoers.d/wheel` (mode `0440`) granting `NOPASSWD: ALL` to both the `maynard` user and the `wheel` group. The `!requiretty` default is set to allow non-interactive sudo usage.
+1. **Sudoers include directive** — ensures `/etc/sudoers` contains `#includedir /etc/sudoers.d`, validated with `visudo -cf`.
+2. **Passwordless sudo** — writes `/etc/sudoers.d/wheel` granting `maynard` and the `wheel` group full `NOPASSWD: ALL` sudo access, with `!requiretty` to support non-interactive automation.
 
 ### OpenRC Services
 
-Because the node uses OpenRC instead of `systemd`, service management is handled via `ansible.builtin.service` with OpenRC semantics. The following services are enabled and started at boot:
+Because the node uses OpenRC instead of `systemd`, service management is handled via `ansible.builtin.service` (which maps to OpenRC on Alpine). The playbook enables and starts three essential services:
 
 | Service | Purpose |
 |---|---|
 | `sshd` | Remote SSH access |
-| `acpid` | ACPI event handling |
-| `syslog` | System logging |
+| `acpid` | ACPI event handling (power events) |
+| `syslog` | System logging daemon |
 
 ---
 
@@ -58,27 +59,34 @@ Because the node uses OpenRC instead of `systemd`, service management is handled
 
 ### Ansible Playbook
 
-The node is provisioned by `appliance.yml`, which targets `hosts: appliance` with `become: true`. The playbook executes in order:
+The node is provisioned by the `appliance.yml` playbook targeting `hosts: appliance` with `become: true`. The playbook executes in order:
 
-1. **Package installation** — `community.general.apk` installs all packages with `update_cache: true`.
-2. **Sudoers hardening** — Ensures the include directory exists and writes the wheel sudoers file.
-3. **Service enablement** — Loops over `sshd`, `acpid`, and `syslog` to enable and start each.
+1. **Package installation** — `community.general.apk` installs all baseline packages with `update_cache: true`.
+2. **Sudoers configuration** — `lineinfile` and `copy` modules configure sudo access.
+3. **Service enablement** — `ansible.builtin.service` enables and starts `sshd`, `acpid`, and `syslog`.
 
 ### Service Bringup
 
-Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new service deployments. The standard procedure applies:
+Per the Service Bringup SOP, `appliance` is a valid node selection for new services. The standard procedure applies:
 
-1. Select `appliance` based on service requirements.
+1. Select `appliance` from the inventory.
 2. Create the service directory (e.g., `/opt/<service>`).
-3. Deploy service files and configure OpenRC init scripts (not systemd units, unlike other cluster nodes).
+3. Deploy service files and configure OpenRC init scripts (not `systemd` units).
 
-### Port & Network Notes
+> **Note:** Because this node uses OpenRC, any new service deployed here requires an OpenRC init script in `/etc/init.d/` and must be enabled with `rc-update add <service> default` rather than a `systemd` unit file.
 
-No services are currently registered in the node profile with defined ports. When `dnsmasq` is activated, it will bind to standard DNS ports (53/UDP, 53/TCP). Port availability should be verified before enabling any new listeners, per the SOP pre-flight checklist.
+### Inventory & Drift Status
 
-### Drift & Status
+The node's YAML profile confirms:
 
-The node reports **zero drift**: defined, detected, and future states all align as `active`. No models are loaded. The node is healthy and ready for service assignment.
+- **Registered:** `true`
+- **Drift:** `none` — defined state matches detected state.
+- **Roles:** `diskless-alpine-node` (defined and detected), `seaweedfs-volume` (future, not yet active).
+- **Services:** No services are currently defined, detected, or planned in the profile.
+
+### Ports
+
+No service ports are currently registered in the node profile. `dnsmasq` (ports 53/67) and `iptables` are installed but not formally declared in the service registry.
 
 ---
 
@@ -86,20 +94,22 @@ The node reports **zero drift**: defined, detected, and future states all align 
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling |
-| **APK** | Alpine Package Keeper — the package manager used by Alpine Linux |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network |
-| **DNS** | Domain Name System — translates domain names to IP addresses |
-| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server |
-| **IPTABLES** | A user-space utility for configuring Linux kernel packet filtering rules |
-| **NOPASSWD** | A sudoers directive allowing a user to run commands without entering a password |
-| **OpenRC** | A dependency-based init system used by Alpine Linux, an alternative to systemd |
-| **SeaweedFS** | A distributed file system designed for handling large amounts of small files |
-| **SOP** | Standard Operating Procedure — a documented step-by-step process for routine operations |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access |
-| **Sudoers** | The configuration file(s) that define which users can run commands as superuser |
-| **Syslog** | The system logging facility that collects and stores log messages |
-| **Wheel group** | A Unix group traditionally granted administrative/superuser privileges |
+| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. |
+| **APK** | Alpine Package Keeper — the package manager used by Alpine Linux (equivalent to `apt` or `dnf`). |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
+| **DNS** | Domain Name System — translates domain names (e.g., `example.com`) to IP addresses. |
+| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server commonly used on small networks. |
+| **IaC** | Infrastructure as Code — managing systems through machine-readable configuration files rather than manual setup. |
+| **IPTables** | A user-space utility for configuring Linux kernel firewall rules (packet filtering, NAT). |
+| **NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and others, an alternative to `systemd`. |
+| **SeaweedFS** | A distributed file system designed for storing large amounts of small files with fast access. |
+| **SOP** | Standard Operating Procedure — a documented, repeatable process for completing a task. |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
+| **SSHD** | SSH Daemon — the background service that accepts incoming SSH connections. |
+| **Syslog** | The system logging service that collects and stores log messages from the OS and applications. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word (e.g., DNS, DHCP). |
+| **Wheel group** | A Unix group traditionally granted administrative/sudo privileges. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 05:43 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 06:27 PM EST.*
