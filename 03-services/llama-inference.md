@@ -25,38 +25,67 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 **Classification heuristics (in priority order):**
 
-| Priority | Rule | Result |
-|----------|------|--------|
-| 1 | `@router` or `@3b` mention | `CHAT` |
-| 2 | `@14b` or `@tactician` mention | `CODE` |
-| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
-| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
-| 5 | ≤4 words with no known target | `CHAT` |
-| 6 | Tool keywords (status, deploy, git…) | `CODE` |
-| 7 | Fallback: 3B model single-word classification | varies |
+| Rule | Result |
+|------|--------|
+| `@router`, `@3b` in prompt | `CHAT` |
+| `@14b`, `@tactician` in prompt | `CODE` |
+| `@32b`, `@35b`, `@strategist`, `@think`, or len ≥ 601 | `STRATEGY` |
+| Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| ≤ 4 words and no known targets | `CHAT` |
+| Tool keywords (status, deploy, git, gpu…) | `CODE` |
+| Fallback: 3B model single-word classification | varies |
+| Default on timeout/error | `CODE` |
+
+---
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment Variables
+### Service Configuration (`config.py`)
 
-All model identifiers and host URLs are centralised in `config.py` with `.env` overrides:
+All endpoint URLs and model paths are centralized in `config.py` with `.env` overrides:
 
-| Variable | Default Value |
-|----------|---------------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
-| `Z170N_LLM_URL` | `http://z170n.home` |
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 fast |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 deep |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model |
+| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
+| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
 
-Additional service endpoints (vision, STT, TTS, RAG) are also defined in `config.py` and resolve through the same `.env` mechanism. An `EXTRA_LLM_NODES` environment variable accepts a JSON array of `{id, url}` dicts for dynamically adding inference nodes without code changes.
+Model identifiers are also configurable:
 
-### Tier-1 systemd Unit (Z170N)
+- **Tier-0:** `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf`
+- **Tier-1:** `qwen2.5-coder-7b` (alias)
+- **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
-The `llama-server` on the GTX 1080 Ti host is managed via a systemd unit deployed by the `tune-z170n-coder.yml` Ansible playbook. Key flags:
+An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+
+### Hardware Profiles (`profile_infra.yaml`)
+
+The infrastructure profile declares each node's defined roles, services, and drift status:
+
+| Node | Hardware | Defined Role |
+|------|----------|--------------|
+| `agx-orin` | Jetson AGX Orin (aarch64, 32 GB) | tier-2-deep-strategist |
+| `maynard-Z170N-Gaming-5` | i7-6700K + GTX 1080 Ti (x86_64) | tier-1-fast-tactician |
+| `orin-nano` | Jetson Orin Nano (aarch64) | tier-0-router |
+
+Each node tracks `defined`, `detected`, and `future` states for drift detection. For example, `agx-orin` currently shows drift (`defined: active`, `detected: unreachable`).
+
+---
+
+## 3. Deployment & Wiring
+
+### systemd Service (Tier-1 Example)
+
+The Ansible playbook `tune-z170n-coder.yml` manages the Tier-1 `llama-server` unit:
 
 ```ini
+[Service]
+Type=simple
+User={{ service_user }}
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -74,22 +103,14 @@ Restart=always
 RestartSec=5
 ```
 
-Notable settings: `--n-gpu-layers 99` offloads all layers to the 1080 Ti's 11 GB VRAM; `--cache-type-k q8_0` and `--cache-type-v q8_0` use 8-bit quantised KV cache to maximise context within VRAM limits; `-fa on` enables Flash Attention for faster inference; `--parallel 1` restricts to a single concurrent request to avoid OOM on the 11 GB card.
+Key flags:
 
-### Tier-2 Services (AGX Orin)
-
-Per `profile_infra.yaml`, `agx-orin` runs:
-
-| Service | Port | Unit |
-|---------|------|------|
-| `llama-server` | `8080` | `llama-server.service` |
-| `qdrant` | `6333` | `qdrant.service` |
-| `raphael-rag` | `8002` | `raphael-rag.service` |
-| Vision (on-demand) | `8082` | socket-activated |
-
-The loaded model on `:8080` is `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B-parameter Mixture-of-Experts model with ~3B active parameters, quantised to IQ4_XS). The vision model (`Qwen2.5-VL-7B`) is socket-activated on `:8082` to conserve unified RAM when idle.
-
-## 3. Deployment & Wiring
+- `--n-gpu-layers 99`: offload all layers to GPU
+- `--ctx-size 24576`: 24K context window
+- `--cache-type-k/v q8_0`: quantized KV cache to save VRAM
+- `-fa on`: Flash Attention enabled
+- `--parallel 1`: single concurrent request
+- `--jinja` + `--chat-template-file`: Jinja2 chat template for correct token formatting
 
 ### Port Map
 
@@ -98,12 +119,9 @@ The loaded model on `:8080` is `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B-parameter Mixtur
 | `orin-nano` | `8085` | Triage router |
 | `orin-nano` | `8001` | STT (speech-to-text) |
 | `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper |
 | `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
 | `agx-orin` | `8080` | Tier-2 llama-server |
-| `agx-orin` | `8082` | Vision (on-demand) |
-| `agx-orin` | `8002` | RAG service |
-| `agx-orin` | `6333` | Qdrant vector DB |
+| `agx-orin` | `8082` | Vision model (on-demand
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 09:08 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 09:56 AM EST.*
