@@ -27,37 +27,37 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 | Priority | Rule | Result |
 |----------|------|--------|
-| 1 | `@`-mention match | Direct tier |
-| 2 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
-| 3 | ≤4 words, no known targets | `CHAT` |
-| 4 | Tool keywords (status, deploy, git…) | `CODE` |
-| 5 | 3B model fallback call | Model decides |
-| 6 | Default fallback | `CODE` |
+| 1 | `@router` or `@3b` mention | `CHAT` |
+| 2 | `@14b` or `@tactician` mention | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 5 | ≤4 words with no known targets | `CHAT` |
+| 6 | Tool keywords (status, deploy, git…) | `CODE` |
+| 7 | Fallback: 3B model classification call | Model decides |
+| 8 | Default on timeout/error | `CODE` |
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment
+### Model Paths & Environment Variables
 
-All model identifiers and endpoints are centralized in `config.py` and overridable via `.env`:
+All endpoints are configured via `config.py` with `.env` overrides:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 coder endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 strategist endpoint |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model (on-demand) |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model alias |
-| `ORIN_MODEL` | `…/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 model path |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 endpoint |
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/…gguf` | Tier-2 GGUF path |
 
-Additional services on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper (`:8003`). On `agx-orin`: RAG (`:8002`), Qdrant vector DB (`:6333`), and an on-demand vision model (`:8082`).
+Additional services on `orin-nano` include STT (port `8001`), TTS (port `8880`), and a mapper service (port `8003`). On `agx-orin`, Qdrant vector DB runs on port `6333` and the RAG service on port `8002`.
 
 ### Tier-1 systemd Unit (Z170N)
 
-The `llama-server` service on the 1080 Ti host is managed via Ansible playbook `tune-z170n-coder.yml`:
+The `llama-server` on the GTX 1080 Ti is managed by a systemd service deployed via Ansible (`tune-z170n-coder.yml`). Key flags:
 
 ```ini
-[Service]
-Type=simple
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -71,43 +71,38 @@ ExecStart={{ llama_bin }} \
   --cache-type-v q8_0 \
   -fa on \
   --alias qwen2.5-coder-14b
-Restart=always
-RestartSec=5
 ```
 
-Key flags: `--n-gpu-layers 99` offloads all layers to GPU, `--cache-type-k/v q8_0` uses 8-bit quantized KV cache to fit within 11 GB VRAM, `-fa on` enables Flash Attention, and `--parallel 1` limits concurrent sequences.
+Notable settings: `--n-gpu-layers 99` offloads all layers to the 1080 Ti's 11 GB VRAM, `q8_0` KV cache quantization reduces memory pressure, and `-fa on` enables Flash Attention for faster inference. The service uses `Restart=always` with a 5-second restart delay.
 
 ### Tier-2 (AGX Orin)
 
-The AGX Orin runs `Qwen4-35B-A3B-UD-IQ4_XS` (a Mixture-of-Experts model with 3B active parameters) on 32 GB unified RAM. It serves on port `8080` with a 24,576-token context window and `q8_0` KV cache. The profile confirms the model is loaded and active.
+The AGX Orin runs `Qwen4-35B-A3B-UD-IQ4_XS` (a 35B-parameter Mixture-of-Experts model with 3B active parameters) on its 32 GB unified RAM. It also hosts an on-demand `Qwen2.5-VL-7B` vision model on port `8082` via a systemd socket-activated unit.
 
 ## 3. Deployment & Wiring
 
-### Ports & Endpoints
+### Port Map
 
 | Host | Port | Service |
 |------|------|---------|
 | `orin-nano` | `8085` | Triage router |
 | `orin-nano` | `8001` | STT (speech-to-text) |
 | `orin-nano` | `8880` | TTS (text-to-speech) |
+| `orin-nano` | `8003` | Mapper service |
 | `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
 | `agx-orin` | `8080` | Tier-2 llama-server |
 | `agx-orin` | `8082` | Vision model (on-demand) |
-| `agx-orin` | `8002` | Raphael RAG |
 | `agx-orin` | `6333` | Qdrant vector DB |
+| `agx-orin` | `8002` | RAG service |
 
 ### Ansible Playbooks
 
-- **`z170n.yml`** — Deploys and configures the Tier-1 `llama-server` systemd unit on the Z170N host.
-- **`tune-z170n-coder.yml`** — Manages the coder-specific unit with full flag configuration and a `Restart llama-server` handler that triggers `daemon_reload` + `state: restarted`.
+- **`z170n.yml`** — Deploys and configures the Tier-1 `llama-server` systemd unit on `maynard-Z170N-Gaming-5`.
+- **`tune-z170n-coder.yml`** — Manages model parameters, GPU layer offloading, and KV cache settings. Includes a handler (`Restart llama-server`) that triggers `daemon_reload` and service restart on config changes.
 
 ### Service Management
 
-All `llama-server` instances run as systemd services (`llama-server.service`) with `Restart=always` and `RestartSec=5`. The `profile_infra.yaml` tracks defined vs. detected state per node, flagging drift (e.g., `agx-orin` currently shows `drift: present` with status `unreachable`).
-
-### Caller Integration
-
-Clients reference backends via `config.py` URLs. The `EXTRA_LLM_NODES`
+All `llama-server` instances run as systemd services (`llama-server.service`) with `WantedBy=multi
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 04:39 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 05:24 AM EST.*
