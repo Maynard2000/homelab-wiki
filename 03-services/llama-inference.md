@@ -23,64 +23,60 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-**Classification heuristics (in priority order):**
+**Classification heuristics in detail:**
 
-| Rule | Result |
-|------|--------|
-| `@router`, `@3b` in prompt | `CHAT` |
-| `@14b`, `@tactician` in prompt | `CODE` |
-| `@32b`, `@35b`, `@strategist`, `@think`, or len ≥ 601 | `STRATEGY` |
-| Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
-| ≤ 4 words and no known targets | `CHAT` |
-| Tool keywords (status, deploy, git, gpu…) | `CODE` |
-| Fallback: 3B model single-word classification | varies |
-| Default on timeout/error | `CODE` |
+- **`@`-mention overrides** — explicit user intent always wins. `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
+- **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
+- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `service` route to CODE.
+- **Short-prompt fallback** — prompts ≤4 words with no known target names default to CHAT.
+- **LLM fallback** — if all heuristics are inconclusive, the 3B model is queried with a strict one-word system prompt. On timeout or error, the router defaults to STRATEGY if strategy triggers are present, otherwise CODE.
 
----
+### Supporting Services
+
+Beyond the three inference tiers, `config.py` defines additional service endpoints that integrate with the pipeline:
+
+| Service | Host | Port | Purpose |
+|---------|------|------|---------|
+| Vision | `agx-orin` | `8082` | Qwen2.5-VL-7B (on-demand) |
+| STT | `orin-nano` | `8001` | Speech-to-text |
+| TTS | `orin-nano` | `8880` | Text-to-speech |
+| RAG | `agx-orin` | `8002` | Raphael RAG retrieval |
+| Mapper | `orin-nano` | `8003` | Infrastructure mapper |
 
 ## 2. Configuration & Components
 
-### Service Configuration (`config.py`)
+### Environment Variables (`config.py`)
 
-All endpoint URLs and model paths are centralized in `config.py` with `.env` overrides:
+All endpoints are configurable via environment variables with sensible defaults. Key variables:
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 fast |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 deep |
-| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model |
-| `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
-| `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
+| Variable | Default | Notes |
+|----------|---------|-------|
+| `LLM_HOST` | `127.0.0.1` | Primary LLM host |
+| `LLM_PORT` | `8080` | Primary LLM port |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 backend |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 backend |
+| `EXTRA_LLM_NODES` | *(empty)* | JSON array of additional nodes |
 
-Model identifiers are also configurable:
+The `EXTRA_LLM_NODES` variable accepts a JSON array of objects with `id` and `url` keys, parsed by `get_extra_llm_nodes()`, allowing dynamic addition of inference backends without code changes.
 
-- **Tier-0:** `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf`
-- **Tier-1:** `qwen2.5-coder-7b` (alias)
-- **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+### Model Paths
 
-An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+Each tier references a specific model identifier:
 
-### Hardware Profiles (`profile_infra.yaml`)
+- **Tier-0:** `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` (full path on `orin-nano`)
+- **Tier-1:** `qwen2.5-coder-7b` (alias reported by `llama-server` on Z170N)
+- **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (split GGUF on AGX Orin)
 
-The infrastructure profile declares each node's defined roles, services, and drift status:
+### Infrastructure Profile (`profile_infra.yaml`)
 
-| Node | Hardware | Defined Role |
-|------|----------|--------------|
-| `agx-orin` | Jetson AGX Orin (aarch64, 32 GB) | tier-2-deep-strategist |
-| `maynard-Z170N-Gaming-5` | i7-6700K + GTX 1080 Ti (x86_64) | tier-1-fast-tactician |
-| `orin-nano` | Jetson Orin Nano (aarch64) | tier-0-router |
-
-Each node tracks `defined`, `detected`, and `future` states for drift detection. For example, `agx-orin` currently shows drift (`defined: active`, `detected: unreachable`).
-
----
+The `profile_infra.yaml` file tracks each node's defined roles, services, and drift status. All three inference nodes are registered with their systemd units and ports. The profile distinguishes between **defined** (operator-authored intent), **detected** (machine-observed reality), and **future** (planned work) states, enabling drift detection across the fleet.
 
 ## 3. Deployment & Wiring
 
-### systemd Service (Tier-1 Example)
+### systemd Service (Z170N / Tier-1)
 
-The Ansible playbook `tune-z170n-coder.yml` manages the Tier-1 `llama-server` unit:
+The `tune-z170n-coder.yml` Ansible playbook deploys `llama-server` as a systemd service on the Z170N box. The unit file uses templated variables:
 
 ```ini
 [Service]
@@ -105,23 +101,11 @@ RestartSec=5
 
 Key flags:
 
-- `--n-gpu-layers 99`: offload all layers to GPU
-- `--ctx-size 24576`: 24K context window
-- `--cache-type-k/v q8_0`: quantized KV cache to save VRAM
-- `-fa on`: Flash Attention enabled
-- `--parallel 1`: single concurrent request
-- `--jinja` + `--chat-template-file`: Jinja2 chat template for correct token formatting
-
-### Port Map
-
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
-| `agx-orin` | `8080` | Tier-2 llama-server |
-| `agx-orin` | `8082` | Vision model (on-demand
+- **`--n-gpu-layers 99`** — offload all layers to GPU (GTX 1080 Ti, 11 GB VRAM).
+- **`--ctx-size`** — context window (24,576 tokens per homelab-iac README).
+- **`--cache-type-k q8_0` / `--cache-type-v q8_0`** — quantized KV cache to fit within VRAM.
+- **`-fa on`** — Flash Attention enabled for faster inference.
+- **
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 09:56 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 10:43 AM EST.*
