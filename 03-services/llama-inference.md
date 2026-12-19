@@ -23,64 +23,61 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-### Classification Heuristics
+**Classification heuristics (in priority order):**
 
-| Trigger Type | Examples | Result |
-|---|---|---|
-| `@`-mention | `@router`, `@3b` | `CHAT` |
-| `@`-mention | `@14b`, `@tactician` | `CODE` |
-| `@`-mention | `@32b`, `@35b`, `@strategist`, `@think` | `STRATEGY` |
-| Length ≥ 601 chars | Any long prompt | `STRATEGY` |
-| Strategy keywords | architect, refactor, surgery, multi-file, diagnose, root cause, ansible, playbook, systemd | `STRATEGY` |
-| Tool keywords | hardware, status, health, deploy, git, restart, service, gpu, log | `CODE` |
-| Short + no targets | ≤ 4 words, no known hostnames or file extensions | `CHAT` |
-| Fallback | 3B model single-word classification (2.5 s timeout) | `CHAT`/`CODE`/`STRATEGY` |
+| Priority | Rule | Result |
+|----------|------|--------|
+| 1 | `@router` or `@3b` mention | `CHAT` |
+| 2 | `@14b` or `@tactician` mention | `CODE` |
+| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
+| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
+| 5 | ≤4 words with no known target | `CHAT` |
+| 6 | Tool keywords (hardware, git, deploy…) | `CODE` |
+| 7 | Fallback: 3B model single-word classification | varies |
 
-If the 3B fallback times out or errors, the router defaults to `STRATEGY` if strategy keywords are present, otherwise `CODE`.
-
----
+If the 3B fallback times out or fails, the router defaults to `CODE` unless strategy triggers are present.
 
 ## 2. Configuration & Components
 
-### Model Paths & Aliases (from `config.py`)
+### Model Configuration (`config.py`)
 
-| Tier | Model Identifier | GGUF Path / Alias |
-|---|---|---|
-| Tier-0 | `qwen2.5-3b-instruct` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Tier-1 | `qwen2.5-coder-7b` | `qwen2.5-coder-7b` (alias) |
-| Tier-2 | `qwen4-35b-a3b-ud-iq4_xs` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-
-### Key Environment Variables
-
-All endpoints are configurable via `.env` or environment variables:
+All endpoints and model paths are driven by environment variables with sensible defaults:
 
 | Variable | Default | Purpose |
-|---|---|---|
+|----------|---------|---------|
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router endpoint |
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 deep strategist |
 | `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 fast tactician |
-| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | On-demand vision model |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model (on-demand) |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
 | `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
 | `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
 
-An `EXTRA_LLM_NODES` variable accepts a JSON array of additional `{id, url}` objects for dynamic node discovery.
+Model identifiers are also configurable:
 
-### Hardware Profiles (from `profile_infra.yaml`)
+- **Tier-0:** `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf`
+- **Tier-1:** `qwen2.5-coder-7b` (alias reported by the server)
+- **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
-| Host | CPU / SoC | GPU / Accelerator | RAM |
-|---|---|---|---|
-| `orin-nano` | ARM SoC | Integrated | Configured |
-| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | NVIDIA GTX 1080 Ti (11 GB) | Configured |
-| `agx-orin` | NVIDIA Jetson AGX Orin (aarch64) | Orin nvgpu | 32 GB unified |
+An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
 
----
+### Infrastructure Profile (`profile_infra.yaml`)
+
+The profile declares each node's defined roles, services, and drift status:
+
+| Node | Defined Role | Key Services |
+|------|-------------|--------------|
+| `agx-orin` | tier-2-deep-strategist | llama-server (`:8080`), raphael-rag (`:8002`), qdrant (`:6333`) |
+| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | llama-server (`:8080`) |
+| `orin-nano` | tier-0-router / edge gateway | router (`:8085`), STT (`:8001`), TTS (`:8880`) |
+
+The profile tracks `defined` (operator intent), `detected` (machine-observed), and `future` (planned) states, computing drift between them.
 
 ## 3. Deployment & Wiring
 
 ### systemd Service (Tier-1 Example)
 
-The `z170n.yml` Ansible playbook deploys `llama-server` as a systemd service. The unit template from `tune-z170n-coder.yml` shows the canonical configuration:
+The Ansible playbook `tune-z170n-coder.yml` deploys a systemd unit for the Z170N inference server:
 
 ```ini
 [Service]
@@ -101,19 +98,25 @@ ExecStart={{ llama_bin }} \
   --alias qwen2.5-coder-14b
 Restart=always
 RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
 ```
 
 Key flags explained:
 
-- **`--n-gpu-layers 99`**: Offload all layers to GPU (99 is effectively "all").
-- **`--ctx-size`**: Context window size (24,576 tokens per homelab-iac README).
-- **`--cache-type-k q8_0` / `--cache-type-v q8_0`**: Quantized KV cache to reduce VRAM usage.
-- **`-fa on`**: Enable Flash Attention for faster inference.
-- **`--parallel 1`**: Single concurrent request (avoids VRAM contention).
--
+- `--n-gpu-layers 99`: offload all layers to GPU (VRAM permitting).
+- `--ctx-size`: context window (24,576 tokens per homelab-iac README).
+- `--cache-type-k/v q8_0`: 8-bit quantized KV cache to reduce VRAM pressure.
+- `-fa on`: enables Flash Attention for faster inference.
+- `--parallel 1`: single concurrent request (avoids VRAM contention).
+- `--jinja` + `--chat-template-file`: applies the model's native chat template.
+
+The playbook uses a `notify` handler to trigger `daemon_reload` and restart on config changes.
+
+### Port Map
+
+| Host | Port | Service |
+|------|------|---------|
+| `orin-nano` | `8085` | Triage router |
+| `orin-nano` | `8001` | STT (speech
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 11:29 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 12:14 PM EST.*
