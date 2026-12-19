@@ -30,9 +30,9 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions into the declarative manifest.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hard-coding IPs, RAM sizes, or OS versions into the declarative manifest.
 
-| Spec | Source Template |
+| Spec | Source |
 |---|---|
 | Model | `${INVENTORY.worker-01.hardware}` |
 | RAM | `${INVENTORY.worker-01.ram_gb}` |
@@ -42,13 +42,13 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Endpoint
 
-| Field | Template |
+| Field | Value |
 |---|---|
-| IP address | `${INVENTORY.worker-01.ip}` |
+| Address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Roles
+### Role Definitions
 
 | Category | Roles |
 |---|---|
@@ -56,55 +56,49 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 | Detected | *(none)* |
 | Future | `seaweedfs-volume` |
 
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work — a future SeaweedFS volume server that would provide distributed, S3-compatible object storage across the cluster.
+The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. It represents planned work, not a current obligation.
 
 ### Services
 
-No services are defined, detected, or planned at this time. The node is intentionally bare. When workloads are assigned, they will be declared under `services.defined` with `name`, `port`, `unit`, and `state` fields, following the same pattern used on other nodes (e.g., `qdrant.service` on port `6333`, `llama-server.service` on port `8080`).
+No services are defined, detected, or planned at this time. The node is a clean slate — no systemd units, no Docker containers, no listening ports.
 
 ---
 
 ## Deployment & Wiring
 
-### Registration Status
+### Registration State
 
-The node is **not registered** (`registered: false`). This means it has not yet been onboarded into the cluster's discovery and telemetry pipeline. Registration would involve:
-
-1. Adding the node's endpoint details to `~/homelab-iac/inventory.json`.
-2. Ensuring SSH connectivity from the control plane.
-3. Confirming the node appears in telemetry collection via `lab-runner/telemetry_payload.py`, which reads `inventory.json` and builds a topology map.
+The node is **not registered** (`registered: false`). This means it has not been onboarded into the cluster's discovery and management pipeline. Until registration is complete, the telemetry collector (`lab-runner/telemetry_payload.py`) will not observe it in live topology builds, and the node will continue to show as `unreachable` in drift detection.
 
 ### Telemetry & Drift Detection
 
-The telemetry pipeline (`telemetry_payload.py`) collects live data from registered nodes and compares it against the `defined` state in `profile_infra.yaml`. Because `worker-01` is unregistered and unreachable, the telemetry collector cannot observe it, which is why `detected` fields are empty and drift is flagged as `present`.
+The telemetry pipeline in `lab-runner/telemetry_payload.py` reads `inventory.json`, merges metadata from `_merged_meta()`, and collects live telemetry when `live=True`. Because `worker-01` is unregistered and unreachable, it appears in the topology with no detected services and no runtime role confirmation. The drift flag (`drift: present`) is raised because the defined state says `active` but the detected state says `unreachable`.
 
-Once the node is reachable and registered, the discovery process will:
+To resolve drift:
 
-- Probe the endpoint at the configured IP and SSH port.
-- Detect running services and roles.
-- Populate `services.detected` and `roles.detected`.
-- Recalculate drift by comparing detected vs. defined state.
+1. **Register the node** — set `registered: true` in `profile_infra.yaml` once the node is physically present and network-reachable.
+2. **Verify endpoint** — confirm the IP, SSH port, and FQDN in `inventory.json` match the actual boot-time network configuration.
+3. **Run discovery** — trigger a telemetry collection cycle to populate `detected` fields.
 
-### Network Boot & Diskless Operation
+### Planned Service Bringup
 
-As a diskless Alpine node, `worker-01` relies on network boot (PXE/iPXE). The boot process typically involves:
+When the `seaweedfs-volume` role is activated, the node will need:
 
-1. **PXE boot** — the node's NIC requests an IP via DHCP and fetches a boot image via TFTP.
-2. **Initramfs** — a minimal Alpine initramfs loads into RAM.
-3. **Root filesystem** — either a full RAM disk or a network-mounted root (NFS/iSCSI), depending on the workload requirements.
-4. **Service startup** — any defined systemd units or init scripts execute from the ephemeral environment.
+- A SeaweedFS volume server unit (systemd or Docker)
+- Network exposure for S3-compatible API traffic
+- Integration with the cluster's distributed storage topology
 
-Because the node runs entirely in RAM, all state is lost on reboot. This is by design — it enforces immutability and eliminates configuration drift at the OS level.
+Follow the **Service Bringup SOP** (`homelab-iac/docs/runbooks/service-bringup-sop.md`) for the standard procedure: define the service in `profile_infra.yaml`, deploy the unit, verify detection, and confirm drift clears.
 
-### Planned Integration: SeaweedFS Volume Server
+### Comparison with Cluster Peers
 
-The `future` role `seaweedfs-volume` suggests the node will eventually run a SeaweedFS volume server. When activated, this would involve:
+| Node | Role | Status | Drift |
+|---|---|---|---|
+| `agx-orin` | edge-ai-worker | unreachable | present |
+| `maynard-Z170N-Gaming-5` | bare-metal-inference | active | none |
+| `worker-01` | diskless-alpine-worker | unreachable | present |
 
-- Adding a `seaweedfs-volume` service entry under `services.defined` with the appropriate port, systemd unit, and state.
-- Configuring the SeaweedFS volume server to use ephemeral or remote-backed storage.
-- Registering the volume with the cluster's SeaweedFS master/filer nodes (if deployed).
-
-This would transform `worker-01` from a bare compute node into a storage-contributing member of the cluster, adding horizontally-scalable object storage capacity without requiring local disks.
+`maynard-Z170N-Gaming-5` is the only node currently in full alignment. Both `agx-orin` and `worker-01` show drift due to unreachable detected states.
 
 ---
 
@@ -112,20 +106,18 @@ This would transform `worker-01` from a bare compute node into a storage-contrib
 
 | Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from a network interface instead of a local storage device. |
-| **iPXE** | An open-source network boot firmware that extends PXE with additional protocols (HTTP, iSCSI, etc.). |
-| **TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol commonly used during network boot to deliver boot images. |
-| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices on a network automatically. |
-| **NFS** | Network File System — a protocol allowing a machine to access files over a network as if they were local. |
-| **iSCSI** | Internet Small Computer Systems Interface — a protocol that allows block-level storage access over IP networks. |
-| **RAM disk** | A portion of RAM treated as a block device, used here as the ephemeral root filesystem. |
-| **Initramfs** | Initial RAM filesystem — a temporary root filesystem loaded into memory during boot, used before the real root is mounted. |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object storage. |
-| **SeaweedFS** | An open-source distributed storage system providing S3-compatible object storage and a POSIX-like file system, designed for high throughput. |
-| **Drift** | The difference between the operator-defined desired state and the machine-observed actual state. Drift signals misconfiguration or unreachable nodes. |
-| **Telemetry** | Automated collection of runtime data (service status, roles, loaded models) from cluster nodes for monitoring and drift detection. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through declarative, machine-readable configuration files rather than manual processes. |
-|
+| **PXE** | Preboot Execution Environment — a protocol for booting a machine over the network without a local disk. |
+| **RAM** | Random Access Memory — volatile memory; a diskless node runs entirely here. |
+| **S3** | Simple Storage Service — Amazon's object storage API, widely used as a compatibility standard. |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`). |
+| **Drift** | The difference between *defined* (intended) state and *detected* (observed) state. |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled files. |
+| **SOP** | Standard Operating Procedure — a documented step-by-step process for routine tasks. |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation of three or more initial letters. |
+| **SeaweedFS** | An open-source distributed object storage system designed for horizontal scalability. |
+| **Systemd** | The init system and service manager used by most modern Linux distributions. |
+| **Telemetry** | Automated collection of runtime data from nodes for monitoring and drift detection. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 01:47 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 02:38 AM EST.*
