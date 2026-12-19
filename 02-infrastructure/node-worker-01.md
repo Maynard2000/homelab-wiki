@@ -30,9 +30,9 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions directly into the node definition.
+All hardware specs are templated from the central inventory (`${INVENTORY.worker-01.*}`), meaning the actual values live in `~/homelab-iac/inventory.json` and are injected at profile-render time. This keeps `profile_infra.yaml` portable across environments and avoids hardcoding IPs, RAM sizes, or OS versions into the declarative manifest.
 
-| Spec | Source |
+| Spec | Source Template |
 |---|---|
 | Model | `${INVENTORY.worker-01.hardware}` |
 | RAM | `${INVENTORY.worker-01.ram_gb}` |
@@ -42,13 +42,15 @@ All hardware specs are templated from the central inventory (`${INVENTORY.worker
 
 ### Endpoint
 
-| Field | Value |
+Network identity is likewise templated:
+
+| Field | Template |
 |---|---|
-| Address | `${INVENTORY.worker-01.ip}` |
+| IP address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Role Definitions
+### Roles
 
 | Category | Roles |
 |---|---|
@@ -60,7 +62,7 @@ The `future` role `seaweedfs-volume` is excluded from drift calculations per the
 
 ### Services
 
-No services are currently defined, detected, or planned for this node. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. This contrasts with peer nodes like `agx-orin` (qdrant, raphael-rag, llama-server) or `maynard-Z170N-Gaming-5` (llama-server), which carry active service stacks.
+No services are defined, detected, or planned at this time. The node is a clean slate — no systemd units, no Docker containers, no listening ports are declared.
 
 ---
 
@@ -68,58 +70,55 @@ No services are currently defined, detected, or planned for this node. The `serv
 
 ### Registration State
 
-The node is **not registered** (`registered: false`). This means it has not yet been onboarded into the cluster's discovery or orchestration layer. Registration would typically involve:
+The node is marked `registered: false` in `profile_infra.yaml`. This means it has not yet completed the onboarding handshake with the cluster's discovery and telemetry pipeline. Contrast this with nodes like `maynard-Z170N-Gaming-5` and `orin-nano`, which are `registered: true` and actively reporting.
 
-1. Adding the node's SSH key to the control plane's authorized keys.
-2. Ensuring the node is reachable on its defined `ssh_port`.
-3. Confirming discovery telemetry can poll the node and populate `detected` fields.
+### Telemetry & Discovery
 
-### Drift Resolution
-
-Drift is currently **present** because the defined status is `active` but the detected status is `unreachable`. To resolve:
-
-- Verify the node is powered on and network-connected.
-- Confirm the IP and SSH port in `inventory.json` match the node's actual network configuration.
-- Re-run discovery to refresh the `detected` state.
-
-Once the node becomes reachable and its runtime state matches the defined intent, drift should clear to `none`.
-
-### Telemetry Integration
-
-The `lab-runner/telemetry_payload.py` script collects node metadata and telemetry. For `worker-01`, the default metadata assigns:
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node metadata by reading `inventory.json` and merging it with a metadata overlay. For `worker-01`, the default metadata assigns:
 
 - **Role badge:** `WORKER`
 - **Purpose:** `Cluster node.`
 - **Expected services:** *(empty list)*
 
-The script iterates over `services.defined` entries, extracting unit names or service names to build the expected services list. Since `worker-01` has no defined services, the expected list remains empty.
+Because the node is unreachable, `collect_telemetry()` will not return live data for it. The topology JSON builder (`build_topology_json`) will include the node entry but with no runtime observations.
+
+### Drift Resolution
+
+Drift is currently `present` because the defined state says `active` while the detected state says `unreachable`. To resolve:
+
+1. **Verify network boot** — confirm PXE/DHCP is serving the correct Alpine image to the node's MAC address.
+2. **Check inventory.json** — ensure `${INVENTORY.worker-01.ip}` resolves to a reachable address on the lab network.
+3. **SSH reachability** — once the node boots, confirm SSH on the templated port responds.
+4. **Re-run discovery** — trigger the telemetry collector to update the `detected` fields in `profile_infra.yaml`.
 
 ### Future: SeaweedFS Volume
 
 When the `seaweedfs-volume` role is activated, the node will need:
 
 - A SeaweedFS volume server binary or container.
-- Network configuration for S3-compatible API access.
-- Integration with the cluster's distributed storage topology.
+- A systemd unit (e.g., `seaweedfs-volume.service`) declared under `services.defined`.
+- A port assignment (SeaweedFS volume server defaults to `8080`).
+- Network-accessible storage backends or RAM-disk mounts for volume data.
 
-No ports, units, or states are defined yet for this future role.
+This would be added to `profile_infra.yaml` under `worker-01.services.defined` following the same pattern used by other nodes (e.g., `qdrant.service` on `agx-orin`).
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Meaning |
+| Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol for booting a computer over a network without a local OS on disk. |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object stores. |
-| **SSH** | Secure Shell — a cryptographic protocol for remote terminal access to a machine. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `worker-01.lab.local`) that uniquely identifies a node. |
+| **PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network without a local disk. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `worker-01.lab.local`). |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a standard for distributed storage. |
+| **RAM** | Random-Access Memory — volatile memory; a diskless node runs entirely from RAM. |
 | **Drift** | A mismatch between the operator-defined intent (`defined`) and the machine-observed reality (`detected`). |
-| **Diskless** | A node that boots and runs entirely from network resources and RAM, with no persistent local storage. |
-| **SeaweedFS** | An open-source distributed object storage system that provides an S3-compatible API with horizontal scalability. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **Telemetry** | Automated collection and transmission of node status, metrics, and health data to a central monitoring system. |
-| **RAM** | Random Access Memory — volatile memory used for running processes; data is lost on power-off. |
+| **SeaweedFS** | An open-source distributed file system providing S3-compatible object storage with horizontal scalability. |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled manifests rather than manual configuration. |
+| **Systemd** | The init system and service manager used by most modern Linux distributions; manages units (services, mounts, timers). |
+| **Telemetry** | Automated collection of runtime metrics and state from nodes, used for monitoring and drift detection. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word (e.g., RAM, SSH). |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 10:18 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 11:03 AM EST.*
