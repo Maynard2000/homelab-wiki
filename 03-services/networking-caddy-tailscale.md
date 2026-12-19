@@ -32,42 +32,40 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each hostname also has a `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`. All resolve to `192.168.1.2`.
+Each hostname also has a `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`.
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by `Host` header:
+Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deployed by the playbook. It listens on port `80` and routes by `Host` header:
 
 | Hostname | Proxied To |
 |---|---|
 | `pihole.home` | `host.docker.internal:8080` |
 | `jellyfin.home` | `family-apps.home:8096` |
 | `immich.home` | `family-apps.home:2283` |
-| `raphael.home` | `host.docker.internal:8090` (auth) |
+| `raphael.home` | `host.docker.internal:8090` (basic auth) |
 | `wiki.home` | `192.168.1.116:8080` |
 
-The `raphael.home` route is gated by **basic auth** (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is gated by HTTP basic auth (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86-64 (`client-arch 7, 9`) clients. Excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Serves `netboot.xyz.kpxe` and `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`.
-- **`05-raphael-dns.conf`** — Explicit address entry: `address=/raphael.home/192.168.1.2`.
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`) and EFI x86-64 (`client-arch 7, 9`) clients. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are excluded via `dhcp-mac=set:rpi`. Boot files `netboot.xyz.kpxe` and `netboot.xyz.efi` are served from TFTP root `/opt/infra/pxe` on `192.168.1.2`.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` override.
 
 ### Autossh Tunnel
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs under the `maynard` user account.
-
-### Installed Packages
-
-The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on ai-master. The tunnel runs under the `maynard` user account.
 
 ## 3. Deployment & Wiring
 
 ### Playbook: `pihole.yml`
 
-The Ansible playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`.
+The entire stack is provisioned by a single Ansible playbook targeting `hosts: pihole` with `become: true`.
+
+**Packages installed:** `autossh`, `docker.io`, `docker-compose`, `tailscale`.
 
 **Key variables:**
 
@@ -80,37 +78,29 @@ The Ansible playbook targets `hosts: pihole` with `become: true` and loads secre
 
 **Task sequence:**
 
-1. **Install packages** — `apt` installs autossh, docker.io, docker-compose, tailscale.
-2. **Enable dnsmasq drop-ins** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
-5. **Create directory structure** — Ensures `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data` exist with correct ownership (`maynard`).
-6. **Deploy Caddyfile** — Writes `/opt/infra/caddy/Caddyfile` with all reverse proxy routes.
+1. Install packages via `apt`.
+2. Enable Pi-hole v6 dnsmasq drop-in loading (`pihole-FTL --config misc.etc_dnsmasq_d true`).
+3. Set upstream DNS to Cloudflare (`pihole-FTL --config dns.upstreams`).
+4. Deploy dnsmasq drop-in files (`02-pxe.conf`, `05-raphael-dns.conf`) → notify restart of `pihole-FTL`.
+5. Create `/opt/infra` directory structure owned by `maynard`.
+6. Deploy `/opt/infra/caddy/Caddyfile` with reverse proxy routes.
+7. Configure autossh tunnel for port `8090` to ai-master.
 
 ### Port Summary
 
-| Port | Service |
-|---|---|
-| `80` | Caddy reverse proxy (HTTP) |
-| `8080` | Pi-hole admin (via Docker) |
-| `8090` | Raphael web runner (autossh) |
-| `67/69` | DHCP / TFTP (PXE boot) |
+| Service | Port | Protocol |
+|---|---|---|
+| Caddy (reverse proxy) | `80` | HTTP |
+| Pi-hole admin | `8080` | HTTP |
+| Raphael tunnel | `8090` | HTTP |
+| Jellyfin (family-apps) | `8096` | HTTP |
+| Immich (family-apps) | `2283` | HTTP |
+| Wiki (192.168.1.116) | `8080` | HTTP |
+| TFTP (PXE) | `69` | TFTP |
 
-### Directory Layout
+### Secrets
 
-```
-/opt/infra/
-├── caddy/
-│   ├── Caddyfile
-│   └── data/
-└── pxe/
-    ├── netboot.xyz.kpxe
-    └── netboot.xyz.efi
-```
-
-### Tailscale Integration
-
-Tailscale is installed on the Pi-hole node to provide encrypted mesh networking. This enables secure access to the homelab from remote locations without exposing ports to the internet. The autossh tunnel to ai-master operates over this mesh network.
+Sensitive values (`raphael_auth_user`, `raphael_auth_hash`) are loaded from `../vars/secrets.yml` and never hardcoded in the playbook.
 
 ---
 
@@ -119,6 +109,9 @@ Tailscale is installed on the Pi-hole node to provide encrypted mesh networking.
 | Term | Plain-English Definition |
 |---|---|
 | **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — a protocol that lets a machine boot from the network instead of a local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a lightweight file-transfer protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern replacement
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 02:06 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 02:55 AM EST.*
