@@ -53,28 +53,33 @@ pihole-FTL --config misc.etc_dnsmasq_d true
 
 Two custom drop-in configs are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf`** — PXE boot server configuration:
+| File | Purpose |
+|------|---------|
+| `02-pxe.conf` | PXE/TFTP boot server config |
+| `05-raphael-dns.conf` | Explicit Raphael DNS record |
 
-- Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them as `rpi`.
-- Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients; RPi devices get a dedicated boot prompt.
+**`02-pxe.conf`** enables TFTP serving from `/opt/infra/pxe` and configures DHCP boot for three client architectures:
 
-**`05-raphael-dns.conf`** — Explicit DNS override:
+- **BIOS** (client-arch 0) → `netboot.xyz.kpxe`
+- **EFI x86_64** (client-arch 7, 9) → `netboot.xyz.efi`
+- **Raspberry Pi** devices (matched by MAC prefix) get a dedicated PXE prompt
 
-- Pins `raphael.home` to `192.168.1.2`.
+**`05-raphael-dns.conf`** pins `raphael.home` to `192.168.1.2` explicitly.
 
 ### Installed Packages
 
-The Ansible playbook ensures these packages are present:
-
-- `autossh` — persistent SSH tunnel management
-- `docker.io` / `docker-compose` — container runtime
-- `tailscale` — mesh VPN overlay
+The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 
 ### Directory Structure
 
-The playbook creates `/opt/infra` with subdirectories for Caddy configuration and data, owned by user `maynard`.
+```
+/opt/infra/
+├── caddy/
+│   └── data/
+└── pxe/
+```
+
+Owned by user `maynard`.
 
 ## 3. Deployment & Wiring
 
@@ -82,51 +87,49 @@ The playbook creates `/opt/infra` with subdirectories for Caddy configuration an
 
 | Service | Port | Unit | State |
 |---------|------|------|-------|
-| `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
-| `caddy` | 80 | `caddy.service` | enabled/running |
-| `autossh` tunnel | 8090 | (tunnel to `ai-master`) | active |
+| Pi-hole FTL | 53 | `pihole-FTL.service` | enabled/running |
+| Caddy | 80 | `caddy.service` | enabled/running |
+| autossh tunnel | 8090 | — | to `ai-master` |
 
-### Ansible Playbook
+### Ansible Playbook: `pihole.yml`
 
-The node is provisioned via `pihole.yml`, which targets `hosts: pihole` with `become: true`. Key tasks:
+The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
 
-1. **Install packages** — apt with cache refresh.
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams` with JSON array.
-4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
-5. **Create directory structure** — `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data`.
-6. **Configure autossh tunnel** — persistent tunnel on port 8090 to `ai-master.home` for Raphael web runner access.
+1. **Install packages** — apt with cache refresh (3600s TTL)
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+3. **Configure upstreams** — `pihole-FTL --config dns.upstreams`
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`
+5. **Create directory structure** — `/opt/infra` tree owned by `maynard`
 
-### Node Profile Summary
+### Node Profile (`profile_infra.yaml`)
 
-| Field | Value |
-|-------|-------|
-| Registered | `true` |
-| Roles (defined) | `dns-sinkhole`, `reverse-proxy`, `pxe-boot-server` |
-| Roles (detected) | all three confirmed |
-| Drift | `none` |
-| Loaded models | none |
+The node is registered with all three roles matching between defined and detected states. No future roles are planned. No models are loaded. Drift is **none** — the node is fully converged.
 
-The node is fully operational with no configuration drift between defined intent and detected reality.
+### Autossh Tunnel
+
+A tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, using user `maynard`. This provides the homelab's AI interface access path through the DNS gateway.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. |
-| **FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS resolution, ad-blocking, and query logging. |
-| **PXE** | Preboot Execution Environment — a protocol allowing computers to boot from a network rather than a local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used by PXE clients to download boot images. |
-| **dnsmasq** | A lightweight DNS forwarder and DHCP server that Pi-hole uses internally for DNS resolution and local record management. |
-| **Caddy** | A web server focused on automatic HTTPS; here used as a reverse proxy to route HTTP traffic to internal services. |
-| **autossh** | A program that starts SSH connections and automatically restarts them if they fail, used for persistent tunnels. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 refers to 64-bit UEFI boot clients. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC hardware initialization. |
-| **MAC** | Media Access Control — a unique hardware identifier assigned to network interfaces, used here to identify Raspberry Pi devices. |
-| **Tailscale** | A mesh VPN service that creates a private network between devices using WireGuard encryption. |
-| **Drift** | In this homelab's state model, the difference between what is *defined* (intended) and what is *detected* (actual). `none` means perfect alignment. |
-| **Sinkhole** | A DNS technique where queries for known ad/tracker domains are redirected to a non-resolving address, effectively blocking them. |
-| **Reverse Proxy** | A server that sits in front of other servers, forwarding client requests to the appropriate backend service based on the hostname or path. |
+| **FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS resolution, query logging, and ad blocking. |
+| **PXE** | Preboot Execution Environment — a protocol allowing computers to boot from the network rather than local storage. |
+| **TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used by PXE to deliver boot images. |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses and network settings to devices joining a network. |
+| **dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. |
+| **Caddy** | A web server that acts as a reverse proxy, routing HTTP requests to the correct backend service. |
+| **autossh** | A program that starts SSH connections and automatically restarts them if they drop — used here for persistent tunnels. |
+| **systemd** | The init system and service manager on Linux; manages which services start at boot and monitors them. |
+| **drift** | The difference between declared intent (defined) and observed reality (detected). Zero drift means the node matches its spec. |
+| **upstream DNS** | The external DNS servers (here, Cloudflare) that Pi-hole forwards unresolved queries to. |
+| **sinkhole** | A DNS technique where blocked domains resolve to a non-routable address, preventing ad/malware connections. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 is the standard boot mode for 64-bit PCs. |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC booting. |
+| **MAC prefix** | The first half of a MAC address, used to identify device manufacturers (e.g., Raspberry Pi Foundation). |
+| **Ansible playbook** | A YAML file defining ordered automation tasks to configure remote systems. |
+| **drop-in config** | A small configuration file placed in a directory that extends or overrides a larger service's settings. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 03:27 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 04:09 PM EST.*
