@@ -38,82 +38,69 @@ Hardware model, RAM, OS, init system, and Docker availability are dynamically re
 | Address | `${INVENTORY.ai-master.ip}` |
 | SSH port | `${INVENTORY.ai-master.ssh_port}` |
 | FQDN | `${INVENTORY.ai-master.fqdn}` |
+| Registered | `true` |
 
-The node is **registered** (`registered: true`) in the inventory, meaning discovery and Ansible can reach it.
+All address and spec values resolve at runtime from `inventory.json`. The node is registered and reachable.
 
 ### Services
 
-`ai-master` runs a single defined service:
+`ai-master` runs a single managed service:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is the only service on this node, reinforcing its role as a lightweight control plane rather than a workload host.
+This is the operator-facing Raphael dashboard — the web UI through which the homelab owner interacts with the fleet. No other services are defined, detected, or planned.
 
 ### Loaded Models
 
-```
-loaded_models: []
-```
-
-No models are loaded. This is by design — `ai-master` is the brain, not the muscle.
+None. The `loaded_models` array is empty. This is by design: `ai-master` is an orchestration node, not an inference node.
 
 ## Deployment & Wiring
 
-### Systemd
-
-The `raphael-web.service` unit is defined as `enabled`, meaning it starts on boot. The detected state confirms it is currently `running` on port `8090`. No drift exists between the defined and detected service states.
-
 ### Ansible Orchestration
 
-As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file serves as the declarative state manifest — it defines what each node *should* look like (defined), records what discovery *observed* (detected), and tracks planned changes (future).
+`ai-master` is the Ansible control node for the entire homelab. The IaC repository lives at `~/homelab-iac`, and the canonical inventory source is `~/homelab-iac/inventory.json`. Playbooks authored on this node push configuration to all registered fleet members.
 
-### Drift Detection
+The `profile_infra.yaml` file (schema version `1.0`) serves as the single source of truth for node intent. It uses a three-state model:
 
-The state semantics in `profile_infra.yaml` define three layers:
+- **defined** — operator-authored intent; authoritative
+- **detected** — machine-observed reality; read-only, refreshed by discovery
+- **future** — planned work; excluded from drift calculations
 
-| Layer | Meaning |
-|---|---|
-| `defined` | Operator-authored intent; authoritative |
-| `detected` | Machine-observed reality; read-only |
-| `future` | Planned work; excluded from drift |
+Drift is computed by comparing `defined` against `detected`. For `ai-master`, drift is **none** — the node is fully converged.
 
-For `ai-master`, all three layers agree: status is `active`, roles match, and the service is running as expected. Drift is **none**.
+### systemd Units
 
-### Fleet Context
+The sole service unit is `raphael-web.service`, bound to port `8090`. It is enabled at boot and confirmed running. No other systemd units are managed on this node.
 
-`ai-master` sits alongside these nodes in the fleet:
+### Fleet Position
 
-| Node | Role | Accelerator |
-|---|---|---|
-| `ai-master` | control-plane, orchestrator | none |
-| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | GTX 1080 Ti |
-| `agx-orin` | tier-2-deep-strategist | Orin (nvgpu) |
-| `orin-nano` | registered, edge node | per inventory |
-| `pihole` | DNS/network | none |
+`ai-master` sits at the top of the management hierarchy. It does not participate in the inference tier structure (`tier-1-fast-tactician`, `tier-2-deep-strategist`) that governs `maynard-Z170N-Gaming-5` and `agx-orin` respectively. Its role is purely administrative — issuing commands, not serving tokens.
 
-The architecture follows a hub-and-spoke model: `ai-master` orchestrates, GPU nodes infer, and edge nodes handle specialized tasks.
+### Inventory Snapshot
 
----
+The current inventory snapshot timestamp is `2026-12-03T13:50:21Z`. All variable interpolations (`${INVENTORY.ai-master.*}`) resolve against this snapshot.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **Ansible** | An open-source automation tool that configures and manages remote machines using declarative YAML "playbooks" — no agent needed on target nodes, just SSH. |
-| **Control Plane** | The management layer of a system — the node that decides *what* should run and *where*, rather than doing the heavy lifting itself. |
-| **Drift** | The gap between what you *declared* should be true (defined) and what is *actually* true (detected). Zero drift means perfect alignment. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a machine (e.g., `ai-master.homelab.local`), as opposed to a bare hostname. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, repurposed for AI inference and training workloads. |
-| **IaC** | Infrastructure as Code — the practice of managing servers and networks through code files (YAML, JSON) instead of manual configuration. |
-| **Orchestrator** | The component or node that coordinates and automates tasks across multiple machines — here, Ansible running from `ai-master`. |
-| **Raphael** | The custom web UI and RAG system built for this homelab, providing the operator dashboard and retrieval-augmented generation capabilities. |
-| **RAG** | Retrieval-Augmented Generation — an AI technique where a language model's response is grounded in documents retrieved from a vector database, reducing hallucinations. |
-| **SSH** | Secure Shell — the encrypted protocol used to remotely access and manage machines; Ansible uses SSH to reach every node in the fleet. |
-| **Systemd** | The init system and service manager on most modern Linux distributions — it starts, stops, and monitors services (like `raphael-web.service`). |
-| **TLA** | Three-Letter Acronym — a shorthand abbreviation made of three capital letters (e.g., GPU, SSH, IaC). |
-| **Vector Database** | A specialized database (like Qdrant) that stores embeddings — numerical representations of text — enabling fast semantic similarity search for RAG pipelines. |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `ai-master.home.lan`) |
+| **GPU** | Graphics Processing Unit — a specialized processor used for parallel workloads like AI inference |
+| **RAM** | Random Access Memory — the working memory of a machine |
+| **SSH** | Secure Shell — the encrypted protocol used for remote terminal access to servers |
+| **systemd** | The init system and service manager on modern Linux; handles starting, stopping, and enabling services at boot |
+| **Ansible** | An agentless automation tool that uses SSH and YAML playbooks to configure remote machines |
+| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`) — drift means something changed unexpectedly |
+| **Orchestrator** | A node or tool that coordinates and directs other machines, rather than doing the heavy lifting itself |
+| **Control plane** | The management layer of a system — the part that decides what should happen, as opposed to the data plane that does the work |
+| **Playbook** | An Ansible YAML file containing a list of tasks to execute on target nodes |
+| **Inventory** | The JSON file listing all known hosts, their addresses, and their specs |
+| **Raphael** | The custom web UI/dashboard for this homelab, served by `raphael-web.service` on port `8090` |
+| **x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs |
+| **Schema version** | A version tag on a config file that ensures parsers and tools agree on the file's structure |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 10:10 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 10:54 AM EST.*
