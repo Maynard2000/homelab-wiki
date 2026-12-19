@@ -46,7 +46,7 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | State (detected) | running |
 | Loaded model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at deploy time from inventory. The detected state confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080.
+The service is defined with a templated unit name and port, resolved at deploy time from the inventory. Detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
 ### Role Assignments
 
@@ -56,66 +56,79 @@ The service is defined with a templated unit name and port, resolved at deploy t
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no role drift exists. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
 | Field | Value |
 |-------|-------|
-| Defined status | active |
-| Detected status | active |
-| Future status | active |
+| Defined | active |
+| Detected | active |
+| Future | active |
 | Drift | **none** |
 
-This node is fully converged. The operator's declared intent matches the machine-observed reality with no discrepancies.
+Zero drift means the node's observed state matches operator intent exactly. The discovery pipeline has confirmed both role assignments and service state without discrepancy.
+
+### Hardware Detail File
+
+A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts: vendor strings, BIOS version/date, full DIMM slot inventory with manufacturer codes and part numbers, and memory speed negotiation details. It serves as the ground truth for hardware discovery and capacity planning.
 
 ## Deployment & Wiring
 
-### Endpoint Configuration
+### Network Endpoint
 
-The node's network identity is resolved from inventory:
-
-| Parameter | Source |
-|-----------|--------|
+| Property | Source |
+|----------|--------|
 | IP address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → 192.168.1.103 |
 | SSH port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
 | FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
 
+All endpoint values are templated from `inventory.json`, keeping the profile declarative and environment-agnostic.
+
 ### Systemd Service
 
-The `llama-server` service is managed as a systemd unit (the node's init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to `enabled`, meaning it starts automatically on boot. The service listens on port **8080** and loads the `qwen2.5-coder-7b` model at startup.
+The `llama-server` service is managed as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit file name is resolved via inventory templating. The service binds to port **8080** and exposes an OpenAI-compatible API endpoint for inference requests.
 
-### Hardware Detail File
+### IaC Repository Structure
 
-A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—providing a hardware ground truth separate from the service-level declarations in `profile_infra.yaml`.
+```
+~/homelab-iac/
+├── inventory.json          # Runtime values (IP, RAM, OS, etc.)
+├── profile_infra.yaml      # Node declarations & service intent
+└── hardware/
+    └── maynard-z170n-gaming-5.yaml  # Hardware discovery snapshot
+```
 
-### Inventory Snapshot
+The separation of concerns is clean: `inventory.json` holds mutable runtime facts, `profile_infra.yaml` declares intent and roles, and the hardware YAML captures physical discovery data. Changes to IP or port require updating only `inventory.json`; role or service changes are made in `profile_infra.yaml`.
 
-The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All templated values resolve against this snapshot, ensuring reproducible configuration across deployments.
+### Registration & Discovery
 
-### GPU Considerations
+The node is marked `registered: true`, confirming it is actively tracked by the homelab's discovery and monitoring pipeline. The snapshot timestamp (`2026-12-03T13:50:21Z`) indicates the last inventory sync.
 
-The GTX 1080 Ti provides 11 GB of VRAM, sufficient for the `qwen2.5-coder-7b` model. This is a Pascal-architecture card without native FP16 acceleration, so inference throughput is bounded by FP32 performance. The 16 GB system RAM (running at 2133 MT/s) limits the ability to offload larger models or run multiple models simultaneously.
+### Future Expansion Path
+
+With two empty DIMM slots and 64 GB max capacity, memory can be doubled or quadrupled without hardware replacement. The `code-scout` future role would likely require additional model storage or a second model loaded on the GTX 1080 Ti's 11 GB VRAM—feasible for 7B-class models but constraining for larger ones.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **FQDN** | Fully Qualified Domain Name—the complete domain name identifying a node on the network |
-| **VRAM** | Video RAM—memory on a GPU used for model weights and inference buffers |
-| **DIMM** | Dual In-line Memory Module—a standard RAM stick form factor |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM—the memory type used on this board |
-| **MT/s** | Mega Transfers per second—memory speed rating |
-| **FP32** | 32-bit Floating Point—standard precision math; Pascal GPUs lack faster FP16 paths |
-| **FP16** | 16-bit Floating Point—half-precision math, faster on newer GPU architectures |
-| **Drift** | Discrepancy between defined (intent) and detected (reality) state in IaC |
-| **IaC** | Infrastructure as Code—managing systems through declarative config files |
-| **Systemd** | The init system and service manager on most modern Linux distributions |
-| **Tier-1-fast-tactician** | Homelab role: low-latency, quick-response inference node |
-| **Bare-metal inference** | Running model inference directly on hardware without containerization |
-| **Code-scout** | Planned future role for automated code review/scouting workflows |
-| **LLM** | Large Language Model—the AI model family served by `llama-server` |
-| **IaC repo** | The Git repository (`~/homelab-iac`) storing all infrastructure declarations |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **DDR4** | Fourth-generation Double Data Rate SDRAM — current standard RAM type |
+| **MT/s** | Mega Transfers per second — memory speed metric |
+| **VRAM** | Video RAM — memory on a GPU, critical for model inference |
+| **systemd** | Linux init system and service manager; handles starting/stopping services |
+| **drift** | Discrepancy between declared intent (defined) and observed reality (detected) |
+| **tier-1-fast-tactician** | Homelab role: low-latency, quick-response inference node |
+| **bare-metal-inference** | Running AI models directly on hardware without containerization overhead |
+| **code-scout** | Planned role: automated code review or analysis workflows |
+| **llama-server** | A lightweight HTTP server for running GGUF-format language models locally |
+| **qwen2.5-coder-7b** | A 7-billion-parameter code-specialized language model from Alibaba's Qwen family |
+| **inventory.json** | Central file storing per-node runtime facts (IP, RAM, OS) referenced by templates |
+| **profile_infra.yaml** | Master declaration file defining all nodes, their roles, services, and expected state |
+|
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-18 08:47 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-18 09:36 PM EST.*
