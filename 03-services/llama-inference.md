@@ -25,33 +25,62 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 **Classification heuristics in detail:**
 
-- **`@`-mention overrides** — explicit user intent always wins. `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
+- **`@`-mention overrides** — explicit routing: `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
 - **Strategy triggers** — keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` force STRATEGY.
-- **Tool triggers** — keywords like `hardware`, `status`, `health`, `restart`, `deploy`, `git`, `gpu`, `log` route to CODE.
-- **Short-prompt fallback** — prompts ≤4 words with no known target names default to CHAT.
-- **LLM fallback** — if heuristics are inconclusive, the 3B model is queried with a strict one-word system prompt. On timeout or error, the default is CODE (or STRATEGY if strategy triggers are present).
+- **Tool triggers** — keywords like `hardware`, `status`, `restart`, `deploy`, `git`, `gpu`, `log`, `wiki` route to CODE.
+- **Short-prompt fallback** — ≤4 words with no known target → CHAT.
+- **LLM fallback** — if still ambiguous, the 3B model classifies with a strict one-word system prompt.
+- **Final default** — if the LLM call fails or times out, the router defaults to CODE (or STRATEGY if strategy triggers are present).
+
+### Supporting Services
+
+Beyond the three LLM tiers, `agx-orin` hosts additional AI services:
+
+| Service | Port | Unit |
+|---------|------|------|
+| Raphael RAG | `8002` | `raphael-rag.service` |
+| Qdrant (vector DB) | `6333` | `qdrant.service` |
+| Vision (on-demand) | `8082` | socket-activated |
+
+`orin-nano` also runs STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`).
+
+---
 
 ## 2. Configuration & Components
 
-### Environment Variables (`config.py`)
+### `config.py` — Central Endpoint Registry
 
-All endpoints are configurable via environment variables with sensible defaults:
+All service URLs are defined in `config.py` with environment-variable overrides via `.env`:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 triage endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 coder endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 strategist endpoint |
-| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision model (on-demand) |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 deep |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 fast |
+| `VISION_URL` | `http://agx-orin.home:8082/v1/chat/completions` | Vision |
 | `STT_URL` | `http://orin-nano.home:8001/v1/audio/transcriptions` | Speech-to-text |
 | `TTS_URL` | `http://orin-nano.home:8880/v1/audio/speech` | Text-to-speech |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval |
 
-Model paths are also configurable: `ORIN_NANO_MODEL` points to the Qwen2.5-3B GGUF, `Z170N_MODEL` to `qwen2.5-coder-7b`, and `ORIN_MODEL` to the Qwen4-35B-A3B UD-IQ4_XS split GGUF. An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+Model paths are also configurable:
 
-### Tier-1 systemd Service (Z170N)
+- **Tier-0:** `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf`
+- **Tier-1:** `qwen2.5-coder-7b` (alias)
+- **Tier-2:** `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
-The `tune-z170n-coder.yml` Ansible playbook manages the Tier-1 `llama-server` systemd unit:
+An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+
+### `profile_infra.yaml` — Infrastructure State
+
+The profile tracks each node's **defined** (operator intent), **detected** (machine-observed), and **future** (planned) states. Drift is calculated by comparing defined vs. detected. For example, `agx-orin` currently shows drift: its status is `defined: active` but `detected: unreachable`.
+
+---
+
+## 3. Deployment & Wiring
+
+### systemd Service (Tier-1 Example)
+
+The Z170N coder server runs via a systemd unit managed by the `tune-z170n-coder.yml` Ansible playbook:
 
 ```ini
 [Service]
@@ -74,30 +103,20 @@ Restart=always
 RestartSec=5
 ```
 
-Key flags: `--n-gpu-layers 99` offloads all layers to the GTX 1080 Ti, `--cache-type-k/v q8_0` uses 8-bit quantized KV cache to fit within 11 GB VRAM, `-fa on` enables Flash Attention, and `--parallel 1` restricts to a single concurrent request. The service restarts automatically after 5 seconds on failure.
+Key flags:
 
-### Tier-2 (AGX Orin) Services
+- `--n-gpu-layers 99` — offload all layers to GPU.
+- `--ctx-size` — context window (24,576 tokens per homelab-iac README).
+- `--cache-type-k q8_0` / `--cache-type-v q8_0` — quantized KV cache to save VRAM.
+- `-fa on` — Flash Attention enabled.
+- `--parallel 1` — single concurrent request (avoids VRAM contention).
+- `--jinja` — use Jinja2 chat template for proper formatting.
 
-Per `profile_infra.yaml`, `agx-orin` runs:
+### Ansible Playbooks
 
-- **`llama-server`** on port `8080` — the Qwen4-35B-A3B model with 24,576 context, `q8_0` KV cache, Flash Attention, `--parallel 1`.
-- **`qdrant`** on port `6333` — vector database for RAG.
-- **`raphael-rag`** on port `8002` — RAG retrieval service.
-- **Vision model** on port `8082` — on-demand `Qwen2.5-VL-7B` via systemd socket activation.
-
-## 3. Deployment & Wiring
-
-### Ports & Endpoints
-
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper service |
-| `maynard-Z170N-Gaming-5` | `8080` | Tier-1 llama-server |
-| `agx-orin` | `8080` | Tier-2 llama-server |
-| `ag
+| Playbook | Target | Purpose |
+|----------|--------|---------|
+| `z170n.yml`
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 06:09 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 06:54 AM EST.*
