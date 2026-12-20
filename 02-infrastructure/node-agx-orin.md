@@ -43,15 +43,18 @@ Three services are defined and enabled on `agx-orin`:
 | raphael-rag | 8002 | raphael-rag.service | enabled |
 | llama-server | 8080 | llama-server.service | enabled |
 
-A future **vision-model** service is planned (on-demand state), with port and unit details to be filled in from inventory.
+A future **vision-model** service is planned (on-demand, port TBD).
 
 ### Inference Model
 
-The `llama-server` service loads the **Qwen4-35B-A3B-UD-IQ4_XS** model, stored as a two-shard GGUF file at `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`. The server binds to `0.0.0.0:8080` with a context window of **65,536 tokens**, making it suitable for long-context reasoning tasks that the tier-1 node's smaller model cannot handle.
+The `llama-server` service loads **Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf** — a 35-billion-parameter model quantized to UD-IQ4_XS format, split across two GGUF shards. The model is served at port `8080` with a **65,536-token context window**, tuned for deep architectural reasoning rather than fast code completion.
 
-### Power & Performance Tuning
+### RAG Stack
 
-The node is locked to **MAXN power mode** (mode 0) via `nvpmodel -m 0` and clocks are pinned to maximum with `jetson_clocks`. A dedicated `jetson-clocks.service` systemd unit ensures clocks are re-applied on every boot. This guarantees consistent inference throughput without thermal throttling.
+- **Qdrant** (port `6333`) — vector database for semantic search and retrieval.
+- **raphael-rag** (port `8002`) — API layer that orchestrates retrieval-augmented generation, feeding context to the inference engine.
+
+Together these form a self-contained RAG pipeline on the same node, minimizing network hops between retrieval and generation.
 
 ---
 
@@ -61,48 +64,57 @@ The node is locked to **MAXN power mode** (mode 0) via `nvpmodel -m 0` and clock
 
 Two playbooks manage `agx-orin`:
 
-**1. `setup-agx-orin.yml` — Baseline Provisioning**
+**1. `setup-agx-orin.yml` — Baseline Configuration**
 
-This playbook performs initial node configuration:
+This playbook provisions the node from a fresh state:
 
-- **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`
-- **Ethernet** configured on `eno1` with DHCP (connection name: "Wired connection 1") for Pi-hole DNS reservation
-- **Package installs:** curl, git, htop, tmux, cmake, build-essential, python3-venv
-- **CUDA environment** exported via `/etc/profile.d/cuda.sh` (PATH + LD_LIBRARY_PATH)
-- **Power mode** set to MAXN (`nvpmodel -m 0`)
-- **jetson-clocks.service** created and enabled to lock CPU/GPU clocks at boot
-- **Docker** started and enabled
+- **Passwordless sudo** for user `maynard` via `/etc/sudoers.d/maynard`.
+- **Ethernet** (`eno1`, "Wired connection 1") configured for DHCP with a Pi-hole reservation — no static IP on the node itself.
+- **System packages** installed: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`.
+- **CUDA environment** exported via `/etc/profile.d/cuda.sh` (adds `/usr/local/cuda/bin` to PATH and `lib64` to LD_LIBRARY_PATH).
+- **Power mode** set to MAXN (`nvpmodel -m 0`) for maximum GPU/CPU clocks.
+- **`jetson-clocks.service`** — a oneshot systemd unit that locks CPU/GPU clocks to maximum on every boot (`After=multi-user.target`).
+- **Docker** started and enabled.
 
-**2. `tune-agx-architect.yml` — Inference Role Tuning**
+**2. `tune-agx-architect.yml` — Inference Tuning**
 
-This playbook configures the node specifically for its Architect (tier-2) role:
+This playbook configures `llama-server` for the Architect role:
 
-- Re-applies MAXN power mode and `jetson_clocks`
-- Deploys the `llama-server.service` systemd unit with full CUDA inference configuration
-- Sets model path, bind address (`0.0.0.0:8080`), and context size (65536)
-- Runs as service user `maynard`
-- Binary path: `/opt/llama.cpp/build/bin/llama-server`
+- **Power & clocks**: runs `nvpmodel -m 0` and `jetson_clocks` to ensure MAXN mode.
+- **Systemd unit** deployed to `/etc/systemd/system/llama-server.service` with description "llama.cpp CUDA Inference Server (AGX Orin Qwen4-35B Architect)".
+- **Key variables**:
 
-### Port Map
+| Variable | Value |
+|---|---|
+| service_user | `maynard` |
+| llama_bin | `/opt/llama.cpp/build/bin/llama-server` |
+| model_path | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+| bind_host | `0.0.0.0` |
+| bind_port | `8080` |
+| ctx_size | `65536` |
 
-| Port | Service | Protocol |
+The server binds to all interfaces on port `8080`, making it reachable from other homelab nodes for inference requests.
+
+### Port Summary
+
+| Port | Service | Purpose |
 |---|---|---|
-| 6333 | qdrant | HTTP (vector DB) |
-| 8002 | raphael-rag | HTTP (RAG API) |
-| 8080 | llama-server | HTTP (LLM inference) |
+| 6333 | qdrant | Vector DB (semantic search) |
+| 8002 | raphael-rag | RAG API orchestration |
+| 8080 | llama-server | LLM inference (Qwen4-35B) |
 
 ### Systemd Units
 
-| Unit | Purpose |
-|---|---|
-| qdrant.service | Vector database for RAG |
-| raphael-rag.service | RAG retrieval API |
-| llama-server.service | CUDA LLM inference server |
-| jetson-clocks.service | Boot-time clock lock (oneshot) |
+| Unit | Type | Trigger |
+|---|---|---|
+| jetson-clocks.service | oneshot | Boot (multi-user.target) |
+| llama-server.service | long-running | Boot (after network.target) |
+| qdrant.service | long-running | Boot |
+| raphael-rag.service | long-running | Boot |
 
 ### Drift & Remediation
 
-The node currently shows `drift: present` with `detected: unreachable`. When the node comes back online, discovery should confirm all three services running and the Qwen4-35B model loaded on port 8080. If drift persists, re-run `setup-agx-orin.yml` followed by `tune-agx-architect.yml` to reconcile state.
+The node is currently **unreachable** at discovery time (`detected: unreachable`, `drift: present`). The defined state in `profile_infra.yaml` is authoritative. Once the node comes back online, a discovery run should confirm all three services are running and the Qwen4-35B model is loaded on port `8080`. If drift persists, re-run `setup-agx-orin.yml` followed by `tune-agx-architect.yml` to reconcile.
 
 ---
 
@@ -110,22 +122,13 @@ The node currently shows `drift: present` with `detected: unreachable`. When the
 
 | Term | Plain-English Definition |
 |---|---|
-| **AGX** | NVIDIA's "Automotive/Gaming eXperience" product line for embedded GPU computing |
-| **CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing |
-| **GGUF** | A file format for storing quantized large language models, optimized for llama.cpp inference |
-| **GPU** | Graphics Processing Unit — a specialized processor excelling at parallel math workloads |
-| **LD_LIBRARY_PATH** | An environment variable telling Linux where to find shared libraries at runtime |
-| **LLM** | Large Language Model — an AI model trained on massive text corpora to generate and reason about language |
-| **MAXN** | NVIDIA Jetson's maximum-performance power mode (mode 0), unlocking all CPU/GPU cores at full clock |
-| **nvgpu** | NVIDIA's kernel-level GPU driver for Tegra/Jetson platforms |
-| **nvpmodel** | NVIDIA command-line tool to switch Jetson power modes |
-| **Pi-hole** | A network-level ad blocker that doubles as a DNS server |
-| **Qdrant** | An open-source vector similarity search engine used for RAG retrieval |
-| **RAG** | Retrieval-Augmented Generation — a technique that feeds relevant documents to an LLM to improve factual accuracy |
-| **SoC** | System on a Chip — all computing components integrated onto a single circuit board |
-| **UD-IQ4_XS** | A quantization scheme (Ultra-Dense 4-bit Extra Small) that compresses model weights to reduce memory usage |
-| **systemd** | The default init system and service manager on most modern Linux distributions |
-| **UD** | Ultra-Dense — a quantization approach that packs more information per bit |
+| **SoC** | System on a Chip — all core computing components integrated onto a single chip. |
+| **GPU** | Graphics Processing Unit — a processor optimized for parallel math, used here for AI inference. |
+| **nvgpu** | NVIDIA GPU — the kernel driver/module for NVIDIA graphics hardware. |
+| **GGUF** | GPT-Generated Unified Format — a file format for storing quantized LLM weights, used by llama.cpp. |
+| **UD-IQ4_XS** | A specific quantization scheme (Ultra-Dense 4-bit Extra Small) that compresses model weights to reduce memory usage. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM is given retrieved documents as context before generating a response. |
+| **Qdrant** | An open-source vector database optimized for fast similarity search
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 03:00 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 03:45 AM EST.*
