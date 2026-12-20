@@ -45,88 +45,80 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service currently holds one model in VRAM:
+| Port | Model |
+|---|---|
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-- **:8085** → `Qwen2.5-3B-Instruct-Q4_K_M.gguf`
+### Key Software Stack
 
-### Key Software Dependencies
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
 
-Deployed via Ansible into `/opt/raphael-multimodal` with an isolated Python venv:
+The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) written to `raphael_dsp.json`.
 
-- **faster-whisper** — STT engine running `small.en` model at int8 precision
-- **kokoro-onnx** — TTS engine using Kokoro-82M ONNX model with custom DSP parameters
-- **FastAPI + Uvicorn** — async HTTP serving layer for all sidecar APIs
-- **onnxruntime** — ONNX model inference backend
-- **ffmpeg, libsndfile1** — audio codec and I/O libraries
+The RAG stack uses **Qdrant** as the vector database with local storage at `/opt/raphael-rag/qdrant_storage`.
 
 ## Deployment & Wiring
 
-### Ansible Playbooks
-
-Two primary playbooks target orin-nano:
-
-| Playbook | Purpose |
-|---|---|
-| `migrate-tier0-to-orin-nano.yml` | Full Tier-0 stack: STT, TTS, RAG, Qdrant |
-| `deploy_mapper.yml` | Raphael AST Repo & Web Contract Mapper |
-
-Both run with `become: true` (root escalation) and target `hosts: orin-nano`.
-
 ### Directory Layout
 
-The `migrate-tier0-to-orin-nano.yml` playbook creates this structure on NVMe:
+All Tier-0 services are rooted under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
 
 ```
 /opt/raphael-multimodal/
 ├── stt/          # faster-whisper server
 ├── tts/
-│   └── kokoro/   # Kokoro-82M ONNX + voices + DSP config
-├── venv/         # isolated Python virtualenv
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Shared Python virtualenv
 /opt/raphael-rag/
 ├── qdrant_storage/
 └── cache/
 ```
 
-### Port Map
+### Ansible Playbooks
+
+Two primary playbooks manage orin-nano:
+
+| Playbook | Purpose |
+|---|---|
+| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG sidecars |
+| `deploy_mapper.yml` | Deploys AST Repo & Web Contract Mapper |
+
+The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, builds an isolated Python venv, installs ML packages (`faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`), and copies pre-staged Kokoro model files from `ai-master`.
+
+### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
 | 6333 | Qdrant | HTTP |
 | 8001 | Raphael STT | HTTP |
-| 8002 | Raphael RAG API | HTTP |
+| 8002 | Raphael RAG | HTTP |
 | 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
-### TTS DSP Configuration
+### Drift Status
 
-The Kokoro TTS sidecar uses a mathematically fitted DSP profile (`raphael_dsp.json`) with tuned pitch lift (1.08), pre-emphasis (0.085), and a three-tap delay filter for natural voice character.
-
-### Systemd Units
-
-All eight services run as systemd units with `state: enabled`, ensuring automatic start on boot. The detection scan confirms all are `running` with no drift between defined intent and observed reality.
+**Drift: none.** All eight defined services are detected as running. The node is fully aligned with its declared intent in `profile_infra.yaml`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — structured representation of source code used for mapping and analysis |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, emphasis, delay) |
-| **FQDN** | Fully Qualified Domain Name — complete hostname with domain suffix |
-| **GGUF** | GPT-Generated Unified Format — quantized model file format for llama.cpp inference |
-| **NFS** | Network File System — protocol for sharing files over a network (port 2049) |
-| **ONNX** | Open Neural Network Exchange — open format for ML models enabling cross-platform inference |
-| **RAG** | Retrieval-Augmented Generation — technique that grounds LLM responses in retrieved documents |
-| **SSH** | Secure Shell — encrypted remote terminal protocol |
-| **STT** | Speech-to-Text — converting audio to written text (Whisper model) |
-| **TTS** | Text-to-Speech — synthesizing voice audio from text (Kokoro model) |
-| **VRAM** | Video RAM — GPU memory where model weights are loaded for fast inference |
-| **int8** | 8-bit integer quantization — reduces model size/memory at minor accuracy cost |
-| **Q4_K_M** | 4-bit K-quant Medium — GGUF quantization scheme balancing size vs. quality |
-| **Drift** | Discrepancy between defined (desired) state and detected (actual) state |
-| **Tier-0** | Fastest edge tier — handles quick routing/triage before escalating to heavier nodes |
+| **STT** | Speech-to-Text — converting audio to written text |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from text |
+| **RAG** | Retrieval-Augmented Generation — grounding LLM answers in a local vector database |
+| **NFS** | Network File System — protocol for sharing files over a network |
+| **ONNX** | Open Neural Network Exchange — open format for ML models |
+| **DSP** | Digital Signal Processing — audio manipulation (pitch, reverb, etc.) |
+| **AST** | Abstract Syntax Tree — structural representation of source code |
+| **FQDN** | Fully Qualified Domain Name — complete hostname (e.g., `orin-nano.lan`) |
+| **Venv** | Python virtual environment — isolated package installation |
+| **Drift** | Discrepancy between declared intent and observed reality |
+| **Tier-0** | Fastest/lowest-latency layer in the Raphael pipeline hierarchy |
+| **GGUF** | File format for quantized LLM weights used by llama.cpp |
+| **Q4_K_M** | 4-bit quantization scheme balancing size and quality |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 06:19 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 07:03 PM EST.*
