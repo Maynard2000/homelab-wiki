@@ -45,36 +45,47 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on constrained hardware.
+| Port | Model |
+|---|---|
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
 ### Key Software Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
 
-The TTS sidecar uses **Kokoro-82M** (ONNX format) with custom DSP parameters tuned for the "Great Sage" voice profile — including pitch lift, pre-emphasis, and multi-tap reverb gains.
+The TTS sidecar uses **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) written to `raphael_dsp.json`.
 
-The RAG stack is anchored by **Qdrant** as the vector database, with a dedicated Raphael RAG API service and a Raphael Mapper service for AST/web contract mapping.
+The RAG stack uses **Qdrant** as the vector database with local storage under `/opt/raphael-rag/qdrant_storage`.
 
 ## Deployment & Wiring
+
+### Directory Layout
+
+All Tier-0 services are deployed under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+
+```
+/opt/raphael-multimodal/
+├── stt/          # faster-whisper server
+├── tts/
+│   └── kokoro/   # Kokoro-82M ONNX model + voices
+├── venv/         # Isolated Python virtualenv
+/opt/raphael-rag/
+├── qdrant_storage/
+├── cache/
+```
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack: system audio dependencies (ffmpeg, libsndfile1), Python venv, faster-whisper STT server, Kokoro-82M TTS with DSP config, and Qdrant storage directories.
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service.
-
-### Directory Layout
-
-| Path | Purpose |
+| Playbook | Purpose |
 |---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecars root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro model + voices |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG sidecars |
+| `deploy_mapper.yml` | Deploys AST Repo & Web Contract Mapper |
 
-### Port Map
+The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, builds an isolated Python venv, installs packages (`faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`), and copies pre-staged Kokoro model files from `ai-master`.
+
+### Port Map Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -89,24 +100,24 @@ Two primary playbooks manage orin-nano:
 
 ### Drift Status
 
-Current state: **zero drift**. All defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but not yet active in the drift calculation.
+**Drift: none.** All eight defined services are detected as running. The node is fully aligned with its declared intent.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination. |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output (here, via Kokoro-82M). |
-| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other nodes can mount them. |
-| **AST** | Abstract Syntax Tree — a tree representation of code structure, used by the Mapper for program analysis. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) to shape voice output. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
-| **Q4_K_M** | A quantization scheme (4-bit K-quant, Medium) that compresses model weights to reduce memory usage with minimal quality loss. |
-| **Drift** | The difference between defined (intended) state and detected (actual) state in infrastructure-as-code. Zero drift means everything matches. |
-| **Tier-0** | The fastest, lowest-latency layer in the Raphael pipeline — handles quick routing and sensory tasks before escalating to heavier nodes. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.homelab.local`). |
-| **int8** | 8-bit integer computation — a precision format that trades some accuracy for speed and memory efficiency. |
+| **STT** | Speech-to-Text — converting audio to written text |
+| **TTS** | Text-to-Speech — converting written text to spoken audio |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant context from a vector DB before generating a response |
+| **NFS** | Network File System — protocol for sharing files over a network |
+| **DSP** | Digital Signal Processing — mathematical audio shaping (pitch, reverb, emphasis) |
+| **ONNX** | Open Neural Network Exchange — portable format for running ML models across hardware |
+| **AST** | Abstract Syntax Tree — structured representation of source code used for mapping/analysis |
+| **FQDN** | Fully Qualified Domain Name — complete hostname like `orin-nano.home.local` |
+| **Venv** | Python virtual environment — isolated package space preventing dependency conflicts |
+| **Drift** | Mismatch between declared intent (defined) and observed reality (detected) |
+| **Tier-0** | The fastest, lowest-latency layer — handles quick routing and sensory I/O before escalating to heavier nodes |
+| **Q4_K_M** | A 4-bit quantization format for GGUF models — balances size vs. quality |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 06:05 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 06:50 AM EST.*
