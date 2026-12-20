@@ -32,13 +32,13 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each hostname also has a `.maynard-homelab.dev` variant (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`.
+Each hostname also has a `.maynard-homelab.dev` alias (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`.
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by `Host` header:
+Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. It listens on port `80` and routes by hostname:
 
-| Hostname | Proxies To |
+| Hostname | Proxied To |
 |---|---|
 | `pihole.home` | `host.docker.internal:8080` |
 | `jellyfin.home` | `family-apps.home:8096` |
@@ -46,14 +46,14 @@ Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. It list
 | `raphael.home` | `host.docker.internal:8090` (basic auth) |
 | `wiki.home` | `192.168.1.116:8080` |
 
-The `raphael.home` route is gated by HTTP basic auth (`{{ raphael_auth_user }}` / `{{ raphael_auth_hash }}` from `secrets.yml`). The default `:80` catch-all also proxies to `host.docker.internal:8080`.
+The `raphael.home` route is the only one gated by **basic auth** (`basic_auth` directive with a hashed credential from `secrets.yml`). All other routes are open on the LAN.
 
 ### PXE Boot (dnsmasq Drop-ins)
 
 Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-- **`02-pxe.conf`** — Matches client architecture (BIOS arch `0`, EFI x86_64 arch `7`/`9`), excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`), enables TFTP from `/opt/infra/pxe`, and serves `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI) from `192.168.1.2`.
-- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` override.
+- **`02-pxe.conf`** — Matches client architecture (BIOS arch `0`, EFI x86_64 arch `7`/`9`) and serves `netboot.xyz.kpxe` or `netboot.xyz.efi` from TFTP root `/opt/infra/pxe`. Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are explicitly excluded via `dhcp-mac` tag matching.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry as a redundant DNS pin.
 
 ### Autossh Tunnel
 
@@ -67,7 +67,7 @@ The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`
 
 ### Playbook
 
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
+The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Secrets (auth hashes, credentials) are loaded from `../vars/secrets.yml`.
 
 ### Key Variables
 
@@ -77,36 +77,31 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `family_apps_ip` | `family-apps.home` |
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
+| Upstream DNS | `1.1.1.1`, `1.0.0.1` |
 
 ### Directory Structure
 
 The playbook creates under `/opt/infra/`:
 
-- `/opt/infra/caddy/` — Caddyfile and Docker data
-- `/opt/infra/caddy/data/` — Caddy persistent data
-- `/opt/infra/pxe/` — PXE boot images
+- `/opt/infra/caddy/` — Caddyfile and data directories
+- `/opt/infra/caddy/data/` — Caddy runtime data
+- `/opt/infra/pxe/` — TFTP root for netboot.xyz images
 
 All owned by `maynard:maynard`, mode `0755`.
 
-### Port Summary
+### Ports Summary
 
 | Service | Port | Protocol |
 |---|---|---|
 | Caddy reverse proxy | `80` | HTTP |
-| Pi-hole admin / web | `8080` | HTTP |
-| Raphael tunnel | `8090` | HTTP (SSH-forwarded) |
-| Jellyfin (family-apps) | `8096` | HTTP |
-| Immich (family-apps) | `2283` | HTTP |
-| Wiki (192.168.1.116) | `8080` | HTTP |
+| Pi-hole admin | `8080` | HTTP |
+| Raphael tunnel | `8090` | SSH → HTTP |
 | TFTP (PXE) | `69` | TFTP |
+| DNS | `53` | UDP/TCP |
 
-### Handlers
+### Service Dependencies
 
-Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler to apply DNS configuration immediately.
-
-### Tailscale
-
-Tailscale is installed on the Pi-hole node to provide encrypted mesh networking across the homelab. It enables access to services like `raphael.home` from remote locations without exposing ports to the internet.
+Pi-hole-FTL restarts automatically when dnsmasq drop-in files change (via Ansible `notify: Restart pihole-FTL`). Caddy reads its config from the Docker-mounted `/opt/infra/caddy/Caddyfile`. The autossh tunnel must be active for `raphael.home` to resolve to the web runner.
 
 ---
 
@@ -114,11 +109,13 @@ Tailscale is installed on the Pi-hole node to provide encrypted mesh networking 
 
 | Term | Plain-English Definition |
 |---|---|
-| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol — a simple protocol used to deliver boot files to PXE clients. |
-| **Caddy** | A web server that acts as a reverse proxy, routing requests to different backends by hostname. |
-| **Reverse Proxy** | A server that sits in front of backend services, forwarding client requests to the right one. |
+| **DNS** | Domain Name System — translates human-readable hostnames (like `wiki.home`) into IP addresses. |
+| **PXE** | Preboot Execution Environment — a protocol that lets a machine boot from the network instead of a local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple, low-overhead file transfer protocol used by PXE clients to download boot images. |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; a firmware standard for booting PCs. |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for PC boot (architecture code `0` in DHCP matching). |
+| **MAC** | Media Access Control address — a unique hardware identifier burned into a network interface (e.g., `dc:a6:32:...`). |
+| **SSH
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 08:18 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 09:04 PM EST.*
