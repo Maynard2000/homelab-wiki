@@ -31,47 +31,54 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 | 2 | `@14b` or `@tactician` mention | `CODE` |
 | 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
 | 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
-| 5 | ≤4 words with no known targets | `CHAT` |
+| 5 | ≤4 words with no known target | `CHAT` |
 | 6 | Tool keywords (status, deploy, git…) | `CODE` |
 | 7 | Fallback: 3B model classification call | Model decides |
-| 8 | Default fallback | `CODE` |
 
 ## 2. Configuration & Components
 
 ### Model Paths & Environment Variables
 
-All model identifiers and host URLs are centralized in `config.py` and overridable via `.env`:
+All model identifiers and endpoints are managed through `config.py` with `.env` overrides:
 
 | Variable | Default Value |
 |----------|---------------|
 | `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` |
 | `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
-| `Z170N_LLM_URL` | `http://z170n.home` |
 
-Additional service endpoints on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). On `agx-orin`, the RAG service runs on `:8002` and an on-demand vision model (`Qwen2.5-VL-7B`) is available at `:8082`.
+### Service Endpoints
+
+| Service | URL |
+|---------|-----|
+| Router (Tier-0) | `http://orin-nano.home:8085/v1` |
+| Tier-1 LLM | `http://z170n.home` (port `8080`) |
+| Tier-2 LLM | `http://agx-orin.home:8080/v1` |
+| Vision (on-demand) | `http://agx-orin.home:8082/v1/chat/completions` |
+| STT | `http://orin-nano.home:8001/v1/audio/transcriptions` |
+| TTS | `http://orin-nano.home:8880/v1/audio/speech` |
+| RAG | `http://agx-orin.home:8002` |
 
 ### Hardware Profiles
 
-| Host | CPU / SoC | GPU / Accelerator |
-|------|-----------|-------------------|
-| `orin-nano` | ARM (Jetson Nano class) | Integrated |
-| `maynard-Z170N-Gaming-5` | Intel i7-6700K @ 4.00 GHz | GTX 1080 Ti (11 GB) |
-| `agx-orin` | NVIDIA Jetson AGX Orin (aarch64) | Orin nvgpu (32 GB unified) |
+- **`orin-nano`**: Jetson-class SoC, runs the 3B triage model and auxiliary services (STT, TTS, mapper).
+- **`maynard-Z170N-Gaming-5`**: Intel i7-6700K @ 4.00 GHz, NVIDIA GTX 1080 Ti (11 GB VRAM, ~484 GB/s bandwidth). Runs `Qwen2.5-Coder-7B` with `--n-gpu-layers 99` (full offload).
+- **`agx-orin`**: NVIDIA Jetson AGX Orin (32 GB unified RAM), aarch64. Runs `Qwen4-35B-A3B-UD-IQ4_XS` for deep reasoning. Also hosts Qdrant (`:6333`) and Raphael-RAG (`:8002`).
 
 ### Extra LLM Nodes
 
-The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference endpoints without code changes.
+The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference backends without code changes.
 
 ## 3. Deployment & Wiring
 
-### systemd Service (Tier-1: Z170N)
+### systemd Service (Tier-1 Example: Z170N)
 
-The Ansible playbook `tune-z170n-coder.yml` manages the `llama-server` systemd unit on the Z170N box. Key flags from the template:
+The Ansible playbook `tune-z170n-coder.yml` manages the llama-server systemd unit:
 
 ```ini
+[Service]
+Type=simple
+User={{ service_user }}
 ExecStart={{ llama_bin }} \
   -m {{ model_path }} \
   --host {{ bind_host }} \
@@ -87,17 +94,19 @@ ExecStart={{ llama_bin }} \
   --alias qwen2.5-coder-14b
 Restart=always
 RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-**Notable flags:**
+Key flags explained:
 
-- `--n-gpu-layers 99` — offload all layers to GPU (1080 Ti has 11 GB VRAM).
-- `--cache-type-k q8_0` / `--cache-type-v q8_0` — quantized KV cache to fit longer contexts in VRAM.
-- `-fa on` — enables Flash Attention for faster inference.
-- `--parallel 1` — single concurrent request to avoid VRAM contention.
-- `--jinja` + `--chat-template-file` — uses Jinja2 chat templates for proper token formatting.
-
-The playbook uses a `notify: Restart llama-server` handler with `daemon_reload: true` to ensure systemd picks up unit file changes.
+- **`--n-gpu-layers 99`**: Offload all layers to GPU (99 is effectively "all").
+- **`--ctx-size`**: Context window (24,576 tokens per homelab-iac README).
+- **`--cache-type-k q8_0` / `--cache-type-v q8_0`**: 8-bit quantized KV cache to reduce VRAM usage.
+- **`-fa on`**: Flash Attention enabled for faster inference.
+- **`--parallel 1`**: Single concurrent request (avoids VRAM contention).
+- **`--jinja`**: Use Jinja2 chat template for proper message formatting.
 
 ### Port Map
 
@@ -105,11 +114,7 @@ The playbook uses a `notify: Restart llama-server` handler with `daemon_reload: 
 |------|------|---------|
 | `orin-nano` | `8085` | Triage router |
 | `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper |
-| `maynard-Z170N-Gaming-5` | `8080` | llama-server (Tier-1) |
-| `agx-orin` | `8080` | llama-server (Tier-2) |
-| `agx-orin` | `8082
+| `orin-nano` | `8880` | TTS (text-to
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 05:11 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 05:56 AM EST.*
