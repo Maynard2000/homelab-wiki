@@ -39,13 +39,14 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 
 | Property | Value |
 |----------|-------|
-| Service | `llama-server` |
+| Service name | `llama-server` |
 | Port | 8080 |
 | Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
-| State | enabled |
-| Model | qwen2.5-coder-7b |
+| State (defined) | enabled |
+| State (detected) | running |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with `state: enabled` in the profile, and detection confirms it is actively running on port 8080 serving the `qwen2.5-coder-7b` model. The loaded model mapping is `:8080 -> qwen2.5-coder-7b`.
+The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080. The loaded model mapping is `:8080 -> qwen2.5-coder-7b`.
 
 ### Role Assignments
 
@@ -61,72 +62,57 @@ Defined and detected roles are in full alignment—no role drift exists. The `co
 
 | Field | Value |
 |-------|-------|
-| Defined | active |
-| Detected | active |
-| Future | active |
+| Status (defined) | active |
+| Status (detected) | active |
 | Drift | **none** |
 
-This node is fully converged. The operator's declared intent matches machine-observed reality with no discrepancies.
+This node is the homelab's gold standard for configuration hygiene. Every defined attribute matches observed reality.
 
 ## Deployment & Wiring
 
 ### Network & Access
 
-| Parameter | Source |
-|-----------|--------|
-| IP Address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → 192.168.1.103 |
-| SSH Port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
-| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-| LLM API | port 8080 |
+- **IP Address:** `192.168.1.103`
+- **SSH Port:** templated via `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
+- **FQDN:** templated via `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+- **LLM API:** port `8080` (HTTP, OpenAI-compatible endpoint via llama-server)
 
-All endpoint values are resolved at runtime from `inventory.json`, keeping the profile declarative and environment-agnostic.
+### Systemd Service
 
-### Systemd Unit
+The `llama-server` service runs as a systemd unit (the exact unit name is templated from inventory). It is set to `enabled` state, ensuring automatic startup on reboot. The service binds to port 8080 and loads the `qwen2.5-coder-7b` GGUF model.
 
-The `llama-server` service runs as a systemd unit (the node's init system is templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit name itself is also templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, allowing flexibility across environments. The service is set to `enabled`, meaning it starts automatically on boot.
+### IaC Integration
 
-### Hardware Detail File
+The node's hardware details are also captured in a dedicated hardware file at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`, which stores low-level system facts (DMI data, memory slot details, BIOS version). This file feeds discovery and inventory generation, which in turn populates the `${INVENTORY.*}` template variables used in `profile_infra.yaml`.
 
-A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, DIMM slot population, memory speeds—discovered via hardware probing. It serves as the ground truth for physical inventory and feeds into the templated `memory_gb` and other hardware fields in `profile_infra.yaml`.
+### GPU Considerations
 
-### IaC Repository Layout
+The GTX 1080 Ti provides 11 GB of VRAM, sufficient for the 7B-parameter `qwen2.5-coder-7b` model at quantized precision. The 16 GB system RAM acts as overflow but the model should fit primarily in GPU memory for the low-latency inference this node is designed to deliver.
 
-```
-~/homelab-iac/
-├── inventory.json              # Runtime values (IP, ports, RAM)
-├── profile_infra.yaml          # Node declarations & roles
-└── hardware/
-    └── maynard-z170n-gaming-5.yaml  # Hardware probe results
-```
+### Expansion Path
 
-The separation of concerns is clean: `inventory.json` holds mutable runtime facts, `profile_infra.yaml` holds declarative intent, and `hardware/` holds discovered physical specs. This three-layer approach means hardware changes are detected independently of role or service changes.
-
-### Comparison with Homelab Peers
-
-| Node | Role | GPU | Drift |
-|------|------|-----|-------|
-| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | tier-1-fast-tactician | GTX 1080 Ti | none |
-| `agx-orin` | tier-2-deep-strategist | Orin nvgpu | present |
-
-Unlike `agx-orin` (which is unreachable and has drift), `maynard` is fully operational and converged. It serves as a reliable fast-path inference endpoint in the homelab's multi-tier architecture.
+Two empty DIMM slots allow RAM expansion up to 64 GB. The `code-scout` future role may require additional model loading or tooling, but no additional services are currently defined in the `future` services list (it is empty).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **IaC** | Infrastructure as Code—managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name—the complete domain address of a host (e.g., `host.lan`) |
-| **DIMM** | Dual In-line Memory Module—a physical RAM stick |
-| **DDR4** | Fourth-generation Double Data Rate SDRAM—the current standard RAM type for this platform |
-| **MT/s** | Mega Transfers per second—memory speed metric |
-| **BIOS** | Basic Input/Output System—firmware that initializes hardware before OS boot |
-| **Drift** | Discrepancy between declared intent (`defined`) and observed reality (`detected`) |
-| **Tier-1-fast-tactician** | Role designation for a low-latency, quick-response inference node |
-| **Bare-metal-inference** | Running AI models directly on hardware without containerization overhead |
-| **Code-scout** | Planned future role for automated code review/scouting workflows |
-| **LLM** | Large Language Model—AI model capable of text generation and code completion |
-| **Systemd** | The init system and service manager for most modern Linux distributions |
-| **GTX 1080 Ti** | NVIDIA's Pascal-architecture GPU with 11 GB VRAM
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.homelab.local`) |
+| **GGUF** | A binary model file format used by llama.cpp for storing quantized language models |
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, used here for AI inference |
+| **VRAM** | Video RAM — memory on the GPU, faster and more bandwidth-rich than system RAM for model weights |
+| **DDR4** | Double Data Rate 4 SDRAM — the current-generation (pre-DDR5) standard for system memory |
+| **MT/s** | Mega Transfers per second — measures memory speed; higher is faster |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick that plugs into the motherboard |
+| **DMI** | Desktop Management Interface — standardized data about hardware (vendor, board, BIOS) exposed by the system |
+| **Drift** | The difference between what you *declared* should be true (defined) and what is *actually* true (detected) |
+| **Tier-1-fast-tactician** | A homelab role designation meaning this node handles quick, latency-sensitive inference tasks |
+| **Bare-metal inference** | Running AI models directly on physical hardware (not in a VM or container) for maximum performance |
+| **Code-scout** | A planned future role for automated code review or code-quality analysis workflows |
+| **Systemd** | The init system and service manager on most modern Linux distributions; manages startup, restarts, and logging |
+| **llama-server** | The HTTP server component of llama.cpp that exposes an OpenAI-compatible API for running local LLMs |
+| **Template variable** | A placeholder like `${INVENTORY.node.field}` resolved at runtime from a central inventory file |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 12:50 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 01:37 PM EST.*
