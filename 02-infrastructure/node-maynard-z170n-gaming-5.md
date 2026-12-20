@@ -48,7 +48,7 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 
 The service is defined with `state: enabled`, meaning it should start on boot. Detection confirms it is actively running and serving the `qwen2.5-coder-7b` model on port 8080. The loaded model mapping is `:8080 -> qwen2.5-coder-7b`.
 
-### Role Definitions
+### Role Assignments
 
 | Category | Roles |
 |----------|-------|
@@ -56,7 +56,7 @@ The service is defined with `state: enabled`, meaning it should start on boot. D
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in perfect alignment. The **code-scout** role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+Defined and detected roles match perfectly—no role drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
@@ -66,48 +66,63 @@ Defined and detected roles are in perfect alignment. The **code-scout** role is 
 | Status (detected) | active |
 | Drift | none |
 
-Zero drift indicates the node's observed state matches the operator-authored intent exactly. This is the ideal state for all homelab nodes.
-
-### Hardware Detail File
-
-A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, memory slot population, DIMM part numbers—discovered via hardware probing. It serves as the ground truth for physical hardware identity and feeds into the templated inventory references used by `profile_infra.yaml`.
+This node is fully converged. The operator's intent matches observed reality across all dimensions: registration, roles, service state, and loaded models.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Access
 
-The node is reachable at `192.168.1.103`. SSH port and FQDN are resolved from `inventory.json` via template variables. The node is marked `registered: true`, confirming it is an active participant in the homelab mesh.
+| Endpoint | Value |
+|----------|-------|
+| IP Address | 192.168.1.103 |
+| SSH Port | Templated via inventory |
+| FQDN | Templated via inventory |
+| LLM API Port | 8080 |
 
-### Service Wiring
+The node is reachable on the local network at `192.168.1.103`. The `llama-server` API is exposed on port 8080, following the same convention used across the homelab (e.g., `agx-orin` also serves llama-server on 8080).
 
-The `llama-server` service listens on port **8080**. This is the standard LLM inference port used across the homelab (the `agx-orin` node also uses 8080 for its llama-server instance). The service unit name is templated through `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`, allowing per-node customization without hardcoding.
+### Systemd Service
 
-### Init System & Docker
+The service unit name is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`. Based on the homelab convention (visible in `agx-orin`'s definition), this resolves to `llama-server.service`. The unit is set to `enabled`, ensuring it starts automatically on boot via systemd.
 
-The init system and Docker availability are templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}` and `${INVENTORY.maynard-Z170N-Gaming-5.docker}` respectively. The node is described as **bare-metal inference**, indicating it runs directly on hardware without containerization for the inference workload.
+### Infrastructure-as-Code Integration
 
-### Expansion Path
+The node's hardware details are captured in a dedicated file at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file stores low-level system facts (DMI data, memory slot details, BIOS version) that feed into the higher-level `profile_infra.yaml` declaration. The separation keeps hardware discovery artifacts distinct from operator-authored intent.
 
-With two empty DIMM slots and a 64 GB maximum capacity, the node has headroom to double or quadruple its current 16 GB RAM. This would support larger models or additional concurrent inference tasks as the **code-scout** role materializes. The GTX 1080 Ti (11 GB VRAM) currently constrains model size to the 7B parameter range, which aligns with the deployed `qwen2.5-coder-7b`.
+### Inventory Snapshot
+
+The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All templated values resolve against this snapshot stored in `~/homelab-iac/inventory.json`.
+
+### Comparison with Homelab Peers
+
+| Node | Role | GPU | Model |
+|------|------|-----|-------|
+| maynard-Z170N-Gaming-5 | tier-1-fast-tactician | GTX 1080 Ti | qwen2.5-coder-7b |
+| agx-orin | tier-2-deep-strategist | Orin (nvgpu) | Qwen4-35B-A3B |
+
+The maynard node handles fast, lightweight code tasks while the AGX Orin serves as the heavier reasoning engine. This tiered approach keeps latency low for interactive coding workflows.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **DIMM** | Dual In-line Memory Module—the physical RAM stick that plugs into a motherboard slot. |
-| **DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM; the memory standard used on this board. |
-| **MT/s** | Mega Transfers per second—measures how many data transfers a RAM module performs per second. |
-| **FQDN** | Fully Qualified Domain Name—the complete domain address (e.g., `maynard.homelab.local`). |
-| **BIOS** | Basic Input/Output System—firmware that initializes hardware before the OS boots. |
-| **VRAM** | Video RAM—memory on the GPU, separate from system RAM, used for model weights during inference. |
-| **Drift** | The difference between what the operator *defined* (intent) and what the machine *detected* (reality). Zero drift = perfect alignment. |
-| **Bare-metal** | Running software directly on physical hardware without a hypervisor or container layer. |
-| **Tier-1-fast-tactician** | A homelab role designation for a node optimized for fast, low-latency inference—first responder for quick tasks. |
-| **Code-scout** | A planned future role for automated code review or scouting workflows (not yet active). |
-| **llama-server** | The inference server binary (from llama.cpp) that hosts and serves GGUF-format language models via an API. |
-| **GGUF** | A model file format optimized for llama.cpp inference—quantized, self-contained, and efficient on CPU/GPU. |
-| **IaC** | Infrastructure as Code—declaring server configs in version-controlled files (YAML/JSON) rather than manual setup. |
-| **Inventory** | A JSON file (`inventory.json`) holding per-node facts (IP, RAM, OS) that template variables resolve at runtime. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.local`) |
+| **GPU** | Graphics Processing Unit — a specialized processor for parallel compute, used here for AI inference |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files rather than manual setup |
+| **LLM** | Large Language Model — an AI model trained on text to generate and complete code or prose |
+| **MT/s** | Mega Transfers per second — memory speed metric; higher = faster data throughput |
+| **RAG** | Retrieval-Augmented Generation — a technique combining search with LLM generation |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **systemd** | The init system and service manager on most modern Linux distributions |
+| **TLA** | Three-Letter Acronym — shorthand formed from initial letters of a phrase |
+| **tier-1-fast-tactician** | Homelab role: a low-latency node for quick, lightweight inference tasks |
+| **tier-2-deep-strategist** | Homelab role: a heavier node for complex reasoning and deep analysis |
+| **bare-metal-inference** | Running AI models directly on hardware without containerization overhead |
+| **code-scout** | Planned future role for automated code review and scouting workflows |
+| **drift** | Discrepancy between defined intent and detected reality on a node |
+| **DIMM** | Dual In-line Memory Module — a physical RAM stick |
+| **DMI** | Desktop Management Interface — standardized data about hardware (vendor, board, BIOS) |
+| **GTX 1080 Ti** | NVIDIA's Pascal-architecture GPU with 11 GB VRAM,
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 08:18 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 09:04 AM EST.*
