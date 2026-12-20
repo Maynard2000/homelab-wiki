@@ -44,11 +44,11 @@ The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` 
 | Unit | `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` |
 | State (defined) | enabled |
 | State (detected) | running |
-| Loaded model | `qwen2.5-coder-7b` |
+| Model | `qwen2.5-coder-7b` |
 
-The service is defined with a templated unit name and port, resolved at runtime from the inventory. Detection confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
+The service is defined with a templated unit name and port from inventory, while discovery confirms it is actively running on port 8080 with the `qwen2.5-coder-7b` model loaded.
 
-### Role Assignments
+### Role Definitions
 
 | Category | Roles |
 |----------|-------|
@@ -56,75 +56,71 @@ The service is defined with a templated unit name and port, resolved at runtime 
 | Detected | tier-1-fast-tactician, bare-metal-inference |
 | Future | code-scout |
 
-Defined and detected roles are in full alignment—no role drift exists.
+Defined and detected roles are in perfect alignment—no drift. The `code-scout` role is planned but excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
 ### Drift Status
 
-| Dimension | Defined | Detected | Drift |
-|-----------|---------|----------|-------|
-| Status | active | active | none |
-| Roles | 2 defined | 2 detected | none |
-| Services | 1 defined | 1 detected | none |
+| Field | Value |
+|-------|-------|
+| Defined status | active |
+| Detected status | active |
+| Future status | active |
+| Drift | **none** |
+| Loaded models | `:8080 → qwen2.5-coder-7b` |
 
-The node reports **zero drift** across all dimensions. This is the cleanest state a homelab node can achieve.
-
-### Hardware Detail File
-
-A dedicated hardware profile exists at `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers—discovered via hardware probing. It serves as the ground truth for physical-layer inventory and feeds into the templated variables consumed by `profile_infra.yaml`.
+Zero drift means the operator's declared intent matches machine-observed reality exactly. This is the ideal state for all homelab nodes.
 
 ## Deployment & Wiring
 
-### Network Endpoint
+### Network & Endpoint
 
-| Property | Value |
-|----------|-------|
-| IP Address | 192.168.1.103 |
-| SSH Port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
-| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
-| LLM API Port | 8080 |
+The node's endpoint is resolved through inventory templates:
 
-All endpoint values are templated from `inventory.json`, keeping the infrastructure profile portable across environments.
+- **Address:** `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → `192.168.1.103`
+- **SSH port:** `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}`
+- **FQDN:** `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}`
+- **Service port:** 8080 (llama-server)
 
-### Systemd Integration
+### Systemd Service
 
-The `llama-server` service is managed as a systemd unit (the node's init system is templated via `${INVENTORY.maynard-Z170N-Gaming-5.init}`). The unit is set to **enabled**, meaning it starts automatically on boot. The unit name itself is resolved from inventory, allowing flexibility if the service is renamed or re-packaged.
+The `llama-server` runs as a systemd unit (state: `enabled`), meaning it starts automatically on boot. The unit file name is templated from inventory (`${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`), allowing the IaC repo to remain portable across environments. The init system is declared via `${INVENTORY.maynard-Z170N-Gaming-5.init}`.
 
-### Model Serving
+### Infrastructure-as-Code Pipeline
 
-The node currently serves a single model:
+1. **Inventory source:** `~/homelab-iac/inventory.json` holds the raw facts (IP, RAM, OS, ports, unit names).
+2. **Profile declaration:** `profile_infra.yaml` references inventory via `${INVENTORY.*}` templates, defining roles, services, and hardware specs.
+3. **Hardware detail:** `~/homelab-iac/hardware/maynard-z170n-gaming-5.yaml` stores low-level hardware discovery data (DIMM slots, BIOS version, board vendor).
+4. **Discovery loop:** A discovery process refreshes the `detected` fields. The `defined` fields remain operator-authored and authoritative. Drift is computed by comparing the two.
 
-- **qwen2.5-coder-7b** — a 7-billion parameter code-focused language model, served via `llama-server` on port 8080.
+### Registration
 
-This model is optimized for code generation and completion, fitting the node's tier-1-fast-tactician role. The GTX 1080 Ti (11 GB VRAM) provides sufficient GPU memory for a 7B parameter model at standard quantization levels.
-
-### Inventory Snapshot
-
-The current inventory snapshot is dated **2026-12-03T13:50:21Z**, captured from `~/homelab-iac/inventory.json`. All `${INVENTORY.*}` references resolve against this snapshot at playbook execution time.
+The node is marked `registered: true`, confirming it is an active, managed member of the homelab fleet. It is reachable and responsive to discovery probes.
 
 ### Expansion Path
 
-With two empty DIMM slots and a 64 GB maximum capacity, the node has headroom for memory upgrades. The planned **code-scout** role may require additional RAM or a secondary model, but no future services are currently defined (`future: []` in the services block).
+With two empty DIMM slots and a 64 GB maximum capacity, the node can be upgraded to 64 GB by populating ChannelA-DIMM1 and ChannelB-DIMM1 with matching DDR4 modules. This would enable serving larger models or running additional inference workloads alongside `qwen2.5-coder-7b`.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **BIOS** | Basic Input/Output System — firmware that initializes hardware at boot before the OS loads. |
-| **DDR4** | Double Data Rate 4 — a generation of SDRAM memory standard; faster and more efficient than DDR3. |
-| **DIMM** | Dual In-line Memory Module — the physical stick of RAM inserted into a motherboard slot. |
-| **Drift** | The difference between *defined* intent (what you declared) and *detected* reality (what the machine actually reports). Zero drift = perfect alignment. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host (e.g., `maynard.homelab.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor excelling at parallel workloads like neural network inference. |
-| **IaC** | Infrastructure as Code — managing servers and services through declarative config files rather than manual setup. |
-| **LLM** | Large Language Model — an AI model trained on vast text data to generate and complete language. |
-| **MT/s** | Mega Transfers per second — the effective data rate of memory; higher means faster data access. |
-| **RAM** | Random Access Memory — volatile working memory; more RAM allows larger models and more concurrent tasks. |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
-| **Systemd** | The init system and service manager on most modern Linux distributions; manages startup, shutdown, and service lifecycle. |
-| **Tier-1-fast-tactician** | A homelab role designation meaning this node handles quick, latency-sensitive inference tasks — the "first responder" for model queries. |
-| **VRAM
+| Term | Meaning |
+|------|---------|
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `maynard.local`) |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files instead of manual setup |
+| **LLM** | Large Language Model — an AI model trained on text to generate and complete language |
+| **MT/s** | Mega Transfers per second — memory speed metric; higher = faster data throughput |
+| **RAM** | Random Access Memory — volatile working memory; more RAM allows larger models |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine |
+| **systemd** | The init system and service manager on most modern Linux distributions; controls what starts at boot |
+| **TLA** | Three-Letter Acronym — shorthand abbreviation like "RAM" or "GPU" |
+| **Drift** | The difference between what you *declared* a system should be (defined) and what it *actually* is (detected). Zero drift = perfect alignment |
+| **Defined vs. Detected** | Defined = operator-authored intent (authoritative). Detected = machine-observed reality (read-only, refreshed by discovery). Future = planned work, excluded from drift calculations |
+| **tier-1-fast-tactician** | Homelab role label for a node optimized for fast, low-latency inference — the "quick responder" |
+| **bare-metal-inference** | Running AI models directly on hardware without containerization or cloud abstraction |
+| **code-scout** | Planned future role for automated code review or code-quality scouting workflows |
+| **DIMM** | Dual In-line Memory Module — the physical RAM stick that slots into a motherboard |
+| **x86_6
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 06:16 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 07:01 PM EST.*
