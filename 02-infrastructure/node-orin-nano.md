@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the Raphael pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation ([RAG](/glossary#rag)).
+The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the Raphael pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation (RAG).
 
 Architecturally, orin-nano fulfills three defined roles:
 
@@ -45,22 +45,13 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on constrained hardware.
-
-### Directory Layout
-
-The Tier-0 deployment playbook provisions the following structure on NVMe:
-
-| Path | Purpose |
+| Port | Model |
 |---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecar root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS model & voices |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Qdrant vector data |
-| `/opt/raphael-rag/cache/` | RAG cache layer |
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-All directories are owned by user `maynard` with mode `0755`.
+### Key Software Stack
+
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. The TTS sidecar uses **Kokoro-82M** (ONNX runtime) with custom DSP parameters tuned for the "Great Sage" voice profile — including pitch lift (1.08), pre-emphasis (0.085), and a three-tap reverb convolution. The RAG service anchors a local **Qdrant** instance for vector storage.
 
 ## Deployment & Wiring
 
@@ -68,22 +59,27 @@ All directories are owned by user `maynard` with mode `0755`.
 
 Two primary playbooks manage orin-nano:
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG, Qdrant). Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI/Uvicorn, then stages the Kokoro-82M ONNX model and voice bundle from `ai-master`.
+- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG, Qdrant). Creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`, sets up an isolated Python venv, installs system dependencies (ffmpeg, libsndfile1), copies the Kokoro-82M ONNX model bundle, and writes the FastAPI server scripts.
 
-2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano with `become: true` (root privileges).
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano with elevated privileges.
 
-### Key Deployment Details
+### Directory Layout
 
-- **Python venv**: Isolated at `/opt/raphael-multimodal/venv` to avoid system Python conflicts.
-- **STT model**: `small.en` Whisper variant, `int8` compute type, `device="auto"` for GPU acceleration when available.
-- **TTS DSP parameters**: A custom `raphael_dsp.json` configures pitch lift (1.08), pre-emphasis (0.085), and a three-tap delay with specific gains for the "Great Sage" voice profile.
-- **Homelab vocabulary prompt**: The STT server includes a hardcoded prompt biasing transcription toward homelab-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT & TTS root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + DSP |
+| `/opt/raphael-multimodal/venv/` | Python virtualenv |
+| `/opt/raphael-rag/` | RAG service root |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+| `/opt/raphael-rag/cache/` | RAG cache |
 
-### Port Map Summary
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 2049 | NFS | TCP/UDP |
+| 2049 | NFS Server | NFS |
 | 6333 | Qdrant | HTTP |
 | 8001 | Raphael STT | HTTP |
 | 8002 | Raphael RAG | HTTP |
@@ -94,24 +90,27 @@ Two primary playbooks manage orin-nano:
 
 ### Drift Status
 
-The node reports **zero drift** — all eight defined services are detected as running, and no future services are pending. The `status.future` field indicates `high-speed-router`, confirming the tier-0 triage role is operationally active even though it remains classified as "future" in the role taxonomy.
+The node reports **zero drift** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but not yet active; however, the `raphael-router` service on port 8085 is already running with the Qwen2.5-3B model loaded, suggesting the triage router is in early deployment.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, emphasis, delay). |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
-| **GGUF** | A quantized model file format optimized for llama.cpp inference. |
-| **NFS** | Network File System — a protocol for sharing files over a network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models. |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses in retrieved documents from a vector database. |
-| **SSH** | Secure Shell — encrypted remote terminal access protocol. |
-| **STT** | Speech-to-Text — converting audio to written text (here, via Whisper). |
-| **TTS** | Text-to-Speech — synthesizing spoken audio from text (here, via Kokoro-82M). |
-| **Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system-wide conflicts. |
-| **Zero drift** | All defined services match detected reality; no configuration gaps or unexpected services. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination. |
+| **STT** | Speech-to-Text — converting audio input into written text. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
+| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other machines can mount and access them. |
+| **AST** | Abstract Syntax Tree — a tree representation of the syntactic structure of source code, used for static analysis. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis) to shape output quality. |
+| **Drift** | The difference between *defined* (intended) state and *detected* (actual) state in infrastructure. Zero drift means everything matches. |
+| **Tier-0** | The fastest, lowest-latency layer of the Raphael pipeline — handles quick routing and sensory tasks before escalating to heavier compute. |
+| **Qdrant** | An open-source vector database optimized for storing and searching embeddings (numerical representations of text/audio). |
+| **faster-whisper** | A CTranslate2-based reimplementation of OpenAI's Whisper model, optimized for speed on CPU and GPU. |
+| **Kokoro-82M** | A compact 82-million-parameter TTS model designed for real-time speech synthesis on edge hardware. |
+| **GGUF** | A binary model format used by llama.cpp for quantized large language models, optimized for local inference. |
+| **aarch64** | The 64-bit ARM architecture, used by NVIDIA Jetson devices, Apple Silicon, and many embedded systems. |
+| **systemd** | The init system and service manager on most modern Linux distributions — manages startup, shutdown, and service lifecycle. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 05:22 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 06:07 PM EST.*
