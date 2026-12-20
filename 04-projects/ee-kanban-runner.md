@@ -30,45 +30,49 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ### Key Features & API Endpoints
 
-The runner exposes a REST API for project lifecycle management:
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`):
 
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/api/projects` | `GET` | List active projects & archives |
-| `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git repo |
+| `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git |
 | `/api/project/restore` | `POST` | Restore from archive snapshot |
-| `/api/project/archive/delete` | `POST` | Permanently remove an archive |
-| `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart server |
+| `/api/project/archive/delete` | `POST` | Permanently remove archive |
 
-### Multi-Project & Archive Manager
+**Real-Time Live Preview** (`🖥️ Live Preview`):
+Docked split-pane drawer with live local browser `srcdoc` rendering, `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
 
-The **📁 Projects & Archives** UI provides timestamped archive snapshots into `archive/<ID>_<TS>/`. Restoring an archive rehydrates tasks, artifacts, and the Git repo back into the active workspace. Archive deletion is permanent.
+**Sandbox Deployment** (`🚀 Sandbox`):
+`POST /api/project/deploy-sandbox` syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`.
 
-### Real-Time Live Preview
+### Persistent Storage Layout
 
-The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during atomic dev decomposition without leaving the Kanban board.
+All stateful data resides on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
 
-### Sandbox Deployment
+| Path | Contents |
+|---|---|
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runtime configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, preventing board state corruption from prototype code.
+### Metrics & Hardware Telemetry
 
-### Hardware Telemetry Integration
-
-The `metrics_ring.py` module collects GPU utilization, power draw (via INA3221 I²C sensors), and thermal zone temperatures from the execution plane. It reads from `/sys/devices/gpu.0/load`, `/sys/class/drm/card*/gt_cur_freq_mhz`, and `/sys/class/thermal/thermal_zone*/temp`, outputting structured metrics for monitoring.
+The `metrics_ring.py` module collects GPU utilization, power draw, and thermal data from the execution plane. It reads from `/sys/devices/gpu.0/load` (or falls back to `/sys/class/drm/card*/gt_cur_freq_mhz` for Intel GPUs), aggregates power via INA3221 I²C sensors (`/sys/bus/i2c/drivers/ina3221/`), and samples thermal zones from `/sys/class/thermal/thermal_zone*/temp`. This feeds the homelab's observability stack.
 
 ## Deployment & Wiring
 
-### Service Management
-
-The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, all persistent state is stored on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`. The OpenRC overlay (`infra-pi-01.apkovl.tar.gz`) is served by `pihole.home` via TFTP/HTTP during boot, ensuring the service definition survives reboots.
-
-### Ports & Network
+### Ports & Services
 
 | Service | Port | Protocol |
 |---|---|---|
-| Kanban board & API | `8088` | HTTP |
+| EE Kanban (control) | `8088` | HTTP |
 | Sandbox preview | `8095` | HTTP |
-| DNS & TLS ingress | `53`, `443` | DNS, HTTPS |
+| Caddy (ingress) | `443` | HTTPS |
+
+### Service Management
+
+The EE Kanban runner operates as an **OpenRC** service named `ee-kanban` on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime dependencies are baked into the overlay archive `infra-pi-01.apkovl.tar.gz`, which is fetched from `pihole.home` at boot. This ensures the Kanban service starts automatically after every reboot without manual intervention.
 
 ### Deploying Updates
 
@@ -78,35 +82,45 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles file synchronization, service restarts, and any configuration changes required for the new release.
+This playbook handles syncing the latest application code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the overlay archive reflects any new dependencies.
 
-### SSH Artifact Transfer
+### Sandbox Artifact Sync
 
-Sandbox deployment uses SSH with `tar --exclude=.git` to transfer project artifacts to `sandbox.home`. The `.git` directory is excluded to keep transfers lean and avoid leaking repository history to the staging plane.
+Project artifacts are deployed to the staging plane via SSH using `tar --exclude=.git` to strip version control history before transfer. Files land in `/mnt/ssd/ee-sandbox/<PROJECT_ID>` on `sandbox.home`, where a detached HTTP server serves them on port `8095`. The `POST /api/project/deploy-sandbox` endpoint automates this entire flow from the Kanban UI.
+
+### Network Topology Summary
+
+```
+[Browser] → pihole.home (Caddy, 443/TLS)
+  → 302 redirect → maynard-homelab.dev
+    → infra-pi-01.home:8088 (Kanban control plane)
+    → sandbox.home:8095 (live prototype preview)
+```
+
+All inter-plane communication stays on the local network. SSH is used for artifact transfer between the control plane and the sandbox. No external dependencies are required beyond the Cloudflare DNS-01 challenge for wildcard TLS certificate issuance.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
 | **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase confirming the design meets spec under real conditions |
-| **PVT** | Production Validation Test — final phase validating manufacturing readiness |
-| **TDD** | Test-Driven Development — writing tests before code to enforce correctness |
+| **DVT** | Design Validation Test — mid-phase testing with production-like components |
+| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
 | **LLM** | Large Language Model — AI model used for architectural reasoning and code generation |
+| **API** | Application Programming Interface — HTTP endpoints for programmatic control |
+| **Git** | Distributed version control system for tracking code changes |
 | **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **OpenRC** | Dependency-based init system used by Alpine Linux (alternative to systemd) |
-| **APKOVl** | Alpine Package Keeper Overlay — persistent config archive for diskless Alpine |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
+| **OpenRC** | Lightweight init system used by Alpine Linux for service management |
 | **DNS** | Domain Name System — translates hostnames to IP addresses |
 | **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
-| **I²C** | Inter-Integrated Circuit — low-speed serial bus for sensor communication |
-| **GPU** | Graphics Processing Unit — parallel compute hardware used for AI inference |
-| **REST** | Representational State Transfer — API style using HTTP methods (GET, POST) |
-| **SSD** | Solid-State Drive — persistent flash storage |
-| **mSATA** | mini-SATA — compact SATA form factor for SSDs |
-| **SSH** | Secure Shell — encrypted protocol for remote file transfer and commands |
-| **QA** | Quality Assurance — automated testing layer before code promotion |
-| **Caddy** | Web server with automatic HTTPS and reverse proxy capabilities |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution |
+| **SSD** | Solid State Drive — persistent flash storage |
+| **GPU** | Graphics Processing Unit — secondary processor used for AI inference |
+| **I²C** | Inter-Integrated Circuit — low-speed bus for sensor communication |
+| **INA3221** | Texas Instruments power monitor chip read via I²C for wattage telemetry |
+| **Caddy** | Web server providing automatic HTTPS and reverse proxy functionality |
+| **Overlay archive** |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 09:19 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 10:05 AM EST.*
