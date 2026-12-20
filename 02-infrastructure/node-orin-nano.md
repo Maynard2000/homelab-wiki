@@ -45,57 +45,56 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-| Port | Model |
-|---|---|
-| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-
-The router runs Qwen2.5-3B quantized to Q4_K_M, a small enough footprint for the Orin Nano's GPU to serve fast triage decisions without offloading to tier-1 or tier-2 nodes.
+The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on edge hardware.
 
 ### Directory Layout
 
-The Tier-0 deployment playbook provisions the following structure on NVMe:
+The Tier-0 deployment creates the following structure on NVMe:
 
 | Path | Purpose |
 |---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecar root |
+| `/opt/raphael-multimodal/` | STT & TTS sidecars |
 | `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS model & voices |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS model |
 | `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Qdrant vector data |
-| `/opt/raphael-rag/cache/` | RAG cache layer |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+| `/opt/raphael-rag/cache/` | RAG cache |
 
-All directories are owned by user `maynard` with mode `0755`.
+All directories are owned by user `maynard`.
 
 ## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks target orin-nano:
+Two primary playbooks manage orin-nano:
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Provisions the full Tier-0 sensory stack: installs system audio and Python dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory tree, sets up an isolated Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and `FastAPI`/`Uvicorn`, copies the pre-staged Kokoro-82M ONNX model and voices bundle from `ai-master`, and writes the DSP parameter file (`raphael_dsp.json`) with mathematically fitted pitch, pre-emphasis, and reverb tap settings.
+**`migrate-tier0-to-orin-nano.yml`** deploys the sensory and voice sidecars. It installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv, and installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and `FastAPI`/`Uvicorn`. It copies pre-staged Kokoro-82M ONNX model weights and voice bundles from `ai-master`, then writes the STT server script with a homelab-specific vocabulary prompt for accurate transcription of technical terms.
 
-2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
+**`deploy_mapper.yml`** deploys the Raphael AST Repo & Web Contract Mapper service on port 8003.
 
 ### STT Server Details
 
-The faster-whisper STT server runs `small.en` with `device="auto"` and `compute_type="int8"` for GPU-accelerated inference. It exposes:
+The Whisper STT server (`/opt/raphael-multimodal/stt/server.py`) runs `small.en` in `int8` compute mode with `device="auto"` for GPU acceleration. It exposes:
 
-- `GET /health` — returns status, node name, and model identifier.
-- `POST /v1/audio/transcriptions` — accepts audio file uploads and returns transcriptions.
+- `GET /health` — status check returning node name and model
+- `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint
 
-A homelab vocabulary prompt is baked in to bias Whisper toward domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+A built-in vocabulary prompt primes Whisper for homelab terms: *Raphael, Great Sage, SeaweedFS, Orin Nano, AGX Orin, z170n, ai-master, Tailscale, FastAPI, Uvicorn, Qdrant, Ansible, Proxmox, Docker, Jellyfin, Immich.*
 
-### TTS Configuration
+### TTS DSP Parameters
 
-Kokoro-82M runs via `kokoro-onnx` with ONNX Runtime. The DSP parameters in `raphael_dsp.json` include:
+The Kokoro TTS service uses mathematically fitted DSP parameters written to `raphael_dsp.json`:
 
-- Pitch lift: 1.08
-- Pre-emphasis: 0.085
-- Three-tap reverb (8.0ms, 15.5ms, 24.0ms) with fitted gains
-- Stereo width: 6.8ms
-- MSE loss: 0.20101
+| Parameter | Value |
+|---|---|
+| Pitch lift | 1.08 |
+| Pre-emphasis | 0.085 |
+| Stereo delay | 6.8 ms |
+| MSE loss | 0.20101 |
 
-### Port Map Summary
+Tap delays and gains are configured as `[8.0, 15.5, 24.0] ms` with gains `[0.315, 0.2163, 0.1275]`.
+
+### Port Summary
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -110,24 +109,27 @@ Kokoro-82M runs via `kokoro-onnx` with ONNX Runtime. The DSP parameters in `raph
 
 ### Drift Status
 
-The node reports **zero drift** — all eight defined services are detected as running, and the future role (`tier-0-fast-triage-router`) is already partially realized via the Raphael Router on port 8085.
+Current status: **defined = active, detected = active, drift = none**. All eight services are confirmed running. The future role `tier-0-fast-triage-router` is already partially realized via the router service on port 8085.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis). |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.local`). |
-| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
-| **MSE** | Mean Squared Error — a loss metric measuring average squared difference between predicted and actual values. |
-| **NFS** | Network File System — a protocol allowing remote file access over a network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
-| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses by fetching relevant context from a vector database before generating output. |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via faster-whisper). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (here, via Kokoro-82M). |
-| **Venv** | Python virtual environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts. |
-| **Zero Drift** | A state where all defined
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, emphasis, reverb) |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix |
+| **GGUF** | A quantized model file format optimized for llama.cpp inference |
+| **GPU** | Graphics Processing Unit — parallel compute hardware used for AI inference acceleration |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files and automation |
+| **MSE** | Mean Squared Error — a loss metric measuring audio quality deviation |
+| **NFS** | Network File System — a protocol for sharing files over a network (port 2049) |
+| **ONNX** | Open Neural Network Exchange — an open format for running ML models across runtimes |
+| **RAG** | Retrieval-Augmented Generation — combining LLM output with vector-searched context |
+| **SSH** | Secure Shell — encrypted remote terminal access protocol |
+| **STT** | Speech-to-Text — converting audio to written text (Whisper model) |
+| **TTS** | Text-to-Speech — converting written text to spoken audio (Kokoro model) |
+| **Venv** | Python virtual environment — an isolated package directory preventing dependency conflicts |
+| **Zero drift** | State where defined intent matches detected reality with no discrepancies
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 09:51 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 10:36 AM EST.*
