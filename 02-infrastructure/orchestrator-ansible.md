@@ -28,19 +28,19 @@ Each node's address is resolved via inventory variables (e.g., `${INVENTORY.ai-m
 
 ### Cluster 3-State Drift Detection
 
-The `lab-runner` tooling reads node configuration from `profile_infra.yaml` and evaluates each host's role state programmatically. For every node, the system compares:
+The provisioning system evaluates each node against three role dimensions:
 
-- **`roles.defined`** — what the profile says the node *should* be running.
-- **`roles.detected`** — what the node is *actually* running.
-- **`roles.future`** — planned or upcoming role assignments.
+1. **Defined Roles** — what the node *should* be running per `profile_infra.yaml`.
+2. **Detected Roles** — what the node *is actually* running at inspection time.
+3. **Future Roles** — planned or staged role assignments not yet active.
 
-If `roles.defined` does not match `roles.detected`, or if `services.defined` diverges from `services.detected`, the node is flagged as **`DRIFT`**. When all defined and detected states align, the node is marked **`SYNCED`**. This check runs as part of the system prompt builder in `lab-runner/tools/__init__.py`, producing a structured status report per host:
+When `defined` and `detected` diverge for either roles or services, the node is flagged `DRIFT`. When they match, the node is `SYNCED`. This logic is implemented in the `lab-runner` tooling (`tools/__init__.py`), which iterates over all nodes in the inventory, compares their role and service dictionaries, and emits a status line per host:
 
 ```
-- hostname [SYNCED]: defined_roles=..., detected_roles=..., future_roles=...
+- hostname [DRIFT]: defined_roles=..., detected_roles=..., future_roles=...
 ```
 
-This mechanism gives the Raphael control plane real-time awareness of infrastructure health without requiring manual audits.
+This drift report feeds into the Raphael control plane's system prompt via `build_system_prompt()`, giving the AI assistant real-time awareness of infrastructure state.
 
 ### Key Configuration Files
 
@@ -53,7 +53,7 @@ This mechanism gives the Raphael control plane real-time awareness of infrastruc
 
 ### Service Assignments by Node
 
-The `orin-nano` node carries the densest service load: `raphael-router` (fast triage), `raphael-stt`/`raphael-tts` (speech), `raphael-rag` with Qdrant vector store, OtterWiki, and NFS exports. The GPU nodes (`maynard-Z170N-Gaming-5` and `agx-orin`) both run `llama-server` but at different tiers — `maynard` handles fast code and ops tasks, while `agx-orin` focuses on high-context deep reasoning and serves as a Qdrant/RAG mirror with vision/ML offload capability.
+The `orin-nano` node carries the densest service load: `raphael-router` (fast triage), `raphael-stt`/`raphael-tts` (speech), `raphael-rag` with Qdrant vector store, OtterWiki, and NFS exports. The GPU nodes (`maynard-Z170N-Gaming-5` and `agx-orin`) both run `llama-server` but at different tiers — Tier-1 for fast code/ops tasks, Tier-2 for high-context deep reasoning with vision/ML offload capabilities.
 
 ---
 
@@ -61,37 +61,29 @@ The `orin-nano` node carries the densest service load: `raphael-router` (fast tr
 
 ### Ansible Execution Model
 
-All infrastructure changes flow through Ansible playbooks executed from `ai-master`. The workflow is:
+All provisioning changes flow through explicit Ansible playbook runs from `ai-master`. The system enforces a **no automatic halt** policy — meaning the infrastructure never self-freezes or enters a locked state due to failed checks. Instead, drift is reported and human intervention is required to reconcile.
 
-1. **Define** desired state in `profile_infra.yaml` and `inventory.json`.
-2. **Commit** changes to the `homelab-iac` repository.
-3. **Execute** the relevant playbook — changes apply only after explicit playbook approval.
-4. **Verify** drift status via the 3-state check in `lab-runner`.
+### Playbook Workflow
 
-No automatic halt mechanism exists. The system is designed for **explicit operator control** — Ansible playbooks must be manually invoked or approved before any state change propagates to cluster nodes.
+1. **Inventory Resolution** — Ansible reads `inventory.json` to resolve all target hosts and their connection parameters.
+2. **Profile Loading** — `profile_infra.yaml` is parsed to determine each node's expected role and service configuration.
+3. **State Comparison** — The 3-State model evaluates defined vs. detected roles, flagging drift.
+4. **Explicit Approval** — Changes are never auto-applied; the operator must approve playbook execution.
 
-### Address Resolution
+### Port & Service Wiring
 
-All playbooks reference nodes by hostname variable rather than hardcoded IPs. The pattern is:
+Service addresses are never hardcoded. All inter-node communication references inventory variables:
 
-```yaml
-${INVENTORY.<hostname>.ip}
-```
+- `${INVENTORY.ai-master.ip}` — Control plane endpoint
+- `${INVENTORY.orin-nano.ip}` — Router, RAG, NFS endpoint
+- `${INVENTORY.maynard-Z170N-Gaming-5.ip}` — Tier-1 inference endpoint
+- `${INVENTORY.agx-orin.ip}` — Tier-2 inference endpoint
 
-This means if a node's IP changes (e.g., DHCP renewal), updating `inventory.json` is sufficient — no playbook edits required. The `profile_infra.yaml` file references role slots by name, and the `lab-runner` tooling resolves these at runtime.
-
-### Playbook Repository Structure
-
-The `homelab-iac` repository at `~/homelab-iac` on `ai-master` contains:
-
-- **Playbooks** — role-specific Ansible playbooks for each node type.
-- **Inventory** — `inventory.json` for host resolution.
-- **Profiles** — `profile_infra.yaml` for role and service definitions.
-- **Documentation** — `ARCHITECTURE.md` as the canonical reference.
+This variable-based wiring means physical network changes (new IPs, VLAN moves) only require an `inventory.json` update — no playbook rewrites needed.
 
 ### Integration with Raphael Control Plane
 
-The `lab-runner` Python tooling integrates directly with the Ansible-defined state. The `build_system_prompt()` function in `lab-runner/tools/__init__.py` reads the node registry, evaluates drift, and constructs a structured context string that the Raphael AI can reference during conversations. This creates a feedback loop: Ansible defines state → nodes converge → `lab-runner` detects drift → Raphael reports status.
+The `lab-runner` tooling loads the node registry via `reload_registry()` and builds system prompts that include live cluster state. This closes the loop: Ansible provisions the infrastructure, the 3-State model monitors it, and Raphael's AI assistant consumes the status for intelligent decision-making.
 
 ---
 
@@ -99,19 +91,21 @@ The `lab-runner` Python tooling integrates directly with the Ansible-defined sta
 
 | Term | Definition |
 |:---|:---|
-| **Ansible** | An open-source automation tool for configuring and managing systems using declarative YAML playbooks. |
-| **DRIFT** | Status flag indicating a node's defined role/service state does not match its detected (actual) state. |
-| **SYNCED** | Status flag indicating a node's defined and detected states are in agreement. |
-| **NFS** | Network File System — a protocol for sharing files over a network between machines. |
-| **RAG** | Retrieval-Augmented Generation — a technique where an AI retrieves relevant documents before generating a response. |
-| **STT** | Speech-to-Text — converting spoken audio into written text. |
-| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, used here for AI inference. |
+| **Ansible** | An open-source automation tool for provisioning and managing infrastructure using declarative YAML playbooks. |
 | **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
-| **3-State Model** | The architecture pattern of tracking each node's `defined` roles, `detected` roles, and `future` roles to identify drift. |
+| **RAG** | Retrieval-Augmented Generation — an AI pattern where responses are grounded in retrieved documents from a vector store. |
+| **NFS** | Network File System — a protocol allowing nodes to share files over the network. |
+| **STT/TTS** | Speech-to-Text / Text-to-Speech — audio transcription and synthesis services. |
+| **GPU** | Graphics Processing Unit — specialized hardware for parallel computation, used here for AI inference. |
+| **Drift** | A state where a node's actual configuration diverges from its defined/intended configuration. |
+| **SYNCED** | A state where a node's detected configuration matches its defined configuration. |
+| **3-State Model** | The architecture pattern tracking defined roles, detected roles, and future roles per node. |
+| **Control Plane** | The node responsible for orchestration, decision-making, and management (here: `ai-master`). |
+| **Inventory** | The mapping of hostnames to IP addresses and connection details used by Ansible. |
+| **Playbook** | An Ansible file containing ordered tasks to automate infrastructure changes. |
 | **Qdrant** | An open-source vector database used for storing and searching embeddings in the RAG pipeline. |
-| **Playbook** | An Ansible file containing a list of tasks and configurations to apply to target hosts. |
-| **Inventory** | The Ansible concept of a file or list defining which hosts to manage and how to connect to them. |
+| **llama-server** | The inference server process running LLM models on GPU nodes. |
+| **System Prompt** | The initial instruction set given to an AI model defining its behavior and context. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 11:59 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 12:54 AM EST.*
