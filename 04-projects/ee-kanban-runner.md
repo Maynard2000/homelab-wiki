@@ -30,8 +30,6 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ### Key Features & API Endpoints
 
-The runner exposes a REST API for project lifecycle management:
-
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/api/projects` | `GET` | List active projects & archives |
@@ -40,35 +38,40 @@ The runner exposes a REST API for project lifecycle management:
 | `/api/project/archive/delete` | `POST` | Permanently remove archive |
 | `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart |
 
-### Multi-Project & Archive Manager
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`) provides full lifecycle management. Archiving snapshots tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`. Restoration pulls these back into the active workspace. Deletion is permanent.
 
-The **📁 Projects & Archives** UI provides a timestamped snapshot system. Archiving captures tasks, artifacts, and the full Git repo into `archive/<ID>_<TS>/`. Restoring reverses this, bringing a snapshot back into the active workspace. Archives can be permanently deleted via the API.
+**Real-Time Live Preview** (`🖥️ Live Preview`) is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during the atomic dev decomposition loop.
 
-### Real-Time Live Preview
+**Sandbox Deployment** (`🚀 Sandbox`) syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`, enabling remote staging and validation of prototypes outside the control plane.
 
-The **🖥️ Live Preview** feature is a docked split-pane drawer with live local browser `srcdoc` rendering. It includes a `</> Code` toggle and auto-refreshes on `AI-Dev` file writes and patches, giving immediate visual feedback during the atomic dev decomposition phase.
+### Persistent Storage Layout
 
-### Sandbox Deployment
+All stateful data resides on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
 
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This provides a remote, accessible URL for stakeholders to review prototypes without needing direct access to the control plane.
+| Path | Contents |
+|---|---|
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runner configuration |
+| `archive/` | Timestamped project snapshots |
+| `projects/<PROJECT_ID>` | Per-project Git repos |
 
-### Hardware Telemetry Integration
-
-The `lab-runner/metrics_ring.py` script collects real-time hardware metrics from the execution plane, reading GPU load from `/sys/devices/gpu.0/load` or Intel DRM frequency scaling paths, power draw via INA3221 I2C sensors (`/sys/bus/i2c/drivers/ina3221`), and thermal data from `/sys/class/thermal/thermal_zone*/temp`. This feeds into the runner's awareness of resource constraints during task execution.
+The staging plane uses `/mnt/ssd/ee-sandbox/<PROJECT_ID>` for deployed artifacts.
 
 ## Deployment & Wiring
 
 ### Service Management
 
-The `ee-kanban` service runs under **OpenRC** on the Alpine Linux control plane host. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime state are persisted inside the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without manual intervention.
+The control plane runs as an **OpenRC** service named `ee-kanban` on `infra-pi-01`. Because the host boots diskless via Alpine PXE, the service definition and all runtime dependencies are baked into the overlay archive `infra-pi-01.apkovl.tar.gz`, which is served by `pihole.home` at boot time. This ensures the Kanban runner survives every reboot without manual intervention.
 
-### Network & Ports
+### Ports & Network
 
 | Service | Port | Protocol |
 |---|---|---|
 | Kanban board & API | `8088` | HTTP |
 | Sandbox preview | `8095` | HTTP |
 | Caddy TLS ingress | `443` | HTTPS |
+
+External access flows through `pihole.home` → Caddy → `maynard-homelab.dev` wildcard TLS certificate (Cloudflare DNS-01 challenge). Internal SSH transfers between control and staging planes use `tar --exclude=.git` to ship project artifacts without repository history.
 
 ### Deploying Updates
 
@@ -78,46 +81,31 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner`, restarting the OpenRC service, and ensuring the persistent data directory at `/mnt/telemetry-data/kanban` remains intact.
+This playbook handles file synchronization, service restarts, and any configuration changes required for new releases.
 
-### SSH Artifact Transfer
+### Hardware Telemetry Integration
 
-Sandbox deployments use SSH with `tar --exclude=.git` to transfer project artifacts to `sandbox.home`, keeping the staging plane lightweight by omitting version control history. The receiving end extracts into `/mnt/ssd/ee-sandbox/<PROJECT_ID>` and launches the preview server.
-
-### Persistence Strategy
-
-All mutable state lives on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban` on the control plane. This includes:
-
-- `.board_state.json` — current Kanban board state
-- `config.json` — runner configuration
-- `archive/` — timestamped project snapshots
-- `projects/<PROJECT_ID>` — per-project Git repositories
-
-The staging plane uses `/mnt/ssd/ee-sandbox/` for deployed artifacts, separate from the control plane's data path.
+The `metrics_ring.py` module collects GPU load, power draw (via INA3221 I²C sensors), and thermal zone temperatures from `/sys/class/thermal/thermal_zone*/temp` and `/sys/class/drm/card*/gt_cur_freq_mhz`. This data feeds into the runner's awareness of host resource constraints during task execution.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
-| **DVT** | Design Validation Test — mid-phase testing with production-like components |
-| **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
-| **LLM** | Large Language Model — AI model used for architectural reasoning and code generation |
-| **API** | Application Programming Interface — REST endpoints for programmatic control |
-| **REST** | Representational State Transfer — web API style using HTTP methods |
-| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
-| **OpenRC** | Dependency-based init system used by Alpine Linux |
-| **DNS** | Domain Name System — resolves hostnames to IP addresses |
-| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
-| **SSH** | Secure Shell — encrypted protocol for remote file transfer and command execution |
-| **IaC** | Infrastructure as Code — managing servers via declarative config files |
-| **GPU** | Graphics Processing Unit — secondary processor used for parallel compute |
-| **I2C** | Inter-Integrated Circuit — low-speed serial bus for sensor communication |
-| **INA3221** | Texas Instruments power monitor IC reading voltage/current over I2C |
-| **DRM** | Direct Rendering Manager — Linux kernel subsystem for GPU access |
-| **SSD** | Solid State Drive — persistent flash storage |
-| **mSATA** | Mini-SATA — compact SSD form factor used on USB adapter boards |
-| **QA** | Quality Assurance
+| **EVT** | Engineering Validation Test — first hardware build phase to verify design intent |
+| **DVT** | Design Validation Test — second phase confirming manufacturability |
+| **PVT** | Production Validation Test — final phase validating production process |
+| **Kanban** | Visual workflow board with columns representing task states |
+| **TDD** | Test-Driven Development — write tests before implementation code |
+| **LLM** | Large Language Model — AI model powering the Architect and Dev stages |
+| **PXE** | Preboot Execution Environment — network boot protocol for diskless hosts |
+| **OpenRC** | Init system used by Alpine Linux for service management |
+| **IaC** | Infrastructure as Code — managing servers via declarative playbooks |
+| **TLS** | Transport Layer Security — encrypted communication protocol |
+| **DNS-01** | DNS-based certificate challenge for domain ownership verification |
+| **mSATA** | Mini-SATA form factor SSD used for persistent storage |
+| **INA3221** | I²C power monitor chip for measuring voltage and current |
+| **srcdoc** | HTML iframe attribute for inline document rendering |
+| **API** | Application Programming Interface — HTTP endpoints for automation |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 12:52 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 01:44 AM EST.*
