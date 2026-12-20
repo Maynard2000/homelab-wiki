@@ -48,38 +48,47 @@ Each node runs a lightweight Python agent (stdlib-only, no pip dependencies) tha
 
 ### Payload Builder (`telemetry_payload.py`)
 
-The `lab-runner` module `telemetry_payload.py` assembles topology and telemetry payloads for AI consumption. It merges node metadata from two sources:
+The `lab-runner` module `telemetry_payload.py` orchestrates topology-aware telemetry payloads. It merges node metadata from `telemetry_cfg/node_metadata.json` with service definitions from `homelab-iac/profile_infra.yaml`, producing enriched topology JSON. Key imports include:
 
-- **`telemetry_cfg/node_metadata.json`** — static per-node metadata (role badge, purpose, expected services).
-- **`homelab-iac/profile_infra.yaml`** — live Ansible-defined service lists, merged at runtime via `_merged_meta()`.
+- `topology.py` — inventory JSON and `collect_telemetry()`
+- `eval_thresholds.py` — `load_json`, `score_metric`, `compute_node_health`
+- `hw_profile_loader.py` — `load_hw_specs`
+- `live_util_probe.py` — `collect_live_util`
 
-It also loads hardware specs via `hw_profile_loader`, evaluation thresholds from `telemetry_cfg/thresholds.json`, and live utilization probes from `live_util_probe`. The `build_topology_json()` function produces a full cluster snapshot combining inventory, thresholds, metadata, and (optionally) live telemetry.
+The `_merged_meta()` function defaults each node to `role_badge: "WORKER"` with purpose `"Cluster node."` and an empty `expected_services` list, then augments it with services defined in `profile_infra.yaml`.
 
 ### Hardware & Netboot Notes
 
-- **USB mSATA Bridge Quirk (`infra-pi-01`)**: The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
-- **Diskless Alpine Overlay Persistence**: Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE-booted Alpine image, ensuring telemetry survives reboots on diskless nodes.
+**USB mSATA Bridge Quirk (`infra-pi-01`):** The ASMedia ASMT1051 (`174c:55aa`) USB3-to-mSATA adapter requires `usb-storage.quirks=174c:55aa:u` in `/opt/infra/pxe/cmdline.txt` to disable UAS streams and prevent VL805 xHCI resets under write load.
+
+**Diskless Alpine Overlay Persistence:** Configuration and `/opt/homelab-telemetry` are persisted via `lbu include /opt/homelab-telemetry && lbu package` into the PXE boot image, ensuring telemetry survives power cycles on diskless nodes.
 
 ## Deployment & Wiring
 
 ### Ports
 
-| Service | Port | Host |
+| Service | Port | Role |
 |:---|:---|:---|
-| Telemetry Collector API | `8091` | `infra-pi-01` (`192.168.1.110`) |
-| Grafana | `3000` | `infra-pi-01` (`192.168.1.110`) |
-| Caddy Reverse Proxy | `443` | `192.168.1.2` |
+| Telemetry Server | `8091` | Ingest + API |
+| Grafana | `3000` | Dashboard UI |
+| Caddy | `443` | TLS reverse proxy |
+
+### Key Paths
+
+| Path | Purpose |
+|:---|:---|
+| `/mnt/telemetry-data/telemetry.db` | SQLite WAL database |
+| `/opt/homelab-telemetry` | Agent + server code |
+| `telemetry_cfg/thresholds.json` | Alert thresholds |
+| `telemetry_cfg/node_metadata.json` | Node roles & purposes |
+| `~/homelab-iac/profile_infra.yaml` | Service definitions per node |
 
 ### Data Flow
 
-1. Agents POST to `http://192.168.1.110:8091/api/ingest` every 30 seconds.
-2. Raphael and Ansible workflows POST annotations to `/api/events`.
-3. Grafana reads `telemetry.db` directly (read-only) via the `frser-sqlite-datasource` plugin.
-4. Caddy at `192.168.1.2` terminates TLS for `https://maynard-homelab.dev` and proxies to Grafana `:3000`.
-
-### Persistence & Recovery
-
-On `infra-pi-01`, the SQLite database lives on the USB mSATA mount at `/mnt/telemetry-data/`. WAL mode ensures concurrent reads (Grafana) do not block writes (collector). The diskless Alpine nodes persist their telemetry agent configuration through Alpine's `lbu` (Local Backup) mechanism, packaging changes into the PXE-booted overlay image.
+1. Agent samples at 2s → averages over 30s → `POST /api/ingest` to `infra-pi-01:8091`.
+2. Raphael and Ansible emit annotations via `POST /api/events`.
+3. Grafana queries `telemetry.db` directly (read-only) using the `frser-sqlite-datasource` plugin.
+4. Caddy at `192.168.1.2` terminates TLS and proxies `https://maynard-homelab.dev` to Grafana.
 
 ---
 
@@ -87,16 +96,17 @@ On `infra-pi-01`, the SQLite database lives on the USB mSATA mount at `/mnt/tele
 
 | Term | Plain-English Definition |
 |:---|:---|
-| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows simultaneous reads and writes without locking conflicts. |
-| **DMI** | Desktop Management Interface — standardized hardware identification data (manufacturer, serial, board info) exposed by the BIOS/UEFI. |
+| **WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent reads while a write is in progress, preventing lock contention. |
+| **DMI** | Desktop Management Interface — standardized data about hardware (motherboard, BIOS, memory slots) exposed by the firmware. |
 | **UAS** | USB Attached SCSI — a protocol that can cause instability on certain USB-to-SATA bridges; disabled here via kernel quirk. |
 | **xHCI** | eXtensible Host Controller Interface — the modern USB 3.x host controller standard. |
 | **PXE** | Preboot Execution Environment — network booting protocol used to boot diskless nodes. |
-| **LBU** | Local Backup Utility — Alpine Linux tool that persists configuration changes into a bootable overlay archive. |
-| **VRAM** | Video RAM — dedicated memory on a GPU, tracked here for AI workload sizing. |
-| **IOPS** | Input/Output Operations Per Second — a measure of storage throughput. |
-| **TLS** | Transport Layer Security — encryption protocol terminating at Caddy for HTTPS access. |
-| **Hub-and-Spoke** | Architecture where all agents (spokes) report to a central server (hub) rather than peer-to-peer. |
+| **LBU** | Alpine's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless Alpine Linux systems. |
+| **TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (HTTPS). |
+| **VRAM** | Video RAM — dedicated memory on a GPU, tracked here for AI workload right-sizing. |
+| **IOPS** | Input/Output Operations Per Second — a measure of storage performance. |
+| **stdlib** | Python Standard Library — the built-in modules shipped with Python, requiring no external packages. |
+| **Hub-and-spoke** | A topology where all nodes (spokes) report to a central server
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 11:39 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 12:25 PM EST.*
