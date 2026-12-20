@@ -28,21 +28,20 @@ The node is currently registered and active with no configuration drift. Its def
 
 The `appliance.yml` Ansible playbook provisions the node using `community.general.apk` to install a curated set of baseline packages. These packages are grouped by function below:
 
-| Category | Packages |
+| Function | Packages |
 |---|---|
 | Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
-| Storage & FS | `dosfstools`, `e2fsprogs` |
-| Dev & Scripting | `bash`, `git`, `python3`, `py3-pip`, `py3-virtualenv` |
 | Security | `openssl`, `sudo` |
-| Utilities | `curl` |
+| Disk/FS tools | `dosfstools`, `e2fsprogs` |
+| Dev/Scripting | `bash`, `git`, `curl`, `python3`, `py3-pip`, `py3-virtualenv` |
 
 ### User & Privilege Configuration
 
-The playbook configures the `maynard` user with passwordless sudo access. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory and writes a dedicated file at `/etc/sudoers.d/wheel` granting both `maynard` and the `wheel` group full NOPASSWD sudo. The `!requiretty` default is also set, allowing sudo from non-interactive sessions (e.g., Ansible tasks).
+The playbook configures the `maynard` user with passwordless sudo access. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory and writes a dedicated file at `/etc/sudoers.d/wheel` granting both `maynard` and the `wheel` group full NOPASSWD sudo. The `!requiretty` default is set to allow sudo from non-interactive sessions (e.g., Ansible, scripts).
 
 ### OpenRC Services
 
-Because the node uses OpenRC instead of `systemd`, service management is handled through the `ansible.builtin.service` module with OpenRC semantics. The following services are enabled and started at boot:
+Because the node uses OpenRC instead of `systemd`, service management is handled via the `ansible.builtin.service` module with OpenRC semantics. The following core services are enabled and started at boot:
 
 | Service | Purpose |
 |---|---|
@@ -50,32 +49,33 @@ Because the node uses OpenRC instead of `systemd`, service management is handled
 | `acpid` | ACPI event handling (power events) |
 | `syslog` | System logging daemon |
 
-These three services form the operational baseline. Any additional services (such as `dnsmasq` or custom firewall rules) would need to be enabled and started via OpenRC separately, either through additional Ansible tasks or manual configuration.
-
 ---
 
 ## Deployment & Wiring
 
 ### Ansible Playbook
 
-The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook performs four tasks in sequence:
+The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook executes three logical phases:
 
-1. **Package installation** — installs all baseline packages via `community.general.apk` with cache update.
-2. **Sudoers directory** — ensures `/etc/sudoers` includes the `#includedir /etc/sudoers.d` directive, validated with `visudo -cf`.
-3. **Sudoers drop-in** — writes `/etc/sudoers.d/wheel` with passwordless sudo for `maynard` and `wheel` group.
-4. **Service enablement** — enables and starts `sshd`, `acpid`, and `syslog` via OpenRC.
+1. **Package installation** — Uses `community.general.apk` with `update_cache: true` to ensure the package index is fresh before installing the full package list.
+2. **Sudoers hardening** — Validates all sudoers changes with `visudo -cf %s` to prevent lockouts from malformed syntax.
+3. **Service enablement** — Loops over the three essential OpenRC services, enabling and starting each one.
 
 ### Service Bringup
 
-Per the homelab Service Bringup SOP, the `appliance` node is a valid target for new service deployments. The standard procedure applies: select the node, prepare a service directory (e.g., `/opt/<service>`), and deploy. However, any new service on this node must use **OpenRC init scripts** rather than `systemd` unit files, which is a critical difference from other cluster nodes.
+Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new service deployments. When bringing up a new service on this node, the standard procedure applies:
 
-### Ports & Network
+1. Select `appliance` as the target node based on service requirements.
+2. Create the service directory (e.g., `/opt/<service>`).
+3. Deploy service files and configure OpenRC init scripts (not systemd units, which are used on other nodes).
 
-No services are currently registered in the node profile with defined ports. The `dnsmasq` service, when activated, would typically bind to **port 53** (DNS) and **port 67/68** (DHCP). The `iptables` configuration operates at the kernel netfilter level and does not expose application-level ports.
+### Port & Service Registration
 
-### Drift & Status
+Currently, no services are registered in the node's profile (`services.defined: []`). When `dnsmasq` or `iptables` rules are formally deployed as managed services, they should be registered in the profile YAML with their port, unit name, and desired state to maintain drift detection accuracy.
 
-The node reports **zero drift**: defined, detected, and future states all align as `active`. No models are loaded. The node is stable and ready for service expansion, particularly the planned `seaweedfs-volume` role for distributed storage workloads.
+### Drift Status
+
+The node reports `drift: none`, meaning the detected state matches the defined intent exactly. The detected role (`diskless-alpine-node`) aligns with the defined role, confirming clean configuration management.
 
 ---
 
@@ -83,22 +83,23 @@ The node reports **zero drift**: defined, detected, and future states all align 
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard that allows the OS to manage power settings and respond to hardware events like power button presses. |
+| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event reporting. `acpid` is the daemon that listens for ACPI events like power button presses. |
 | **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and busybox. Known for its small size and minimal attack surface. |
-| **Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage systems over SSH. |
+| **Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems. The homelab uses it for all node provisioning. |
 | **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System — translates human-readable domain names (e.g., `example.com`) into IP addresses. |
-| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server commonly used in small networks and homelabs. |
-| **Drift** | The difference between the desired (defined) configuration and the actual (detected) state of a node. Zero drift means the system matches its intended configuration. |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **IPTables** | A user-space utility for configuring Linux kernel firewall rules (netfilter packet filtering). |
-| **NOPASSWD** | A sudoers directive that allows a user to run sudo commands without being prompted for a password. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. An alternative to `systemd`. |
-| **SeaweedFS** | A distributed file system designed to handle large amounts of small files, often used for object storage in homelab clusters. |
+| **DNS** | Domain Name System — translates domain names (e.g., `example.com`) into IP addresses. |
+| **dnsmasq** | A lightweight, combined DNS forwarder and DHCP server commonly used in small networks and homelabs. |
+| **drift** | The difference between a node's defined (intended) configuration and its detected (actual) configuration. "No drift" means they match. |
+| **init system** | The first process started at boot that manages all other processes. This node uses OpenRC; most others use systemd. |
+| **iptables** | A user-space program to configure the Linux kernel packet filtering ruleset (firewall). |
+| **NOPASSWD** | A sudoers directive allowing a user to run sudo commands without entering a password. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. An alternative to systemd. |
+| **seaweedfs** | A distributed file system designed for storing large amounts of small files. The node has a future planned role as a seaweedfs volume server. |
 | **SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. |
-| **SSH / SSHD** | Secure Shell — a protocol for secure remote login. `sshd` is the server daemon that accepts incoming SSH connections. |
-| **Sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as other users (typically root). |
-| **TLA** | Three-Letter Acronym — a term formed from the initial letters of a phrase (e.g., DNS, DHCP). |
+| **sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as which users. |
+| **syslog** | The system logging facility. The daemon collects log messages from the kernel and applications. |
+| **sshd** | The OpenSSH daemon — the server-side process that accepts incoming SSH connections for remote administration. |
+| **wheel group** | A Unix group traditionally granted administrative (sudo) privileges. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 08:00 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-19 08:46 PM EST.*
