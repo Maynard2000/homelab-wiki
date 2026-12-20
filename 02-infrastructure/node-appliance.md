@@ -31,26 +31,27 @@ The `appliance.yml` Ansible playbook provisions the node using `community.genera
 | Category | Packages |
 |---|---|
 | Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
-| Storage & FS | `dosfstools`, `e2fsprogs` |
+| Disk & FS tools | `dosfstools`, `e2fsprogs` |
 | Python tooling | `python3`, `py3-pip`, `py3-virtualenv` |
 | Security | `openssl`, `sudo` |
 | Utilities | `bash`, `curl`, `git` |
 
 ### User & Privilege Configuration
 
-The playbook configures the `maynard` user for passwordless sudo access, consistent with the homelab-wide convention. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory and writes a dedicated file at `/etc/sudoers.d/wheel` granting both `maynard` and the `wheel` group full `NOPASSWD` sudo rights. The `!requiretty` default is set to allow sudo from non-interactive sessions (e.g., Ansible, SSH scripts).
+The playbook configures the `maynard` user for passwordless sudo access, which is essential for remote automation. It ensures two things:
+
+1. **`/etc/sudoers`** includes the `#includedir /etc/sudoers.d` directive, validated with `visudo -cf`.
+2. **`/etc/sudoers.d/wheel`** grants `maynard` and the `wheel` group full `NOPASSWD: ALL` sudo privileges, with `!requiretty` to allow non-interactive sessions.
 
 ### OpenRC Services
 
-Because the node uses OpenRC instead of `systemd`, service management is handled through the `ansible.builtin.service` module, which maps to OpenRC's `rc-service` and `rc-update` commands under the hood. The playbook enables and starts three essential services:
+Because the node uses OpenRC instead of `systemd`, service management is handled via the `ansible.builtin.service` module, which abstracts the init system. The following services are enabled and started at boot:
 
 | Service | Purpose |
 |---|---|
-| `sshd` | Remote SSH access |
-| `acpid` | ACPI event handling (power events) |
+| `sshd` | Remote SSH access for Ansible and admin |
+| `acpid` | ACPI event daemon (power events) |
 | `syslog` | System logging |
-
-These are the foundational services required for remote management, power management, and log visibility on a headless appliance.
 
 ---
 
@@ -58,33 +59,32 @@ These are the foundational services required for remote management, power manage
 
 ### Ansible Playbook
 
-The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook is idempotent—running it repeatedly will converge the node to the desired state without side effects.
-
-**Key deployment steps:**
-
-1. **Package installation** — `community.general.apk` installs all baseline packages with `update_cache: true` to ensure the package index is fresh.
-2. **Sudoers hardening** — `lineinfile` ensures the `#includedir` directive exists in `/etc/sudoers`, then `copy` writes the wheel sudoers drop-in. Both tasks use `visudo -cf` validation to prevent syntax errors.
-3. **Service enablement** — A loop over `sshd`, `acpid`, and `syslog` ensures each service is both `enabled: true` (starts on boot) and `state: started` (running now).
+The node is provisioned by `appliance.yml`, which targets `hosts: appliance` with `become: true` for root-level access. The playbook is idempotent—running it repeatedly will converge the node to the defined state without side effects.
 
 ### Service Bringup
 
-Per the homelab's Service Bringup SOP, the `appliance` node is a valid target for new services. When deploying a new service here, follow the standard procedure: select the node, prepare a directory under `/opt/<service>`, and deploy. Note that on this node, service units will use **OpenRC init scripts** (placed in `/etc/init.d/` and managed via `rc-update add <service> default`) rather than `systemd` unit files. This is a critical difference from other cluster nodes where `systemd` unit files are deployed to `/etc/systemd/system/`.
+Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new services. The standard procedure applies:
 
-### Port & Network Considerations
+1. **Select node** — `appliance` is chosen for lightweight infrastructure tasks.
+2. **Prepare directory** — Create the service directory (e.g., `/opt/<service>`).
+3. **Deploy service files** — On this node, service units use **OpenRC** conventions (`/etc/init.d/` scripts or OpenRC `.conf` files), not `systemd` unit files.
+4. **Enable and start** — Use `rc-service <name> start` and `rc-update add <name> default`.
 
-No services are currently registered in the node's profile with specific ports. When adding `dnsmasq` or `iptables`-based services, ensure the following default ports are accounted for:
+> **Important:** Do not use `systemctl` on this node. The `deploy_mapper.yml` playbook pattern (which writes `/etc/systemd/system/` unit files) does **not** apply to `appliance`.
 
-| Service | Default Port | Protocol |
-|---|---|---|
-| `dnsmasq` (DNS) | 53 | UDP/TCP |
-| `dnsmasq` (DHCP) | 67 | UDP |
-| `sshd` | 22 | TCP |
+### Ports
 
-Verify port availability before binding new services, per the SOP pre-flight checklist.
+No services are currently registered in the node profile with defined ports. The installed `dnsmasq` will use standard ports **53** (DNS) and **67/68** (DHCP) when activated. `iptables` operates at the kernel level and does not bind a user-space port.
 
 ### Drift Monitoring
 
-The node's status in the profile shows `drift: none`, meaning the detected state matches the defined state. The `detected` roles array confirms `diskless-alpine-node` is active. Any future changes to the node's configuration should be made through the Ansible playbook to maintain this clean state.
+The node's status is tracked in `profile_infra.yaml` under the `appliance` key. Current state:
+
+- **Defined:** active
+- **Detected:** active
+- **Drift:** none
+
+The node is in full alignment with its declared intent. Any future role additions (such as `seaweedfs-volume`) will be reflected here once provisioned.
 
 ---
 
@@ -92,23 +92,18 @@ The node's status in the profile shows `drift: none`, meaning the detected state
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard that allows the OS to manage power, sleep states, and hardware events like button presses. |
-| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal deployments. |
-| **Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems over SSH. |
-| **APK** | Alpine Package Keeper — the package manager for Alpine Linux (equivalent to `apt` on Debian or `dnf` on Fedora). |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System — translates human-readable domain names (e.g., `example.com`) into IP addresses. |
-| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server. Ideal for small networks and homelabs. |
-| **Drift** | In this homelab's context, the difference between the *defined* (intended) configuration and the *detected* (actual) state of a node. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host, including the domain suffix (e.g., `appliance.homelab.local`). |
-| **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **IPTables** | A user-space utility for configuring the Linux kernel's packet filtering rules (firewall). |
-| **NOPASSWD** | A sudoers directive that allows a user to run sudo commands without entering a password. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and other distributions. An alternative to `systemd`. |
-| **SOP** | Standard Operating Procedure — a documented, step-by-step instructions to carry out routine operations consistently. |
-| **SSH** | Secure Shell — a cryptographic protocol for securely accessing remote machines over a network. |
-| **Sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as which other users. |
-|
+| **ACPI** | Advanced Configuration and Power Interface. A standard that lets the OS manage power events like sleep, shutdown, and thermal alerts. |
+| **APK** | Alpine Package Keeper. The package manager for Alpine Linux, equivalent to `apt` on Debian or `dnf` on Fedora. |
+| **DHCP** | Dynamic Host Configuration Protocol. Automatically assigns IP addresses to devices joining a network. |
+| **DNS** | Domain Name System. Translates human-readable domain names (e.g., `example.com`) into IP addresses. |
+| **FQDN** | Fully Qualified Domain Name. The complete domain name specifying a host's exact location (e.g., `appliance.homelab.local`). |
+| **IaC** | Infrastructure as Code. Managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. An alternative to `systemd`. |
+| **SOP** | Standard Operating Procedure. A documented set of step-by-step instructions for routine operations. |
+| **SSH** | Secure Shell. A protocol for securely accessing and managing remote machines over a network. |
+| **Sudo** | "Superuser Do." Allows permitted users to run commands with root (administrator) privileges. |
+| **Systemd** | The default init system and service manager on most modern Linux distributions. Uses unit files for service management. |
+| **TLA** | Three-Letter Acronym. An abbreviation formed from the initial letters of each word (e.g., DNS, DHCP). |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 01:49 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 02:34 PM EST.*
