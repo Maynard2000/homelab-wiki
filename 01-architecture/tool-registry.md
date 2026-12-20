@@ -19,82 +19,81 @@ The routing side is intentionally minimal—no external dependencies beyond `url
 | CODE | `@14b`, `@tactician`, tool lookups, git/file ops | 14B-class model |
 | STRATEGY | `@32b`, `@35b`, `@strategist`, `@think`, msgs ≥601 chars | 32B+ model |
 
-### Routing Decision Flow
+### Triage Decision Flow
 
-The `classify_tier()` function follows a strict priority cascade:
+The `classify_tier()` function in `router_triage.py` follows a strict priority cascade:
 
 1. **Explicit `@mention` overrides** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-2. **Length override** — Prompts ≥601 characters are unconditionally routed to STRATEGY.
-3. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` force STRATEGY.
-4. **Short-message heuristic** — If the prompt is ≤4 words and contains no known hostnames or file extensions, it's classified as CHAT.
-5. **Tool keyword triggers** — Words like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `restart` route to CODE.
-6. **LLM fallback** — The prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the local inference endpoint (`ROUTER_URL`) with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
-7. **Hard fallback** — If the LLM call fails or returns no recognizable tier, the function re-checks strategy triggers; if none match, it defaults to CODE.
+2. **Strategy keyword triggers** — Words like "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "strategy", "design", "ansible", "playbook", "systemd" force STRATEGY.
+3. **Short-message heuristic** — Messages ≤4 words with no known target keywords (hostnames, file extensions) default to CHAT.
+4. **Tool keyword triggers** — Words like "hardware", "ram", "status", "health", "deploy", "git", "service", "gpu" route to CODE.
+5. **LLM fallback** — Ambiguous prompts are sent to `qwen2.5-3b-instruct` via the local inference endpoint (`ROUTER_URL`) with a 2.5-second timeout and `max_tokens: 6`.
+6. **Final fallback** — If the LLM call fails or returns an unrecognised word, the function re-checks strategy triggers; if none match, it defaults to CODE.
 
 ## Configuration & Components
 
 ### Router Triage Configuration
 
-The triage module reads a single configuration value:
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `ROUTER_URL` | `config.py` | Base URL of the local inference endpoint |
-
-The LLM fallback payload is hardcoded: model `qwen2.5-3b-instruct`, `max_tokens: 6`, `temperature: 0.0`, timeout 2.5 seconds. The system prompt instructs the model to reply with exactly one word: `CHAT`, `CODE`, or `STRATEGY`.
+The triage module imports `ROUTER_URL` from a `config` module, pointing to the local inference server's OpenAI-compatible `/chat/completions` endpoint. The system prompt (`TRIAGE_SYSTEM`) instructs the model to reply with exactly one word: `CHAT`, `CODE`, or `STRATEGY`. Temperature is set to `0.0` for deterministic classification.
 
 ### Kanban Tool Modules
 
-Each tool module in `ee-kanban-runner/app/tools/` is a self-contained Python module invoked by the AI agent after routing. These cover the full operational surface: file I/O, git management, root-cause analysis, trace inspection, domain verification, replay gating, state locking, architecture planning, contract management, and heartbeat monitoring.
+Each module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions that AI agents call during task execution:
 
-### Deployment Targets
+| Module | Purpose |
+|--------|---------|
+| `file_ops.py` | File read/write/edit operations |
+| `git_ops.py` | Git clone, commit, push, diff |
+| `rca_ops.py` | Root-cause analysis workflows |
+| `trace_ops.py` | Trace capture and inspection |
+| `dom_verify.py` | Domain/URL verification |
+| `replay_gate.py` | Replay gating for idempotency |
+| `state_lock.py` | State locking to prevent conflicts |
+| `architect_ops.py` | Architecture planning operations |
+| `contract_ops.py` | Contract validation |
+| `heartbeat_ops.py` | Heartbeat/health monitoring |
 
-The Raphael ecosystem deploys across multiple homelab nodes via Ansible playbooks:
+### Guardrails
 
-| Hostname (`IP`) | Role | Service |
-|-----------------|------|---------|
-| `orin-nano` | AST Repo & Web Contract Mapper | `raphael-mapper` on port 8003 |
-| `thinkpad-p53` | TTS Server & Pipeline | `raphael-tts` (Piper TTS) |
-
-The mapper deploys to `/opt/raphael-mapper` under a dedicated system user `raphael` with a Python venv. The TTS server deploys to `/opt/raphael-tts` with Piper voice model `en_US-amy-medium`, requiring system dependencies including `ffmpeg`, `yt-dlp`, `espeak-ng`, and `python3-venv`.
+- **No external dependencies** in the router—only `json` and `urllib.request` from the standard library.
+- **Prompt truncation** — The fallback LLM call truncates input to 500 characters (`p[:500]`) to bound latency.
+- **Timeout enforcement** — The `urlopen` call uses a 2.5-second timeout; on any exception, the function falls through to the keyword-based final fallback.
+- **Deterministic output** — `max_tokens: 6` and `temperature: 0.0` ensure the classifier model produces a single-word, repeatable result.
 
 ## Deployment & Wiring
 
+### Ports & Hosts
+
+| Hostname (`IP`) | Service | Port |
+|------------------|---------|------|
+| `orin-nano` | Raphael AST Repo & Web Contract Mapper | 8003 |
+| `thinkpad-p53` | Raphael TTS Server & Pipeline | (default) |
+
 ### Ansible Playbooks
 
-Three primary playbooks govern deployment:
+Three playbooks manage deployment:
 
-- **`deploy_mapper.yml`** — Targets `orin-nano`. Creates the `raphael` system user (`/usr/sbin/nologin`, no home), sets up `/opt/raphael-mapper` with a Python venv, installs mapper dependencies, and configures the `raphael-mapper` systemd service on port **8003**.
-- **`deploy_raphael_tts_ubuntu.yml`** — Targets `thinkpad-p53` (configurable via `target_worker` variable). Installs system packages (`ffmpeg`, `yt-dlp`, `espeak-ng`, etc.), sets up `/opt/raphael-tts` and `/opt/piper`, downloads the ONNX voice model from HuggingFace, and configures the TTS pipeline.
-- **`deploy_ai_master.yml`** — Deploys the AI master service with a systemd unit file.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to `orin-nano`. Creates a system user `raphael` (nologin shell), sets up `/opt/raphael-mapper`, provisions a Python venv, and installs mapper dependencies. Runs as `become: true` with service name `raphael-mapper` on port `8003`.
 
-### Ports & Services
+- **`deploy_raphael_tts_ubuntu.yml`** — Deploys the Raphael TTS Server & Pipeline to a configurable target worker (defaults to `thinkpad-p53`). Installs system dependencies via apt: `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`. Sets up `/opt/raphael-tts` and `/opt/piper` directories. Uses the `en_US-amy-medium` Piper voice model, downloaded from Hugging Face via base64-encoded URLs.
 
-| Service | Port | Host |
-|---------|------|------|
-| `raphael-mapper` | 8003 | `orin-nano` |
-| TTS Server | varies | `thinkpad-p53` |
+- **`deploy_ai_master.yml`** — Deploys the AI Master service, including a systemd unit file copied to the target host via `ansible.builtin.copy`.
 
-### Guardrails Summary
+### Systemd Integration
 
-The registry enforces guardrails at multiple levels:
-
-- **Routing guardrails** — Tier classification prevents lightweight models from receiving complex architectural prompts and prevents heavyweight models from wasting cycles on greetings.
-- **Tool guardrails** — Replay gating (`replay_gate.py`) prevents duplicate executions; state locking (`state_lock.py`) prevents concurrent conflicting operations; contract operations (`contract_ops.py`) enforce pre/post conditions on tool invocations.
-- **Latency guardrails** — The 2.5-second timeout on the LLM fallback and the `max_tokens: 6` cap ensure triage never becomes a bottleneck.
+The AI Master deployment creates a systemd unit for persistent service management. The mapper service on `orin-nano` runs under the dedicated `raphael` system user with a nologin shell, ensuring minimal attack surface. All playbooks use `become: true` for privilege escalation during installation.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
-| **AST** | Abstract Syntax Tree — a tree representation of the syntactic structure of source code. |
-| **LLM** | Large Language Model — an AI model trained on massive text corpora to generate and understand language. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models. |
-| **RCA** | Root Cause Analysis — a method for identifying the fundamental cause of a fault or problem. |
-| **RAG** | Retrieval-Augmented Generation — a technique that supplies external knowledge to an LLM at inference time. |
-| **venv** | Python Virtual Environment — an isolated directory tree containing a Python installation and its packages. |
-| **system
+| **AST** | Abstract Syntax Tree — a tree representation of the syntactic structure of source code, used for static analysis and mapping. |
+| **LLM** | Large Language Model — a neural network trained on text data to generate and understand language (e.g., Qwen, GPT). |
+| **RCA** | Root Cause Analysis — a method for identifying the underlying cause of faults or problems in systems. |
+| **TTS** | Text-to-Speech — the process of converting written text into spoken audio output. |
+| **RAG** | Retrieval-Augmented Generation — a technique that combines LLM generation with external knowledge retrieval. |
+| **Kanban** | A visual workflow management method; here it refers to the task runner that executes AI agent tool calls. |
+| **Idempotency** |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 04:59 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 05:44 AM EST.*
