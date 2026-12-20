@@ -49,34 +49,38 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is explicitly enabled via:
 pihole-FTL --config misc.etc_dnsmasq_d true
 ```
 
-### dnsmasq Drop-in Files
+### dnsmasq Drop-in Configs
 
-Two custom drop-in configs are deployed to `/etc/dnsmasq.d/`:
+Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
 
 **`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7/9`) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them `rpi`.
-- Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients.
-- Provides a "Raspberry Pi Boot" PXE prompt.
+- Matches BIOS (`option:client-arch,0`), EFI x86-64 (`option:client-arch,7` and `9`)
+- Identifies Raspberry Pi clients by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
+- Enables TFTP with root at `/opt/infra/pxe`
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients
+- Pi clients get a dedicated "Raspberry Pi Boot" prompt
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
-- Pins `raphael.home` to `192.168.1.2`.
-
-### Reverse Proxy & Tunnels
-
-- **Caddy** runs as a systemd service on port 80, with config and data stored under `/opt/infra/caddy/`.
-- **autossh tunnel** (`raphael-tunnel`) forwards port 8090 to the Raphael web runner on `ai-master`, running under the `maynard` user.
+- Pins `raphael.home` to `192.168.1.2`
 
 ### Installed Packages
 
-The Ansible playbook ensures these packages are present:
+The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
 
-- `autossh` — persistent SSH tunnel management
-- `docker.io` / `docker-compose` — container runtime
-- `tailscale` — mesh VPN overlay
+### Directory Structure
+
+| Path | Owner | Purpose |
+|------|-------|---------|
+| `/opt/infra` | `maynard` | Base infra directory |
+| `/opt/infra/caddy` | `maynard` | Caddy config root |
+| `/opt/infra/caddy/data` | `maynard` | Caddy data store |
+| `/opt/infra/pxe` | root | TFTP/PXE boot files |
+
+### Autossh Tunnel
+
+A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, authenticated as user `maynard`.
 
 ## 3. Deployment & Wiring
 
@@ -86,54 +90,48 @@ The Ansible playbook ensures these packages are present:
 |---------|------|------|-------|
 | `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
 | `caddy` | 80 | `caddy.service` | enabled/running |
-| `autossh` | 8090 | (tunnel) | active |
-
-### Directory Structure
-
-The playbook creates the following layout under `/opt/infra/`:
-
-| Path | Owner | Purpose |
-|------|-------|---------|
-| `/opt/infra` | `maynard` | Base directory |
-| `/opt/infra/caddy` | `maynard` | Caddy config |
-| `/opt/infra/caddy/data` | `maynard` | Caddy data |
-| `/opt/infra/pxe` | root | TFTP boot files |
 
 ### Ansible Playbook
 
-The `pihole.yml` playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks in execution order:
+The node is managed by `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
 
-1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale`.
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
-5. **Create directory structure** — ensures `/opt/infra` tree exists with correct ownership.
-6. **Configure Caddy, autossh tunnels** — deploys reverse proxy config and establishes persistent SSH tunnel to `ai-master`.
+1. **Install packages** — `autossh`, `docker.io`, `docker-compose`, `tailscale`
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`
+4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`
+5. **Create directory structure** — ensures `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data` exist with correct ownership
+6. **Configure autossh tunnel** — establishes persistent tunnel to `ai-master` on port 8090
 
-### Drift Monitoring
+### Drift Detection
 
-The node profile tracks three state dimensions:
+The `profile_infra.yaml` tracks three states:
 
-- **Defined:** operator-authored intent (all three roles declared).
-- **Detected:** machine-observed reality (all three roles confirmed running).
-- **Future:** planned additions (currently empty).
+- **Defined:** `dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`
+- **Detected:** `dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`
+- **Future:** none
 
-Drift is **none** — defined and detected states are fully aligned.
+All three roles are defined and detected with no drift. Both services (`pihole-FTL` on 53, `caddy` on 80) are confirmed running.
+
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Plain-English Definition |
 |------|--------------------------|
-| **DNS** | Domain Name System — translates human-readable domain names (like `wiki.home`) into IP addresses that machines use to connect. |
-| **FTL** | Forked The Lighttpd — the core DNS engine inside Pi-hole that replaces the original dnsmasq-based resolver. |
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk, used here for bare-metal provisioning. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE to deliver boot images to clients before an OS is loaded. |
-| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 refers to 64-bit UEFI-based systems. |
-| **BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs, distinguished from EFI by client-arch code 0. |
-| **MAC** | Media Access Control — a unique hardware address burned into a network interface, used here to identify Raspberry Pi devices. |
-| **SSH** | Secure Shell — an encrypted protocol for remote terminal access to machines over a network. |
-| **autossh** | A wrapper around SSH that automatically reconnects if the tunnel drops, used to maintain the persistent tunnel to `ai-master`. |
-| **dnsmasq** | A lightweight DNS forwarder and DHCP server that Pi-hole embeds internally; drop-in
+| **DNS** | Domain Name System — translates human-readable names (like `wiki.home`) into IP addresses |
+| **FTL** | Faster Than Light — the core engine of Pi-hole that handles DNS query processing and blocking |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk |
+| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE to deliver boot files |
+| **EFI** | Extensible Firmware Interface — the modern replacement for BIOS; used for booting on UEFI systems |
+| **BIOS** | Basic Input/Output System — the legacy firmware interface for booting computers |
+| **dnsmasq** | A lightweight DNS/DHCP server that Pi-hole embeds internally to handle DNS resolution |
+| **autossh** | A program that wraps SSH to automatically reconnect if the tunnel drops — used for persistent port forwarding |
+| **Caddy** | A web server that acts as a reverse proxy, routing HTTP requests to the correct backend service |
+| **Drift** | A mismatch between what is *defined* (intended config) and what is *detected* (actual running state) |
+| **Sinkhole** | A DNS technique where blocked domains are routed to a dead end, preventing ads/trackers from loading |
+| **MAC prefix** | The first half of a MAC address (hardware address), used here to identify Raspberry Pi devices by manufacturer |
+| **netboot.xyz** | A project providing universal network boot menus that let you install various OSes over PXE |
+| **systemd** | The init system and service manager on modern Linux; manages which services start at boot and stay running |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-19 11:44 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 12:42 AM EST.*
