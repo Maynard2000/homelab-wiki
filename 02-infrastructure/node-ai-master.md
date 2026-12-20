@@ -39,7 +39,7 @@ Hardware model, RAM, OS, init system, and Docker availability are dynamically re
 | SSH port | `${INVENTORY.ai-master.ssh_port}` |
 | FQDN | `${INVENTORY.ai-master.fqdn}` |
 
-All endpoint values resolve at runtime from `inventory.json`. The node is registered (`registered: true`) and reachable.
+The endpoint block follows the standard homelab convention: address, SSH port, and FQDN are all resolved from `inventory.json` at render time, keeping `profile_infra.yaml` portable across environments.
 
 ### Services
 
@@ -49,61 +49,70 @@ All endpoint values resolve at runtime from `inventory.json`. The node is regist
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is managed as a systemd unit (`raphael-web.service`) and is the only service running on this node. No inference engines (llama-server, raphael-rag, qdrant) are deployed here; those live on the GPU nodes.
+This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is the only service on this node, reinforcing its role as a lightweight control plane rather than a workload host. The service is defined as `enabled` (systemd boot persistence) and detected as `running` (live state), with zero drift.
 
-### State Semantics
+### Loaded Models
 
-The node's status block follows the homelab's three-state model:
+```
+loaded_models: []
+```
 
-- **Defined**: Operator-authored intent — `active`
-- **Detected**: Machine-observed reality — `active`
-- **Future**: Planned state — `active`
-- **Drift**: `none` — all three states agree
+No models are loaded. This is by design — `ai-master` is not an inference node. Model serving is handled by:
 
-This clean drift status means no reconciliation playbooks are needed for `ai-master`. The node is exactly where the operator intends it to be.
+- **`maynard-Z170N-Gaming-5`** — runs `qwen2.5-coder-7b` on port `8080` (GTX 1080 Ti)
+- **`agx-orin`** — runs `Qwen4-35B-A3B-UD-IQ4_XS` on port `8080` (Orin nvgpu)
 
 ## Deployment & Wiring
 
+### Systemd Unit
+
+The `raphael-web.service` unit is managed by systemd (resolved via `${INVENTORY.ai-master.init}`). It is configured as `enabled`, meaning it starts automatically on boot. The service binds to port **8090**.
+
 ### Ansible Orchestration
 
-`ai-master` is the **source of truth for Ansible execution**. The IaC repository lives at `~/homelab-iac`, and the inventory snapshot is tracked in `profile_infra.yaml` (schema version `1.0`, last snapshot `2026-12-03T13:50:21Z`). Playbooks authored on this node target the full fleet — `agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`, `pihole`, and any future nodes.
+As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. Playbooks and profiles (including `profile_infra.yaml`) are authored and maintained on this node.
 
-### Port Map
+### Network Exposure
 
-| Port | Service | Protocol |
+Only port `8090` (Raphael web UI) is exposed. SSH access uses the standard port defined in `${INVENTORY.ai-master.ssh_port}`. No inference ports (8080, 6333, 8002) are open on this node — those are bound to the GPU-equipped workers.
+
+### Drift & Health
+
+| Dimension | Defined | Detected | Drift |
+|---|---|---|---|
+| Status | active | active | none |
+| Roles | control-plane, ansible-orchestrator | control-plane, ansible-orchestrator | none |
+| Services | raphael-web:8090 | raphael-web:8090 (running) | none |
+
+All three dimensions are in perfect sync. The node is registered (`registered: true`) and fully operational.
+
+### Relationship to Other Nodes
+
+| Node | IP | Role |
 |---|---|---|
-| `8090` | `raphael-web` | HTTP |
-| `${INVENTORY.ai-master.ssh_port}` | SSH | TCP |
+| `ai-master` | `${INVENTORY.ai-master.ip}` | control-plane |
+| `maynard-Z170N-Gaming-5` | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` | tier-1 inference |
+| `agx-orin` | `${INVENTORY.agx-orin.ip}` | tier-2 inference |
 
-Port `8090` is the sole application port. SSH access uses the port defined in `inventory.json`.
-
-### Systemd Units
-
-The node runs `raphael-web.service` as a systemd-managed unit in `enabled` state, ensuring it starts on boot. No other custom units are defined for this node in `profile_infra.yaml`.
-
-### Fleet Position
-
-`ai-master` sits at the top of the orchestration hierarchy. It does not participate in inference routing, model serving, or vector database operations. Its architecture is intentionally lean — a single web service and the Ansible toolchain — keeping the control plane lightweight and reliable.
+`ai-master` orchestrates the fleet but does not participate in inference routing. The Raphael web UI on port `8090` provides the operator dashboard that likely queries the inference nodes for model status and health.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **Ansible** | An open-source automation tool for configuring and managing remote systems via YAML-based playbooks. |
-| **Control Plane** | The management layer that orchestrates other nodes; it issues commands but does not run workloads itself. |
-| **Drift** | The difference between defined intent (what the operator wants) and detected reality (what the machine is actually doing). `none` means perfect alignment. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `ai-master.home.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor used for AI inference and parallel computation. |
-| **HTTP** | HyperText Transfer Protocol — the foundation of data communication on the web. |
-| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
-| **Orchestrator** | A system that coordinates and automates the deployment and management of other systems or services. |
-| **RAM** | Random Access Memory — the volatile memory used by a machine during operation. |
-| **Raphael** | The custom web UI and RAG system built for this homelab, providing the operator dashboard. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **Systemd** | The init system and service manager used by most modern Linux distributions; manages unit files that define how services start and stop. |
-| **TCP** | Transmission Control Protocol — a core internet protocol that provides reliable, ordered communication between machines. |
-| **Unit** | In systemd, a unit is a configuration file that defines a service, mount, timer, or other system resource. |
-| **x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs. |
+| **IaC** | Infrastructure as Code — managing servers through declarative config files rather than manual setup |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `ai-master.home.lan`) |
+| **Drift** | Mismatch between defined intent (what you declared) and detected reality (what's actually running) |
+| **GPU** | Graphics Processing Unit — specialized hardware for parallel computation, used here for AI inference |
+| **RAM** | Random Access Memory — the system's working memory |
+| **SSH** | Secure Shell — encrypted remote terminal access to a machine |
+| **systemd** | The init system and service manager on most modern Linux distributions |
+| **Ansible** | An agentless automation tool that uses SSH to configure and manage remote machines via playbooks |
+| **Playbook** | An Ansible script (YAML) describing a sequence of configuration tasks to execute |
+| **Control plane** | The management layer that orchestrates and monitors other nodes, as opposed to running workloads itself |
+| **Orchestrator** | The component that coordinates deployment and configuration across multiple machines |
+| **Inventory** | The structured list of all managed nodes, their addresses, and hardware specs (`inventory.json`) |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation using the first letter of each word |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 02:19 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 03:06 AM EST.*
