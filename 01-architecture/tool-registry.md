@@ -19,93 +19,87 @@ The routing side is intentionally minimal—no external dependencies beyond `url
 | CODE | `@14b`, `@tactician`, tool lookups, git/file ops | 14B-class model |
 | STRATEGY | `@32b`, `@35b`, `@strategist`, `@think`, prompts ≥601 chars | 32B+ model |
 
-### Routing Decision Flow
+### Triage Decision Flow
 
-The `classify_tier()` function evaluates in strict priority order:
+The `classify_tier()` function in `router_triage.py` follows a strict priority cascade:
 
-1. **Explicit `@mention` overrides** — `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-2. **Length gate** — Prompts ≥601 characters are forced to STRATEGY.
-3. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` → STRATEGY.
-4. **Short-message heuristic** — If the prompt is ≤4 words and contains no known hostnames or file extensions, it's classified CHAT.
-5. **Tool keyword triggers** — Words like `hardware`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `log`, `restart` → CODE.
-6. **LLM fallback** — The prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via the local inference endpoint with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for a tier keyword.
-7. **Default fallback** — If the LLM call fails or returns no match, the function re-checks strategy triggers and defaults to CODE.
+1. **Explicit `@mention` overrides** — `@router` or `@3b` → CHAT; `@14b` or `@tactician` → CODE; `@32b`, `@35b`, `@strategist`, `@think`, or prompt length ≥601 characters → STRATEGY.
+2. **Strategy keyword triggers** — Words like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd` immediately route to STRATEGY.
+3. **Short-message heuristic** — If the prompt is ≤4 words and contains no known target identifiers (hostnames, file extensions), it defaults to CHAT.
+4. **Tool keyword triggers** — Words like `hardware`, `ram`, `status`, `health`, `deploy`, `git`, `service`, `gpu`, `restart`, `log`, `search`, `rag`, `wiki` route to CODE.
+5. **LLM fallback** — Ambiguous prompts are sent to `qwen2.5-3b-instruct` via the local inference endpoint (`ROUTER_URL`) with a 2.5-second timeout, `max_tokens: 6`, and `temperature: 0.0`. The response is parsed for a tier keyword.
+6. **Hard fallback** — If the LLM call fails or returns no match, the function re-checks strategy triggers and defaults to CODE.
 
 ## Configuration & Components
 
 ### Router Triage Configuration
 
-The router reads its inference endpoint from `config.ROUTER_URL`. The triage system prompt is hardcoded in `TRIAGE_SYSTEM` and instructs the model to reply with exactly one word. The payload is constructed with `urllib.request`—no third-party HTTP libraries are used.
-
-Key configuration points:
-
-- **`ROUTER_URL`** — Base URL of the local OpenAI-compatible inference server.
-- **Timeout** — 2.5 seconds on the `urlopen` call.
-- **Max tokens** — 6 (enough for a single tier word).
-- **Temperature** — 0.0 (deterministic output).
+The triage module imports `ROUTER_URL` from a `config` module, pointing to the local inference server's OpenAI-compatible `/chat/completions` endpoint. The system prompt embedded in `TRIAGE_SYSTEM` instructs the model to reply with exactly one word: `CHAT`, `CODE`, or `STRATEGY`.
 
 ### Kanban Tool Modules
 
-The `ee-kanban-runner/app/tools/` directory contains the executable tool surface. Recent changes include updates to `dom_verify.py` (domain verification) and `rca_ops.py` (root-cause analysis operations). Each module exposes functions that the AI agent can invoke as discrete actions—reading files, executing git commands, verifying DNS/domain state, analyzing failure traces, and managing replay gates and state locks.
+Each tool module in `ee-kanban-runner/app/tools/` is a self-contained Python file exposing functions that AI agents call during task execution. These modules handle the full operational surface: file I/O, git workflows, root-cause analysis, trace inspection, domain verification, replay gating, state locking, architecture decisions, contract management, and heartbeat monitoring.
 
-### Known Host Targets
+### Deployment Targets
 
-The router recognizes these hostnames as signals for CODE-tier routing: `ai-master`, `z170n`, `agx-orin`, `orin-nano`, `pihole`, `sandbox`, `appliance`, `worker-01`, `cluster`, `all`. File extensions `.py`, `.yml`, `.md`, `.json`, `.js`, `.html` also trigger CODE classification.
+The Raphael ecosystem deploys across multiple hosts via Ansible playbooks:
+
+| Host | Role | Port |
+|------|------|------|
+| `orin-nano` | AST Repo & Web Contract Mapper | 8003 |
+| `thinkpad-p53` | TTS Server & Pipeline | — |
 
 ## Deployment & Wiring
 
-### Playbooks
+### AST Repo & Web Contract Mapper (`deploy_mapper.yml`)
 
-The homelab deploys Raphael-related services via Ansible playbooks in `homelab-iac/`:
+This playbook deploys the Raphael Mapper service on `orin-nano`:
 
-| Playbook | Target Host | Port |
-|----------|------------|------|
-| `deploy_mapper.yml` | `orin-nano` | 8003 |
-| `deploy_raphael_tts_ubuntu.yml` | `thinkpad-p53` (default) | — |
-| `deploy_ai_master.yml` | ai-master | — |
+- **Service user**: `raphael` (system user, no login shell, no home directory)
+- **Install directory**: `/opt/raphael-mapper`
+- **Service port**: `8003`
+- **Steps**: Creates the system user, creates the install directory with `0755` permissions, sets up a Python virtual environment, and installs mapper dependencies.
 
-### deploy_mapper.yml
+### TTS Server & Pipeline (`deploy_raphael_tts_ubuntu.yml`)
 
-Deploys the Raphael AST Repo & Web Contract Mapper on `orin-nano`:
+This playbook deploys the Raphael TTS (Text-to-Speech) server on a configurable Ubuntu compute node (defaults to `thinkpad-p53`):
 
-- **Service user:** `raphael` (system user, no login shell)
-- **Install directory:** `/opt/raphael-mapper`
-- **Service port:** `8003`
-- **Runtime:** Python virtual environment at `/opt/raphael-mapper/venv`
-- **Tasks:** Creates system user, install directory, venv, installs mapper dependencies.
+- **Raphael directory**: `/opt/raphael-tts`
+- **Piper directory**: `/opt/piper`
+- **Voice model**: `en_US-amy-medium` (downloaded from Hugging Face)
+- **System dependencies**: `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`
+- **User**: Defaults to `maynard` (the Ansible user)
 
-### deploy_raphael_tts_ubuntu.yml
+### AI Master Deployment (`deploy_ai_master.yml`)
 
-Deploys the Raphael TTS Server & Pipeline on Ubuntu compute nodes:
-
-- **Service user:** `maynard` (default, overridable via `ansible_user`)
-- **Install directories:** `/opt/raphael-tts`, `/opt/piper`
-- **Voice model:** `en_US-amy-medium` (Piper TTS)
-- **System dependencies:** `ffmpeg`, `yt-dlp`, `python3`, `python3-venv`, `python3-pip`, `espeak-ng`, `curl`
-- **Target host:** Defaults to `thinkpad-p53`, overridable via `target_worker` variable.
-
-### deploy_ai_master.yml
-
-Deploys the AI Master service with a systemd unit file. The playbook copies the systemd unit to the appropriate path and manages the service lifecycle.
+The AI Master playbook handles systemd unit creation and service registration for the core AI orchestration layer, deployed via `ansible.builtin.copy` to the appropriate systemd unit path.
 
 ### Guardrails Summary
 
 The registry enforces guardrails at multiple levels:
 
-- **Routing guardrails** — Tier classification prevents low-complexity prompts from consuming large-model resources and ensures complex architectural work isn't handled by small models.
-- **Tool guardrails** — The kanban tool modules provide state locking (`state_lock.py`), replay gating (`replay_gate.py`), and contract operations (`contract_ops.py`) to prevent agents from executing unauthorized or duplicate actions.
-- **Deployment guardrails** — Ansible playbooks enforce idempotent, auditable deployments with dedicated system users and isolated virtual environments.
+- **Routing guardrails**: Tier classification prevents low-complexity prompts from consuming expensive model resources, and high-complexity prompts from being handled by undersized models.
+- **Tool guardrails**: The Kanban tool modules provide state locking (`state_lock.py`) and replay gating (`replay_gate.py`) to prevent duplicate or conflicting operations.
+- **Timeout guardrails**: The triage LLM call has a hard 2.5-second timeout, ensuring the routing layer never becomes a bottleneck.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis |
-| **DNS** | Domain Name System — the internet's phonebook for resolving domain names to IPs |
-| **LLM** | Large Language Model — AI models like GPT or Qwen that generate text |
-| **Piper** | A fast, local neural TTS (text-to-speech) engine |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents before generating a response |
-| **TTS** | Text
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for analysis and mapping |
+| **TTS** | Text-to-Speech — converting written text into spoken audio |
+| **LLM** | Large Language Model — the AI model class powering inference (e.g., qwen2.5, 14B, 32B) |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant context before generating a response |
+| **RCA** | Root Cause Analysis — diagnosing the fundamental reason behind a failure |
+| **Kanban** | A visual task management methodology; here it refers to the task runner framework |
+| **Triage** | Rapid classification of incoming requests to determine priority and routing |
+| **Systemd** | The init system and service manager on Linux; manages daemon lifecycle |
+| **Ansible** | An automation tool for provisioning and configuration management |
+| **Piper** | A neural TTS system used for local voice synthesis |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models |
+| **Guardrails** | Constraints and safety checks that prevent misrouting, duplicate actions, or resource waste |
+| **Tier** | A classification level (CHAT, CODE, STRATEGY) determining which model handles a request |
+| **Mention
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 01:33 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 01:56 AM EST.*
