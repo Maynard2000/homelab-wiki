@@ -51,41 +51,36 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Key Software Stack
 
-The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to bias transcription toward project-specific terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
 
-The TTS sidecar uses **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) written to `raphael_dsp.json`.
+The TTS sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters tuned for the "Great Sage" voice profile — including pitch lift (1.08), pre-emphasis (0.085), and a three-tap reverb with mathematically fitted gains.
 
-The RAG stack uses **Qdrant** as the vector database with local storage under `/opt/raphael-rag/qdrant_storage`.
+The RAG service anchors a local **Qdrant** vector database with persistent storage at `/opt/raphael-rag/qdrant_storage`.
 
 ## Deployment & Wiring
 
 ### Directory Layout
 
-All Tier-0 services are deployed under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+All Tier-0 services deploy under two root directories on NVMe:
 
-```
-/opt/raphael-multimodal/
-├── stt/          # faster-whisper server
-├── tts/
-│   └── kokoro/   # Kokoro-82M ONNX model + voices
-├── venv/         # Isolated Python virtualenv
-/opt/raphael-rag/
-├── qdrant_storage/
-├── cache/
-```
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT, TTS, shared venv |
+| `/opt/raphael-rag/` | RAG API, Qdrant storage, cache |
+
+A dedicated Python virtual environment at `/opt/raphael-multimodal/venv` isolates all ML dependencies (faster-whisper, kokoro-onnx, onnxruntime, FastAPI, uvicorn).
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-| Playbook | Purpose |
-|---|---|
-| `migrate-tier0-to-orin-nano.yml` | Deploys STT, TTS, RAG sidecars |
-| `deploy_mapper.yml` | Deploys AST Repo & Web Contract Mapper |
+- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full sensory stack: installs system audio dependencies (ffmpeg, libsndfile1), creates directory structure, builds the Python venv, copies the Kokoro-82M ONNX model and voice bundle, writes DSP parameters, and deploys the STT and TTS FastAPI servers.
 
-The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, builds an isolated Python venv, installs packages (`faster-whisper`, `kokoro-onnx`, `onnxruntime`, `FastAPI`, `uvicorn`), and copies pre-staged Kokoro model files from `ai-master`.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
 
-### Port Map Summary
+Both playbooks target `hosts: orin-nano` with `become: true` for root-level file operations.
+
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
@@ -100,24 +95,23 @@ The migration playbook installs system dependencies (`ffmpeg`, `libsndfile1`, `p
 
 ### Drift Status
 
-**Drift: none.** All eight defined services are detected as running. The node is fully aligned with its declared intent.
+The node reports **zero drift** — all eight defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **STT** | Speech-to-Text — converting audio to written text |
-| **TTS** | Text-to-Speech — converting written text to spoken audio |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant context from a vector DB before generating a response |
-| **NFS** | Network File System — protocol for sharing files over a network |
-| **DSP** | Digital Signal Processing — mathematical audio shaping (pitch, reverb, emphasis) |
-| **ONNX** | Open Neural Network Exchange — portable format for running ML models across hardware |
-| **AST** | Abstract Syntax Tree — structured representation of source code used for mapping/analysis |
-| **FQDN** | Fully Qualified Domain Name — complete hostname like `orin-nano.home.local` |
-| **Venv** | Python virtual environment — isolated package space preventing dependency conflicts |
-| **Drift** | Mismatch between declared intent (defined) and observed reality (detected) |
-| **Tier-0** | The fastest, lowest-latency layer — handles quick routing and sensory I/O before escalating to heavier nodes |
-| **Q4_K_M** | A 4-bit quantization format for GGUF models — balances size vs. quality |
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis). |
+| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix. |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
+| **NFS** | Network File System — a protocol for sharing files over a network (port 2049). |
+| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference. |
+| **RAG** | Retrieval-Augmented Generation — a technique that grounds LLM responses by fetching relevant context from a vector database before generating. |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access to a machine. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (here, via Whisper). |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from written text (here, via Kokoro-82M). |
+| **Venv** | Python virtual environment — an isolated directory for Python packages, preventing dependency conflicts. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 06:50 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 07:35 AM EST.*
