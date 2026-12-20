@@ -32,13 +32,13 @@ Pi-hole v6 is configured entirely via `pihole-FTL --config` commands in the Ansi
 | `kanban.home` | `192.168.1.2` |
 | `kanban-dev.home` | `192.168.1.2` |
 
-Each `.home` entry also has a corresponding `.maynard-homelab.dev` variant (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`. All resolve to `192.168.1.2`.
+Each hostname also has a `.maynard-homelab.dev` variant (e.g., `pihole.maynard-homelab.dev`), plus `telemetry.maynard-homelab.dev`. All resolve to `192.168.1.2`.
 
 ### Caddy Reverse Proxy
 
-Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deployed by the playbook. The routing table:
+Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`. The routing table:
 
-| Hostname | Backend | Auth |
+| Hostname | Proxied To | Auth |
 |---|---|---|
 | `pihole.home` | `host.docker.internal:8080` | None |
 | `jellyfin.home` | `family-apps.home:8096` | None |
@@ -48,16 +48,16 @@ Caddy runs in Docker and is configured via `/opt/infra/caddy/Caddyfile`, deploye
 
 The `:80` catch-all block also proxies to `host.docker.internal:8080`. The `raphael.home` route is gated by HTTP basic auth using credentials from `secrets.yml` (`raphael_auth_user` / `raphael_auth_hash`).
 
-### PXE Boot (dnsmasq Drop-ins)
-
-Two drop-in files are deployed to `/etc/dnsmasq.d/`:
-
-- **`02-pxe.conf`** — Matches client architecture via DHCP option 12 (client-arch `0` = BIOS, `7`/`9` = EFI x86_64). Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) are tagged and excluded. Non-RPi clients receive `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI) via TFTP from `/opt/infra/pxe` on `192.168.1.2`.
-- **`05-raphael-dns.conf`** — Explicit address override: `address=/raphael.home/192.168.1.2`.
-
 ### Autossh Tunnel
 
-An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs under the `maynard` user account.
+An autossh tunnel named `raphael-tunnel` forwards local port `8090` to the Raphael web runner on `ai-master.home`. The tunnel runs as user `maynard` and is managed as a systemd service.
+
+### PXE Boot (dnsmasq Drop-ins)
+
+Two dnsmasq drop-in files are deployed to `/etc/dnsmasq.d/`:
+
+- **`02-pxe.conf`** — Matches BIOS (`client-arch 0`), EFI x86_64 (`client-arch 7,9`), and excludes Raspberry Pi MAC prefixes (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`). Enables TFTP from `/opt/infra/pxe` and serves `netboot.xyz.kpxe` (BIOS) or `netboot.xyz.efi` (EFI) from `192.168.1.2`.
+- **`05-raphael-dns.conf`** — Adds an explicit `address=/raphael.home/192.168.1.2` entry.
 
 ### Installed Packages
 
@@ -65,11 +65,11 @@ The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`
 
 ## 3. Deployment & Wiring
 
-### Ansible Playbook
+### Playbook Execution
 
-The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host group with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
+The entire stack is deployed via `pihole.yml`, targeting the `pihole` host group with `become: true`. Secrets are loaded from `../vars/secrets.yml`.
 
-**Key variables:**
+### Key Variables
 
 | Variable | Value |
 |---|---|
@@ -78,16 +78,17 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | `ai_master_ip` | `ai-master.home` |
 | `tunnel_user` | `maynard` |
 
-**Task sequence:**
+### Directory Structure
 
-1. **Install packages** — `apt` installs autossh, Docker, docker-compose, tailscale.
-2. **Enable dnsmasq drop-in loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`; notifies handler to restart `pihole-FTL`.
-5. **Create directory structure** — Ensures `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data` exist with correct ownership (`maynard`).
-6. **Deploy Caddyfile** — Writes `/opt/infra/caddy/Caddyfile` with all reverse proxy routes.
+The playbook creates under `/opt/infra/`:
 
-### Port Map
+- `/opt/infra/caddy/` — Caddyfile and data directories
+- `/opt/infra/caddy/data/` — Caddy persistent data
+- `/opt/infra/pxe/` — PXE boot images
+
+All owned by `maynard:maynard`, mode `0755`.
+
+### Port Summary
 
 | Service | Port | Protocol |
 |---|---|---|
@@ -96,16 +97,27 @@ The entire stack is provisioned by `pihole.yml`, targeting the `pihole` host gro
 | Raphael tunnel | `8090` | HTTP |
 | Jellyfin (family-apps) | `8096` | HTTP |
 | Immich (family-apps) | `2283` | HTTP |
-| Wiki (192.168.1.116) | `8080` | HTTP |
+| Wiki | `8080` | HTTP |
 | TFTP (PXE) | `69` | TFTP |
-
-### Tailscale Integration
-
-Tailscale is installed on the Pi-hole node to provide mesh VPN access. The autossh tunnel to ai-master operates over this encrypted path, ensuring the Raphael runner is reachable remotely without exposing ports on the public internet.
 
 ### Handlers
 
-The playbook uses a `Restart pihole-FTL` handler triggered by dnsmasq
+Changes to dnsmasq drop-in files trigger a `Restart pihole-FTL` handler to apply DNS changes immediately.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 08:02 AM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Plain-English Definition |
+|---|---|
+| **DNS** | Domain Name System — translates human-readable names (like `pihole.home`) into IP addresses. |
+| **PXE** | Preboot eXecution Environment — boots a machine over the network instead of from local disk. |
+| **TFTP** | Trivial File Transfer Protocol — a simple protocol used to deliver boot files during PXE. |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; used for UEFI boot. |
+| **BIOS** | Basic Input/Output System — legacy firmware interface for booting PCs. |
+| **MAC** | Media Access Control — a unique hardware address assigned to a network interface. |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access and tunneling. |
+| **TLS** | Transport Layer Security — cryptographic protocol that
+
+---
+*Curated by Raphael from Git + RAG on 2026-12-20 08:48 AM EST.*
