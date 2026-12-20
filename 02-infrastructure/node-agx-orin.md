@@ -35,7 +35,7 @@ The node also hosts the **RAG** pipeline — **Qdrant** vector store plus the ra
 
 ### Services
 
-Three systemd services are defined and enabled on the node:
+Three systemd services are defined and enabled on `agx-orin`:
 
 | Service | Port | Unit File | State |
 |---|---|---|---|
@@ -43,20 +43,25 @@ Three systemd services are defined and enabled on the node:
 | raphael-rag | 8002 | `raphael-rag.service` | enabled |
 | llama-server | 8080 | `llama-server.service` | enabled |
 
-A future **vision-model** service is planned (on-demand, port/unit TBD via inventory variables).
+A future **vision-model** service is planned (on-demand, port/unit TBD).
 
 ### Inference Model
 
-The `llama-server` instance loads **Qwen4-35B-A3B-UD-IQ4_XS**, a 35-billion-parameter model quantized to 4-bit using the UD-IQ4_XS scheme. The model is split across two GGUF shards (`-00001-of-00002.gguf` and `-00002-of-00002.gguf`) stored at `/opt/models/UD-IQ4_XS/`. The server binds to `0.0.0.0:8080` with a **65,536-token context window**, enabling deep multi-step reasoning that the tier-1 node's smaller model cannot handle.
+The `llama-server` service loads **Qwen4-35B-A3B-UD-IQ4_XS**, a 35-billion-parameter model quantized to 4-bit using the UD-IQ4_XS method. The model is split across two GGUF shards:
+
+- `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- `Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf`
+
+Model path on disk: `/opt/models/UD-IQ4_XS/`. The server binary lives at `/opt/llama.cpp/build/bin/llama-server` and binds to `0.0.0.0:8080` with a **65,536-token context window**.
 
 ### Power & Performance Tuning
 
 The `tune-agx-architect.yml` playbook enforces maximum performance:
 
-- **nvpmodel -m 0** — sets the Jetson to MAXN power mode (all CPU/GPU cores active at maximum frequency).
-- **jetson_clocks** — locks CPU, GPU, and memory clocks to their maximum supported frequencies, eliminating dynamic frequency scaling.
+- **`nvpmodel -m 0`** — sets the Jetson to MAXN power mode (all CPU/GPU cores active at maximum frequency).
+- **`jetson_clocks`** — locks CPU, GPU, and memory clocks to their maximum supported frequencies, preventing dynamic downclocking during inference.
 
-These are applied both at runtime (via the tuning playbook) and persistently at boot through a dedicated `jetson-clocks.service` oneshot unit.
+These are applied both at boot (via a dedicated `jetson-clocks.service` oneshot unit) and re-asserted whenever the tuning playbook runs.
 
 ---
 
@@ -64,7 +69,7 @@ These are applied both at runtime (via the tuning playbook) and persistently at 
 
 ### Ansible Playbooks
 
-Two playbooks manage this node:
+Two playbooks manage `agx-orin`:
 
 | Playbook | Purpose |
 |---|---|
@@ -74,22 +79,23 @@ Two playbooks manage this node:
 **`setup-agx-orin.yml`** performs initial provisioning:
 
 1. Configures passwordless sudo for the `maynard` user.
-2. Sets up the `eno1` Ethernet interface (`Wired connection 1`) via NetworkManager for Pi-hole DHCP reservation.
-3. Applies safe apt upgrades and installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`.
-4. Writes `/etc/profile.d/cuda.sh` to export CUDA `PATH` and `LD_LIBRARY_PATH`.
-5. Sets power mode to MAXN and creates `jetson-clocks.service` for persistent clock locking.
-6. Ensures Docker is started and enabled.
+2. Sets up the `eno1` ethernet interface ("Wired connection 1") via `nmcli` for DHCP reservation through Pi-hole.
+3. Updates apt cache and applies safe upgrades.
+4. Installs baseline packages: `curl`, `git`, `htop`, `tmux`, `cmake`, `build-essential`, `python3-venv`.
+5. Configures CUDA environment variables (`PATH`, `LD_LIBRARY_PATH`) in `/etc/profile.d/cuda.sh`.
+6. Sets Jetson power mode to MAXN and creates a `jetson-clocks.service` to lock clocks at boot.
+7. Ensures Docker is started and enabled.
 
 **`tune-agx-architect.yml`** deploys the inference stack:
 
-1. Re-applies MAXN power mode and locked clocks.
-2. Writes the `llama-server.service` systemd unit configured for the Qwen4-35B Architect role, binding to `0.0.0.0:8080` with 65,536 context.
+1. Re-asserts MAXN power mode and locked clocks.
+2. Writes the `llama-server.service` systemd unit to `/etc/systemd/system/`, configured for the Qwen4-35B Architect role with CUDA acceleration, 65K context, and bind on `0.0.0.0:8080`.
 
 ### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 6333 | Qdrant (vector DB) | HTTP/gRPC |
+| 6333 | Qdrant (vector DB) | HTTP |
 | 8002 | raphael-rag (API) | HTTP |
 | 8080 | llama-server (LLM) | HTTP |
 
@@ -97,16 +103,14 @@ Two playbooks manage this node:
 
 | Unit | Type | Trigger |
 |---|---|---|
+| `llama-server.service` | long-running | `network.target` |
 | `qdrant.service` | long-running | boot |
 | `raphael-rag.service` | long-running | boot |
-| `llama-server.service` | long-running | boot |
-| `jetson-clocks.service` | oneshot | multi-user.target |
-
-All services run as user `maynard`. The `llama-server` binary lives at `/opt/llama.cpp/build/bin/llama-server`.
+| `jetson-clocks.service` | oneshot | `multi-user.target` |
 
 ### Drift & Reconciliation
 
-Current state shows `drift: present` — the node is unreachable during discovery scans. The `defined` state in `profile_infra.yaml` is authoritative. Once the node comes back online, a discovery refresh will populate `detected` roles and services. The `tune-agx-architect.yml` playbook can be re-run idempotently to reconcile any configuration gaps.
+The node is currently **unregistered** (`registered: false`) and **unreachable** at discovery time. All three services show `detected: []` despite being defined as enabled. Once the node comes back online, a discovery pass should reconcile detected state against defined intent. The `loaded_models` field confirms the expected model (`Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`) on port 8080 when reachable.
 
 ---
 
@@ -114,18 +118,13 @@ Current state shows `drift: present` — the node is unreachable during discover
 
 | Term | Plain-English Definition |
 |---|---|
-| **AGX** | NVIDIA's product line name for high-performance embedded Jetson modules |
-| **GGUF** | A file format for storing quantized large language models, optimized for CPU/GPU inference with llama.cpp |
-| **GPU** | Graphics Processing Unit — a parallel processor used for AI inference acceleration |
-| **gRPC** | Google Remote Procedure Call — a high-performance RPC framework used by Qdrant for fast queries |
-| **IaC** | Infrastructure as Code — managing servers through declarative config files and automation |
-| **LLM** | Large Language Model — an AI model trained on text to generate and reason about language |
-| **MAXN** | NVIDIA Jetson's maximum-performance power mode (mode 0), enabling all cores at full clock |
-| **nvpmodel** | NVIDIA's command-line tool to switch Jetson power modes |
-| **RAG** | Retrieval-Augmented Generation — combining a vector database with an LLM so the model can reference external knowledge |
-| **SoC** | System on a Chip — all computing components integrated onto a single circuit board |
-| **UD-IQ4_XS** | An ultra-dense 4-bit quantization scheme that compresses model weights while preserving quality |
-| **VM** | Virtual Memory — in Jetson context, unified memory shared between CPU and GPU |
+| **AGX** | NVIDIA's product line name for its high-performance embedded Jetson modules (Advanced GPU eXperience). |
+| **ARM64 / aarch64** | A 64-bit processor architecture originally designed for mobile/embedded devices; the Jetson uses this instead of x86. |
+| **CUDA** | NVIDIA's parallel computing platform and API — lets software tap into the GPU for general-purpose work like AI inference. |
+| **GGUF** | A file format for storing large language models optimized for the llama.cpp inference framework. |
+| **UD-IQ4_XS** | A specific quantization scheme (Ultra-Dense 4-bit, Extra Small) that compresses model weights to ~4 bits per parameter, drastically reducing memory usage with modest quality loss. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector database before answering, grounding responses in real data. |
+| **Qdrant** | An open-source vector database optimized for fast
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 12:47 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 01:35 PM EST.*
