@@ -25,61 +25,60 @@ All model paths, host addresses, and service URLs are centralized in `config.py`
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-…gguf` | Tier-2 model path |
+| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS-…gguf` | Tier-2 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
 | `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `llama-server` (port 8080), `qdrant` (port 6333), and `raphael-rag` (port 8002). The `maynard-Z170N-Gaming-5` node is defined with role `tier-1-fast-tactician` and `bare-metal-inference`, running `llama-server` on port 8080 with model `qwen2.5-coder-7b`.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **drift status**. For example, `agx-orin` is defined with roles `tier-2-deep-strategist` and `edge-ai-worker`, and its services include `qdrant` (port 6333), `raphael-rag` (port 8002), and `llama-server` (port 8080). The `maynard-Z170N-Gaming-5` node is defined with role `tier-1-fast-tactician` and `bare-metal-inference`, running `llama-server` on port 8080 with model `qwen2.5-coder-7b`.
 
-An `EXTRA_LLM_NODES` environment variable allows dynamic addition of supplementary inference backends via a JSON array of `{id, url}` objects, parsed by `get_extra_llm_nodes()` in `config.py`.
+An `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional inference backends, each with an `id` and `url`, allowing dynamic scaling without code changes.
 
 ## Deployment & Wiring
 
-### Ports & Services
+### Ports & Service Map
 
-Each GPU node runs `llama-server` (the llama.cpp HTTP server) as a systemd unit. The service map:
-
-| Node | Service | Port | Unit |
+| Host | Service | Port | Unit |
 |------|---------|------|------|
+| `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
+| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
 | `orin-nano` | Router (Tier-0) | 8085 | — |
 | `orin-nano` | STT | 8001 | — |
 | `orin-nano` | TTS | 8880 | — |
 | `orin-nano` | Mapper | 8003 | — |
-| `maynard-Z170N` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `maynard-Z170N-Gaming-5` | llama-server (Tier-1) | 8080 | — |
 
-All inference endpoints expose an OpenAI-compatible `/v1/chat/completions` API, allowing `lab-runner` to treat each tier uniformly via standard HTTP POST requests.
+All inference services are managed via **systemd** units. The `profile_infra.yaml` tracks each service's `state` (enabled/disabled) and compares **defined** intent against **detected** reality to surface drift.
 
-### Systemd & Service Management
+### Request Flow
 
-All three GPU nodes use `systemd` as their init system. The `llama-server.service` unit on each node loads the appropriate GGUF model file at boot. On `agx-orin`, the Tier-2 model is a multi-part quantized file (`Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`), loaded from `/opt/models/UD-IQ4_XS/`. The `qdrant.service` and `raphael-rag.service` units are also enabled on `agx-orin` to provide persistent vector storage and retrieval-augmented generation.
-
-### Infrastructure as Code
-
-The `homelab-iac` repository maintains `inventory.json` (machine-observed node state) and `profile_infra.yaml` (operator-defined intent). The `profile_infra.yaml` tracks **drift** — the difference between defined and detected state. For example, `agx-orin` currently shows drift: it is defined as `active` but detected as `unreachable` (last seen offline on 2026-12-11). The `maynard-Z170N-Gaming-5` shows no drift — defined and detected states match.
-
-### Control Plane Flow
-
-1. A request arrives at `lab-runner` on `ai-master`.
+1. A prompt arrives at the control plane on `ai-master`.
 2. `capability_gate.py` evaluates whether Tier-0 can handle the request.
-3. If escalation is needed, `router_triage.py` classifies the prompt and selects Tier-1 or Tier-2.
-4. `history_budget.py` allocates context window space to prevent overflow.
-5. The RAG pipeline (`raphael-rag` → Qdrant) injects relevant documents into the prompt before dispatch.
-6. The selected inference backend returns the response through the standard `/v1` API.
+3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
+4. `history_budget.py` allocates context window space so the selected model's context limit is respected.
+5. The RAG pipeline on `agx-orin:8002` retrieves relevant documents from Qdrant (`agx-orin:6333`) and injects them into the prompt.
+6. The final request is dispatched to the appropriate `llama-server` endpoint.
+
+### Node Status & Drift
+
+Per `profile_infra.yaml`, `agx-orin` currently shows **drift: present** — its defined state is `active` but detected state is `unreachable`. The `inventory.json` confirms `agx-orin` is `offline` (last seen 2026-12-11). Both `orin-nano` and `maynard-Z170N-Gaming-5` show **drift: none** with active status. The IaC repo at `~/homelab-iac` uses `inventory.json` as the source of truth for node addresses and hardware specs, referenced via `${INVENTORY.*}` variable interpolation in `profile_infra.yaml`.
+
+### Playbooks & Automation
+
+The `_wiki_planner.py` tool defines watch-based automation: changes to `config.py`, `router_triage.py`, or `profile_infra.yaml` trigger re-evaluation of architecture documentation and RAG pipeline sync. The `sync_rag` process ensures the Qdrant vector store stays current with homelab knowledge.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **VRAM** | Video Random-Access Memory — dedicated memory on a GPU. Limited capacity makes it the primary constraint for model size. |
-| **GGUF** | A binary file format for storing llama.cpp models. Quantized variants (e.g., Q4_K_M, IQ4_XS) trade precision for smaller memory footprint. |
-|
+| **VRAM** | Video RAM — memory on a GPU used to hold model weights and activations during inference. |
+| **RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents from a vector store and injects them into a prompt to ground the model's response. |
+| **Qdrant** | An open-source vector database used to store and search document embeddings for the RAG pipeline. |
+| **GGUF** | A file format for quantized large language models, commonly used with llama.cpp-based inference servers. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 06:25 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 07:10 AM EST.*
