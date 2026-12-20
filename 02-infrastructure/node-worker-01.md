@@ -30,91 +30,104 @@ Defined and detected states are out of alignment — drift is present. The node 
 
 ### Hardware & OS
 
-All hardware specs are templated via `${INVENTORY.worker-01.*}` variables, meaning the node's physical details (model, RAM, OS, init system, Docker availability) are resolved at deploy time from `inventory.json`. This is standard practice for diskless nodes whose hardware may change between reboots or PXE sessions.
+All hardware specs are templated from the inventory source (`~/homelab-iac/inventory.json`) via variable substitution. The node's model, RAM, OS, init system, and Docker availability are resolved at profile-render time:
 
-| Property | Source |
+| Spec | Source Variable |
 |---|---|
 | Model | `${INVENTORY.worker-01.hardware}` |
-| RAM | `${INVENTORY.worker-01.ram_gb}` |
+| RAM (GB) | `${INVENTORY.worker-01.ram_gb}` |
 | OS | `${INVENTORY.worker-01.os}` |
-| Init | `${INVENTORY.worker-01.init}` |
+| Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
+
+The OS is Alpine Linux — chosen for its minimal base image size (~5 MB netboot), musl libc footprint, and `apk` package manager, all ideal for diskless operation where every megabyte of RAM matters.
 
 ### Endpoint
 
-Network identity is also templated:
-
-| Property | Source |
+| Field | Source Variable |
 |---|---|
 | IP address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
+The node is **not registered** (`registered: false`) in the inventory, meaning it has not yet been onboarded into the managed fleet. Registration would populate these endpoint variables and make the node discoverable by the telemetry and discovery pipelines.
+
 ### Roles
 
-| Phase | Roles |
+| Phase | Role(s) |
 |---|---|
 | Defined | `diskless-alpine-worker` |
 | Detected | *(none)* |
 | Future | `seaweedfs-volume` |
 
-The `future` role `seaweedfs-volume` is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. Only `defined` vs. `detected` drives drift reporting.
+The `future` role `seaweedfs-volume` signals a planned transition into a **SeaweedFS volume server** — a distributed, S3-compatible object store. This would leverage the node's ephemeral storage for high-throughput, replicated blob storage across the cluster. Per the `state_semantics` in `profile_infra.yaml`, future roles are **excluded from drift calculations**, so the current drift is driven solely by the defined-vs-detected gap, not by the planned seaweedfs role.
 
 ### Services
 
-No services are defined, detected, or planned in the current YAML. The telemetry pipeline's `build_topology_json()` function iterates `services.defined` to build an `expected_services` list — for worker-01 this yields an empty list, so the node contributes no service-level telemetry.
+No services are defined, detected, or planned in the current profile. The `services.defined`, `services.detected`, and `services.future` arrays are all empty. When services are added, they will follow the standard schema used across the cluster:
+
+```yaml
+services:
+  defined:
+  - name: <service-name>
+    port: '<port>'
+    unit: <service>.service
+    state: enabled
+```
 
 ---
 
 ## Deployment & Wiring
 
-### Registration State
+### Network Boot & Diskless Operation
 
-The node is **not registered** (`registered: false`). This means it is not yet discoverable by the homelab's discovery pipeline, which explains the `unreachable` detected status and the resulting drift.
+As a diskless node, `worker-01` relies on network boot (PXE/iPXE) to load its Alpine Linux kernel and initramfs into RAM. The typical boot sequence:
 
-### Bringing the Node Online
+1. **PXE request** — node broadcasts DHCP, receives IP and boot filename.
+2. **TFTP download** — kernel and initramfs fetched from the PXE server.
+3. **Initramfs** — Alpine's initramfs mounts a root filesystem via NFS, iSCSI, or tmpfs.
+4. **Handoff** — `rc` scripts or a minimal init system brings up networking and any configured services.
 
-To resolve drift and make worker-01 a first-class cluster member:
+Because the node runs entirely in RAM, all state is lost on reboot. Any persistent data must be written to remote storage (e.g., the planned SeaweedFS volume server or an NFS mount).
 
-1. **Set `registered: true`** in `profile_infra.yaml` once the node is physically racked and network-booted.
-2. **Populate `inventory.json`** with the node's actual IP, SSH port, FQDN, hardware model, RAM, OS, init system, and Docker availability.
-3. **Verify PXE boot** — the node must successfully fetch its Alpine Linux root filesystem over the network and reach a login shell.
-4. **Confirm discovery** — run the telemetry pipeline (`lab-runner/telemetry_payload.py`) with `live=True` to confirm the node reports in `collect_telemetry()` output.
+### Telemetry & Discovery
 
-### Planned Service: SeaweedFS Volume
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node status via `build_topology_json()`, which reads `inventory.json` and merges metadata. For `worker-01`, the pipeline currently reports:
 
-When the `seaweedfs-volume` future role is activated, you will need to:
+- **Status**: `unreachable` — the node is not responding to discovery probes.
+- **Role badge**: `WORKER` (default fallback for nodes without explicit metadata).
+- **Expected services**: empty list, since `services.defined` is `[]`.
 
-- Add a service entry under `services.defined` with the SeaweedFS volume server unit name and port.
-- Ensure the node has sufficient RAM for the volume server's in-memory index.
-- Configure remote storage backends (the node has no local disk).
+The drift detection compares `status.defined` (`active`) against `status.detected` (`unreachable`), flagging drift as `present`. Resolving this requires either bringing the node online or updating the defined status to reflect its actual state.
 
-### Drift Remediation Checklist
+### Registration & Onboarding
 
-| Step | Action |
-|---|---|
-| 1 | Rack node, connect to management network |
-| 2 | PXE boot into Alpine Linux |
-| 3 | Update `inventory.json` with real specs |
-| 4 | Set `registered: true` in `profile_infra.yaml` |
-| 5 | Run telemetry pipeline, confirm detection |
-| 6 | Verify drift clears (defined == detected) |
+To bring `worker-01` into the managed fleet:
+
+1. **Populate inventory variables** — set `INVENTORY.worker-01.ip`, `.ssh_port`, `.fqdn`, `.hardware`, `.ram_gb`, `.os`, `.init`, `.docker` in `inventory.json`.
+2. **Set `registered: true`** — flip the registration flag in `profile_infra.yaml`.
+3. **Verify discovery** — confirm the telemetry pipeline detects the node and reports its roles and services.
+4. **Resolve drift** — ensure `status.detected` aligns with `status.defined` once the node is reachable.
+
+### Future: SeaweedFS Volume Server
+
+When the `seaweedfs-volume` role is activated, the node will run a SeaweedFS volume server process, exposing an S3-compatible API. This would require:
+
+- A systemd unit (e.g., `seaweedfs-volume.service`) added to `services.defined`.
+- Port configuration for the volume server (typically `8080` for S3 API, `8081` for filer).
+- Persistent or replicated storage configuration to survive reboots.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from a network interface instead of a local disk. The node downloads its OS image over the network. |
-| **RAM** | Random Access Memory — volatile memory. A diskless node runs entirely from RAM; all state is lost on reboot. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), including both hostname and domain suffix. |
-| **S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a de facto standard. SeaweedFS provides an S3-compatible layer. |
-| **Drift** | The divergence between `defined` (operator intent) and `detected` (machine reality). Drift signals that a node's actual state doesn't match what the operator expects. |
-| **Telemetry** | Automated collection of runtime data from nodes — here, the `lab-runner/telemetry_payload.py` script gathers status, services, and loaded models. |
-| **SeaweedFS** | An open-source distributed storage system designed for large-scale small files, offering S3-compatible object storage with horizontal scalability. |
-| **Init** | The initialization system (e.g., systemd, OpenRC) that starts and manages services at boot. Alpine Linux typically uses OpenRC. |
-| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable configuration files rather than manual processes. Here, `profile_infra.yaml` serves as the IaC source of truth. |
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at startup. |
+| **TFTP** | Trivial File Transfer Protocol — a simple, lightweight file-transfer protocol used during PXE boot to download the kernel and initramfs. |
+| **S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard. "S3-compatible" means a system speaks the same API, so tools written for AWS S3 work against it. |
+| **RAM** | Random-Access Memory — the volatile working memory of a computer. Data in RAM is lost when power is cut. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), as opposed to a
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 04:48 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 05:33 PM EST.*
