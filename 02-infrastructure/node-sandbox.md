@@ -39,92 +39,92 @@ The node YAML shows `registered: false` and `detected: unreachable`, with **drif
 
 ### Playbook Inventory
 
-The sandbox is managed by a suite of Ansible playbooks in `~/homelab-iac/playbooks/`:
+The sandbox is managed by a suite of [Ansible](/glossary#ansible) playbooks, each addressing a specific layer of the stack:
 
 | Playbook | Purpose |
 |---|---|
 | `sandbox-immutable.yml` | Install & configure overlayroot |
-| `setup_sandbox_ssd.yml` | Format & mount USB SSD |
-| `fix_sandbox_usb_quirk.yml` | Apply USB kernel quirk |
+| `setup_sandbox_ssd.yml` | Format, mount, persist USB SSD |
+| `fix_sandbox_usb_quirk.yml` | Kernel USB quirk for ASMedia |
 | `enable_sandbox_services.yml` | Enable Docker & Samba in overlay |
 | `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web server |
 | `sandbox_nginx.yml` | Dockerized Nginx on port 8088 |
 
-### Key Services
+### Key Services & Ports
 
-**Samba (EE Workspace):** An authenticated share at `/srv/ee-workspace` is configured for user `maynard` with `force user = maynard`, `create mask = 0664`, and `directory mask = 0775`. The share is browsable but not guest-accessible.
+| Service | Port | Type |
+|---|---|---|
+| `ee-kanban-web` | 8088 | systemd (Python HTTP) |
+| Nginx (`nginx_sandbox`) | 8088→80 | Docker container |
+| Samba (`smbd`) | 445 | systemd |
+| Docker | — | systemd |
 
-**EE Kanban Web Server:** A systemd unit (`ee-kanban-web.service`) runs `python3 -m http.server` on **port 8088**, serving static HTML from `/srv/ee-workspace/web`. It runs as user `maynard` with `Restart=always`.
+> **Note:** Both `ee-kanban-web` and the Nginx container target port **8088**. Only one can bind at a time; the other must be stopped or remapped before starting the second.
 
-**Nginx (Docker):** A containerized `nginx:alpine` instance (`nginx_sandbox`) maps host port **8088** to container port 80. This overlaps with the Kanban web server — only one should be active at a time.
+### Samba Share
 
-**Docker:** Installed via `docker.io`, user `maynard` is added to the `docker` group. Docker and Samba are enabled inside the persistent overlay using `overlayroot-chroot` to write into the base image's systemd configuration.
+The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share at `/srv/ee-workspace`, restricted to user `maynard` with `force user = maynard`. The share is browsable but not guest-accessible.
 
-### Working Inside the Immutable Root
+### Docker Workloads
 
-Because the root filesystem resets on reboot, persistent configuration changes (fstab entries, systemd enables) must be written into the **base image** using `overlayroot-chroot`:
-
-```bash
-overlayroot-chroot /bin/bash -c 'systemctl enable docker.service smbd.service'
-```
-
-This chroots into the read-only base layer and modifies it directly, ensuring the change survives the next reboot.
+The `enable_sandbox_services.yml` playbook starts Docker and launches an `ee-kanban` compose stack from `/mnt/ssd/ee-kanban`. The `sandbox_nginx.yml` playbook separately deploys an `nginx:alpine` container with a health-check loop that polls port 8088 until it returns HTTP 200.
 
 ---
 
 ## Deployment & Wiring
 
-### Ports
+### Boot-Time Sequence
 
-| Service | Port | Protocol |
-|---|---|---|
-| EE Kanban Web | 8088 | HTTP |
-| Nginx (Docker) | 8088 | HTTP |
-| Samba | 445 | SMB |
+1. **Initramfs** loads the `overlayroot` hook, mounting the tmpfs overlay on the read-only SD card base.
+2. **Kernel** applies `usb-storage.quirks=174c:55aa:u` from `/boot/firmware/cmdline.txt`, ensuring the ASMedia SSD enumerates reliably.
+3. **systemd** reads `/etc/fstab` (persisted via `overlayroot-chroot`) and mounts `LABEL=ee-ssd` at `/mnt/ssd`.
+4. **systemd** starts `docker.service`, `smbd.service`, and `ee-kanban-web.service`.
 
-### Systemd Units
+### Persisting Changes Across Reboots
 
-| Unit | Type | Trigger |
-|---|---|---|
-| `ee-kanban-web.service` | `simple` | `multi-user.target` |
-| `docker.service` | upstream | enabled via overlayroot-chroot |
-| `smbd.service` | upstream | enabled via overlayroot-chroot |
+Because the root is ephemeral, any configuration that must survive a reboot has to be written into the **base image** using `overlayroot-chroot`. The `setup_sandbox_ssd.yml` playbook demonstrates this pattern:
 
-### Boot & Kernel Configuration
+```yaml
+overlayroot-chroot /bin/bash -c '
+  mkdir -p /mnt/ssd
+  grep -q "LABEL=ee-ssd" /etc/fstab || \
+  echo "LABEL=ee-ssd /mnt/ssd ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
+'
+```
 
-The file `/boot/firmware/cmdline.txt` carries the USB quirk parameter. The `fix_sandbox_usb_quirk.yml` playbook uses a regex replace to prepend `usb-storage.quirks=174c:55aa:u` if not already present, then triggers a reboot with a 120-second timeout.
+The same technique is used in `enable_sandbox_services.yml` to enable `docker` and `smbd` at boot inside the read-only rootfs.
 
-### Deployment Order
+### Applying the USB Quirk
 
-1. **`fix_sandbox_usb_quirk.yml`** — ensures USB SSD is reliably detected at boot.
-2. **`sandbox-immutable.yml`** — installs overlayroot, writes config, rebuilds initramfs.
-3. **`setup_sandbox_ssd.yml`** — formats SSD, mounts at `/mnt/ssd`, persists fstab in base image.
-4. **`enable_sandbox_services.yml`** — enables Docker and Samba in the persistent layer.
-5. **`deploy_ee_kanban_sandbox.yml`** — configures Samba share and Kanban web service.
-6. **`sandbox_nginx.yml`** — deploys Dockerized Nginx (alternative to Kanban web).
+The `fix_sandbox_usb_quirk.yml` playbook prepends `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` using a regex that avoids duplication, then triggers a reboot with a 120-second timeout.
 
-### Drift Remediation
+### Updating the Base OS
 
-Since the node reports `detected: unreachable`, the next step is to confirm network connectivity and SSH access, then re-run discovery to populate the `detected` roles and services fields. If the node has been rebuilt, replay the full playbook sequence above in order.
+To patch the immutable base image:
+
+1. Run `sandbox-immutable.yml` with `-e overlay_mode=disabled`.
+2. Reboot — the root is now writable.
+3. Apply updates, install packages, modify configs.
+4. Re-run `sandbox-immutable.yml` (default `overlay_mode=tmpfs:size=1536m`) and reboot to re-enable immutability.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. |
-| **tmpfs** | A temporary filesystem stored in RAM. Fast but volatile — contents vanish on reboot. |
+| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. |
+| **tmpfs** | A temporary filesystem stored in RAM. Fast but volatile — all data is lost on reboot. |
 | **overlayroot** | A Debian/Ubuntu package that layers a writable overlay on top of a read-only root filesystem, making the system immutable. |
-| **initramfs** | Initial RAM filesystem — a small filesystem loaded into memory at boot to prepare the real root filesystem. |
-| **ext4** | Fourth Extended filesystem — the standard Linux filesystem for HDDs and SSDs. |
-| **TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB bridges often don't support it reliably. |
-| **USB quirk** | A kernel parameter that forces a specific driver behavior for a USB device, working around enumeration or protocol issues. |
-| **SMB / Samba** | Server Message Block protocol; Samba is the Linux implementation allowing file sharing with Windows, macOS, and Linux clients. |
-| **systemd** | The init system and service manager used by most modern Linux distributions. |
-| **fstab** | `/etc/fstab` — the file that defines how disk partitions are mounted at boot. |
-| **drift** | A discrepancy between the *defined* (desired) state and the *detected* (actual) state of a node. |
-| **chroot** | Change root — temporarily alter the apparent root directory for a process, used here to modify the base image beneath the overlay. |
+| **initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory at boot to prepare the real root filesystem. |
+| **ext4** | Fourth Extended filesystem — a standard Linux journaling filesystem. |
+| **TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB-attached SSDs may not support it reliably. |
+| **USB quirk** | A kernel-level workaround for hardware that doesn't enumerate or behave correctly with default drivers. |
+| **SMB / Samba** | Server Message Block protocol / Samba — the Linux implementation for file and print sharing over a network. |
+| **systemd** | The default init system and service manager on most modern Linux distributions. |
+| **Ansible playbook** | A YAML file defining a set of tasks to automate configuration on remote hosts. |
+| **Drift** | A mismatch between the *defined* (intended) state and the *detected* (actual) state of a node. |
+| **Docker Compose** | A tool for defining and running multi-container Docker applications from a single YAML file. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 02:10 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 01:16 PM EST.*
