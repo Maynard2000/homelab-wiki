@@ -24,81 +24,73 @@ The inventory is organized into Ansible groups that map directly to node roles. 
 
 | Group / Role | Hostname (`IP`) | Primary Responsibilities |
 |:--|:--|:--|
-| `[control]` | `ai-master` (`192.168.1.20`) | FastAPI harness (`:8090`), tool registry, Ansible controller |
-| `[tier0]` | `orin-nano` | STT (`:8001`), TTS (`:8880`), RAG/Qdrant (`:8002`/`:6333`) |
-| `[tier1]` | `z170n` | `llama-server` Qwen2.5-Coder-14B (`:8080`) |
-| `[tier2]` | `agx-orin` | `llama-server` Qwen2.5-32B (`:8080`), Vision (`:8082`) |
-| `[edge]` | `pihole` (`192.168.1.2`) | Pi-hole DNS, Caddy proxy, Tailscale, PXE/TFTP |
-| `[sandbox]` | `sandbox-pi` (`192.168.1.99`) | ARM64 staging, `--check --diff` dry runs |
-| `[appliance]` | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC, standalone worker |
+| `[control]` | `ai-master` (`192.168.1.20`) | FastAPI harness (`:8090`), Ansible controller |
+| `[tier0]` | `orin-nano` | STT (`:8001`), TTS (`:8880`), RAG (`:8002`/`:6333`) |
+| `[tier1]` | `z170n` | `llama-server` 14B Coder (`:8080`) |
+| `[tier2]` | `agx-orin` | `llama-server` 32B (`:8080`), Vision (`:8082`) |
+| `[edge]` | `pihole` (`192.168.1.2`) | Pi-hole DNS, Caddy proxy, Tailscale |
+| `[sandbox]` | `sandbox-pi` (`192.168.1.99`) | Ansible `--check --diff` staging |
+| `[appliance]` | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC, edge worker |
 
 ### DNS & Reverse-Proxy Ownership
 
-[DNS](/glossary#dns) records and [DHCP](/glossary#dhcp) reservations are **not** managed by service playbooks. The sole owners are:
+DNS and DHCP records are owned by **one pipeline only**: `inventory.ini` → `scripts/render_network_truth.py` → `playbooks/sync-network-truth.yml`. Never add `pihole-FTL --config dns.hosts` tasks to service playbooks like `pihole.yml`.
 
-1. `inventory.ini` — canonical host list
-2. `scripts/render_network_truth.py` — generates Pi-hole `dns.hosts` and `dhcp.hosts` entries from the `VHOSTS` dictionary
-3. `playbooks/sync-network-truth.yml` — pushes rendered truth to `pihole`
+Caddy configuration is owned exclusively by `deploy-cloudflare-https.yml`, which manages `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers so `deploy-ee-kanban.yml` stays idempotent.
 
-To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
+### Key Playbooks
 
-```bash
-ansible-playbook playbooks/sync-network-truth.yml
-```
+| Playbook | Target | Purpose |
+|:--|:--|:--|
+| `pihole.yml` | `pihole` | Pi-hole, dnsmasq, PXE/TFTP, autossh |
+| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP from inventory |
+| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile + Docker Compose |
 
-**Never** add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook.
+### Platform-Specific Notes
 
-### Caddy & HTTPS Ownership
-
-`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. After any `Caddyfile` edit, trigger `docker restart caddy` and verify `docker ps` shows `Up` (not `Restarting`).
-
-### Tailscale Invariants
-
-`pihole` must advertise the full subnet:
-
-```bash
-tailscale set --advertise-routes=192.168.1.0/24
-```
-
-The `cluster_health.py` tool monitors this continuously and sends a Pushover alert if `tailscaled` becomes unhealthy or the subnet route drops.
+- **`sandbox-pi` (`192.168.1.99`):** ARM64 — always verify container images support `linux/arm64`.
+- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
+- **Inventory connections:** Always verify `ansible_connection` is `ssh` (never `local`) before running playbooks against `sandbox-pi`.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Key Ports
+### Ports & Services
 
-| Service | Port | Node |
+| Hostname (`IP`) | Port | Service |
 |:--|:--|:--|
-| Raphael Web UI | `:8090` | `ai-master` |
-| STT (faster-whisper) | `:8001` | `orin-nano` |
-| RAG API | `:8002` | `orin-nano` |
-| Qdrant Vector DB | `:6333` | `orin-nano` |
-| TTS (Kokoro-82M) | `:8880` | `orin-nano` |
-| LLM Inference | `:8080` | `z170n`, `agx-orin` |
-| Vision (on-demand) | `:8082` | `agx-orin` |
-| Pi-hole Web UI | `:8080`/`:8443` | `pihole` |
-| Caddy Reverse Proxy | `:80`/`:443` | `pihole` |
+| `ai-master` (`192.168.1.20`) | `:8090` | Raphael FastAPI/Uvicorn |
+| `orin-nano` | `:8001` | `faster-whisper` STT |
+| `orin-nano` | `:8880` | `Kokoro-82M` TTS |
+| `orin-nano` | `:6333` | Qdrant vector DB |
+| `z170n` | `:8080` | `llama-server` 14B |
+| `agx-orin` | `:8080` | `llama-server` 32B |
+| `pihole` (`192.168.1.2`) | `:8080`/`:8443` | Pi-hole web UI |
 
-### Playbook Execution Order
+### Tailscale & Remote Access
 
-1. **Network truth sync** — `playbooks/sync-network-truth.yml` (DNS/DHCP)
-2. **Pi-hole base** — `playbooks/pihole.yml` (packages, dnsmasq drop-ins, autossh tunnels, `/opt/infra` structure)
-3. **Caddy/HTTPS** — `playbooks/deploy-cloudflare-https.yml` (Caddyfile, docker-compose)
-4. **Service-specific** — individual role playbooks for `ai-master`, `orin-nano`, `z170n`, `agx-orin`
+`pihole` must advertise the full subnet route:
 
-### Systemd & Init Systems
+```bash
+tailscale set --advertise-routes=192.168.1.0/24
+```
 
-Most nodes run `systemd`. The `appliance-pi` is an exception: it runs **Alpine Linux with OpenRC** (no `systemd`, busybox userland). Use `community.general.apk` for packages and `ansible.builtin.service` for service management on that node.
-
-### Sandbox Rules
-
-- `sandbox-pi` (`192.168.1.99`): ARM64 — always verify container images support `linux/arm64`.
-- Always verify `ansible_connection` is `ssh` (never `local`) before running playbooks against `sandbox-pi`.
+Caddy runs with `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. External clients connect via **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy without traversing the internet.
 
 ### Health Monitoring
 
-`lab-runner/tools/cluster_health.py` reads `inventory.json`, fans out health checks to all nodes via a thread pool (8 workers), and returns consolidated status. It specifically watches for Tailscale subnet-route loss on `pihole` and fires Pushover alerts.
+The `cluster_health.py` tool in `lab-runner/tools/` performs concurrent health checks across all nodes (8-thread pool). It reads `inventory.json` and flags issues such as Tailscale subnet route drops on `pihole`, triggering push notifications.
+
+### DNS & dnsmasq Configuration
+
+`pihole.yml` deploys custom dnsmasq drop-ins to `/etc/dnsmasq.d/`, including PXE boot support (`02-pxe.conf`) with `netboot.xyz` for BIOS/EFI clients, and Raphael DNS routing (`05-raphael-dns.conf`). Pi-hole v6 requires `misc.etc_dnsmasq_d true` to load these files. Upstream DNS is set to Cloudflare (`1.1.1.1`, `1.0.0.1`).
+
+### Storage & State Rules
+
+- **Stateful databases** (PostgreSQL for Immich, SQLite metadata) reside on dedicated persistent storage volumes — never inside disposable OS roots (`DIR-001`).
+- **Bulk media & objects** target the active bulk-storage/S3 role (SeaweedFS once active, `PRJ-002`).
+- **Worker nodes** boot via PXE/IaC and are disposable (`DIR-003`).
 
 ---
 
@@ -106,9 +98,8 @@ Most nodes run `systemd`. The `appliance-pi` is an exception: it runs **Alpine L
 
 | Term | Plain-English Definition |
 |:--|:--|
-| **IaC** | Infrastructure-as-Code — declaring server configs in version-controlled files instead of manual edits |
-| **DNS** | Domain Name System — translates human-readable hostnames (e.g., `raphael.home`) to IP addresses |
-| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices on the network
+| **IaC** | Infrastructure-as-Code — declaring all server configs in version-controlled files instead of manual edits |
+| **DNS** | Domain
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 01:24 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 02:03 PM EST.*
