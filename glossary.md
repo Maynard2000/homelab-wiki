@@ -1,12 +1,13 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 92 Terms · Updated: 2026-12-21 03:49 PM EST
+> **Auto-Compiled by Raphael** · 93 Terms · Updated: 2026-12-21 03:51 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | ARM 64-bit architecture — the CPU instruction set used by the Jetson Orin Nano (as opposed to x86_64 on desktop PCs). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event reporting. `acpid` is the daemon that listens for ACPI events (e.g., power button press). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines via SSH. Playbooks are written in YAML. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="ansible-playbook"></a>**Ansible playbook** | A YAML file defining ordered tasks to configure remote hosts over SSH. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="api"></a>**API** | Application Programming Interface — a network endpoint that programs can call to interact with a service | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — tarball preserving OS customizations across PXE boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -15,7 +16,7 @@
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models (`BAAI/bge-small-en-v1.5` here) optimized for retrieval tasks. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="caddy"></a>**Caddy** | A web server often used as a reverse proxy; here it handles HTTP traffic on port 80. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="chat-code-strategy"></a>**CHAT / CODE / STRATEGY** | Three complexity tiers: casual conversation, single-file operations, or multi-file architecture work. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="cicd"></a>**CICD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="control-plane"></a>**Control Plane** | The node responsible for managing and orchestrating other nodes, rather than running workloads itself. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's platform and API for GPU-accelerated general-purpose computing | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -25,6 +26,7 @@
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, board info) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally, and drop-in configs extend its behavior. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="docker-compose"></a>**Docker Compose** | A tool for defining and running multi-container Docker applications via a YAML manifest. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="drift"></a>**Drift** | The difference between defined intent (what the operator wants) and detected reality (what the machine is actually doing). Zero drift means perfect alignment. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="dvt"></a>**DVT** | Design Validation Test — mid-phase testing with production-like components | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — early hardware build phase to validate design intent | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -32,14 +34,14 @@
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without GPU dependencies. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `orin-nano.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a computational model with discrete states and transitions | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="fstab"></a>**fstab** | Filesystem table (`/etc/fstab`) — lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="fstab"></a>**fstab** | `/etc/fstab` — the Linux file listing filesystems to mount at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Pi-hole's Fast Telemetry Layer — the core DNS engine that handles query resolution and blocking. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — a file format for storing quantized language models used by llama.cpp | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="git"></a>**Git** | Distributed version control system for tracking code changes | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor used for parallel computation, commonly for AI inference. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ina3221"></a>**INA3221** | I2C power monitor chip used for measuring voltage and current draw | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — disk throughput metric | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="kanban"></a>**Kanban** | Visual workflow management method using boards and cards to track task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference; "four-zone KV prompt prefixes" are structured prompt segments | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
@@ -49,14 +51,12 @@
 | <a id="msata"></a>**mSATA** | Mini-SATA form factor SSD used for persistent storage on compact hardware | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures memory bandwidth speed (one transfer = one data bus cycle). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing a machine to share directories over the network for remote mounting. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="nginx"></a>**Nginx** | High-performance HTTP server and reverse proxy, commonly run in lightweight containers. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="nic"></a>**NIC** | Network Interface Controller — physical or virtual network adapter | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver — the Linux driver enabling CUDA compute on NVIDIA hardware | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="oneshot"></a>**oneshot** | A systemd service type that runs once and exits (used for boot-time setup tasks) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="openrc"></a>**OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. An alternative to `systemd`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="orchestrator"></a>**Orchestrator** | The component or node that coordinates and automates tasks across other systems. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="overlayroot"></a>**overlayroot** | A Debian/Ubuntu package that layers a writable overlay on top of a read-only root filesystem, discarding all changes at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="overlayroot-chroot"></a>**`overlayroot-chroot`** | A helper that enters the base (read-only) image's filesystem so persistent changes can be written before the next reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="overlayroot"></a>**overlayroot** | A Debian package that layers a writable overlay on a read-only root filesystem, discarding changes at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="playbook"></a>**Playbook** | An Ansible file containing a list of tasks to execute on target nodes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase verifying manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest and service worker | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
@@ -67,7 +67,7 @@
 | <a id="rca"></a>**RCA** | Root Cause Analysis — the process of identifying why a bug or failure occurred. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="rest-api"></a>**REST API** | Representational State Transfer Application Programming Interface — HTTP-based API style | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a de facto standard. SeaweedFS provides an S3-compatible layer. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="samba-smbd"></a>**Samba / smbd** | SMB/CIFS file-sharing implementation for Linux; `smbd` is the daemon serving shares. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="samba-smbd"></a>**Samba (smbd)** | An open-source implementation of SMB/CIFS networking, enabling file sharing with Windows and other clients. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed storage system providing S3-compatible object storage, HDFS-like file systems, and volume management. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="sinkhole"></a>**Sinkhole** | In DNS context, a server that intercepts and blocks requests to known ad/malware domains rather than forwarding them. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="soc"></a>**SoC** | System on a Chip — all computing components integrated onto a single circuit board | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -84,12 +84,13 @@
 | <a id="tls"></a>**TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS); Caddy handles TLS termination here. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="tmpfs"></a>**tmpfs** | A temporary filesystem that resides in RAM. Diskless nodes run their root filesystem here. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="tps"></a>**TPS** | Tokens Per Second — inference throughput metric | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="trim"></a>**TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — synthesizing human-like audio from written text using models like Kokoro. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirk to avoid xHCI controller resets | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Ultra-Dense 4-bit quantization (extra-small) — a compression scheme that reduces model size by ~4× with minimal quality loss | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="uefi-efi"></a>**UEFI / EFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 clients use `option:client-arch,7` or `9`. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="unit"></a>**Unit** | A systemd unit file defines how a service starts, stops, and behaves (e.g., `raphael-web.service`). | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="usb-quirk"></a>**USB quirk** | A kernel flag that forces special handling for a specific USB device to work around enumeration or protocol issues. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="vhosts"></a>**VHOSTS** | Virtual Hosts — a mapping of domain names to internal services, managed in `render_network_truth.py`. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="vlan"></a>**VLAN** | Virtual Local Area Network — logically segments a network; kept OFF here so all nodes see each other | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) |
 | <a id="vram"></a>**VRAM** | Video RAM — dedicated memory on the GPU, tracked alongside GPU utilization | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
