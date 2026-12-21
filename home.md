@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-20 09:34 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `1/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-20 10:38 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `2/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -19,7 +19,7 @@
 | Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-20 09:09 PM EST |
 | Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-20 09:11 PM EST |
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-20 09:13 PM EST |
-| Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-20 09:16 PM EST |
+| Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-20 10:38 PM EST |
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-20 09:18 PM EST |
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-20 09:20 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-20 09:23 PM EST |
