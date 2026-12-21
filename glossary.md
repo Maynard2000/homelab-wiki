@@ -1,12 +1,12 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-21 05:18 PM EST
+> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-21 05:21 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | The 64-bit ARM architecture, as opposed to x86_64 used in typical desktops/servers. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` is the daemon that listens for ACPI events (e.g., power button presses). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="agx-orin"></a>**AGX Orin** | NVIDIA Jetson AGX Orin — a compact ARM-based edge AI computer with 30 GB unified memory and integrated GPU. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="agx-orin"></a>**AGX Orin** | NVIDIA's high-performance embedded SoC (System on Chip) designed for edge AI and robotics workloads. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal-footprint appliances. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An automation tool that uses SSH to configure multiple machines from a central control node using YAML playbooks | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="api"></a>**API** | Application Programming Interface — HTTP endpoints the frontend calls to interact with the backend. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
@@ -112,6 +112,6 @@
 | <a id="uefi"></a>**UEFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; supports larger drives and faster boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="usb-quirk"></a>**USB quirk** | A kernel flag that forces specific USB device behavior (here, `u` = ignore UAS, use standard USB mass-storage driver) to work around enumeration bugs. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="vlan"></a>**VLAN** | Virtual LAN — logically segments a network; kept OFF here so all nodes see each other | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) |
-| <a id="vram"></a>**VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping a small model resident so large models can load/unload without contention. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="vram"></a>**VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping a small model resident so large models can load/unload without contention. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3.x host controller standard; VL805 is a common Raspberry Pi variant. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
