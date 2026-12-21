@@ -23,29 +23,27 @@ The workspace is organized into exclusive navigation tabs — **Chat**, **Machin
 | `brainstorm` | Lightweight conversational prompt | Disabled | Persisted |
 | `raw` | Stateless benchmark, no preamble | Disabled | Cleared |
 
-**Agent (Default):** Runs `evaluate_capability_gate()` to classify the user's intent. If the gate returns `ACTION_AVAILABLE` with `mutating: true`, the harness enforces a staging/approval cycle — the operator must reply with a confirmation word (`yes`, `confirm`, `proceed`, `do it`, `execute`, `approved`, `@force`) before mutating tools fire. The full tool catalog (`REGISTRY`) is loaded, four-zone KV prompt prefixes are applied, and conversation history is persisted across turns.
+**Agent (Default):** Runs `evaluate_capability_gate()` on every turn. If the gate detects a mutating tool intent (`ACTION_AVAILABLE` + `mutating: true`), the harness enforces a staging/approval cycle — the operator must reply with a confirmation word (`yes`, `confirm`, `proceed`, `@force`, etc.) before execution. The full tool catalog (`REGISTRY`) is loaded, four-zone KV prompt prefixes are applied, and conversation history is persisted across turns.
 
-**Brainstorm:** Disables `evaluate_capability_gate()` entirely and all cluster tools. The gate is hard-coded to `{"intent": "REASONING", "matched_tools": [], "mutating": false}`. A lightweight conversational system prompt focuses on architecture, trade-offs, and conceptual clarity without unprompted code dumps. History persists so multi-turn ideation works.
+**Brainstorm:** Bypasses the capability gate entirely (`gate = {"intent": "REASONING", "matched_tools": [], "mutating": False}`). All cluster tools are disabled. A lightweight conversational system prompt focuses on architecture, trade-offs, and conceptual clarity without unprompted code dumps. History is still persisted.
 
-**Raw (Stateless Benchmark):** Clears conversation history (`llm_saved = []`), skips system prompts (`history = []`), and disables KV/RAG preambles. This isolates single-turn latency and `tok/s` benchmarks across nodes. The gate is also forced to `REASONING`.
+**Raw (Stateless Benchmark):** Clears conversation history (`llm_saved = []`), skips system prompts (`history = []`), and disables KV/RAG preambles. This isolates single-turn latency and `tok/s` benchmarks across nodes. The capability gate is also bypassed.
 
 ### Compute Node Selection
 
-The `target_node` parameter bypasses the automatic tier classifier (`classify_tier()`) and routes directly to a specific `llama-server` endpoint. Available nodes are served via `GET /api/nodes`:
+The `target_node` parameter routes requests to specific `llama-server` endpoints:
 
 | Node ID | Label | Role |
 |---------|-------|------|
 | `auto` | Auto | Tier classifier decides |
-| `orin-nano` | Nano (3B) | Lightweight triage |
+| `orin-nano` | Nano (3B) | Fast triage / simple queries |
 | `z170n` | 1080 Ti (7B) | Mid-tier reasoning |
 | `agx-orin` | AGX Orin (35B) | Heavy reasoning |
-| `agx-orin-think` | AGX Think | Extended chain-of-thought |
+| `agx-orin-think` | AGX Think | Strategist / deep analysis |
 
-Custom endpoints can be added via `EXTRA_LLM_NODES` JSON in `.env`, parsed by `get_extra_llm_nodes()` in `config.py`. Each entry supports `id`, `label`, `url`, `model`, `api_key`, and `max_tokens`.
+Selecting a specific node bypasses `classify_tier()` and routes directly to the target endpoint (`ROUTER_URL`, `Z170N_LLM_URL`, or `ORIN_LLM_URL`). The `auto` mode uses the tier classifier, which can escalate to the strategist based on prompt length (≥601 chars) or trigger keywords (`architect`, `refactor`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd`).
 
-### Strategist Routing
-
-The `_needs_strategist()` function escalates prompts to the larger model when it detects complexity signals: explicit `@32b`, `@35b`, `@strategist`, or `@think` tags, prompts ≥ 601 characters, or trigger keywords like `architect`, `refactor`, `diagnose`, `root cause`, `ansible`, `playbook`, or `systemd`. Tags `@14b` and `@tactician` suppress escalation.
+Custom LLM endpoints are supported via `EXTRA_LLM_NODES` JSON in `.env`, parsed by `get_extra_llm_nodes()` in `config.py`. Each entry supports `id`, `label`, `url`, `model`, `api_key`, and `max_tokens`.
 
 ### Visual Themes
 
@@ -55,56 +53,47 @@ Each mode drives a distinct CSS theme via `document.body.dataset.mode`:
 - **Brainstorm:** Cyan (`#00f0ff`) + Neon Purple (`#b829ff`) sinusoidal conic-gradient border chaser.
 - **Raw:** Emerald (`#10b981`) + Deep Forest Green (`#064e3b`) sinusoidal border chaser.
 
-### Wizards & Side Panel
+### Wizards & Profiles
 
-The sidebar exposes **Profile**, **Wizards**, **Projects**, and **Digest** buttons. The Wizards modal (`wizard_modal.css`) launches structured provisioning workflows. The first documented wizard is `provision_pi_netboot` — a Universal Node Netboot Wizard for Pi and x86 hardware that auto-detects plugged-in devices, AI-fills naming/IP conventions, reserves Pi-hole DHCP leases, stages PXE OS images, and auto-enrolls upon boot. Its spec defines fields for `role_intent`, `hostname`, `arch` (arm64/x86_64), `inventory_group`, `mac_address`, `ip_address`, and `pi_serial`.
-
-### FSM Turn Lifecycle
-
-The `harness_fsm.py` module manages each conversation turn through a `TurnState` dataclass tracking `task_id`, `op_mode`, `node_sel`, `gate`, `history`, `tools_ran`, `ctx_used`, `tps`, and `reply`. The `_phase_plan()` function evaluates the gate, checks for pending actions requiring confirmation, and routes accordingly. `_commit_turn()` finalizes the turn by appending history, computing telemetry metadata (tokens-per-second, context usage percentage, tool chain), and optionally pushing async notifications.
+The sidebar exposes **Profile**, **Wizards**, **Projects**, and **Digest** buttons. The Wizards modal (`wizard_modal.css`) launches structured provisioning workflows. One canonical example is `provision_pi_netboot.py`, which implements the Universal Node Netboot Wizard for Pi and x86 hardware. It accepts fields like `hostname`, `arch` (arm64/x86_64), `mac_address`, `ip_address`, `inventory_group`, and `pi_serial`, then validates inputs, checks for hostname collisions in `inventory.ini`, reserves DHCP via Pi-hole, stages PXE OS images, and auto-enrolls the node upon boot.
 
 ## 3. Deployment & Wiring
 
-### Ports & Endpoints
+### Backend Entry Point
 
-The FastAPI app exposes:
+The FastAPI app (`web.py`) exposes key endpoints:
 
-- `POST /chat` — main chat endpoint accepting `ChatReq` with `message`, `mode`, `target_node`, and `thread_id`.
-- `GET /api/nodes` — returns the dynamic node list including custom `EXTRA_LLM_NODES`.
-- `GET /api/ui/versions` — returns live Git commit metadata (`head` field with short hash and subject).
+- `GET /api/nodes` — returns the full node list (built-in + custom from `config.py`).
+- `GET /api/ui/versions` — returns live Git commit metadata (`head` field with hash + subject).
+- Chat endpoint — accepts `ChatReq` with `target_node` and `mode` fields.
 
-### Frontend Assets
+### FSM & Turn Processing
 
-Static files are served from `~/lab-runner/static/`:
+The `harness_fsm.py` module orchestrates turn execution via the `TurnState` dataclass, which tracks `op_mode`, `node_sel`, `gate` results, `tools_ran`, context usage, and telemetry (`tps`, `ctx_used`). The `_phase_plan()` function branches on `op_mode`:
 
-- `index.html` — PWA shell with manifest, apple-touch-icon, and viewport-fit cover.
-- `raphael.css` — core styles with mode-driven custom properties.
-- `app.js` — control strip logic, tab switching, thread management.
-- `wizard_modal.css` — wizard overlay styles.
-- `daemons_panel.js` — background daemon status rendering in the sidebar.
+- `brainstorm`/`raw` → hardcodes `REASONING` intent, no tools.
+- `agent` → checks for pending actions (confirmation flow) or runs `evaluate_capability_gate()`.
 
-### Thread Sidebar
+The `_commit_turn()` function finalizes each turn: it appends history, computes telemetry metadata (tool receipts, tok/s, context utilization), and optionally pushes async notifications.
 
-The sidebar (`#threadSidebar`) provides multi-thread navigation under "Active Memory Threads," a "+ New Directive" button, homelab links, workspace/tool shortcuts, and the daemons panel. On mobile (≤ 768 px), the sidebar auto-closes when opening modals.
+### Frontend Wiring
 
-### Machines Tab
+The `index.html` shell loads `raphael.css`, `profiles.css`, and `wizard_modal.css`. The sidebar (`#threadSidebar`) provides thread management, workspace navigation, daemon status, and the four tool buttons. The HUD header displays the core orb status, active thread title, and a live commit badge (`#liveCommitBadge`). The `switchWorkspaceTab()` function toggles exclusive tab visibility and hides the input dock for non-chat tabs. The Metrics tab initializes node channels and 1 Hz telemetry on open via `toggleScopePanel()`.
 
-The Machines tab replaces the old "Scan Nodes" button with a touch/click pull-down refresh banner (`#machinesPullHint`). `overscroll-behavior-y: contain` is locked to prevent browser page reloads on swipe.
+### Pull-to-Refresh & Mobile
 
-### Metrics Tab
-
-Opening the Metrics tab triggers `toggleScopePanel(true)`, which initializes node channels and begins 1 Hz telemetry polling immediately.
-
-### Header Commit Pill
-
-The `#liveCommitBadge` in the HUD header displays the live Git commit hash and subject line. The UI snapshot rollback selector lives inside `#settingsMenu`.
+The Machines tab uses a touch/click pull-down refresh banner (`#machinesPullHint`) instead of a scan button. `overscroll-behavior-y: contain` prevents browser page reloads on swipe. The app is PWA-capable (`manifest.json`, apple-touch-icon, `viewport-fit=cover`).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **PWA** | Progressive Web App — a web application that installs to the home screen, works offline, and uses a manifest for native-like behavior. |
-| **PXE** | Preboot Execution Environment — a protocol
+| **FSM** | Finite State Machine — a computational model that processes inputs through defined states and transitions. |
+| **KV** | Key-Value — in this context, KV prompt prefixes are structured prompt zones that prime the LLM with context (system identity, tool schemas, history, current query). |
+| **PWA** | Progressive Web App — a web application that installs like a native app using a manifest, service worker, and HTTPS. |
+| **PXE** | Preboot Execution Environment — a protocol for booting machines over the network without a local OS. |
+| **RAG** | Retrieval-Augmented Generation — a technique that injects relevant documents into the prompt before generation. |
+| **TTL** | Time-To-Live — not used here
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 01:02 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 01:04 AM EST.*
