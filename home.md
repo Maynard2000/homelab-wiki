@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 01:05 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `27/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 01:07 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `28/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -19,7 +19,7 @@
 | Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-21 02:19 AM EST |
 | Master Hardware & Machine Inventory (Connected, Offline & Auto-Discovered) | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) | 2026-12-21 02:26 AM EST |
 | Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-21 01:05 PM EST |
-| Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-21 02:01 AM EST |
+| Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-21 01:07 PM EST |
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-21 02:03 AM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-21 02:06 AM EST |
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-21 02:08 AM EST |
