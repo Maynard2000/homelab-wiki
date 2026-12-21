@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 98 Terms · Updated: 2026-12-21 04:36 PM EST
+> **Auto-Compiled by Raphael** · 98 Terms · Updated: 2026-12-21 04:38 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -46,7 +46,7 @@
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | A topology where all agents (spokes) send data to a central server (hub), simplifying collection and storage. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hud"></a>**HUD** | Head-Up Display — the persistent header bar showing status, commit hash, and navigation. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="i-c"></a>**I²C** | Inter-Integrated Circuit — Low-speed sensor bus protocol | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iac"></a>**IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="int8"></a>**int8** | 8-bit integer quantization — a compression technique that reduces model size and speeds inference at minimal accuracy cost. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="iptables"></a>**IPTABLES** | User-space utility for configuring the Linux kernel packet filtering ruleset (firewall/NAT). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
