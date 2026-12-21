@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 99 Terms · Updated: 2026-12-21 02:00 PM EST
+> **Auto-Compiled by Raphael** · 102 Terms · Updated: 2026-12-21 02:03 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -9,8 +9,7 @@
 | <a id="agx-orin"></a>**AGX Orin** | NVIDIA's high-performance embedded SoC (System on Chip) module targeting edge AI and robotics workloads | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal deployments. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool used here to configure and manage all homelab nodes via playbooks and inventory files. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="api"></a>**API** | Application Programming Interface — HTTP endpoints for programmatic access | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — archive preserving config across PXE boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="api"></a>**API** | *Application Programming Interface* — Defined endpoints allowing software components to communicate programmatically. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking of code files. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="autossh"></a>**autossh** | A program that launches SSH connections and automatically restarts them if they drop, ideal for persistent tunnels. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running AI models directly on hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -27,11 +26,12 @@
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—the physical RAM stick form factor used in desktop/laptop motherboards. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, RAM slots). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `kanban.home`) into IP addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="dns-01"></a>**DNS-01** | A certificate validation method proving domain ownership via DNS TXT records, used for wildcard certs. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight, combined DNS forwarder and DHCP server commonly used in small networks. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="drift"></a>**Drift** | A discrepancy between the *defined* (intended) configuration and the *detected* (actual) state of a node. Zero drift means the system matches its declared intent. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) to shape output quality. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="dvt"></a>**DVT** | Design Validation Test — second phase confirming manufacturability | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="evt"></a>**EVT** | Engineering Validation Test — first hardware build phase to verify design intent | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="dvt"></a>**DVT** | *Design Validation Test* — Second phase confirming the design meets all specifications in a near-production form factor. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="evt"></a>**EVT** | *Engineering Validation Test* — First hardware build phase to verify design feasibility and core functionality. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without requiring a GPU or heavy frameworks. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name for a host, including the domain suffix (e.g., `appliance.homelab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -46,7 +46,7 @@
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="iptables"></a>**iptables** | A user-space program to configure the Linux kernel packet filtering ruleset (firewall). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory clocks at maximum frequency for consistent peak performance | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="kanban"></a>**Kanban** | Visual workflow management method using boards and cards | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="kanban"></a>**Kanban** | A visual workflow management method using boards and cards to track work items through stages (e.g., To Do → In Progress → Done). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference; "four-zone KV prompt prefixes" are structured prompt segments | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (lbu = local backup utility) — manages the persistent overlay on diskless/alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | A lightweight HTTP server that serves GGUF-format language models with an OpenAI-compatible API. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -62,9 +62,10 @@
 | <a id="overlayroot"></a>**overlayroot** | A Debian package that layers a writable overlay on top of a read-only root filesystem, making the base image immutable. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="payload"></a>**Payload** | Metadata stored alongside a vector in Qdrant (source, path, chunk text) enabling filtered retrieval and result display. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="playbook"></a>**Playbook** | An Ansible file containing a list of tasks and configurations to apply to target nodes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating production process | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="pvt"></a>**PVT** | *Production Validation Test* — Final phase validating the manufacturing process at scale before mass production. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web app installable to a device's home screen with offline capabilities | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. Essential for diskless nodes like worker-01. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="qa"></a>**QA** | *Quality Assurance* — Process of testing and validating code behavior before promotion to production. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database optimized for storing and searching high-dimensional embeddings with fast approximate nearest-neighbor search. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="qwen2-5-coder-7b"></a>**qwen2.5-coder-7b** | A 7-billion parameter language model from Alibaba's Qwen family, fine-tuned for code tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — an AI pattern that combines a language model with a knowledge retrieval system (e.g., Qdrant vector DB) to ground responses in factual data. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -78,6 +79,8 @@
 | <a id="sidecar"></a>**Sidecar** | An auxiliary service running alongside the main application, providing a supporting capability (here, knowledge retrieval). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="sinkhole"></a>**sinkhole** | A DNS technique where blocked domains return a null/non-routable address, preventing ad or tracker connections. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented step-by-step process for completing a task consistently. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="split-dns"></a>**Split-DNS** | A configuration where internal DNS resolves hostnames to local IPs while external DNS uses public addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="srcdoc"></a>**srcdoc** | An HTML iframe attribute that renders content directly from a string, used here for live preview rendering. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ssh"></a>**SSH** | Secure Shell — the protocol used for remote command execution and file transfer between nodes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ssh-tunnel"></a>**SSH tunnel** | Port forwarding through an encrypted SSH connection, allowing access to a service on a remote machine. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into written text using models like Whisper. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -88,7 +91,7 @@
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used by PXE clients to download boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role name for a node optimized for speed over depth—quick responses, smaller models. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand abbreviation like WAL or PXE. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="tls"></a>**TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="tls"></a>**TLS** | *Transport Layer Security* — Encryption protocol securing HTTP traffic (HTTPS). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | A temporary filesystem stored in RAM. Fast but volatile — contents vanish on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="top-k"></a>**Top-K** | The number of most-similar results returned from a vector search (default 5 in this system). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB bridges often don't support it reliably. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
