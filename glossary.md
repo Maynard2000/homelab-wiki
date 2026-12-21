@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 112 Terms · Updated: 2026-12-21 02:46 PM EST
+> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-21 02:48 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -8,7 +8,6 @@
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard that allows the OS to manage power states and respond to hardware events (lid close, power button). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="action-available"></a>**ACTION_AVAILABLE** | Intent meaning the user wants to inspect/act on live systems AND a matching tool exists. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="action-missing"></a>**ACTION_MISSING** | Intent meaning the user wants something no registered tool can do. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="agx-orin"></a>**AGX Orin** | NVIDIA Jetson AGX Orin — a developer kit with 30 GB unified memory and an ARM GPU, used here as the Tier-2 deep strategist. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal deployments. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An agentless automation tool that uses YAML playbooks to configure and manage remote systems over SSH. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux (analogous to `apt` or `dnf`). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -111,7 +110,7 @@
 | <a id="usb-quirk"></a>**USB quirk** | A kernel flag that forces special handling for a specific USB device, often to work around enumeration or driver bugs. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="uvicorn"></a>**Uvicorn** | A lightweight, fast ASGI web server for Python, commonly paired with FastAPI. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="venv"></a>**Venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. Isolating the router to a 3B model keeps VRAM free for larger reasoning models. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. Isolating the router to a 3B model keeps VRAM free for larger reasoning models. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the database. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wheel"></a>**Wheel** | A traditional Unix group name for administrative users; on Alpine, members can be granted sudo access. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="x86-64"></a>**x86_64** | The 64-bit CPU architecture used by most Intel and AMD desktop/server processors. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
