@@ -49,40 +49,30 @@ Pi-hole v6's `/etc/dnsmasq.d` loading is enabled via:
 pihole-FTL --config misc.etc_dnsmasq_d true
 ```
 
-### dnsmasq Drop-in Files
+This allows drop-in `.conf` files in `/etc/dnsmasq.d/` to extend dnsmasq behavior without modifying Pi-hole's core configuration.
 
-Two custom drop-in configs are deployed to `/etc/dnsmasq.d/`:
+### dnsmasq Drop-in Configs
 
-| File | Purpose |
-|------|---------|
-| `02-pxe.conf` | PXE boot + TFTP serving |
-| `05-raphael-dns.conf` | Explicit `raphael.home` address record |
+Two custom drop-in files are deployed by the [Ansible playbook](/glossary#ansible-playbook):
 
-**PXE configuration (`02-pxe.conf`):**
+**`02-pxe.conf`** — PXE boot support:
 
-- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7` and `9`) clients.
+- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7/9`) clients.
 - Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and excludes them from netboot.xyz.
 - Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (UEFI) from `192.168.1.2`.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2`.
+
+**`05-raphael-dns.conf`** — Explicit DNS override:
+
+- Pins `raphael.home` to `192.168.1.2`.
+
+### Directory Structure
+
+The playbook ensures `/opt/infra` exists with subdirectories for Caddy configuration and data, owned by user `maynard`.
 
 ### Installed Packages
 
 The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
-
-### Directory Structure
-
-```
-/opt/infra/
-├── caddy/
-│   └── data/
-└── pxe/
-```
-
-Owned by user `maynard`.
-
-### SSH Tunnel
-
-An autossh tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master.home`, providing remote AI interface access through the gateway.
 
 ## 3. Deployment & Wiring
 
@@ -93,51 +83,42 @@ An autossh tunnel named `raphael-tunnel` forwards port **8090** to the Raphael w
 | pihole-FTL | 53 | `pihole-FTL.service` | enabled/running |
 | caddy | 80 | `caddy.service` | enabled/running |
 
-### Ansible Playbook
+### Ansible Playbook (`pihole.yml`)
 
-The node is provisioned via `pihole.yml`:
+The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
 
-- **Target host:** `pihole`
-- **Privilege escalation:** `become: true`
-- **Vars file:** `../vars/secrets.yml`
-- **Key tasks:**
-  1. Install required packages ([autossh](/glossary#autossh), docker, tailscale)
-  2. Enable Pi-hole v6 dnsmasq.d loading
-  3. Configure upstream DNS servers
-  4. Deploy custom dnsmasq drop-in files (notifies handler to restart `pihole-FTL`)
-  5. Ensure `/opt/infra` directory structure
-  6. Set up autossh tunnel configuration
+1. **Install packages** — apt with cache refresh.
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
+3. **Configure upstream DNS** — `pihole-FTL --config dns.upstreams` with JSON array.
+4. **Deploy dnsmasq drop-ins** — copies `.conf` files to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
+5. **Ensure directory structure** — creates `/opt/infra` tree owned by `maynard`.
 
-### Drift Monitoring
+### Autossh Tunnel
 
-The `profile_infra.yaml` tracks three states:
+A tunnel named `raphael-tunnel` forwards port 8090 to the Raphael web runner on `ai-master`, using user `maynard` and managed via `autossh` for connection resilience.
 
-| State | Value |
-|-------|-------|
-| defined | active |
-| detected | active |
-| future | active |
-| **drift** | **none** |
+### Profile Registration
 
-All defined roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are confirmed detected. No future roles are planned.
-
----
+In `profile_infra.yaml`, the node is registered with roles `dns-sinkhole`, `reverse-proxy`, and `pxe-boot-server`. No future roles are planned. Both defined and detected services match with zero drift.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. |
-| **PXE** | Preboot Execution Environment — a protocol allowing computers to boot from a network rather than local storage, used here for bare-metal provisioning. |
-| **FTL** | Fast Timeout Logic — the core engine of Pi-hole that handles DNS filtering and resolution. |
-| **dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally, and drop-in configs extend its behavior. |
-| **TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE clients to download boot images. |
-| **UEFI / EFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 clients use `option:client-arch,7` or `9`. |
-| **autossh** | A program that launches SSH connections and automatically restarts them if they drop — used here for persistent tunnels. |
-| **Caddy** | A web server often used as a reverse proxy; here it handles HTTP traffic on port 80. |
-| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`); zero drift means the system matches its spec. |
-| **Sinkhole** | In DNS context, a server that intercepts and blocks requests to known ad/malware domains rather than forwarding them. |
-| **Tailscale** | A mesh VPN service providing secure private networking between devices without open ports. |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
+| **dnsmasq** | Lightweight DNS/DHCP forwarder embedded in Pi-hole |
+| **PXE** | Preboot eXecution Environment — network boot protocol |
+| **TFTP** | Trivial File Transfer Protocol — simple file serving for boot |
+| **EFI** | Extensible Firmware Interface — modern BIOS replacement |
+| **BIOS** | Basic Input/Output System — legacy firmware interface |
+| **Caddy** | Web server acting as reverse proxy |
+| **autossh** | Auto-restarting SSH tunnel utility |
+| **FQDN** | Fully Qualified Domain Name — complete domain path |
+| **drift** | Mismatch between defined intent and detected reality |
+| **sinkhole** | DNS technique blocking unwanted domains by returning no answer |
+| **MAC** | Media Access Control — hardware network address |
+| **apt** | Advanced Package Tool — Debian package manager |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 03:46 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 04:25 PM EST.*
