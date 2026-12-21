@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the [Raphael](/glossary#raphael) pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation ([RAG](/06-learning/how-rag-works)).
+The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the Raphael pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation ([RAG](/06-learning/how-rag-works)).
 
 Architecturally, orin-nano fulfills three defined roles:
 
@@ -12,7 +12,7 @@ Architecturally, orin-nano fulfills three defined roles:
 | `memory-rag-host` | Active (defined & detected) |
 | `tier-0-fast-triage-router` | Future (planned) |
 
-The node runs on an ARM [aarch64](/glossary#aarch64) architecture with an onboard NVIDIA [GPU](/glossary#gpu) accelerator, managed via [systemd](/glossary#systemd) init with Docker available. It is registered in the homelab inventory and reachable over [SSH](/glossary#ssh) at its configured IP and [FQDN](/glossary#fqdn).
+The node runs on an ARM aarch64 architecture with an onboard NVIDIA [GPU](/glossary#gpu) accelerator, managed via systemd init with Docker available. It is registered in the homelab inventory and reachable over [SSH](/glossary#ssh) at its configured IP and [FQDN](/glossary#fqdn).
 
 The design philosophy is **low-latency edge inference**: orin-nano handles small, fast models (Qwen2.5-3B for routing, Whisper-small for STT, Kokoro-82M for TTS) so that heavier tier-1 and tier-2 nodes (`maynard-Z170N-Gaming-5` and `agx-orin`) are reserved for deep strategic reasoning and large-model workloads.
 
@@ -43,82 +43,74 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 | Raphael Router | 8085 | `raphael-router.service` |
 | Raphael TTS | 8880 | `raphael-tts.service` |
 
-### Loaded Models
+The router service loads **Qwen2.5-3B-Instruct-Q4_K_M.gguf** on port 8085, providing fast local triage before requests are forwarded to tier-1 or tier-2 nodes.
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on the Jetson's constrained GPU. This is the only model loaded on orin-nano; heavier models are offloaded to tier-1 (`qwen2.5-coder-7b` on `maynard-Z170N-Gaming-5`) and tier-2 (`Qwen4-35B-A3B` on `agx-orin`).
+### Key Models & Directories
 
-### Directory Layout
-
-The deployment playbook establishes the following structure on NVMe:
-
-| Path | Purpose |
+| Component | Model / Path |
 |---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecar root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS + DSP |
-| `/opt/raphael-multimodal/venv/` | Isolated Python venv |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
-| `/opt/raphael-rag/cache/` | RAG cache |
+| STT (speech-to-text) | Whisper `small.en` (int8) |
+| TTS (text-to-speech) | Kokoro-82M ONNX |
+| Router LLM | Qwen2.5-3B-Instruct Q4_K_M |
+| Multimodal root | `/opt/raphael-multimodal` |
+| RAG root | `/opt/raphael-rag` |
+| Kokoro models | `/opt/raphael-multimodal/tts/kokoro` |
 
-All directories are owned by user `maynard` with mode `0755`.
+The STT server includes a **homelab vocabulary prompt** to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.). The TTS pipeline applies custom DSP parameters (`raphael_dsp.json`) with pitch lift, pre-emphasis, and multi-tap delay tuning for a polished voice output.
 
 ## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks target orin-nano:
+Two primary playbooks manage orin-nano:
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack: installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory tree, builds an isolated Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI/Uvicorn, then copies the pre-staged Kokoro-82M ONNX model and voices bundle from `ai-master`. It also writes the DSP parameter file (`raphael_dsp.json`) with mathematically fitted pitch-lift, pre-emphasis, and reverb tap settings.
+| Playbook | Purpose |
+|---|---|
+| `migrate-tier0-to-orin-nano.yml` | Full Tier-0 stack: STT, TTS, RAG, Qdrant |
+| `deploy_mapper.yml` | AST Repo & Web Contract Mapper |
 
-2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service (`raphael-mapper`, port 8003) to orin-nano with `become: true`.
+The **migrate-tier0** playbook performs these key steps:
 
-### Key Ports & Endpoints
+1. **System dependencies** — installs `python3-venv`, `ffmpeg`, `libsndfile1`, `curl` via apt.
+2. **Directory structure** — creates `/opt/raphael-multimodal` (with `stt/`, `tts/`, `kokoro/` subdirs) and `/opt/raphael-rag` (with `qdrant_storage/`, `cache/`), all owned by user `maynard`.
+3. **Python venv** — isolated virtualenv at `/opt/raphael-multimodal/venv` with packages: `fastapi`, `uvicorn`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+4. **Model staging** — copies pre-staged Kokoro-82M ONNX model (`kokoro-v1.0.onnx`) and voices bundle (`voices-v1.0.bin`) from ai-master.
+5. **DSP config** — writes fitted `raphael_dsp.json` with pitch lift (1.08), pre-emphasis (0.085), and three-tap delay profile.
+6. **Service scripts** — deploys FastAPI servers for STT (port 8001) and TTS (port 8880), each with `/health` endpoints.
+
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
-| 2049 | NFS Server | NFS |
+| 2049 | NFS | TCP/UDP |
 | 6333 | Qdrant | HTTP |
-| 8001 | Raphael STT | HTTP (FastAPI) |
-| 8002 | Raphael RAG | HTTP (FastAPI) |
+| 8001 | Raphael STT | HTTP |
+| 8002 | Raphael RAG | HTTP |
 | 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Raphael Router | HTTP (llama-server) |
-| 8880 | Raphael TTS | HTTP (FastAPI) |
+| 8085 | Raphael Router | HTTP |
+| 8880 | Raphael TTS | HTTP |
 
-### STT Server Details
+### Drift Status
 
-The Whisper STT sidecar (`server.py`) loads `small.en` with `device="auto"` and `compute_type="int8"` for GPU-accelerated inference. It exposes:
-
-- `GET /health` — returns node identity and model name
-- `POST /v1/audio/transcriptions` — accepts audio file uploads, transcribes using a homelab-specific vocabulary prompt that primes Whisper for terms like "Raphael", "SeaweedFS", "Qdrant", "Tailscale", and other infrastructure jargon.
-
-### TTS Pipeline
-
-Kokoro-82M runs via `kokoro-onnx` with ONNX Runtime. The DSP post-processing chain applies:
-
-- Pitch lift of 1.08×
-- Pre-emphasis at 0.085
-- Three-tap reverb (8.0 ms, 15.5 ms, 24.0 ms) with gains 0.315, 0.2163, 0.1275
-- Stereo width at 6.8 ms
-- MSE loss target: 0.20101
-
-### Systemd & Drift Status
-
-Every service is managed as a systemd unit with `state: enabled`. The drift calculation reports **none** — all defined services are detected as running, and no future services are pending. The node's status is `active` across defined, detected, and future dimensions.
+Per `profile_infra.yaml`, orin-nano reports **drift: none** — all defined services are detected and running. The future role `tier-0-fast-triage-router` is planned but excluded from drift calculations.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for static analysis and mapping. |
-| **DSP** | Digital Signal Processing — post-processing of audio (pitch, reverb, emphasis) to shape TTS output. |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including domain suffix (e.g., `orin-nano.home.local`). |
-| **GGUF** | A quantized model file format used by llama.cpp for efficient CPU/GPU inference. |
-| **IaC** | Infrastructure as Code — managing servers via declarative YAML/Ansible rather than manual setup. |
-| **MSE** | Mean Squared Error — a loss metric measuring DSP parameter fit quality. |
-| **NFS** | Network File System — a protocol for sharing directories over the network (port 2049). |
-| **ONNX** | Open Neural Network Exchange — an open format for running ML models across
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector database before answering, grounding responses in real data. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (e.g., Whisper). |
+| **TTS** | Text-to-Speech — converting written text into spoken audio (e.g., Kokoro-82M). |
+| **NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can read/write them. |
+| **ONNX** | Open Neural Network Exchange — an open format for storing trained ML models that runs across different hardware and runtimes. |
+| **DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, delay, emphasis) to improve quality. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.home.local`). |
+| **aarch64** | 64-bit ARM processor architecture — used by Jetson devices, Raspberry Pi, and Apple Silicon. |
+| **GPU** | Graphics Processing Unit — a chip optimized for parallel math, used here for AI inference acceleration. |
+| **systemd** | The init system and service manager on most modern Linux distributions — starts, stops, and monitors daemons. |
+| **Drift** | The difference between what is *defined* (intended config) and what is *detected* (actual running state). Zero drift = perfect alignment. |
+| **Tier-0** | The fastest, lowest-latency layer in the Raphael pipeline — handles quick triage and sensory I
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 01:20 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 02:03 AM EST.*
