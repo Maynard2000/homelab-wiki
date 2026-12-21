@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 102 Terms · Updated: 2026-12-21 12:57 AM EST
+> **Auto-Compiled by Raphael** · 102 Terms · Updated: 2026-12-21 01:02 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**APKOVl** | Alpine Package Keep Out Overlay — persistent config overlay for diskless Alpine | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="arm64-aarch64"></a>**ARM64 / aarch64** | A 64-bit processor architecture used in mobile/embedded devices and servers; distinct from x86_64 (Intel/AMD desktop). | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of code structure that tools use to understand functions, classes, and their relationships without running the code. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="autossh"></a>**autossh** | A program that wraps SSH to automatically reconnect tunnels if they drop — used for persistent port forwarding. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal"></a>**Bare-metal** | Running directly on hardware without a hypervisor or VM | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — the legacy firmware interface for PC boot (client-arch 0). | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -57,7 +57,7 @@
 | <a id="jinja2"></a>**Jinja2** | Python templating engine used by Ansible to interpolate variables inside YAML and shell strings. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="kanban"></a>**Kanban** | Visual workflow management board with columns representing task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference (stored attention keys/values) or the four-zone KV prompt prefix system. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="llm"></a>**LLM** | Large Language Model — the AI model (like GPT or Llama) that generates text responses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
+| <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., GPT, Qwen) that generates text based on prompts. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mesh-vpn"></a>**mesh VPN** | A peer-to-peer VPN network (here, Tailscale) where all nodes can reach each other directly without a central server. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="msata"></a>**mSATA** | A compact SATA form factor for SSD storage, used here as persistent disk on diskless Pis. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — memory speed rating | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -73,7 +73,7 @@
 | <a id="playbook"></a>**Playbook** | A YAML file in Ansible that defines a set of tasks to execute on target hosts | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol allowing computers to boot from the network instead of a local disk. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents before asking an LLM a question, so the answer is grounded in real data rather than just training weights. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — fetching relevant documents at query time and injecting them into an LLM prompt so the model has current, grounded context. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="raphael"></a>**Raphael** | The homelab's operator-facing web dashboard, served by `raphael-web.service` on port 8090 | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="rest-api"></a>**REST API** | Representational State Transfer Application Programming Interface — HTTP-based service interface | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object stores. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
