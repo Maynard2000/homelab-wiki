@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:05 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `2/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:07 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `3/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -10,6 +10,7 @@
 | 3-Tier Asymmetric AI Architecture | [`01-architecture/overview`](/01-architecture/overview) | 2026-12-20 11:44 PM EST |
 | Capability Gate, Context Budget & RAG Pipeline | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) | 2026-12-20 11:47 PM EST |
 | Raphael Tool Registry & Guardrails | [`01-architecture/tool-registry`](/01-architecture/tool-registry) | 2026-12-20 11:49 PM EST |
+| Raphael Web Control Plane: Modes (Agent, Brainstorm, Raw) & Wizards | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) | 2026-12-21 12:07 AM EST |
 
 ## 02 — Infrastructure & Compute Nodes
 *Hardware nodes, networking, PXE provisioning, and IaC.*
@@ -24,6 +25,7 @@
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-20 11:28 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-20 11:31 PM EST |
 | Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-20 11:33 PM EST |
+| Homelab Infrastructure-as-Code & Network Truth | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | Queued |
 
 ## 03 — Production Services & Pipelines
 *Core homelab services, inference servers, STT/TTS, and wiki.*
