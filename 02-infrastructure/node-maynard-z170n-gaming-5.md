@@ -18,7 +18,7 @@ The node runs a single primary service—`llama-server`—on port **8080**, curr
 
 ### Memory Configuration
 
-The board has 4 [DIMM](#learning-corner-acronyms-tlas--key-concepts) slots with a maximum capacity of 64 GB. Currently populated with 16 GB across two channels:
+The board has 4 [DIMM](/glossary#dimm) slots with a maximum capacity of 64 GB. Currently populated with 16 GB across two channels:
 
 | Slot | Size | Type | Speed |
 |------|------|------|-------|
@@ -35,94 +35,95 @@ Modules are G.Skill F4-3200C16-8GTZ (rated for 3200 [MT/s](/glossary#mt-s) but r
 
 The node is declared in `profile_infra.yaml` under the `maynard-Z170N-Gaming-5` key. Key configuration values are templated via `${INVENTORY.maynard-Z170N-Gaming-5.*}` references, pulling from `~/homelab-iac/inventory.json`. This includes IP address, SSH port, FQDN, RAM, OS, init system, and Docker availability.
 
-### Roles
+### Role Definitions
 
 | Category | Roles |
 |----------|-------|
-| Defined | tier-1-fast-tactician, bare-metal-inference |
-| Detected | tier-1-fast-tactician, bare-metal-inference |
-| Future | code-scout |
+| Defined (intent) | tier-1-fast-tactician, bare-metal-inference |
+| Detected (reality) | tier-1-fast-tactician, bare-metal-inference |
+| Future (planned) | code-scout |
 
-Defined and detected roles match perfectly—no drift. The **tier-1-fast-tactician** designation places this node as the primary low-latency inference endpoint, complementing the **tier-2-deep-strategist** role on `agx-orin` which handles larger models like `Qwen4-35B-A3B`.
+Defined and detected roles match exactly—no drift. The `code-scout` role is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
 
-### Service Definition
+### Service Configuration
 
-| Property | Value |
-|----------|-------|
-| Service name | llama-server |
-| Port | 8080 |
-| Unit | Templated via inventory |
-| State | enabled |
-| Model | qwen2.5-coder-7b |
-| Loaded on | :8080 |
+The node runs one defined service:
 
-The service is defined as `enabled` in intent and detected as `running` in reality. The `llama-server` process binds to port 8080 and serves the `qwen2.5-coder-7b` model—a 7-billion parameter coding-focused language model well-suited to the GTX 1080 Ti's 11 GB VRAM.
+| Service | Port | Unit | State |
+|---------|------|------|-------|
+| llama-server | 8080 | Templated via inventory | enabled |
 
-### Drift Status
+The detected state confirms `llama-server` is **running** on port `8080`, serving model `qwen2.5-coder-7b`. The loaded model mapping is `:8080 -> qwen2.5-coder-7b`.
 
-| Field | Defined | Detected | Drift |
-|-------|---------|----------|-------|
-| Status | active | active | none |
-| Future | active | — | excluded |
+### Status & Drift
 
-Zero drift means the node's running state matches its declared intent exactly. The discovery process confirms all services are operational and no configuration changes have occurred outside the [IaC](/glossary#iac) pipeline.
+| Field | Value |
+|-------|-------|
+| Defined status | active |
+| Detected status | active |
+| Drift | none |
+
+Zero drift means the operator's declared intent in `profile_infra.yaml` matches the machine-observed reality exactly. The discovery process has confirmed all roles, services, and states align.
 
 ### Hardware Detail File
 
-A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—vendor strings, BIOS version, memory slot population, DIMM part numbers—providing a hardware ground truth separate from the role/service definitions in `profile_infra.yaml`.
+A dedicated hardware YAML exists at `homelab-iac/hardware/maynard-z170n-gaming-5.yaml`. This file captures low-level system facts—board vendor, BIOS version, memory slot population, DIMM part numbers, and configured speeds. It serves as the authoritative hardware reference separate from the role/service declarations in `profile_infra.yaml`.
 
 ## Deployment & Wiring
 
 ### Network Endpoint
 
-| Property | Value |
-|----------|-------|
-| IP Address | 192.168.1.103 |
-| SSH Port | Templated via inventory |
-| FQDN | Templated via inventory |
-| LLM API Port | 8080 |
+| Parameter | Source |
+|-----------|--------|
+| IP Address | `${INVENTORY.maynard-Z170N-Gaming-5.ip}` → 192.168.1.103 |
+| SSH Port | `${INVENTORY.maynard-Z170N-Gaming-5.ssh_port}` |
+| FQDN | `${INVENTORY.maynard-Z170N-Gaming-5.fqdn}` |
 
-The node is reachable on the local network at `192.168.1.103`. The `llama-server` API is exposed on port 8080, following the same convention used across the homelab (e.g., `agx-orin` also serves llama-server on 8080).
+All endpoint values are resolved at runtime from `inventory.json`. The node is reachable on the local network at `192.168.1.103`.
 
-### Service Management
+### Service Port
 
-The `llama-server` runs as a systemd unit (state: enabled), meaning it starts automatically on boot. The unit name is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}` in the infrastructure profile, keeping the actual unit filename centralized in `inventory.json` rather than hardcoded across multiple files.
+The `llama-server` service listens on port **8080**. This is the standard LLM inference port used across the homelab (the `agx-orin` node also serves `llama-server` on 8080). The port is templated in `profile_infra.yaml` via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.port}` and resolves to `8080` in practice.
 
-### IaC Integration
+### systemd Unit
 
-The node participates in the homelab's Infrastructure-as-Code pipeline:
+The service unit name is templated via `${INVENTORY.maynard-Z170N-Gaming-5.services.llm.unit}`. Based on the homelab convention (visible in the `agx-orin` node's explicit `llama-server.service`), this resolves to `llama-server.service`. The unit is declared `enabled`, meaning it starts on boot.
 
-1. **Inventory source**: `~/homelab-iac/inventory.json` provides all templated values
-2. **Profile declaration**: `profile_infra.yaml` defines roles, services, and expected state
-3. **Hardware truth**: `hardware/maynard-z170n-gaming-5.yaml` captures physical specs
-4. **Discovery**: Automated detection refreshes the `detected` fields, comparing against `defined` to surface drift
+### Model Loading
 
-The schema version is `1.0` with an inventory snapshot timestamp of `2026-12-03T13:50:21Z`. State semantics follow the homelab convention: `defined` is operator-authored intent (authoritative), `detected` is machine-observed reality (read-only), and `future` is planned work excluded from drift calculations.
+The node currently loads a single model:
 
-### Relationship to Other Nodes
+- **qwen2.5-coder-7b** — a 7-billion parameter code-focused language model from the Qwen2.5 family, optimized for code generation and completion tasks.
 
-This node complements `agx-orin` in a tiered inference architecture:
+This model choice aligns with the node's tier-1-fast-tactician role: a smaller model on dedicated hardware delivers fast, low-latency responses for coding workflows without the overhead of larger general-purpose models.
 
-| Node | Role | Model |
-|------|------|-------|
-| `maynard-Z170N-Gaming-5` | tier-1-fast-tactician | qwen2.5-coder-7b |
-| `agx-orin` | tier-2-deep-strategist | Qwen4-35B-A3B |
+### Comparison with agx-orin
 
-The tier-1 node prioritizes speed for code completion tasks, while the tier-2 node handles deeper strategic reasoning with larger models.
+| Aspect | maynard-Z170N-Gaming-5 | agx-orin |
+|--------|------------------------|----------|
+| Role | tier-1-fast-tactician | tier-2-deep-strategist |
+| Model | qwen2.5-coder-7b | Qwen4-35B-A3B (GGUF) |
+| GPU | GTX 1080 Ti | Orin (nvgpu) |
+| Services | llama-server only | llama-server, qdrant, raphael-rag |
+
+The maynard node is purpose-built for fast code inference, while the agx-orin handles deeper strategic reasoning and serves as an edge AI worker with vector database and [RAG](/06-learning/how-rag-works) capabilities.
+
+### Inventory Snapshot
+
+The current inventory snapshot is dated **2026-12-03T13:50:21Z**. All configuration for this node is managed through the `~/homelab-iac` repository using Ansible-style templating and JSON inventory resolution.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
-|------|-----------|
-| **DIMM** | Dual In-line Memory Module—the physical RAM stick form factor used in desktop/server motherboards |
-| **DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM; current standard for this platform |
-| **MT/s** | Mega Transfers per second—measures memory bandwidth (how many data transfers occur per second) |
-| **VRAM** | Video RAM—memory on the GPU, used to hold model weights during inference |
-| **IaC** | Infrastructure as Code—managing servers via declarative config files rather than manual setup |
-| **FQDN** | Fully Qualified Domain Name—the complete hostname including domain suffix |
-| **LLM** | Large Language Model—AI model capable of generating and completing text/code |
-| **Drift** | Discrepancy between declared intent (`defined`) and actual running state (`detected`) |
-| **Systemd** | Linux init system and service manager; handles starting/stopping services
+|------|------------|
+| **DIMM** | Dual In-line Memory Module — the physical RAM stick form factor used in desktop/server motherboards. |
+| **DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM — current mainstream memory standard. |
+| **MT/s** | Mega Transfers per second — measures memory bandwidth speed (one transfer = one data bus cycle). |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node on the network. |
+| **GGUF** | A binary model file format used by llama.cpp for quantized language models. |
+| **RAG** | Retrieval-Augmented Generation — a technique combining LLM output with retrieved documents for better accuracy. |
+| **Drift** | The difference between declared intent (defined) and observed reality (detected) in infrastructure-as-code. |
+| **Tier-1-fast-t
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 03:01 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 03:40 PM EST.*
