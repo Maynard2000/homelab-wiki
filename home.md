@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:22 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `10/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:24 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `0/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
