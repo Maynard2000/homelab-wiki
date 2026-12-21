@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-20 08:15 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `179/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-20 08:17 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `180/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -16,7 +16,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-20 07:32 PM EST |
+| Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-20 08:17 PM EST |
 | Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-20 07:34 PM EST |
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-20 07:37 PM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-20 07:39 PM EST |
