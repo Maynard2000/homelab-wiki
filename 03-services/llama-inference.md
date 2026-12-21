@@ -25,50 +25,17 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 
 **Classification heuristics (in priority order):**
 
-| Priority | Rule | Result |
-|----------|------|--------|
-| 1 | `@router` or `@3b` mention | `CHAT` |
-| 2 | `@14b` or `@tactician` mention | `CODE` |
-| 3 | `@32b`, `@35b`, `@strategist`, `@think`, or ≥601 chars | `STRATEGY` |
-| 4 | Strategy keywords (architect, refactor, ansible…) | `STRATEGY` |
-| 5 | ≤4 words with no known targets | `CHAT` |
-| 6 | Tool keywords (status, deploy, git…) | `CODE` |
-| 7 | Fallback: 3B model single-word classification | varies |
+- **Explicit mentions:** `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
+- **Strategy keywords:** "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "ansible", "playbook", "systemd".
+- **Short-prompt guard:** ≤4 words with no known target → CHAT.
+- **Tool keywords:** "hardware", "status", "health", "deploy", "git", "restart", "gpu", etc. → CODE.
+- **Fallback:** 3B model classification call, then keyword re-check; defaults to CODE if unresolved.
 
 ## 2. Configuration & Components
 
-### Model Paths & Environment Variables
+### Service Configuration
 
-All model identifiers and host URLs are managed through `config.py` with `.env` overrides:
-
-| Variable | Default Value |
-|----------|---------------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
-| `ROUTER_URL` | `http://orin-nano.home:8085/v1` |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` |
-| `Z170N_LLM_URL` | `http://z170n.home` |
-
-Additional service endpoints on `orin-nano` include STT (`:8001`), TTS (`:8880`), and a mapper service (`:8003`). The `agx-orin` node also runs a vision endpoint (`:8082`) and RAG service (`:8002`).
-
-### Hardware Profiles
-
-**Tier-1 (`maynard-Z170N-Gaming-5`):** Intel i7-6700K @ 4.00 GHz with NVIDIA GTX 1080 Ti (11 GB VRAM, ~484 GB/s bandwidth). Runs `Qwen2.5-Coder-7B` with `--n-gpu-layers 99` (full offload), `--ctx-size 24576`, `q8_0` KV cache quantization, Flash Attention enabled, and `--parallel 1`. The Ansible playbook (`tune-z170n-coder.yml`) also supports a `Qwen2.5-Coder-14B` variant with identical flags.
-
-**Tier-2 (`agx-orin`):** NVIDIA Jetson AGX Orin Developer Kit with 32 GB unified RAM on aarch64. Runs `Qwen4-35B-A3B-UD-IQ4_XS` (a Mixture-of-Experts model with 3B active parameters) with `q8_0` KV cache, Flash Attention, and `--parallel 1`. Also hosts Qdrant vector DB (`:6333`) and the RAG service (`:8002`).
-
-**Tier-0 (`orin-nano`):** Jetson-class edge device running the 3B triage model and the router service. Also provides STT, TTS, and mapper endpoints.
-
-### Extra LLM Nodes
-
-The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), allowing dynamic registration of additional inference backends without code changes.
-
-## 3. Deployment & Wiring
-
-### systemd Service Unit
-
-Each tier runs as a systemd service (`llama-server.service`). The Ansible playbook template (`tune-z170n-coder.yml`) generates the unit file:
+Each tier runs `llama-server` as a systemd service. The Z170N (Tier-1) playbook (`tune-z170n-coder.yml`) reveals the canonical service template:
 
 ```ini
 [Service]
@@ -91,17 +58,41 @@ Restart=always
 RestartSec=5
 ```
 
-Key flags: `--jinja` enables Jinja2 chat templates, `--cache-type-k/v q8_0` quantizes KV cache to save VRAM, and `-fa on` enables Flash Attention for faster inference.
+Key flags: `--n-gpu-layers 99` offloads all layers to GPU; `--ctx-size 24576` provides a 24K-token context window; `--cache-type-k q8_0` / `--cache-type-v q8_0` quantizes KV cache to save VRAM; `-fa on` enables Flash Attention; `--parallel 1` limits concurrent requests to one.
 
-### Port Map
+### Model Paths & Endpoints (from `config.py`)
 
-| Host | Port | Service |
-|------|------|---------|
-| `orin-nano` | `8085` | Triage router |
-| `orin-nano` | `8001` | STT (speech-to-text) |
-| `orin-nano` | `8880` | TTS (text-to-speech) |
-| `orin-nano` | `8003` | Mapper |
-| `z170n` | `8080` | Tier-1 llama-server
+| Component | Host | Port | Model / URL |
+|-----------|------|------|-------------|
+| Tier-0 (Router) | `orin-nano` | `8085` | Qwen2.5-3B-Instruct |
+| Tier-1 (Coder) | `z170n` | `8080` | qwen2.5-coder-7b |
+| Tier-2 (Strategist) | `agx-orin` | `8080` | Qwen4-35B-A3B-UD-IQ4_XS |
+| Vision (on-demand) | `agx-orin` | `8082` | Qwen2.5-VL-7B |
+| STT | `orin-nano` | `8001` | Audio transcription |
+| TTS | `orin-nano` | `8880` | Audio synthesis |
+| RAG | `agx-orin` | `8002` | Raphael RAG service |
+
+The `config.py` module centralizes all endpoint URLs via environment variables with sensible defaults. `ROUTER_URL` points to `orin-nano:8085/v1`, `ORIN_LLM_URL` to `agx-orin:8080/v1`, and `Z170N_LLM_URL` to `z170n.home`. An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
+
+### Infrastructure Profile (`profile_infra.yaml`)
+
+The profile confirms each node's defined roles and loaded models:
+
+- **`agx-orin`** (NVIDIA Jetson AGX Orin, aarch64, 32 GB unified RAM): roles `tier-2-deep-strategist`, `edge-ai-worker`. Services: `llama-server` (`:8080`), `qdrant` (`:6333`), `raphael-rag` (`:8002`). Loaded model: `Qwen4-35B-A3B-UD-IQ4_XS`.
+- **`maynard-Z170N-Gaming-5`** (Intel i7-6700K, NVIDIA GTX 1080 Ti 11 GB VRAM): role `tier-1-fast-tactician`. Service: `llama-server` (`:8080`). Loaded model: `qwen2.5-coder-7b`.
+- **`orin-nano`** (Jetson Nano, aarch64): hosts the triage router and auxiliary services (STT, TTS, mapper).
+
+## 3. Deployment & Wiring
+
+### Ports & Network Map
+
+| Service | Hostname | Port | Protocol |
+|---------|----------|------|----------|
+| llama-server (T1) | `maynard-Z170N-Gaming-5` | `8080` | HTTP |
+| llama-server (T2) | `agx-orin` | `8080` | HTTP |
+| Triage Router | `orin-nano` | `8085` | HTTP |
+| Vision (on-demand) | `agx-orin` | `8082` | HTTP |
+| STT |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 07:28 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 08:13 PM EST.*
