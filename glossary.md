@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-21 02:21 AM EST
+> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-21 02:23 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -12,14 +12,13 @@
 | <a id="api"></a>**API** | Application Programming Interface — how the frontend talks to the backend. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — persistent config archive for diskless systems | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="autossh"></a>**autossh** | Auto-reconnecting SSH tunnel utility | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running model inference directly on hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="caddy"></a>**Caddy** | Web server handling TLS termination and reverse proxying | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="capability-gate"></a>**Capability Gate** | A classifier in Raphael that determines whether a user prompt needs live data retrieval (and which tools to invoke) versus pure reasoning. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="chroot"></a>**chroot** | Change root — temporarily alter the apparent root directory for a process, used here to modify the base image beneath the overlay. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="cicd"></a>**CICD** | Same as CI/CD; shorthand variant. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review or scouting workflows (not yet active). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="cosine-distance"></a>**Cosine Distance** | A similarity metric measuring the angle between two vectors — smaller distance means more similar content. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="css"></a>**CSS** | Cascading Style Sheets — the styling language controlling visual themes. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
