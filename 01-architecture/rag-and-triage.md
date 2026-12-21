@@ -29,113 +29,98 @@ Both `router_triage.py` and `capability_gate.py` share the `ROUTER_URL` endpoint
 
 ### router_triage.py — Tier Classification
 
-This script classifies every incoming prompt into one of three tiers using a **fast-path heuristic layer** before falling back to the 3B model:
+This script classifies every incoming prompt into one of three tiers using a **fast-path → [LLM](/06-learning/how-rag-works) fallback** strategy:
 
-**Heuristic rules (evaluated in order):**
+**Fast-path rules (no LLM call):**
 
-- **Explicit model tags**: `@router`/`@3b` → CHAT, `@14b`/`@tactician` → CODE, `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-- **Length override**: prompts ≥ 601 characters auto-escalate to STRATEGY.
-- **Strategy triggers**: keywords like `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` → STRATEGY.
-- **Short-prompt guard**: ≤ 4 words with no known target (hostnames, file extensions) → CHAT.
-- **Tool triggers**: keywords like `hardware`, `status`, `scan`, `check`, `deploy`, `git`, `wiki`, `rag`, `restart` → CODE.
+| Trigger | Tier |
+|---------|------|
+| `@router`, `@3b` in prompt | CHAT |
+| `@14b`, `@tactician` | CODE |
+| `@32b`, `@35b`, `@strategist`, `@think`, or prompt ≥ 601 chars | STRATEGY |
+| ≤ 4 words with no known target keywords | CHAT |
+| Strategy triggers: `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd` | STRATEGY |
+| Tool triggers: `hardware`, `ram`, `status`, `scan`, `check`, `restart`, `deploy`, `git`, `wiki`, `rag`, `gpu`, etc. | CODE |
 
-**Fallback**: If no heuristic fires, the prompt is sent to `qwen2.5-3b-instruct` via `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0`. The model returns a single word. If the call fails, a final keyword check defaults to STRATEGY or CODE.
+**LLM fallback:** If no fast-path rule fires, the prompt (truncated to 500 chars) is sent to `ROUTER_URL/chat/completions` with `qwen2.5-3b-instruct`, `max_tokens: 6`, `temperature: 0.0`. The response is parsed for the first matching tier word. If the LLM call fails, a final keyword-based fallback defaults to STRATEGY or CODE.
 
 ### capability_gate.py — Intent & Tool Matching
 
-After triage, the capability gate performs two jobs:
+After triage selects a tier, the capability gate determines **what kind of action** is needed:
 
-**A. Candidate Tool Selection (`_top_candidates`)**
+| Intent | Meaning |
+|--------|---------|
+| `REASONING` | Pure conceptual, math, or standalone coding — no live data needed |
+| `ACTION_AVAILABLE` | User wants to scan/audit/check live state AND a matching tool exists |
+| `ACTION_MISSING` | User commands an action no registered tool can perform |
 
-A lightweight TF-style scorer matches prompt words against the `REGISTRY` dictionary (tool name + description). Stop words are filtered, stems are truncated to 5 characters, and the top 8 candidates are returned. This avoids sending the full tool list to the LLM.
+The gate also returns a `mutating` boolean (true only for explicit write/edit/restart/deploy/create/delete/commit requests) and a `missing_capability` phrase when no tool matches.
 
-**B. Intent Classification (`evaluate_capability_gate`)**
+**Candidate selection** uses `_top_candidates()`, a lightweight TF-style scorer that:
+- Extracts stemmed words (≥ 3 chars, stop-word filtered) from the prompt and prior context.
+- Scores each tool in `REGISTRY` by name-match (×3) and description-match (×2).
+- Returns the top **k=8** candidates with truncated descriptions (110 chars).
 
-The gate prompt instructs the 3B model to return strict JSON:
-
-```json
-{
-  "intent": "REASONING" | "ACTION_AVAILABLE" | "ACTION_MISSING",
-  "matched_tools": ["name"],
-  "mutating": bool,
-  "missing_capability": "short phrase or null"
-}
-```
-
-**Classification rules:**
-
-- **[REASONING](/glossary#reasoning)** — Purely conceptual, math, or standalone coding help needing no live cluster data.
-- **[ACTION_AVAILABLE](/glossary#action-available)** — Request to scan, audit, check, inspect live state AND a tool matches.
-- **[ACTION_MISSING](/glossary#action-missing)** — User commands an action no tool can perform.
-- **mutating: true** — Only if user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit.
-
-**Hardcoded fast-paths** bypass the [LLM](/06-learning/how-rag-works) for specific patterns:
-
+**Special-case shortcuts** bypass the LLM entirely:
 - Incident keywords (`lesson`, `oom`, `status=9`, `incident`, `root cause`) → auto-match `rag_search`, `read_file`, `grep_repo`.
 - Wiki curation keywords → auto-match `curate_wiki`.
-- Tool creation flows (`make a tool`, `create a tool`) with confirmation detection via `prev_assistant` context.
+- Tool creation cues (`make a tool`, `scaffold a tool`) or confirmation phrases (`yes`, `confirm`, `go ahead`) are detected from the previous assistant message.
 
-### history_budget.py — Context Window Management
-
-Manages conversation history to stay within the model's token limit. Referenced in the wiki planner's watch list alongside `runner.py` and `web.py`, ensuring it's tracked for RAG sync.
+The LLM call uses the same `GATE_PROMPT` system instruction and outputs strict JSON.
 
 ### Tool Registry (`tools/`)
 
-The `REGISTRY` dictionary (imported from `tools/__init__.py`) maps tool names to metadata including descriptions. The wiki planner references a `tools/03-tool-registry.md` page that documents the complete tool table, watching the `tools/` directory for changes.
+The `REGISTRY` dict (imported from `tools/__init__.py`) maps tool names to metadata (`desc`, handler). Tools cover SSH operations, Ansible playbooks, Docker management, wiki curation, RAG search, file reading, repo grep, and hardware discovery. The `_wiki_planner.py` module generates wiki content pages and tracks which source files to watch for updates.
+
+### history_budget.py — Context Window Management
+
+This module trims conversation history to fit within the model's token limit, ensuring the prompt + system message + history stays within bounds before dispatch to the reasoning model.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### File Structure
+### File Watch List
 
-```
-lab-runner/
-├── router_triage.py
-├── capability_gate.py
-├── history_budget.py
-├── runner.py
-├── web.py
-├── config.py          # ROUTER_URL definition
-└── tools/
-    ├── __init__.py    # REGISTRY dict
-    ├── sync_rag.py
-    └── _wiki_planner.py
-```
+The wiki planner tracks these files for change detection and [RAG](/06-learning/how-rag-works) re-sync:
 
-### Wiki Planner Watch List
+| Watched File | Role |
+|-------------|------|
+| `capability_gate.py` | Intent classification |
+| `router_triage.py` | Tier routing |
+| `history_budget.py` | Context trimming |
+| `web.py` | Web interface |
+| `runner.py` | Model dispatch |
+| `sync_rag.py` | RAG index sync |
+| `tools/` (directory) | Tool registry |
 
-The `_wiki_planner.py` tracks these files for automatic RAG re-indexing:
+### Configuration
 
-| Watched Files | Triggers Re-index |
-|---------------|-------------------|
-| `capability_gate.py`, `router_triage.py` | Gate logic changes |
-| `history_budget.py`, `web.py`, `runner.py` | Pipeline changes |
-| `sync_rag.py` | RAG pipeline changes |
-| `tools/` directory | Registry updates |
+- **`ROUTER_URL`** — imported from `config.py`; points to the OpenAI-compatible endpoint serving `qwen2.5-3b-instruct`.
+- **`REGISTRY`** — imported from `tools/__init__.py`; the authoritative tool map.
+- **Timeouts** — triage LLM call: 2.5 s; model discovery (`/models`): 2.0 s.
 
-### Endpoint Configuration
+### Model Discovery
 
-- **`ROUTER_URL`** — Defined in `config.py`, points to the OpenAI-compatible endpoint serving `qwen2.5-3b-instruct`.
-- **Model discovery** — `_get_router_model()` queries `{ROUTER_URL}/models` with a 2-second timeout, falling back to the hardcoded default.
-- **Triage call** — POST to `{ROUTER_URL}/chat/completions`, 2.5-second timeout, `max_tokens: 6`.
+`_get_router_model()` queries `ROUTER_URL/models` at first call, caches the model ID, and falls back to `qwen2.5-3b-instruct` on failure. This avoids hardcoding the model name if the serving layer changes.
 
-### RAG Integration
+### RAG Sync
 
-`sync_rag.py` populates a Qdrant vector store with wiki pages, repo files, and documentation. The `rag_search` tool is auto-matched when incident-related keywords appear, enabling grounded answers without LLM hallucination.
+`sync_rag.py` indexes wiki pages, repo files, and documentation into Qdrant. The `_wiki_planner.py` defines page slugs (e.g., `tools/03-tool-registry.md`, `runbooks/04-operations-and-roadmap.md`) with associated `rag_query` strings and file lists, enabling targeted re-indexing when source files change.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping a small model loaded separately so large models can be swapped in without conflict. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt so the LLM answers from real data. |
-| **TF-style scoring** | Term Frequency scoring — counting keyword matches between prompt and tool descriptions to rank relevance without embeddings. |
-| **REGISTRY** | The Python dictionary mapping tool names to metadata (description, handler). Central source of truth for what tools exist. |
-| **Qdrant** | An open-source vector database used to store and query document embeddings for RAG. |
-| **Tier-0** | The first processing
+| Term | Plain-English Definition |
+|------|--------------------------|
+| **VRAM** | Video RAM — memory on a GPU used to hold model weights during inference. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt for grounded answers. |
+| **TF** | Term Frequency — a simple scoring method counting how often keywords appear in a text. |
+| **LLM** | Large Language Model — a neural network that generates text (e.g., Qwen, Llama). |
+| **Tier-0** | The first processing stage; lightweight routing/triage before heavier models engage. |
+| **CHAT / CODE / STRATEGY** | Three complexity tiers: casual conversation, single-file operations, or multi-file architecture work. |
+| **REASONING / ACTION_AVAILABLE / ACTION_MISSING** | Three intent classes: no tools needed
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 02:55 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 03:33 PM EST.*
