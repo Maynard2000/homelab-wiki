@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-21 01:10 AM EST
+> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-21 01:12 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -74,7 +74,7 @@
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app using a manifest, service worker, and HTTPS. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol allowing computers to boot from the network instead of a local disk. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — fetching relevant documents at query time and injecting them into an LLM prompt so the model has current, grounded context. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — fetching relevant documents at query time and injecting them into an LLM prompt so the model has current, grounded context. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="raphael"></a>**Raphael** | The homelab's operator-facing web dashboard, served by `raphael-web.service` on port 8090 | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="rest-api"></a>**REST API** | Representational State Transfer Application Programming Interface — HTTP-based service interface | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object stores. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -103,7 +103,7 @@
 | <a id="usb-quirk"></a>**USB quirk** | A kernel-level workaround for hardware-specific bugs in USB device enumeration or behavior. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="variable-interpolation"></a>**Variable interpolation** | Substituting placeholders like `${INVENTORY.ai-master.ip}` with real values from a data source at runtime | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="venv"></a>**Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model resident so large models can load/unload without contention. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model resident on GPU so large models can be loaded/unloaded without contention. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes by appending changes to a separate log file before committing. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard; VL805 is a common Raspberry Pi variant. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="zero-drift"></a>**Zero drift** | All defined/intended services match what is actually running — no configuration gaps. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
