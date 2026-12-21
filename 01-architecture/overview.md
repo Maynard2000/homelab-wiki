@@ -21,7 +21,7 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `config.py` with `.env` overrides. Key variables:
+All model paths, host addresses, and service URLs are centralized in `config.py` with `.env` overrides. Key environment variables:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
@@ -33,65 +33,72 @@ All model paths, host addresses, and service URLs are centralized in `config.py`
 | `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
 | `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-The `profile_infra.yaml` file declares each node's **defined** roles, services, and hardware specs alongside **detected** (machine-observed) state. Drift is computed by comparing defined vs. detected — currently all three GPU nodes report `drift: none`.
+The `profile_infra.yaml` file declares each node's **defined** roles, services, and hardware specs alongside **detected** (machine-observed) state. Drift between defined and detected is tracked — currently all three GPU nodes report `drift: none`.
 
-### Node Hardware Summary
+### Hardware Inventory (GPU Nodes)
 
-| Node | CPU | RAM | GPU |
-|------|-----|-----|-----|
-| `ai-master` (`192.168.1.20`) | i5-8500T @ 2.10 GHz | 15 GB | none |
-| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | i7-6700K @ 4.00 GHz | 15.1 GB | GTX 1080 Ti |
-| `orin-nano` (`192.168.1.41`) | ARM (Orin NX) | 15.3 GB | Orin nvgpu |
-| `agx-orin` (`192.168.1.42`) | ARM (AGX Orin) | 30 GB | Orin nvgpu |
+| Node | Hardware | RAM | GPU |
+|------|----------|-----|-----|
+| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin Dev Kit | 30 GB | Orin (nvgpu) |
+| `orin-nano` (`192.168.1.41`) | Jetson Orin NX Eng Ref | 15.3 GB | Orin (nvgpu) |
+| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | i7-6700K desktop | 15.1 GB | GTX 1080 Ti |
+| `ai-master` (`192.168.1.20`) | i5-8500T | 15 GB | none |
 
 ### Auxiliary Services on `orin-nano`
 
-Beyond Tier-0 inference, `orin-nano` hosts several supporting services:
+Beyond Tier-0 inference, `orin-nano` hosts several auxiliary endpoints:
 
-- **[STT](/glossary#stt)** (speech-to-text) on port 8001
-- **[TTS](/glossary#tts)** (text-to-speech) on port 8880
-- **Mapper** (network topology) on port 8003
-- **Wiki** (OtterWiki) hosted on `orin-nano`
+- **STT** (speech-to-text) on port `8001`
+- **TTS** (text-to-speech) on port `8880`
+- **Mapper** on port `8003`
+- **Router** on port `8085`
+
+### Auxiliary Services on `agx-orin`
+
+- **Qdrant** vector store on port `6333` (`qdrant.service`)
+- **Raphael-RAG** retrieval API on port `8002` (`raphael-rag.service`)
+- **llama-server** inference on port `8080` (`llama-server.service`)
 
 ## Deployment & Wiring
 
-### Ports & systemd Units
+### Ports & Endpoints
 
-Each inference node runs `llama-server` as a systemd unit on port **8080**. The full service map:
+| Service | Host | Port | Unit |
+|---------|------|------|------|
+| llama-server (Tier-2) | `agx-orin` | 8080 | `llama-server.service` |
+| raphael-rag | `agx-orin` | 8002 | `raphael-rag.service` |
+| qdrant | `agx-orin` | 6333 | `qdrant.service` |
+| llama-server (Tier-1) | `maynard-Z170N-Gaming-5` | 8080 | (inventory ref) |
+| Router (Tier-0) | `orin-nano` | 8085 | — |
+| STT | `orin-nano` | 8001 | — |
+| TTS | `orin-nano` | 8880 | — |
 
-| Node | Service | Port | Unit |
-|------|---------|------|------|
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `maynard-Z170N` | llama-server | 8080 | (inventory-defined) |
-| `orin-nano` | router | 8085 | (router endpoint) |
-
-All services are declared `state: enabled` in `profile_infra.yaml`, meaning they start on boot via systemd.
+All GPU nodes run **systemd** as their init system. Services are declared `enabled` in `profile_infra.yaml` and confirmed `running` in detected state. The `ai-master` control plane connects to each tier via HTTP using the URLs defined in `config.py`.
 
 ### Request Flow
 
-1. A prompt arrives at the `lab-runner` control plane on `ai-master`.
-2. `capability_gate.py` evaluates complexity — simple queries stay on Tier-0 (`orin-nano:8085`).
-3. `router_triage.py` classifies the task: coding tasks escalate to Tier-1 (`z170n.home:8080`), strategic/deep tasks escalate to Tier-2 (`agx-orin.home:8080`).
-4. `history_budget.py` trims conversation context to fit the target tier's context window.
-5. For knowledge-grounded responses, `raphael-rag` on `agx-orin:8002` queries Qdrant (`agx-orin:6333`) and injects retrieved chunks into the prompt.
+1. A prompt arrives at `lab-runner` on `ai-master`.
+2. `capability_gate.py` evaluates whether Tier-0 can handle it alone.
+3. `router_triage.py` classifies complexity and selects the target tier.
+4. `history_budget.py` allocates context window space.
+5. The request is dispatched to the appropriate `llama-server` endpoint.
+6. For knowledge-augmented responses, `raphael-rag` queries Qdrant on `agx-orin` and injects retrieved context.
 
 ### Infrastructure as Code
 
-The `homelab-iac` repository maintains `inventory.json` (machine-discovered state, refreshed by discovery probes) and `profile_infra.yaml` (operator-authored intent). The `lab-runner` tools reference both via `RUNNER_DIR / "inventory.json"` and `IAC_DIR / "profile_infra.yaml"`. The wiki planner (`_wiki_planner.py`) watches these files alongside `config.py` and `router_triage.py` to detect configuration drift and trigger documentation updates.
+The `homelab-iac` repository maintains `profile_infra.yaml` and `inventory.json`. The inventory is refreshed by discovery (last snapshot: `2026-12-21T02:35:44Z`). State semantics follow a three-state model:
 
-### Environment Overrides
+- **Defined**: operator-authored intent (authoritative).
+- **Detected**: machine-observed reality (read-only, refreshed by discovery).
+- **Future**: planned work (excluded from drift calculations).
 
-All connection strings use environment variables with sensible defaults, loaded from a `.env` file in the `lab-runner` base directory. This allows per-deployment customization without code changes — critical since hostnames resolve via `.home` mDNS and IPs are stable but environment-dependent.
+Future roles planned for `agx-orin` include `vision-inference` and `ml-offload`. The `maynard-Z170N-Gaming-5` has a future role of `code-scout`.
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+### Model Loading Confirmation
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during inference. |
-| **AGX Orin** | NVIDIA Jetson AGX Orin — a developer kit with 30 GB unified memory and an ARM GPU, used here as the Tier-2 deep strategist. |
-| **Or
+Detected loaded models match defined intent:
+
+- `agx-orin` → `Qwen4-35B-A3B-
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 02:07 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 02:46 PM EST.*
