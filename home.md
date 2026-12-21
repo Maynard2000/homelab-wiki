@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 03:51 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `101/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 03:53 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `102/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -25,7 +25,7 @@
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-21 03:46 PM EST |
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-21 03:49 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-21 03:51 PM EST |
-| Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-21 03:15 PM EST |
+| Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-21 03:53 PM EST |
 
 ## 03 — Production Services & Pipelines
 *Core homelab services, inference servers, STT/TTS, and wiki.*
