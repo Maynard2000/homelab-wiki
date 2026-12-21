@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 01:45 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `45/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 01:47 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `46/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -20,7 +20,7 @@
 | Master Hardware & Machine Inventory (Connected, Offline & Auto-Discovered) | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) | 2026-12-21 01:31 PM EST |
 | Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-21 01:43 PM EST |
 | Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-21 01:45 PM EST |
-| Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-21 01:09 PM EST |
+| Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-21 01:47 PM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-21 01:11 PM EST |
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-21 01:13 PM EST |
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-21 01:16 PM EST |
