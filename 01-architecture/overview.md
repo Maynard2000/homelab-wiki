@@ -21,69 +21,79 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `config.py` within the `lab-runner` directory. Environment-specific overrides are loaded from a `.env` file via `python-dotenv`. Key configuration variables:
+All model paths, host addresses, and service URLs are centralized in `config.py` within the `lab-runner` directory. Environment-specific overrides live in a `.env` file loaded via `python-dotenv`. Key configuration variables:
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-…` | Tier-2 model path |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS…gguf` | Tier-2 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
 | `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval service |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-The `get_extra_llm_nodes()` function in `config.py` allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), enabling horizontal scaling without code changes.
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined roles**, **services**, and **loaded models** — acting as the authoritative intent document. The `inventory.json` file provides machine-observed reality (OS, hardware specs, Docker availability, last-seen timestamps). Drift between defined and detected state is tracked per-node.
 
-Infrastructure intent is declared in `profile_infra.yaml` (part of `homelab-iac`), which defines each node's roles, services, and expected state. The `inventory.json` file provides machine-observed reality — hostname, IP, hardware specs, OS, and online status — refreshed by discovery probes. The IaC profile uses a three-state model:
+Additional services on `orin-nano` include:
 
-- **Defined**: operator-authored intent (authoritative).
-- **Detected**: machine-observed reality (read-only, refreshed by discovery).
-- **Future**: planned work (excluded from drift calculations).
+- **STT** (speech-to-text) on port 8001
+- **TTS** (text-to-speech) on port 8880
+- **Mapper** on port 8003
+- **Wiki** hosted on `orin-nano`
 
-Drift is computed by comparing `defined` vs. `detected` states. For example, `agx-orin` currently shows `drift: present` because its detected status is `unreachable` while its defined status is `active`.
+The `get_extra_llm_nodes()` function in `config.py` allows dynamic registration of additional inference backends via the `EXTRA_LLM_NODES` JSON environment variable, enabling horizontal scaling without code changes.
 
 ## Deployment & Wiring
 
-Each inference tier runs `llama-server` as a systemd service. The service topology:
+### Ports & Services
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
 | `agx-orin` | llama-server | 8080 | `llama-server.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
 | `agx-orin` | qdrant | 6333 | `qdrant.service` |
+| `maynard-Z170N-Gaming-5` | llama-server | 8080 | `llama-server.service` |
 | `orin-nano` | router | 8085 | (router service) |
-| `orin-nano` | STT | 8001 | (speech-to-text) |
-| `orin-nano` | TTS | 8880 | (text-to-speech) |
-| `orin-nano` | mapper | 8003 | (network mapper) |
-| `maynard-Z170N` | llama-server | 8080 | `llama-server.service` |
+| `orin-nano` | STT | 8001 | — |
+| `orin-nano` | TTS | 8880 | — |
+| `orin-nano` | mapper | 8003 | — |
 
-All three GPU nodes run Ubuntu (22.04.5 LTS for Jetsons, 26.04.1 LTS for the Z170N desktop) with `systemd` as the init system. The `ai-master` control plane also runs Ubuntu 26.04.1 LTS with Docker enabled.
+All three inference nodes run `llama-server` as a **systemd** unit. The `profile_infra.yaml` confirms all services are in `enabled` state with `running` detection — no drift reported.
 
-The `lab-runner` toolset is organized around a wiki planner (`_wiki_planner.py`) that defines subject slugs for automated documentation generation. Key architecture subjects include:
+### Model Loading
 
-- `architecture/01-overview.md` — Homelab goals & 3-tier architecture overview.
-- `architecture/02-rag-and-triage.md` — Tier-0 capability gate, context budget & RAG pipeline.
-- `services/llama-inference-servers.md` — Service deep-dive on the three inference backends.
+Each node loads exactly one model at a time:
 
-Each subject declares which source files it watches (e.g., `config.py`, `router_triage.py`, `profile_infra.yaml`) and a RAG query string for knowledge retrieval, enabling automated wiki curation via `curate_wiki.py`.
+- **`agx-orin`** → `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (multi-part GGUF, quantized to IQ4_XS)
+- **`maynard-Z170N-Gaming-5`** → `qwen2.5-coder-7b`
+- **`orin-nano`** → `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (quantized Q4_K_M)
 
-The `live_util_probe.py` utility provides real-time resource monitoring, reporting CPU core utilization and GPU status across nodes — essential for detecting VRAM pressure before it causes inference failures.
+### Infrastructure-as-Code
+
+The `homelab-iac` repository maintains:
+
+- `inventory.json` — live node discovery (updated 2026-12-21)
+- `profile_infra.yaml` — declarative service intent with drift tracking
+- `profile_user.yaml` — user-level configuration
+
+The wiki planner (`_wiki_planner.py`) watches key files (`config.py`, `profile_infra.yaml`, `router_triage.py`) and triggers documentation regeneration when changes are detected. Playbooks reference `RUNNER_DIR` and `IAC_DIR` paths for automation.
+
+### Network Topology
+
+All nodes communicate over the `192.168.1.0/24` LAN. DNS resolution uses `.home` suffixes (e.g., `agx-orin.home`, `orin-nano.home`). SSH access uses a shared `SSH_USER` and key-based authentication. The `ai-master` node acts as the orchestration hub with no GPU — it runs `lab-runner` Python scripts that make HTTP calls to each tier's OpenAI-compatible `/v1` endpoints.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **VRAM** | Video RAM — memory on a GPU chip. The primary constraint for model size. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant context from a vector store before inference to improve answer quality. |
-| **IaC** | Infrastructure as Code — declaring server configuration in version-controlled files rather than manual setup. |
-| **TTL** | Time To Live — how long a cached or discovered value remains valid before refresh. |
-| **STT** | Speech-to-Text — converting audio input to transcribed text. |
-| **TTS** | Text-to-Speech — converting text output to spoken audio. |
-| **GGUF** | A model file format optimized for `llama.cpp` inference, supporting quantization. |
-| **Q4_K_M / IQ4_XS** | Quantization schemes — compressing model weights to fit in limited VRAM, trading some accuracy for memory savings. |
-| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`) in IaC. |
-| **Control Plane** | The orchestration layer
+| **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during inference |
+| **GGUF** | A file format for storing quantized language models, optimized for `llama.cpp` |
+| **IQ4_XS** | An extreme quantization scheme (4-bit, extra-small) reducing model size significantly |
+| **Q4_K_M** | A 4-bit quantization method balancing quality and memory usage |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents before generating a response |
+| **Qdrant** | An open-source vector database used for storing and querying embeddings |
+| **TTLA** | Three
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 08:44 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 10:56 PM EST.*
