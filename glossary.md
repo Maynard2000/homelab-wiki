@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 94 Terms · Updated: 2026-12-21 04:07 PM EST
+> **Auto-Compiled by Raphael** · 97 Terms · Updated: 2026-12-21 04:09 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -12,13 +12,14 @@
 | <a id="api"></a>**API** | Application Programming Interface — a network endpoint that programs can call to interact with a service | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Linux overlay archive — persists packages/config across reboots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG pipelines. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking and dependency analysis. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="autossh"></a>**autossh** | A program that launches SSH connections and automatically restarts them if they drop — used here for persistent tunnels. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models (`BAAI/bge-small-en-v1.5` here) optimized for retrieval tasks. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="bge"></a>**BGE** | BAAI General Embedding — a family of embedding models from the Beijing Academy of AI; `bge-small-en-v1.5` is the lightweight English variant used here. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="caddy"></a>**Caddy** | A web server often used as a reverse proxy; here it handles HTTP traffic on port 80. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="chat-code-strategy"></a>**CHAT / CODE / STRATEGY** | Three complexity tiers: casual conversation, single-file operations, or multi-file architecture work. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="control-plane"></a>**Control plane** | The orchestration layer (`lab-runner`) that routes requests, gates capabilities, and manages context budgets. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="cosine-similarity"></a>**Cosine Similarity** | A measure of how similar two vectors are (0 to 1), used to rank retrieved chunks against the query. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's platform and API for GPU-accelerated general-purpose computing | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM — current mainstream memory standard. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -32,7 +33,7 @@
 | <a id="dvt"></a>**DVT** | Design Validation Test — mid-phase confirming design meets specifications | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without GPU dependencies. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings, used here to vectorize document chunks on-device. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host, including the domain suffix (e.g., `appliance.homelab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a computational model with discrete states and transitions | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | `/etc/fstab` — the Linux file listing filesystems to mount at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -64,12 +65,13 @@
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest and service worker | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol allowing computers to boot from a network rather than local storage, used here for bare-metal provisioning. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM fetches relevant documents from a vector database before answering, grounding responses in factual data. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="qdrant"></a>**Qdrant** | An open-source vector database that stores embeddings and performs fast similarity search. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that retrieves relevant documents at query time and injects them into an LLM prompt to ground responses in real data. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="ram"></a>**RAM** | Random Access Memory — volatile memory; diskless nodes run entirely from RAM. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a compatibility standard. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="samba-smbd"></a>**Samba (smbd)** | An open-source implementation of SMB/CIFS networking, enabling file sharing with Windows and other clients. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="seaweedfs"></a>**SeaweedFS** | A distributed file system designed for handling large amounts of small files; planned as a future role for this node. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="sidecar"></a>**Sidecar** | An auxiliary service running alongside the main application, here providing knowledge retrieval without modifying the LLM itself. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="sinkhole"></a>**Sinkhole** | In DNS context, a server that intercepts and blocks requests to known ad/malware domains rather than forwarding them. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="soc"></a>**SoC** | System on a Chip — all computing components integrated onto a single circuit board | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, repeatable process. The homelab has a Service Bringup SOP for deploying new services consistently. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -93,6 +95,7 @@
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Ultra-Dense 4-bit quantization (extra-small) — a compression scheme that reduces model size by ~4× with minimal quality loss | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="uefi-efi"></a>**UEFI / EFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; EFI x86_64 clients use `option:client-arch,7` or `9`. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="unit"></a>**Unit** | A systemd unit file defines how a service starts, stops, and behaves (e.g., `raphael-web.service`). | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="upsert"></a>**Upsert** | A database operation that inserts a record if it doesn't exist, or updates it if it does. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="usb-quirk"></a>**USB quirk** | A kernel flag that forces special handling for a specific USB device to work around enumeration or protocol issues. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="vram"></a>**VRAM** | Video RAM — dedicated memory on a GPU used to load model weights and run inference. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
