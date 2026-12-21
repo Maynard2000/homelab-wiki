@@ -32,99 +32,93 @@ The architecture is deliberately **two-process**: a sync client (`sync_rag.py`) 
 
 ## 2. Configuration & Components
 
-### Document Sources & Collection
+### Document Sources
 
-`sync_rag.py` gathers documents from three origins:
+| Source | Location | Collected By |
+|---|---|---|
+| `homelab-iac` | `~/homelab-iac` | `_collect_repo_docs()` |
+| `lab-runner` | `~/lab-runner` | `_collect_repo_docs()` |
+| `otterwiki` | `/opt/otterwiki/app-data/repository` | `_collect_wiki_docs()` via SSH |
 
-| Source | Method | Allowed Extensions |
-|--------|--------|--------------------|
-| `homelab-iac` | Local filesystem scan | `.md`, `.yaml`, `.yml`, `.py` |
-| `lab-runner` | Local filesystem scan | `.md`, `.yaml`, `.yml`, `.py` |
-| `otterwiki` | SSH to wiki host, read `/opt/otterwiki/app-data/repository` | `.md` |
+Only files with extensions `.md`, `.yaml`, `.yml`, `.py` are indexed. Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, `.pending_tools`, and `qdrant_storage` are skipped. Sensitive files such as `inventory.json` and `static/sw.js` are explicitly excluded.
 
-Directories like `.git`, `.venv`, `__pycache__`, `node_modules`, `archive`, and `qdrant_storage` are skipped. All collected text passes through `redact_text()` before indexing, ensuring secrets never enter the vector store.
+### Embedding Model
 
-### Incremental Sync via SHA-256 Hash Cache
+The server uses **FastEmbed** with the model `BAAI/bge-small-en-v1.5`, producing 384-dimensional vectors. The model cache lives at `/opt/raphael-rag/cache`. At query time, a prefix — `"Represent this sentence for searching relevant passages: "` — is prepended to improve retrieval quality (BGE convention).
 
-Each document is hashed (SHA-256, first 16 hex chars) and compared against `~/.cache/raphael_rag_hashes.json`. Only changed or new documents are sent to the server. Deleted files (present in cache but absent from current scan) are explicitly removed from Qdrant via filtered deletes. A `--reset` flag forces a full rebuild.
+### Chunking Strategy
 
-### Server-Side Chunking & Embedding
+The `chunk_markdown()` function splits documents into ~900-character chunks with 140-character overlap. It respects paragraph boundaries and keeps short blocks (headings, separators) attached to the following content. Oversized blocks are split with the configured step size.
 
-`server.py` runs a FastAPI app on `orin-nano` with these key parameters:
+### Incremental Sync & Hash Cache
 
-| Setting | Value |
-|---------|-------|
-| Collection name | `homelab_knowledge` |
-| Embedding model | `BAAI/bge-small-en-v1.5` |
-| Vector dimensions | 384 |
-| Distance metric | Cosine similarity |
-| Chunk size | 900 characters |
-| Chunk overlap | 140 characters |
-| Qdrant endpoint | `http://localhost:6333` |
-| FastEmbed cache | `/opt/raphael-rag/cache` |
+`sync_rag.py` maintains a SHA-256 hash cache at `~/.cache/raphael_rag_hashes.json`. On each run it:
 
-The `chunk_markdown()` function splits on double newlines, merges short blocks (headings, separators, blocks under 90 chars) with their successors, then packs blocks into ~900-char chunks. Blocks exceeding the chunk size are split with 140-char overlap to preserve context at boundaries.
+1. Collects all documents from the three sources.
+2. Computes a 16-character hex digest per document.
+3. Compares against the previous cache — only changed or new documents are sent to the server.
+4. Detects deleted files (keys present in old cache but absent from current scan) and removes their vectors from [Qdrant](/06-learning/how-rag-works).
+5. Writes the updated hash cache.
 
-Each chunk is embedded with a **source-prefixed input** — `[source/path]\n{chunk_text}` — which helps the model associate semantic content with its origin. The BGE query prefix (`"Represent this sentence for searching relevant passages: "`) is prepended at search time for asymmetric retrieval quality.
+A `reset=True` flag forces a full re-index, deleting the entire Qdrant collection first.
 
-### Point Structure in Qdrant
+### Server Endpoints
 
-Each indexed chunk becomes a `PointStruct` with:
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Status, model name, point count |
+| `/index` | POST | Upsert or reset document vectors |
+| `/search` | POST | Cosine similarity search, returns top-K chunks |
 
-- **ID**: MD5 of `source:path:chunk_index`
-- **Vector**: 384-dim embedding from [FastEmbed](/06-learning/how-rag-works)
-- **Payload**: `source`, `path`, `chunk` (index), `hash` (normalized SHA-256), `text` (raw chunk)
-
-This payload enables filtered queries — e.g., searching only within `homelab-iac` or a specific file path.
+The Qdrant collection is named `homelab_knowledge` and uses cosine distance. Each point stores `source`, `path`, `chunk` index, a normalized `hash`, and the raw `text`.
 
 ## 3. Deployment & Wiring
 
-### Ports & Endpoints
+### Ports & Network
 
-| Endpoint | Port | Purpose |
-|----------|------|---------|
-| `server.py` (FastAPI) | Configured via `RAG_URL` | `/index`, `/search`, `/health` |
-| Qdrant | `localhost:6333` | Vector storage (same host) |
+| Component | Host | Port |
+|---|---|---|
+| Qdrant | `orin-nano` (`localhost`) | `6333` |
+| RAG server (FastAPI) | `orin-nano` | Configured via `RAG_URL` |
 
-The `RAG_URL` is defined in `config.py` and points to the `orin-nano` FastAPI instance. Qdrant binds to localhost only — it's never exposed externally.
+The server binds to `orin-nano` and Qdrant runs locally on the same device at `localhost:6333`. The `RAG_URL` is imported from `config.py` on the control node, so the sync client communicates over the network.
 
-### API Endpoints
+### Sync Client Execution
 
-- **`GET /health`** — Returns status, node name, model, and point count.
-- **`POST /index`** — Accepts `{"docs": [...], "reset": bool}`. Deletes existing points for each doc before upserting new chunks.
-- **`POST /search`** — Accepts `{"query": str, "limit": int}`. Returns top-K chunks by cosine similarity.
+`sync_rag.py` is invoked as a Raphael tool (`TOOL_NAME = "sync_rag"`). It runs on the control node, collects documents locally for `homelab-iac` and `lab-runner`, and SSHes into the wiki host (`WIKI_HOST`) to collect OtterWiki markdown files. All collected text passes through `redact_text()` before indexing, ensuring secrets are stripped.
 
-### Integration with Raphael Agent
+### Playbook Integration
 
-The `capability_gate.py` module determines when RAG should be invoked. If the user's prompt contains keywords like "lesson", "incident", "root cause", or "OOM", and `rag_search` is in the tool registry, the gate classifies the intent as `ACTION_AVAILABLE` and routes to `rag_search` alongside `read_file` and `grep_repo`. This ensures infrastructure knowledge is retrieved before the LLM attempts an answer.
+The Ansible playbook `migrate-tier0-to-orin-nano.yml` handles initial deployment of Qdrant and the RAG stack to `orin-nano`, importing `QdrantClient`, `PointStruct`, and `VectorParams` for collection setup.
 
-### Sync Execution
+### Capability Gate Integration
 
-`sync_rag.py` is invoked as a Raphael tool (`TOOL_NAME = "sync_rag"`). It:
+The `capability_gate.py` module determines when RAG search should be triggered. When the user's prompt contains keywords like "lesson", "OOM", "status=9", "incident", or "root cause", the gate classifies the intent as `ACTION_AVAILABLE` and routes to `rag_search` alongside `read_file` and `grep_repo`. This prevents unnecessary vector lookups for purely conversational queries.
 
-1. Collects docs from all three sources
-2. Compares hashes against the cache file
-3. POSTs changed docs to `{RAG_URL}/index`
-4. POSTs deletions for stale entries
-5. Writes the updated hash cache
+### Search Flow
 
-The sync can run on a schedule or be triggered manually. The `_rag_node_label()` helper resolves the RAG URL hostname to a friendly `hostname (IP)` label using `lab-runner/inventory.json`.
+When a query arrives at `/search`, the server:
 
-### Playbook Reference
+1. Prepends the [BGE](/06-learning/how-rag-works) query prefix to the raw query string.
+2. Embeds it using the same `bge-small-en-v1.5` model.
+3. Queries Qdrant with cosine similarity, returning the top-K results (default 5).
+4. Returns chunk text, source, and path for prompt injection.
 
-The migration playbook `migrate-tier0-to-orin-nano.yml` provisions Qdrant on `orin-nano`, installing the `qdrant-client` Python package and configuring `FASTEMBED_CACHE_PATH` in the environment. This ensures the embedding model cache persists across restarts and doesn't re-download on every sync.
+The retrieved chunks are then injected into the LLM's context window by the Raphael agent, grounding its response in actual homelab documentation rather than training-data hallucinations.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
-|------|------------|
-| **RAG** | Retrieval-Augmented Generation — a technique that retrieves relevant documents at query time and injects them into an LLM prompt to ground answers in real data. |
-| **LLM** | Large Language Model — the AI model (e.g., Qwen 2.5) that generates text responses. |
-| **AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG pipelines. |
-| **Qdrant** | An open-source vector database that stores embeddings and performs similarity search. |
-| **FastEmbed** | A lightweight Python library for generating text embeddings locally without GPU dependencies. |
-| **BGE** | BAAI General Embeddings — a family of embedding models (`BAAI/bge-small-en-v1.5` here) optimized for retrieval tasks. |
-| **
+|---|---|
+| **RAG** | Retrieval-Augmented Generation — a technique that retrieves relevant documents at query time and injects them into an LLM prompt to ground responses in real data. |
+| **LLM** | Large Language Model — the AI model (e.g., GPT, Qwen) that generates text based on prompts. |
+| **AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking and dependency analysis. |
+| **BGE** | BAAI General Embedding — a family of embedding models from the Beijing Academy of AI; `bge-small-en-v1.5` is the lightweight English variant used here. |
+| **FastEmbed** | A lightweight Python library for generating text embeddings, used here to vectorize document chunks on-device. |
+| **Qdrant** | An open-source vector database that stores embeddings and performs fast similarity search. |
+| **Cosine Similarity** | A measure of how similar two vectors are (0 to 1), used to rank retrieved chunks against the query. |
+| **Sidecar** | An auxiliary service running alongside the main application, here providing knowledge retrieval without modifying the LLM itself. |
+| **Upsert** | A database operation that inserts a record if it doesn't exist, or updates it if it does. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 03:28 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 04:07 PM EST.*
