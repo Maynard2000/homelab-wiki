@@ -25,81 +25,87 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. `ansible_connection` must always be set to `ssh`. When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
-### DNS & Ingress Ownership Guardrails
+### DNS & Ingress Ownership
 
-Three strict ownership rules prevent configuration drift:
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain or node, update `VHOSTS` in `scripts/render_network_truth.py` or `inventory.ini` and run:
 
-1. **DNS & DHCP**: `inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run `sync-network-truth.yml`.
+```bash
+ansible-playbook playbooks/sync-network-truth.yml
+```
 
-2. **Caddy**: `deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Never re-add Caddyfile tasks to `pihole.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` stays idempotent.
+### Caddy & Reverse Proxy Ownership
 
-3. **Networking**: Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`) so Tailscale subnet clients route directly. Ensure `pihole` advertises `192.168.1.0/24`.
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Never re-add Caddyfile or docker-compose tasks to `playbooks/pihole.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` remains idempotent. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` plus `HTTP/2 200`.
 
-### EE-Kanban Dual-Instance Architecture
+### Networking Invariants
+
+Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`) so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Ensure `pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
+
+## Deployment & Wiring
+
+### EE-Kanban Dual-Instance CI/CD
 
 | Plane | Host & Port | Workspace |
 |---|---|---|
-| Prod (`main`) | `infra-pi-01.home:8088` | `/mnt/telemetry-data/kanban` |
-| Dev (`develop`) | `infra-pi-01.home:8089` | `/mnt/telemetry-data/kanban-dev` |
+| Prod | `infra-pi-01.home` (`:8088`) | `/mnt/telemetry-data/kanban` |
+| Dev | `infra-pi-01.home` (`:8089`) | `/mnt/telemetry-data/kanban-dev` |
 
-OpenRC services (`ee-kanban`, `ee-kanban-worker`, plus `-dev` variants) run on diskless Alpine. Scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are persisted into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
+Deploy commands from `~/homelab-iac`:
 
-### Scout & Surgeon Pipeline Stages
+```bash
+# Prod (main branch)
+ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
+
+# Dev (develop branch)
+ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
+
+# Specific PR branch to Dev
+ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
+  -e target_env=dev -e git_branch=fix/<branch>
+```
+
+OpenRC services `ee-kanban` + `ee-kanban-worker` (prod) and `ee-kanban-dev` + `ee-kanban-dev-worker` (dev) are persisted into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
+
+### OtterWiki Migration
+
+1. Stop container: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. Update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
+4. Verify: `ansible-playbook -i inventory.ini playbooks/otterwiki.yml --check --diff`
+
+### Service Bringup SOP
+
+1. **Select node** from inventory based on service requirements (CPU, RAM, [GPU](/glossary#gpu)).
+2. **Prepare directory** on target (e.g., `/opt/<service>`).
+3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
+4. **Start & enable** using [systemd](/glossary#systemd) or [OpenRC](/glossary#openrc) as appropriate.
+5. **Verify** service status, logs, and health check.
+6. **Post-deploy**: commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
+
+### Scout & Surgeon Pipeline
 
 | Stage | Node | Role |
 |---|---|---|
 | Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Minimal slices |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
 | Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
 | Verify | `ai-master` → `orin-nano` | Syntax check |
 | Approve | Web UI | Human gate |
 
-## Deployment & Wiring
+Patches are staged to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json` and only applied after explicit user approval via **Approve & Apply Patch**.
 
-### Running Playbooks
+### Key Gotchas
 
-All commands execute from `~/homelab-iac` on `ai-master`:
+- **Diskless Alpine OpenRC**: `HOME` is unset; store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `-o StrictHostKeyChecking=no`.
+- **`scp -r` on `.git/objects`**: Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **`pkill -f` self-termination**: Pass Python snippet via stdin that filters `int(p) != os.getpid()`.
+- **Caddy `{uri}` in Ansible `-a`**: Use `ansible -m script` or `blockinfile` instead of inline shell strings.
 
-```bash
-# Deploy EE-Kanban Prod
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-# Deploy EE-Kanban Dev
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
-
-# Deploy specific PR branch to Dev
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
-  -e target_env=dev -e git_branch=fix/<branch>
-
-# Sync network truth (DNS/DHCP/hosts)
-ansible-playbook playbooks/sync-network-truth.yml
-
-# Dry-run OtterWiki migration
-ansible-playbook -i inventory.ini playbooks/otterwiki.yml --check --diff
-```
-
-### Service Bringup SOP
-
-1. **Select node** from inventory based on resource requirements.
-2. **Prepare directory** on target (e.g., `/opt/<service>`).
-3. **Deploy** via the relevant [Ansible playbook](/glossary#ansible-playbook).
-4. **Start & enable** using `systemd` or `OpenRC` as appropriate.
-5. **Verify** health checks and logs; rollback if needed.
-6. **Post-deploy**: commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
-
-### Known Gotchas & Fixes
-
-- **Diskless Alpine `HOME` unset**: OpenRC daemons fail with exit 255. Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `-o StrictHostKeyChecking=no`.
-- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
-- **`pkill -f` self-termination**: Remote command string matches its own process. Use a Python snippet via `stdin` that filters `os.getpid()` and launches with `start_new_session=True`.
-- **Caddy `{uri}` in Ansible `-a`**: Jinja2 template syntax errors. Use `ansible -m script` or `blockinfile` instead of inline `-a` strings.
-- **Pi-hole v6 `dns.hosts` format**: Unquoted bracketed output breaks `json.loads()`. Strip brackets, split on `,`, write back as JSON array.
-
-### Self-Healing PR Pipeline (EE-Kanban)
-
-Tasks hitting `3/3 ESCALATED` trigger `worker.py` to snapshot project state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`. The pipeline checks out `fix/<rca-id>`, patches the harness, runs `pytest -v`, replays against Dev (`:8089`), and opens a GitHub PR via `GITHUB_TOKEN`. Human review and merge to `main` completes the loop.
-
-## Learning Corner: Ac
+| Term | Definition |
+|---|---|
+| **AST** | Abstract Syntax Tree — structured representation of source
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 04:00 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 04:38 PM EST.*
