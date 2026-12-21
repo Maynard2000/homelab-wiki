@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:42 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `7/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:47 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `1/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -9,7 +9,7 @@
 | :--- | :--- | :--- |
 | 3-Tier Asymmetric AI Architecture | [`01-architecture/overview`](/01-architecture/overview) | 2026-12-20 11:44 PM EST |
 | Raphael Web Control Plane: Modes (Agent, Brainstorm, Raw) & Wizards | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) | 2026-12-21 12:31 AM EST |
-| Capability Gate, Context Budget & Tool Registry | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) | 2026-12-20 11:47 PM EST |
+| Capability Gate, Context Budget & Tool Registry | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) | 2026-12-21 12:47 AM EST |
 
 ## 02 — Infrastructure & Compute Nodes
 *Hardware nodes, networking, PXE provisioning, and IaC.*
@@ -54,14 +54,3 @@
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Learning Guide: How RAG (Retrieval-Augmented Generation) Works | [`06-learning/how-rag-works`](/06-learning/how-rag-works) | 2026-12-21 12:42 AM EST |
-
-## Homelab Knowledge Index
-
-| Topic | Page | Last Verified |
-| :--- | :--- | :--- |
-| Raphael Tool Registry & Guardrails | [`01-architecture/tool-registry`](/01-architecture/tool-registry) | 2026-12-20 11:49 PM EST |
-| Networking: Pi-hole DNS, Caddy & Tailscale | [`03-services/networking-caddy-tailscale`](/03-services/networking-caddy-tailscale) | 2026-12-20 11:52 PM EST |
-| Qdrant Vector DB & raphael-rag | [`03-services/qdrant-rag`](/03-services/qdrant-rag) | 2026-12-20 11:54 PM EST |
-| Speech-to-Text (STT) & Text-to-Speech (TTS) | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) | 2026-12-20 11:56 PM EST |
-| OtterWiki & AST Repo Mapper | [`03-services/otterwiki-and-mapper`](/03-services/otterwiki-and-mapper) | 2026-12-21 12:29 AM EST |
-| 3-Tier llama-server Inference Backends | [`03-services/llama-inference`](/03-services/llama-inference) | 2026-12-21 12:01 AM EST |
