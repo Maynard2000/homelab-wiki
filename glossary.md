@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-21 01:08 AM EST
+> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-21 01:10 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -92,7 +92,7 @@
 | <a id="systemd-unit"></a>**systemd unit** | A service definition file managed by systemd (Linux's init system) to start/stop/enable services. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tdd"></a>**TDD** | Test-Driven Development — methodology requiring tests before implementation | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used by PXE to download boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="tier-0"></a>**Tier-0** | The fastest, lightest inference layer — handles quick triage/routing decisions before escalating to heavier models. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="tier-0"></a>**Tier-0** | The fastest, lightest inference layer — handles quick triage/routing decisions before escalating to heavier models. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role designation for a low-latency, quick-response inference node | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand abbreviation using the first letters of each word (e.g., PXE, FQDN). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication; terminated at Caddy in this setup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
@@ -103,7 +103,7 @@
 | <a id="usb-quirk"></a>**USB quirk** | A kernel-level workaround for hardware-specific bugs in USB device enumeration or behavior. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="variable-interpolation"></a>**Variable interpolation** | Substituting placeholders like `${INVENTORY.ai-master.ip}` with real values from a data source at runtime | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="venv"></a>**Venv** | Python virtual environment — an isolated directory for Python packages, avoiding system conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="vram"></a>**VRAM** | Video RAM — memory on a GPU, relevant when selecting nodes for AI/ML workloads per the Service Bringup SOP. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model resident so large models can load/unload without contention. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes by appending changes to a separate log file before committing. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard; VL805 is a common Raspberry Pi variant. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="zero-drift"></a>**Zero drift** | All defined/intended services match what is actually running — no configuration gaps. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
