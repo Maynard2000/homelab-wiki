@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-21 02:41 PM EST
+> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-21 02:43 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -45,7 +45,7 @@
 | <a id="gguf"></a>**GGUF** | A binary file format for storing quantized large language models, used by llama.cpp. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor used for parallel workloads like AI inference. `ai-master` has none. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | A topology where all agents (spokes) report to a central server (hub), simplifying collection and storage. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — managing servers through declarative config files (like YAML) rather than manual setup, enabling reproducibility and version control. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iac"></a>**IAC** | Infrastructure as Code — managing servers through declarative config files (like YAML) rather than manual setup, enabling reproducibility and version control. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="init-system"></a>**Init system** | The first process (PID 1) that starts on boot and manages other services. Common examples: systemd, OpenRC, runit. Alpine Linux typically uses OpenRC. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory at boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
