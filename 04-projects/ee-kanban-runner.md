@@ -30,7 +30,7 @@ The platform separates responsibilities across two planes with DNS-level ingress
 
 ### Key Features & API Endpoints
 
-The runner exposes a REST API for project lifecycle management:
+**Multi-Project & Archive Manager** (`📁 Projects & Archives`):
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -38,36 +38,33 @@ The runner exposes a REST API for project lifecycle management:
 | `/api/project/archive` | `POST` | Snapshot tasks, artifacts, Git |
 | `/api/project/restore` | `POST` | Restore from archive snapshot |
 | `/api/project/archive/delete` | `POST` | Permanently remove archive |
-| `/api/project/deploy-sandbox` | `POST` | Sync files to sandbox, restart |
 
-### Multi-Project & Archive Manager
+**Real-Time Live Preview** (`🖥️ Live Preview`):
+Docked split-pane drawer with live local browser `srcdoc` rendering, `</> Code` toggle, and auto-refresh on `AI-Dev` file writes/patches.
 
-The **📁 Projects & Archives** UI provides timestamped archive snapshots. Archiving captures tasks, artifacts, and the full Git repo into `archive/<ID>_<TS>/`. Restoration reverses this, pulling everything back into the active workspace. Archive deletion is permanent.
-
-### Real-Time Live Preview
-
-The **🖥️ Live Preview** panel is a docked split-pane drawer with live local browser `srcdoc` rendering, a `</> Code` toggle, and auto-refresh triggered on `AI-Dev` file writes or patches. This gives immediate visual feedback during the atomic decomposition phase without leaving the Kanban board.
-
-### Sandbox Deployment
-
-The **🚀 Sandbox** button triggers `POST /api/project/deploy-sandbox`, which syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`. This isolates runtime execution from the control plane, preventing any sandbox crash from affecting board state or Git history.
+**Sandbox Deployment** (`🚀 Sandbox`):
+`POST /api/project/deploy-sandbox` syncs project files to `sandbox.home` and restarts the detached preview HTTP server on `:8095`.
 
 ### Persistent Storage Layout
 
-All stateful data resides on the USB mSATA SSD at `/mnt/telemetry-data/kanban`:
+All stateful data resides on the USB mSATA SSD mounted at `/mnt/telemetry-data/kanban`:
 
 | Path | Contents |
 |---|---|
-| `.board_state.json` | Current Kanban board state |
-| `config.json` | Runner configuration |
-| `archive/` | Timestamped project snapshots |
+| `.board_state.json` | Kanban board state |
+| `config.json` | Runtime configuration |
+| `archive/` | Timestamped archive snapshots |
 | `projects/<PROJECT_ID>` | Per-project Git repos |
+
+### LLM Agnosticism
+
+The runner accepts any OpenAI-compatible endpoint, making it portable across cloud providers (OpenAI, Azure) and local inference backends (Ollama, vLLM). This avoids vendor lock-in and allows the homelab owner to swap inference backends without code changes.
 
 ## Deployment & Wiring
 
 ### Service Management
 
-The runner operates as an **OpenRC** service named `ee-kanban` on `infra-pi-01`. Because the host boots diskless via Alpine PXE, the service definition and all runtime dependencies are baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without manual intervention.
+The `ee-kanban` service runs under **OpenRC** on Alpine Linux. Because `infra-pi-01` boots diskless via PXE, the service definition and all runtime dependencies are baked into the `infra-pi-01.apkovl.tar.gz` overlay archive hosted on `pihole.home`. This ensures the Kanban runner survives every reboot without manual intervention.
 
 ### Ports & Network
 
@@ -75,9 +72,7 @@ The runner operates as an **OpenRC** service named `ee-kanban` on `infra-pi-01`.
 |---|---|---|
 | Kanban board & API | `8088` | HTTP |
 | Sandbox preview | `8095` | HTTP |
-| DNS redirect | `80` | HTTP → 302 |
-
-External access flows through `pihole.home` split-DNS, which redirects `kanban.home` to the Cloudflare-proxied wildcard domain `maynard-homelab.dev` with TLS termination via Caddy using DNS-01 challenges.
+| DNS redirect (Caddy) | `443` | HTTPS |
 
 ### Deploying Updates
 
@@ -87,11 +82,19 @@ Updates are pushed via Ansible from the homelab IaC repository:
 cd ~/homelab-iac && ansible-playbook -i inventory.ini deploy-ee-kanban.yml
 ```
 
-This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner` on `infra-pi-01` and restarting the OpenRC service. The `deploy-ee-kanban.yml` playbook lives in the `homelab-iac` repo alongside all other infrastructure automation.
+This playbook handles syncing the latest runner code to `/opt/ee-kanban-runner` on `infra-pi-01` and restarting the OpenRC service.
 
-### Sandbox SSH Sync
+### Sandbox Artifact Sync
 
-Sandbox deployment uses SSH to transfer project artifacts. The transfer command uses `tar --exclude=.git` to strip Git history before syncing to `/mnt/ssd/ee-sandbox/<PROJECT_ID>` on `sandbox.home`. This keeps the sandbox lightweight and avoids leaking repository metadata into the staging environment.
+Project artifacts are transferred to the staging plane over SSH using `tar --exclude=.git`, landing in `/mnt/ssd/ee-sandbox/<PROJECT_ID>`. The sandbox HTTP server is then restarted in detached mode on port `8095`, making the prototype accessible at `sandbox.home:8095`.
+
+### Archive Lifecycle
+
+Archives provide a safety net for project state. The workflow is:
+
+1. **Snapshot** — `POST /api/project/archive` captures tasks, artifacts, and the Git repo into `archive/<ID>_<TS>/`.
+2. **Restore** — `POST /api/project/restore` rolls back to a prior snapshot if needed.
+3. **Delete** — `POST /api/project/archive/delete` permanently removes stale snapshots to reclaim SSD space.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
@@ -100,23 +103,19 @@ Sandbox deployment uses SSH to transfer project artifacts. The transfer command 
 | **EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility |
 | **DVT** | Design Validation Test — mid-phase testing with production-like components |
 | **PVT** | Production Validation Test — final phase confirming manufacturing readiness |
-| **LLM** | Large Language Model — AI model used for code generation and design reasoning |
-| **API** | Application Programming Interface — REST endpoints for programmatic control |
-| **REST** | Representational State Transfer — architectural style for web API design |
-| **DNS** | Domain Name System — translates domain names to IP addresses |
-| **TLS** | Transport Layer Security — encrypts network traffic |
-| **PXE** | Preboot Execution Environment — boots a machine over the network |
+| **TDD** | Test-Driven Development — writing tests before implementation code |
+| **LLM** | Large Language Model — AI model used for code generation and reasoning |
+| **API** | Application Programming Interface — HTTP endpoints for programmatic access |
+| **DNS** | Domain Name System — translates hostnames to IP addresses |
+| **TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) |
+| **PXE** | Preboot Execution Environment — network boot protocol for diskless machines |
 | **OpenRC** | Dependency-based init system used by Alpine Linux |
-| **IaC** | Infrastructure as Code — managing infrastructure via declarative configs |
-| **SSH** | Secure Shell — encrypted protocol for remote command execution |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files |
+| **SSD** | Solid-State Drive — persistent storage medium |
+| **SSH** | Secure Shell — encrypted protocol for remote file transfer and commands |
 | **Git** | Distributed version control system for tracking code changes |
 | **QA** | Quality Assurance — automated testing and validation layer |
-| **SSD** | Solid State Drive — persistent flash storage |
-| **HTTP** | HyperText Transfer Protocol — foundation of web communication |
-| **DNS-01** | DNS-based domain validation challenge for TLS certificates |
-| **srcdoc** | HTML attribute for embedding inline HTML content in an iframe |
-| **CAD** | Computer-Aided Design — software tools for engineering design |
-| **GPU** | Graphics Processing Unit — specialized processor for parallel compute |
+| **IaC** | Infrastructure as Code — managing servers via declarative config files |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 10:49 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 11:35 PM EST.*
