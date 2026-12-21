@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:26 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `2/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:29 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `1/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -63,5 +63,5 @@
 | Networking: Pi-hole DNS, Caddy & Tailscale | [`03-services/networking-caddy-tailscale`](/03-services/networking-caddy-tailscale) | 2026-12-20 11:52 PM EST |
 | Qdrant Vector DB & raphael-rag | [`03-services/qdrant-rag`](/03-services/qdrant-rag) | 2026-12-20 11:54 PM EST |
 | Speech-to-Text (STT) & Text-to-Speech (TTS) | [`03-services/voice-stt-tts`](/03-services/voice-stt-tts) | 2026-12-20 11:56 PM EST |
-| OtterWiki & AST Repo Mapper | [`03-services/otterwiki-and-mapper`](/03-services/otterwiki-and-mapper) | 2026-12-20 11:59 PM EST |
+| OtterWiki & AST Repo Mapper | [`03-services/otterwiki-and-mapper`](/03-services/otterwiki-and-mapper) | 2026-12-21 12:29 AM EST |
 | 3-Tier llama-server Inference Backends | [`03-services/llama-inference`](/03-services/llama-inference) | 2026-12-21 12:01 AM EST |
