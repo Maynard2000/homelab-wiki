@@ -23,19 +23,50 @@ The triage router classifies incoming prompts into one of three categories: `CHA
 3. Ambiguous prompts are sent to the 3B model (`max_tokens: 6`, `temperature: 0.0`) with a 2.5-second timeout.
 4. The result (`CHAT` → Tier-0, `CODE` → Tier-1, `STRATEGY` → Tier-2) directs the caller to forward the full request to the appropriate backend.
 
-**Classification heuristics (in priority order):**
+**Classification heuristics in detail:**
 
-- **Explicit mentions:** `@router`/`@3b` → CHAT; `@14b`/`@tactician` → CODE; `@32b`/`@35b`/`@strategist`/`@think` → STRATEGY.
-- **Strategy keywords:** "architect", "refactor", "surgery", "multi-file", "diagnose", "root cause", "ansible", "playbook", "systemd".
-- **Short-prompt guard:** ≤4 words with no known target → CHAT.
-- **Tool keywords:** "hardware", "status", "health", "deploy", "git", "restart", "gpu", etc. → CODE.
-- **Fallback:** 3B model classification call, then keyword re-check; defaults to CODE if unresolved.
+- **`@`-mention overrides** take highest priority. `@router` or `@3b` forces `CHAT`; `@14b` or `@tactician` forces `CODE`; `@32b`, `@35b`, `@strategist`, or `@think` forces `STRATEGY`.
+- **Strategy keyword triggers:** `architect`, `refactor`, `surgery`, `multi-file`, `diagnose`, `root cause`, `strategy`, `design`, `ansible`, `playbook`, `systemd`.
+- **Tool triggers (→ CODE):** `hardware`, `ram`, `status`, `health`, `scan`, `check`, `temp`, `uptime`, `inventory`, `search`, `rag`, `wiki`, `log`, `restart`, `deploy`, `git`, `service`, `node`, `gpu`, and more.
+- **Short-prompt fallback:** If the prompt is ≤4 words and contains no known target identifiers (hostnames, file extensions), it defaults to `CHAT`.
+- **Final fallback:** If the 3B model call times out or fails, the router re-checks strategy triggers; if none match, it defaults to `CODE`.
 
 ## 2. Configuration & Components
 
-### Service Configuration
+### Model Paths & Environment Variables
 
-Each tier runs `llama-server` as a systemd service. The Z170N (Tier-1) playbook (`tune-z170n-coder.yml`) reveals the canonical service template:
+All model identifiers and host addresses are managed through `config.py`, which reads from a `.env` file:
+
+| Variable | Default Value | Purpose |
+|----------|---------------|---------|
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 triage model |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 coding model |
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | Tier-2 strategist |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Triage router endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 LLM endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 LLM endpoint |
+
+Additional service URLs are also configured: `VISION_URL` (port `8082` on `agx-orin`), `STT_URL` (port `8001`), `TTS_URL` (port `8880`), `RAG_URL` (port `8002`), and `MAPPER_URL` (port `8003`).
+
+### Infrastructure Profile (`profile_infra.yaml`)
+
+The `profile_infra.yaml` file declares each node's defined roles, services, and hardware specs. Key details:
+
+- **`agx-orin`**: aarch64 architecture, NVIDIA Jetson AGX Orin SoC, roles include `tier-2-deep-strategist` and `edge-ai-worker`. Services: `llama-server` on port `8080`, `qdrant` on `6333`, `raphael-rag` on `8002`. Currently loaded model: `Qwen4-35B-A3B-UD-IQ4_XS`.
+- **`maynard-Z170N-Gaming-5`**: x86_64, Intel i7-6700K @ 4.00GHz, NVIDIA GeForce GTX 1080 Ti. Role: `tier-1-fast-tactician`. Detected model: `qwen2.5-coder-7b` on port `8080`.
+- **`orin-nano`**: Registered node hosting the triage router and edge services.
+
+The profile tracks **drift** between defined intent and detected reality. For example, `agx-orin` shows `drift: present` with status `unreachable` despite being defined as `active`.
+
+### Extra LLM Nodes
+
+The `get_extra_llm_nodes()` function in `config.py` reads the `EXTRA_LLM_NODES` environment variable (JSON array of objects with `id` and `url` keys), allowing dynamic addition of inference backends without code changes.
+
+## 3. Deployment & Wiring
+
+### Systemd Service Configuration
+
+The `llama-server` on the Z170N is managed via an Ansible playbook (`tune-z170n-coder.yml`) that templates a systemd unit file:
 
 ```ini
 [Service]
@@ -58,41 +89,10 @@ Restart=always
 RestartSec=5
 ```
 
-Key flags: `--n-gpu-layers 99` offloads all layers to GPU; `--ctx-size 24576` provides a 24K-token context window; `--cache-type-k q8_0` / `--cache-type-v q8_0` quantizes KV cache to save VRAM; `-fa on` enables Flash Attention; `--parallel 1` limits concurrent requests to one.
+Key flags explained:
 
-### Model Paths & Endpoints (from `config.py`)
-
-| Component | Host | Port | Model / URL |
-|-----------|------|------|-------------|
-| Tier-0 (Router) | `orin-nano` | `8085` | Qwen2.5-3B-Instruct |
-| Tier-1 (Coder) | `z170n` | `8080` | qwen2.5-coder-7b |
-| Tier-2 (Strategist) | `agx-orin` | `8080` | Qwen4-35B-A3B-UD-IQ4_XS |
-| Vision (on-demand) | `agx-orin` | `8082` | Qwen2.5-VL-7B |
-| STT | `orin-nano` | `8001` | Audio transcription |
-| TTS | `orin-nano` | `8880` | Audio synthesis |
-| RAG | `agx-orin` | `8002` | Raphael RAG service |
-
-The `config.py` module centralizes all endpoint URLs via environment variables with sensible defaults. `ROUTER_URL` points to `orin-nano:8085/v1`, `ORIN_LLM_URL` to `agx-orin:8080/v1`, and `Z170N_LLM_URL` to `z170n.home`. An `EXTRA_LLM_NODES` env var accepts a JSON array of additional `{id, url}` nodes for dynamic scaling.
-
-### Infrastructure Profile (`profile_infra.yaml`)
-
-The profile confirms each node's defined roles and loaded models:
-
-- **`agx-orin`** (NVIDIA Jetson AGX Orin, aarch64, 32 GB unified RAM): roles `tier-2-deep-strategist`, `edge-ai-worker`. Services: `llama-server` (`:8080`), `qdrant` (`:6333`), `raphael-rag` (`:8002`). Loaded model: `Qwen4-35B-A3B-UD-IQ4_XS`.
-- **`maynard-Z170N-Gaming-5`** (Intel i7-6700K, NVIDIA GTX 1080 Ti 11 GB VRAM): role `tier-1-fast-tactician`. Service: `llama-server` (`:8080`). Loaded model: `qwen2.5-coder-7b`.
-- **`orin-nano`** (Jetson Nano, aarch64): hosts the triage router and auxiliary services (STT, TTS, mapper).
-
-## 3. Deployment & Wiring
-
-### Ports & Network Map
-
-| Service | Hostname | Port | Protocol |
-|---------|----------|------|----------|
-| llama-server (T1) | `maynard-Z170N-Gaming-5` | `8080` | HTTP |
-| llama-server (T2) | `agx-orin` | `8080` | HTTP |
-| Triage Router | `orin-nano` | `8085` | HTTP |
-| Vision (on-demand) | `agx-orin` | `8082` | HTTP |
-| STT |
+- **`--n-gpu-layers 99`**: Offloads all layers to GPU (the 1080 Ti has 11 GB VRAM).
+- **`--ctx-size`**: Context window size (24,
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-20 08:13 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-20 09:02 PM EST.*
