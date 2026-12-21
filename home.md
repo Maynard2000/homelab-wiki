@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:08 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `3/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-21 12:10 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `4/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -55,5 +55,5 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Homelab Infrastructure-as-Code & Network Truth | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | Queued |
+| Homelab Infrastructure-as-Code & Network Truth | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-21 12:10 AM EST |
 | Raphael Web Control Plane: Modes (Agent, Brainstorm, Raw) & Wizards | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) | 2026-12-21 12:08 AM EST |
