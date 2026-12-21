@@ -21,65 +21,66 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Control Plane** | `ai-master` (`192.168.1.102`) | Raphael control plane (`raphael-web`), Ansible controller |
 | **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router, STT/TTS, Qdrant, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
-| **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
+| **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror |
 | **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
 | **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
 | **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
 | **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / testing |
 | **Worker** | `worker-01` (`192.168.1.196`) | General-purpose worker |
 
-### Hardware Specs at a Glance
+### Hardware Specs (Probed)
 
-| Hostname (`IP`) | CPU | RAM / GPU |
-|:---|:---|:---|
-| `ai-master` (`192.168.1.102`) | i5-8500T @ 2.1 GHz, 6c | 16 GB DDR4 / UHD 630 iGPU |
-| `maynard-Z170N` (`192.168.1.103`) | i7-6700K @ 4.0 GHz, 8c | 16 GB DDR4 / GTX 1080 Ti 11 GB |
-| `orin-nano` (`192.168.1.116`) | Cortex-A78AE, 8c @ 1.98 GHz | Orin nvgpu (integrated) |
-| `agx-orin` (`192.168.1.128`) | Cortex-A78AE, 12c @ 2.2 GHz | Orin nvgpu (integrated) |
-| `pihole` (`192.168.1.2`) | Cortex-A72, 4c @ 1.5 GHz | Pi 4B (no GPU) |
-| `appliance` (`192.168.1.167`) | 4c @ 1.5 GHz | Pi 4B (no GPU) |
-| `sandbox` (`192.168.1.99`) | Cortex-A72, 4c @ 1.8 GHz | Pi 4B (no GPU) |
-| `infra-pi-01` (`192.168.1.110`) | 4c @ 1.5 GHz | Pi 4B (no GPU) |
-| `worker-01` (`192.168.1.196`) | 4c @ 1.5 GHz | Pi 4B (no GPU) |
-
-### Storage Highlights
-
-| Hostname | Primary Storage | Secondary |
-|:---|:---|:---|
-| `ai-master` | NVMe 256 GB Lenovo | — |
-| `maynard-Z170N` | NVMe 2 TB Samsung 970 EVO+ | 3× 1.8 TB SATA HDD, 112 GB SATA SSD |
-| `orin-nano` | NVMe 466 GB FLEXXON | — |
-| `agx-orin` | NVMe 119 GB Fanxiang S501 | eMMC 59 GB |
-| `pihole` | eMMC 30 GB | zram 2 GB |
-
-### Services & Ports (AI Nodes)
-
-| Hostname | Service | Port | Model / Notes |
+| Hostname | CPU | RAM / Storage | GPU |
 |:---|:---|:---|:---|
-| `maynard-Z170N` | `llama-server` | 8080 | qwen2.5-coder-7b |
-| `agx-orin` | `llama-server` | 8080 | Qwen4-35B-A3B-UD-IQ4_XS |
-| `agx-orin` | `qdrant` | 6333 | Vector DB |
-| `agx-orin` | `raphael-rag` | 8002 | RAG service |
+| `ai-master` | i5-8500T 6C x86_64 | 16 GB DDR4 / 238 GB NVMe | UHD 630 (iGPU) |
+| `maynard-Z170N` | i7-6700K 8C x86_64 | 16 GB DDR4 / 2 TB NVMe + 5.4 TB HDD | GTX 1080 Ti 11 GB |
+| `orin-nano` | Cortex-A78AE 8C aarch64 | 466 GB NVMe | Orin nvgpu |
+| `agx-orin` | Cortex-A78AE 12C aarch64 | 119 GB NVMe + 59 GB eMMC | Orin nvgpu |
+| `pihole` | Cortex-A72 4C aarch64 | 30 GB eMMC | — |
+| `appliance` | 4C aarch64 (Pi 4B) | — | — |
+| `infra-pi-01` | 4C aarch64 (Pi 4B) | — | — |
+| `sandbox` | Cortex-A72 4C aarch64 | 7.4 GB eMMC | — |
+| `worker-01` | 4C aarch64 (Pi 4B) | — | — |
+
+### Services & Ports (profile_infra.yaml)
+
+| Hostname | Service | Port | Unit |
+|:---|:---|:---|:---|
+| `agx-orin` | llama-server | 8080 | `llama-server.service` |
+| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` | qdrant | 6333 | `qdrant.service` |
+| `maynard-Z170N` | llama-server | 8080 | `llama-server.service` |
+
+Active models: `agx-orin` runs **Qwen4-35B-A3B-UD-IQ4_XS** (split GGUF); `maynard-Z170N` runs **qwen2.5-coder-7b**.
+
+### Ansible Groups (inventory.ini)
+
+| Group | Members |
+|:---|:---|
+| `[control]` | `ai-master` (local connection) |
+| `[infra]` | `pihole`, `infra-pi-01` |
+| `[appliances]` | `appliance`, `sandbox` |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` |
+| `[workers]` | `worker-01` |
+
+All hosts use `ansible_user=maynard` with a shared SSH private key. `z170n` and `thinkpad-p53` have WOL (Wake-on-LAN) enabled.
 
 ## Deployment & Wiring
 
-### Ansible Inventory Groups (`inventory.ini`)
+### Discovery & Probing Pipeline
 
-Hosts are organized into five groups that control play targeting:
+1. **`discover_nodes`** — Populates `inventory.json` with hostnames, IPs, MACs, and basic metadata.
+2. **`hardware_inventory.py`** — SSHes into each node (or reads local data for `ai-master`), collects CPU topology, memory slots, block devices, NIC state, and PCI devices. Writes per-host YAML (e.g., `agx-orin.yaml`) with a `probed_utc` timestamp.
+3. **`telemetry_payload.py`** — Reads the YAML files plus `inventory.json`, computes headline metrics (Online / Offline / Tap Scan Nodes), role badges, and service status bars for the dashboard.
 
-- **`[control]`** — `ai-master` (local connection, Ansible controller).
-- **`[infra]`** — `pihole`, `infra-pi-01` (infrastructure services).
-- **`[appliances]`** — `appliance`, `sandbox` (dedicated-purpose Pi nodes).
-- **`[compute]`** — `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` (GPU/accelerated workloads).
-- **`[workers]`** — `worker-01` (general-purpose).
+### Network & MAC Reference
 
-All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN (`wol=true`) is enabled on `z170n` and `thinkpad-p53`.
-
-### Hardware Discovery Pipeline
-
-1. **`discover_nodes`** — Populates `inventory.json` with live addresses and specs.
-2. **`hardware_inventory.py`** — Probes each node (CPU, memory, block devices, NICs, PCI) and writes per-host YAML files (e.g., `agx-orin.yaml`).
-3. **`telemetry_payload.py`** — Reads the
+| Hostname (`IP`) | MAC Address | NIC Interface |
+|:---|:---|:---|
+| `ai-master` (`192.168.1.102`) | `e8:6a:64:e8:3f:5b` | eno1 (1 Gb/s) |
+| `orin-nano` (`192.168.1.116`) | `48:b0:2d:f7:a3:e6` | enP8p1s0 (1 Gb/s) |
+| `agx-orin` (`192.168.1.128`) | `48:b0:2d:78:aa:6a` | eno1 (1 Gb/s) |
+| `maynard-Z170N` (`192.168.1.103`)
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 04:04 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-21 04:43 PM EST.*
