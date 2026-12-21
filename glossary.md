@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 102 Terms · Updated: 2026-12-21 01:02 AM EST
+> **Auto-Compiled by Raphael** · 101 Terms · Updated: 2026-12-21 01:04 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -36,7 +36,6 @@
 | <a id="evt"></a>**EVT** | Engineering Validation Test — early hardware build phase to verify design feasibility | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name for a host, including the domain suffix (e.g., `appliance.homelab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that moves through discrete states based on inputs; here it governs the turn lifecycle. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table (`/etc/fstab`) — lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering and query logging. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | A binary file format for storing large language models, optimized for use with llama.cpp. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -56,7 +55,6 @@
 | <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA Jetson utility that locks CPU, GPU, and memory clocks at their maximum frequency for sustained peak performance. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="jinja2"></a>**Jinja2** | Python templating engine used by Ansible to interpolate variables inside YAML and shell strings. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="kanban"></a>**Kanban** | Visual workflow management board with columns representing task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference (stored attention keys/values) or the four-zone KV prompt prefix system. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., GPT, Qwen) that generates text based on prompts. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mesh-vpn"></a>**mesh VPN** | A peer-to-peer VPN network (here, Tailscale) where all nodes can reach each other directly without a central server. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="msata"></a>**mSATA** | A compact SATA form factor for SSD storage, used here as persistent disk on diskless Pis. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
@@ -72,8 +70,9 @@
 | <a id="overlayroot-chroot"></a>**`overlayroot-chroot`** | A command that enters the persistent base image layer of an overlayroot system, allowing writes that survive reboots. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="playbook"></a>**Playbook** | A YAML file in Ansible that defines a set of tasks to execute on target hosts | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol allowing computers to boot from the network instead of a local disk. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — fetching relevant documents at query time and injecting them into an LLM prompt so the model has current, grounded context. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs to the home screen, works offline, and uses a manifest for native-like behavior. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol allowing computers to boot from the network instead of a local disk. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — fetching relevant documents at query time and injecting them into an LLM prompt so the model has current, grounded context. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="raphael"></a>**Raphael** | The homelab's operator-facing web dashboard, served by `raphael-web.service` on port 8090 | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="rest-api"></a>**REST API** | Representational State Transfer Application Programming Interface — HTTP-based service interface | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed object stores. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
