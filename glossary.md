@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 112 Terms · Updated: 2026-12-22 03:54 PM EST
+> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 03:56 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -10,7 +10,7 @@
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox, commonly used in containers and minimal deployments. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="annotation"></a>**Annotation** | A timestamped event marker overlaid on dashboards for context | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool for configuration management and application deployment. Uses YAML-based playbooks to drive changes across multiple machines over SSH. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="api"></a>**API** | Application Programming Interface — HTTP endpoints the frontend calls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="api"></a>**API** | Application Programming Interface — HTTP endpoints the frontend calls. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured tree representation of source code, used for understanding code relationships beyond plain text. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="autossh"></a>**autossh** | Wrapper around SSH that auto-reconnects dropped tunnels | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -24,6 +24,7 @@
 | <a id="control-plane"></a>**Control Plane** | The management layer of a system — the node that orchestrates, configures, and monitors other nodes rather than performing primary workloads itself. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A fixed tuple of tools always injected into matched results to ensure the model can ground answers in real data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cosine-similarity"></a>**Cosine Similarity** | A measure (0 to 1) of how similar two vectors are by comparing their angle; higher = more relevant. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="css"></a>**CSS** | Cascading Style Sheets — styling language controlling visual appearance. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="cuda"></a>**CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM; the memory standard used here. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -46,6 +47,7 @@
 | <a id="git"></a>**Git** | A distributed version control system for tracking code changes | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI/ML inference workloads. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | Architecture where all nodes report to a central server (the hub) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing status and controls. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="hwmon"></a>**hwmon** | Hardware Monitor — Linux subsystem exposing sensor data via sysfs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="i-c"></a>**I²C** | Inter-Integrated Circuit — a low-speed serial bus for connecting sensors and chips | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -55,11 +57,11 @@
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — disk throughput metric | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="iptables"></a>**Iptables** | A user-space program to configure the Linux kernel's packet filtering rules (netfilter firewall). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="kanban"></a>**Kanban** | A visual workflow management method using boards and cards to track task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer models; also "KV prompt bridge" for structured prompt formatting | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="kv"></a>**KV** | Key-Value (cache) — GPU memory storing attention states for faster inference. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**LBU** | Alpine's `lbu` (lbu = local backup utility) — manages the diskless overlay archive | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | The HTTP server from llama.cpp that exposes an OpenAI-compatible API for running GGUF models. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="llm"></a>**LLM** | Large Language Model — an AI model trained on vast text data to generate, summarize, and reason about language (e.g., Qwen, GPT). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | Maximum Performance mode (mode 0) on Jetson devices — unlocks all CPU/GPU clocks. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="md5"></a>**MD5** | A (weaker) hash function used here only for generating deterministic point IDs, not for security. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="msata"></a>**mSATA** | A compact SSD form factor used for persistent storage on small boards | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -74,12 +76,11 @@
 | <a id="openrc"></a>**OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions, serving as an alternative to `systemd`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="overlayroot"></a>**overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, discarding changes at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating the manufacturing process at scale | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="pwa"></a>**PWA** | Progressive Web App — a web app installable to a device's home screen | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="pwa"></a>**PWA** | Progressive Web App — a website installable as a native app on mobile/desktop. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from a network interface instead of a local disk. The node downloads its OS image over the network at startup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="q4-k-m-ud-iq4-xs"></a>**Q4_K_M / UD-IQ4_XS** | Quantization schemes that compress model weights to reduce memory usage at some quality cost. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database optimized for storing and searching high-dimensional embeddings. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM's response is enriched by fetching relevant documents from a vector database before generating an answer. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="raphael"></a>**Raphael** | The homelab AI harness and its web control plane | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="rca"></a>**RCA** | Root Cause Analysis — the process of identifying the underlying cause of a failure. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata; the single source of truth for available tools. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="rest-api"></a>**REST API** | Representational State Transfer Application Programming Interface — HTTP-based service interface | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -106,7 +107,7 @@
 | <a id="tls"></a>**TLS** | Transport Layer Security — encrypts network traffic (successor to SSL) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a filesystem that lives in RAM. Data is lost on reboot, making it ideal for diskless nodes that need fast, ephemeral storage. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ttl"></a>**TTL** | Time To Live — not used here, but commonly relevant in networking | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="ttl"></a>**TTL** | Time To Live — how long a cached or reserved entry remains valid. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into synthesized audio output. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tty"></a>**TTY** | Teletypewriter — in modern contexts, a text-based terminal session. `!requiretty` allows sudo without an interactive terminal. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol that can cause instability on certain bridge chips | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
