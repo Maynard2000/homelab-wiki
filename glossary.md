@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 109 Terms · Updated: 2026-12-22 02:12 AM EST
+> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 02:14 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -16,7 +16,6 @@
 | <a id="asymmetric"></a>**Asymmetric** | Describing a system where components are intentionally different sizes/capabilities rather than uniform replicas. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="autossh"></a>**autossh** | A program that starts SSH connections and automatically restarts them if they drop. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface for PC boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="caddy"></a>**Caddy** | A web server acting as reverse proxy, handling TLS termination and routing for `maynard-homelab.dev`. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="capability-gate"></a>**Capability gate** | A decision function that evaluates whether a prompt is simple enough for Tier-0 or needs escalation. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and shipping code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="confirmation-flow"></a>**Confirmation flow** | A two-step safety pattern: the assistant proposes a mutating action, then waits for the user to confirm before executing. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -28,7 +27,7 @@
 | <a id="detected"></a>**Detected** | Machine-observed reality, refreshed by automated discovery; read-only | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—a physical RAM stick that plugs into a motherboard slot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, board info). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, RAM slots). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable hostnames (e.g., `raphael.home`) into IP addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="drift"></a>**Drift** | The difference between what the operator *declared* a machine should look like (`defined`) and what it *actually* looks like (`detected`). Zero drift means perfect alignment. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -44,16 +43,15 @@
 | <a id="future"></a>**Future** | Planned work items excluded from drift calculations — not yet implemented | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="gguf"></a>**GGUF** | A file format for storing quantized large language models, designed for use with llama.cpp. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a parallel processor originally for graphics, now widely used for AI inference and training. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="grafana"></a>**Grafana** | Open-source dashboarding platform used here to visualize telemetry from SQLite. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="hub-and-spoke"></a>**Hub-and-spoke** | A network topology where all agents (spokes) report to a central server (hub), simplifying collection and management. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing core status, commit hash, and state pills. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of declaring server configs, roles, and services in version-controlled files (like YAML) rather than configuring machines by hand. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="init"></a>**Init** | Initialization system — the first process started at boot that manages all other services. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | The capability gate's classification of what the user wants: pure reasoning, an available action, or a missing capability. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="kanban"></a>**Kanban** | A visual workflow management method using boards and cards to track work items through stages. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference, or the four-zone KV prompt prefix system. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless/alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages persistent configuration overlays on diskless Alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | *Large Language Model* — AI model (e.g., GPT, LLaMA) capable of reasoning, code generation, and text analysis. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="mac"></a>**MAC** | Media Access Control — unique hardware address used for DHCP reservation and PXE targeting. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, used to identify hardware vendors or device classes. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -78,6 +76,7 @@
 | <a id="ram"></a>**RAM** | Random Access Memory—volatile working memory the CPU uses during operation. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata; the authoritative list of all capabilities lab-runner exposes. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="reverse-proxy"></a>**Reverse proxy** | A server that sits in front of other services, routing incoming requests to the correct backend. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="rolling-average"></a>**Rolling average** | A statistical mean computed over a sliding time window (here, 30 seconds), smoothing out momentary spikes. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="router-url"></a>**ROUTER_URL** | The HTTP endpoint (OpenAI-compatible) for the lightweight 3B model used by both triage and the capability gate. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard. "S3-compatible" means any system that speaks the same HTTP API for storing and retrieving objects. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed file system designed for small files at scale. It provides an S3-compatible object store and is planned as a future role for this node. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -85,7 +84,6 @@
 | <a id="smb-smbd"></a>**SMB / smbd** | Server Message Block — a file-sharing protocol; `smbd` is the Samba daemon implementing it. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on Chip — all CPU, GPU, memory controller, and I/O integrated onto a single chip | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="sqlite"></a>**SQLite** | A self-contained, file-based relational database engine — chosen for zero-ops simplicity on a single-node collector. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="srcdoc"></a>**srcdoc** | An HTML `<iframe>` attribute that renders inline HTML content directly, used for live preview. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ssh"></a>**SSH** | Secure Shell — a cryptographic protocol for secure remote terminal access to a machine. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="stem-based-scoring"></a>**Stem-based scoring** | A fuzzy matching technique: tokens are truncated to 5 characters and scored against tool descriptions to find approximate matches when exact names aren't mentioned. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -97,13 +95,13 @@
 | <a id="telemetry"></a>**Telemetry** | Automated collection of runtime data (status, services, loaded models) from cluster nodes, used for dashboards and drift detection. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple protocol used during PXE boot to transfer boot files. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier-0"></a>**Tier-0** | The first processing layer; the initial gate that classifies and routes before any heavy model runs. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="tla"></a>**TLA** | Three-Line Algorithm or, in this context, Three-letter Acronym — shorthand identifiers for technologies. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand term formed from the initial letters of a phrase (e.g., RAM, CPU). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tls"></a>**TLS** | *Transport Layer Security* — Encrypts network traffic; here managed via Cloudflare DNS-01 wildcard certs. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a RAM-backed filesystem whose contents vanish on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that informs SSDs which blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time-To-Live — not directly used here, but relevant to DHCP lease durations in PXE provisioning. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — synthesizing human-like audio from written text using a model like Kokoro. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirk to avoid xHCI resets on the ASMedia bridge. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol that can cause instability on certain USB-to-SATA bridges; disabled here via kernel quirk. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | A quantization scheme (Ultra-Dense 4-bit Extra Small) that compresses model weights to ~4 bits per parameter | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="unified-memory"></a>**Unified memory** | Architecture (used in Jetson devices) where CPU and GPU share the same physical RAM pool, unlike discrete GPUs with separate VRAM. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="unit"></a>**Unit** | A systemd unit file (e.g., `raphael-web.service`) that declares how a service should run | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -112,4 +110,4 @@
 | <a id="venv"></a>**venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model loaded for routing so large models aren't wasted on triage. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3.x host controller standard. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
