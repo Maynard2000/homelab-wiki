@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 112 Terms · Updated: 2026-12-22 02:25 AM EST
+> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 02:27 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -14,8 +14,8 @@
 | <a id="asgi"></a>**ASGI** | Asynchronous Server Gateway Interface — Python standard for async web servers | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of code structure used to split source files at logical boundaries | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="asymmetric"></a>**Asymmetric** | Describing a system where components are intentionally different sizes/capabilities rather than uniform replicas. | [`01-architecture/overview`](/01-architecture/overview) |
-| <a id="autossh"></a>**autossh** | A program that starts SSH connections and automatically restarts them if they drop. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface for PC boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="autossh"></a>**autossh** | A program that starts an SSH connection and monitors it, restarting if it drops. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="caddy"></a>**Caddy** | A web server that also functions as a reverse proxy, handling HTTP routing. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="capability-gate"></a>**Capability gate** | A decision function that evaluates whether a prompt is simple enough for Tier-0 or needs escalation. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and shipping code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="confirmation-flow"></a>**Confirmation flow** | A two-step safety pattern: the assistant proposes a mutating action, then waits for the user to confirm before executing. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -33,13 +33,13 @@
 | <a id="drift"></a>**Drift** | The difference between what the operator *declared* a machine should look like (`defined`) and what it *actually* looks like (`detected`). Zero drift means perfect alignment. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — mathematical manipulation of audio signals | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="dvt"></a>**DVT** | *Design Validation Test* — Second phase confirming the design meets all specifications under realistic conditions. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS; used for UEFI boot on x86_64 systems. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS; used for UEFI boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="evt"></a>**EVT** | *Engineering Validation Test* — First hardware build phase to verify design feasibility and core functionality. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain address of a machine, e.g., `worker-01.lab.internal`, as opposed to a bare hostname. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — the `TurnState` lifecycle tracking each chat turn from plan through commit. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table — `/etc/fstab` declares which devices mount where at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ftl"></a>**FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering and query logging. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="ftl"></a>**FTL** | Fast Telephony Handlers — the core DNS engine inside Pi-hole that replaces dnsmasq. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | A file format for storing quantized large language models, designed for use with llama.cpp. Models can be split into multiple shards (e.g., `-00001-of-00002`). | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | A network topology where all agents (spokes) report to a central server (hub), simplifying collection and management. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
@@ -57,12 +57,11 @@
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages persistent configuration overlays on diskless Alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | *Large Language Model* — AI model (e.g., GPT, LLaMA) capable of reasoning, code generation, and text analysis. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="mac"></a>**MAC** | Media Access Control — unique hardware address used for DHCP reservation and PXE targeting. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, used to identify hardware vendors or device classes. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, used to identify device manufacturers or types. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | The highest power mode on Jetson AGX Orin, enabling all CPU cores and GPU at full clock speeds. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="msata"></a>**mSATA** | A compact form factor for SATA SSDs, used here as persistent USB-attached storage. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—measures memory bandwidth (not strictly MHz) | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that change system state (write files, create scaffolds). These require user confirmation before execution. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="netboot-xyz"></a>**netboot.xyz** | A PXE boot menu that lets you choose from many OS installers over the network. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="nfs"></a>**NFS** | Network File System — protocol for sharing files over a network | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="noatime"></a>**noatime** | A mount option disabling access-time updates, reducing write overhead. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="nofail"></a>**nofail** | A mount option meaning "don't panic if this device is missing at boot." | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -81,12 +80,11 @@
 | <a id="ram"></a>**RAM** | Random Access Memory — volatile working memory; capacity affects how many models/services a node can host | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="raphael"></a>**Raphael** | The homelab's custom web UI and RAG system — the operator's primary interface to the infrastructure | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata; the authoritative list of all capabilities lab-runner exposes. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="reverse-proxy"></a>**Reverse proxy** | A server that sits in front of other services, routing incoming requests to the correct backend. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="rolling-average"></a>**Rolling average** | A statistical mean computed over a sliding time window (here, 30 seconds), smoothing out momentary spikes. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="router-url"></a>**ROUTER_URL** | The HTTP endpoint (OpenAI-compatible) for the lightweight 3B model used by both triage and the capability gate. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard. "S3-compatible" means any system that speaks the same HTTP API for storing and retrieving objects. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed file system designed for small files at scale. It provides an S3-compatible object store and is planned as a future role for this node. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="sinkhole"></a>**Sinkhole** | A DNS technique where blocked domains resolve to a non-routable address, preventing ad/malware connections. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="sinkhole"></a>**Sinkhole** | A DNS technique that blocks requests to known ad/tracker domains by returning no answer. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="smb-smbd"></a>**SMB / smbd** | Server Message Block — a file-sharing protocol; `smbd` is the Samba daemon implementing it. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="srcdoc"></a>**srcdoc** | An HTML `<iframe>` attribute that renders inline HTML content directly, used for live preview. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -96,11 +94,11 @@
 | <a id="sudoers"></a>**Sudoers** | The configuration file(s) that define which users can run which commands as superuser. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The init system and service manager on most modern Linux distributions; manages unit files that define how services start and restart. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="systemd-unit"></a>**systemd unit** | A declarative service definition file (`.service`) managed by systemd. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="tailscale"></a>**Tailscale** | A mesh VPN service that creates private encrypted networks between devices. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="telemetry"></a>**Telemetry** | Automated collection of runtime data (status, services, loaded models) from cluster nodes, used for dashboards and drift detection. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple protocol used during PXE boot to transfer boot files. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple file transfer used during PXE boot to deliver boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier-0"></a>**Tier-0** | The first processing layer; the initial gate that classifies and routes before any heavy model runs. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand term formed from the initial letters of a phrase (e.g., RAM, CPU). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="tld"></a>**TLD** | Top-Level Domain — the suffix of a domain name (e.g., `.home`, `.dev`). | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tls"></a>**TLS** | *Transport Layer Security* — Encrypts network traffic; here managed via Cloudflare DNS-01 wildcard certs. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a RAM-backed filesystem whose contents vanish on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that informs SSDs which blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
