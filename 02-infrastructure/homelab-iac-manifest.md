@@ -28,65 +28,79 @@ The inventory is organized into Ansible groups mapping to node roles. Live addre
 | Sensory & RAG Hub | `orin-nano` | STT `:8001`, TTS `:8880`, RAG `:8002` |
 | Tier-1 Fast Tactician | `z170n` | `llama-server` `:8080` (14B Coder) |
 | Tier-2 Deep Strategist | `agx-orin` | `llama-server` `:8080` (32B) |
-| Edge / DNS / Gateway | `pihole` | Pi-hole, Caddy, Tailscale, PXE |
-| CI / Staging Sandbox | `sandbox-pi` (`192.168.1.99`) | `--check --diff` staging |
-| Standalone Appliance | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC |
+| Edge / DNS / Gateway | `pihole` (`192.168.1.2`) | Pi-hole, Caddy, Tailscale, PXE |
+| CI / Staging Sandbox | `sandbox` | `--check --diff` dry-run target |
+| Diskless PXE Workers | `appliance`, `worker-01` | Disposable Alpine Linux |
 
-### DNS & Ingress Ownership
+### DNS & Reverse-Proxy Ownership
 
-DNS and DHCP records are owned by **one pipeline only**: `inventory.ini` → `scripts/render_network_truth.py` → `playbooks/sync-network-truth.yml`. Never add `pihole-FTL --config dns.hosts` tasks to service playbooks. To add a subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run the sync playbook.
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add DNS host entries to service playbooks like `pihole.yml`.
 
 Caddy configuration is owned exclusively by `deploy-cloudflare-https.yml`, which manages `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers inside that playbook so downstream playbooks (e.g., `deploy-ee-kanban.yml`) remain idempotent.
 
-### Tailscale & Remote Access
+### Key dnsmasq Drop-ins
 
-`pihole` advertises the `192.168.1.0/24` subnet route via `tailscale set --advertise-routes=192.168.1.0/24`. Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. External clients connect via **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains through split-DNS on `pihole` directly to Caddy without traversing the internet.
+Deployed via `pihole.yml` to `/etc/dnsmasq.d/`:
 
-### Platform-Specific Notes
+- **`02-pxe.conf`** — PXE/TFTP boot for x86 BIOS/EFI and Raspberry Pi detection via MAC prefix matching.
+- **`05-raphael-dns.conf`** — Local split-DNS resolution for `raphael.home`.
 
-- **`sandbox-pi` (`192.168.1.99`):** ARM64 Raspberry Pi. Always verify container images support `linux/arm64`. Ensure `ansible_connection` is SSH (never `local`) before running playbooks.
-- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with `apk` + OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service` modules.
+### Remote Access
+
+External clients connect via **Cloudflare Tunnel + Cloudflare Access** (HTTPS TCP 443 through `cloudflared`). Local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy without traversing the internet. Tailscale advertises `192.168.1.0/24` for subnet routing.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Key Playbooks
+### Playbook Execution Order
 
 | Playbook | Target | Purpose |
 |:--|:--|:--|
-| `pihole.yml` | `pihole` | DNS, dnsmasq, PXE/TFTP, autossh |
-| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP from inventory |
+| `sync-network-truth.yml` | `pihole` | Sync DNS/DHCP/hosts from inventory |
+| `pihole.yml` | `pihole` | Pi-hole, dnsmasq, PXE, autossh |
 | `deploy-cloudflare-https.yml` | `pihole` | Caddyfile + Docker Compose |
-
-### Pi-hole Service Configuration
-
-`pihole.yml` installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`. It enables Pi-hole v6 loading of `/etc/dnsmasq.d` via `pihole-FTL --config misc.etc_dnsmasq_d true`, sets upstream DNS to `1.1.1.1` and `1.0.0.1`, and deploys custom dnsmasq drop-ins:
-
-- **`02-pxe.conf`:** DHCP matching for BIOS/EFI clients, Raspberry Pi MAC detection, TFTP root at `/opt/infra/pxe`, and `netboot.xyz` boot for x86 clients.
-- **`05-raphael-dns.conf`:** Local DNS resolution for `raphael.home`.
+| Service playbooks (per node) | Various | Model servers, STT/TTS, RAG |
 
 ### Port Map
 
 | Service | Port | Node |
 |:--|:--|:--|
 | Raphael Web UI | `:8090` | `ai-master` |
-| STT (Whisper) | `:8001` | `orin-nano` |
+| STT (faster-whisper) | `:8001` | `orin-nano` |
 | RAG API | `:8002` | `orin-nano` |
 | Qdrant Vector DB | `:6333` | `orin-nano` |
-| TTS (Kokoro) | `:8880` | `orin-nano` |
+| TTS (Kokoro-82M) | `:8880` | `orin-nano` |
 | LLM Inference | `:8080` | `z170n`, `agx-orin` |
 | Vision (on-demand) | `:8082` | `agx-orin` |
 | Pi-hole Web UI | `:8080`/`:8443` | `pihole` |
 | Caddy Reverse Proxy | `:80`/`:443` | `pihole` |
 
-### Health Monitoring
+### Systemd & Services
 
-The `cluster_health.py` tool runs concurrent health checks across all nodes (8-thread pool), reading from `inventory.json`. It monitors Tailscale status on `pihole` and sends push notifications if the subnet route `192.168.1.0/24` drops or `tailscaled` becomes unhealthy.
+- **`raphael-web`** — FastAPI/Uvicorn on `ai-master` (`:8090`).
+- **`raphael-stt`**, **`raphael-tts`**, **`raphael-rag`** — Systemd units on `orin-nano`.
+- **`llama-server`** — Systemd-managed on `z170n` and `agx-orin` with `q8_0` KV cache, 24,576 context.
+- **`autossh`** — Tunnels Raphael traffic from `pihole` to `ai-master:8090`.
+- **Caddy** — Runs in Docker with `network_mode: host` to avoid `userland-proxy` stalls for Tailscale clients.
 
-### Storage & State Rules
+### Guardrails
 
-Stateful databases (PostgreSQL for Immich, SQLite metadata) reside on dedicated persistent storage volumes—never inside disposable OS roots (`DIR-001`). Worker nodes boot via PXE/I
+- [VLAN](/glossary#vlan) toggle on Goalake switch: **OFF** always.
+- Caddy: `network_mode: host` mandatory.
+- DNS changes: only via `sync-network-truth.yml`.
+- Caddyfile changes: only via `deploy-cloudflare-https.yml`.
+- After Caddyfile edits: `docker restart caddy`, verify `docker ps` shows `Up` and `HTTP/2 200`.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 10:43 AM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Plain-English Definition |
+|:--|:--|
+| **IaC** | Infrastructure-as-Code — declaring servers, networks, and services in version-controlled files rather than manual setup. |
+| **STT** | Speech-to-Text — converting spoken audio into written text (handled by `faster-whisper`). |
+| **TTS** | Text-to-S
+
+---
+*Curated by Raphael from Git + RAG on 2026-12-22 11:21 AM EST.*
