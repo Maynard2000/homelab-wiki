@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 01:13 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `22/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 01:16 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `23/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -16,7 +16,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-21 05:14 PM EST |
+| Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-22 01:16 AM EST |
 | Master Hardware & Machine Inventory (Connected, Offline & Auto-Discovered) | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) | 2026-12-22 12:28 AM EST |
 | Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-21 05:35 PM EST |
 | Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-22 12:58 AM EST |
