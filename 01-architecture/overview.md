@@ -21,56 +21,71 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and port assignments are centralized in `config.py` within the `lab-runner` directory, with environment overrides loaded from a `.env` file. The key configuration variables are:
+All model paths, host addresses, and port assignments are centralized in `config.py` (with a `.env` file for secrets and overrides). Key variables:
 
-| Variable | Default Value | Purpose |
-|----------|---------------|---------|
+| Variable | Default | Purpose |
+|----------|---------|---------|
 | `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` GGUF | Tier-2 model path |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
-| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model ID |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M` GGUF | Tier-0 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
-| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval API |
 
-Infrastructure state is declared in `profile_infra.yaml`, which tracks each node's defined roles, services, and drift status. The file uses a three-state semantics model: **defined** (operator-authored intent), **detected** (machine-observed reality), and **future** (planned work excluded from drift calculations). All three GPU nodes currently show `drift: none`, meaning detected state matches defined intent.
+Infrastructure state is declared in `profile_infra.yaml`, which tracks each node's **defined** (operator intent), **detected** (machine-observed), and **future** (planned) roles and services. Drift is computed by comparing defined vs. detected states. The `inventory.json` file provides the authoritative IP-to-hostname mapping and hardware specs refreshed by discovery.
 
-The `inventory.json` file provides the authoritative node registry with hardware specs, IP addresses, OS details, and online status. The wiki planner (`_wiki_planner.py`) watches key files (`config.py`, `profile_infra.yaml`, `router_triage.py`) and triggers documentation updates when changes are detected.
+### Node Hardware Summary
+
+| Node | CPU | RAM | GPU |
+|------|-----|-----|-----|
+| `ai-master` (`192.168.1.20`) | i5-8500T | 15 GB | none |
+| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | i7-6700K | 15.1 GB | GTX 1080 Ti |
+| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin nvgpu |
+| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin nvgpu |
 
 ## Deployment & Wiring
 
-Each inference node runs `llama-server` as a systemd service. The port and service assignments are:
+### Ports & Services
 
-| Node | Service | Port | Unit |
-|------|---------|------|------|
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `maynard-Z170N-Gaming-5` | llama-server | 8080 | (inventory-defined) |
-| `orin-nano` | router | 8085 | (inventory-defined) |
+Each inference node runs `llama-server` as a systemd unit. The control plane on `ai-master` reaches them over the LAN:
 
-The `orin-nano` node additionally hosts auxiliary services: STT (speech-to-text) on port 8001, TTS (text-to-speech) on port 8880, and the mapper service on port 8003. A vision endpoint is planned on `agx-orin` port 8082 (future state).
+| Service | Host | Port | Unit |
+|---------|------|------|------|
+| llama-server (Tier-2) | `agx-orin` | 8080 | `llama-server.service` |
+| raphael-rag | `agx-orin` | 8002 | `raphael-rag.service` |
+| qdrant | `agx-orin` | 6333 | `qdrant.service` |
+| llama-server (Tier-1) | `maynard-Z170N-Gaming-5` | 8080 | `llama-server.service` |
+| Router (Tier-0) | `orin-nano` | 8085 | — |
+| STT | `orin-nano` | 8001 | — |
+| TTS | `orin-nano` | 8880 | — |
+| Mapper | `orin-nano` | 8003 | — |
 
-The control plane on `ai-master` communicates with all tiers via HTTP. The `ROUTER_URL` points to `orin-nano:8085` for triage dispatch, while `ORIN_LLM_URL` and `Z170N_LLM_URL` provide direct access to Tier-2 and Tier-1 inference respectively. SSH access uses a configurable `SSH_USER` and key path for remote management.
+All services on `agx-orin` are declared `enabled` in `profile_infra.yaml` and confirmed `running` in detected state. The Tier-1 node (`maynard-Z170N-Gaming-5`) runs bare-metal (no Docker), while `agx-orin` and `orin-nano` both have Docker available.
 
-The `profile_infra.yaml` references an `iac_repo` at `~/homelab-iac` with an `inventory_source` at `~/homelab-iac/inventory.json`, indicating that infrastructure-as-code playbooks and Ansible inventories drive deployment. The wiki planner watches for changes to `profile_user.yaml`, `README.md`, and `config.py` to keep documentation synchronized with live state.
+### Systemd & Playbooks
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+Each `llama-server` instance is managed by a dedicated systemd unit. The model loaded is verified via the `loaded_models` field in `profile_infra.yaml`:
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video Random-Access Memory — dedicated memory on a GPU. Limited capacity makes it the primary constraint for model size. |
-| **GGUF** | A file format for storing quantized large language models, used by llama.cpp and llama-server. |
-| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt context before inference. |
-| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
-| **Triage** | Quickly classifying an incoming request to decide which tier or service should handle it. |
-| **Drift** | The difference between defined (intended) infrastructure state and detected (actual) state. Zero drift means the system matches its specification. |
-| **Control Plane** | The orchestration layer that routes requests, gates capabilities, and manages context budgets — here, `lab-runner` on `ai-master`. |
-| **Unified Memory** | A shared memory pool used by NVIDIA Jetson devices where CPU and GPU access the same RAM, unlike discrete GPUs with separate VRAM. |
-| **Systemd** | The init system and service manager on most Linux distributions; each inference service runs as a systemd unit for automatic startup and restart. |
-| **IaC** | Infrastructure as Code — declaring server configuration in version-controlled files (YAML, JSON) rather than manual setup. |
-| **IQ4_XS** | A quantization scheme (importance-matrix 4-bit extra-small) that compresses model weights to reduce memory usage with minimal quality loss. |
-| **Q4_K_M** | A 4-bit K-quantization medium variant — a common GGUF quantization balancing size and quality. |
+- `agx-orin` → `:8080` → `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
+- `maynard-Z170N-Gaming-5` → `:8080` → `qwen2.5-coder-7b`
+
+The `lab-runner` control plane on `ai-master` uses `config.py` environment variables to resolve endpoints at runtime. The `.env` file allows per-deployment overrides without touching code. SSH access between nodes uses a shared key (`SSH_KEY_PATH`) and the `SSH_USER` variable (defaults to the current user or `ubuntu`).
+
+### Request Flow
+
+1. A prompt arrives at the control plane on `ai-master`.
+2. `capability_gate.py` evaluates whether Tier-0 can handle it alone.
+3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
+4. `history_budget.py` allocates context window space so the selected tier doesn't overflow its VRAM.
+5. The RAG pipeline (`raphael-rag` → Qdrant) injects relevant documents before inference.
+6. The response streams back through the control plane to the caller.
+
+### Drift Detection
+
+`profile_infra.yaml` maintains a three-state model per node: **defined** (what the operator wants), **detected** (what's actually running), and **future** (planned additions like vision-inference on `agx-orin`). Drift is `none` when defined matches detected. This lets the operator spot misconfigurations without manual diffing.
+
+## Learning Corner
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:56 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 09:33 AM EST.*
