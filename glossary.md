@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-22 07:16 AM EST
+> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-22 07:19 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -26,10 +26,10 @@
 | <a id="cosine-similarity"></a>**Cosine similarity** | A measure of vector similarity (0–1) based on the angle between two vectors; used to rank retrieved chunks by relevance | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate SDRAM — current mainstream memory standard | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — the network protocol that assigns IP addresses to devices automatically when they join a network. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — the network protocol that assigns IP addresses to devices automatically when they join a network. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module — the physical RAM stick form factor used in desktop/server motherboards | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by BIOS/UEFI | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dns-01"></a>**DNS-01** | DNS-based challenge method for issuing wildcard TLS certificates | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="drift"></a>**Drift** | The difference between defined intent (what the operator wants) and detected reality (what the machine is actually doing). Zero drift means perfect alignment. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
