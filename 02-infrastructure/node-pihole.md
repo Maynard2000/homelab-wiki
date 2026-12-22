@@ -51,18 +51,14 @@ pihole-FTL --config misc.etc_dnsmasq_d true
 
 ### dnsmasq Drop-in Files
 
-Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
+Two drop-in configs are deployed to `/etc/dnsmasq.d/`:
 
-**`02-pxe.conf`** — PXE boot configuration:
+| File | Purpose |
+|------|---------|
+| `02-pxe.conf` | PXE boot server (TFTP, DHCP matching) |
+| `05-raphael-dns.conf` | Explicit DNS for `raphael.home` |
 
-- Matches BIOS (`option:client-arch,0`) and EFI x86-64 (`option:client-arch,7/9`) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`).
-- Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2`, excluding Raspberry Pi devices.
-
-**`05-raphael-dns.conf`** — Explicit DNS override:
-
-- Pins `raphael.home` to `192.168.1.2`.
+**PXE config (`02-pxe.conf`)** enables TFTP from `/opt/infra/pxe` and matches client architectures (BIOS, EFI x86_64) to serve `netboot.xyz.kpxe` or `netboot.xyz.efi`. Raspberry Pi MAC addresses are matched separately for Pi-specific boot handling.
 
 ### Installed Packages
 
@@ -70,7 +66,10 @@ The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `ta
 
 ### Directory Structure
 
-The playbook ensures `/opt/infra` exists with subdirectories for Caddy (`/opt/infra/caddy`, `/opt/infra/caddy/data`), owned by user `maynard`.
+Key paths under `/opt/infra/` (owned by user `maynard`):
+
+- `/opt/infra/caddy/` — Caddy config and data
+- `/opt/infra/pxe/` — TFTP root for PXE boot files
 
 ## 3. Deployment & Wiring
 
@@ -80,42 +79,44 @@ The playbook ensures `/opt/infra` exists with subdirectories for Caddy (`/opt/in
 |---------|------|------|-------|
 | pihole-FTL | 53 | `pihole-FTL.service` | enabled/running |
 | caddy | 80 | `caddy.service` | enabled/running |
-| autossh tunnel | 8090 | (user-level) | active |
 
-### Ansible Playbook (`pihole.yml`)
+### Ansible Playbook
 
-The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key task sequence:
+The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
 
-1. **Install packages** — apt with cache refresh.
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Set upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
-5. **Ensure directory structure** — creates `/opt/infra` tree owned by `maynard`.
+1. **Install packages** — apt with cache refresh
+2. **Enable dnsmasq.d loading** — Pi-hole v6 CLI config
+3. **Set upstream DNS** — via `pihole-FTL --config dns.upstreams`
+4. **Deploy dnsmasq drop-ins** — copies config files, notifies handler to restart `pihole-FTL`
+5. **Create directory structure** — `/opt/infra` tree with correct ownership
+6. **Configure autossh tunnels** — persistent tunnel to `ai-master` on port 8090
 
 ### Autossh Tunnel
 
-A tunnel named `raphael-tunnel` forwards port 8090 to the Raphael web runner on `ai-master`, using user `maynard`.
+A tunnel named `raphael-tunnel` forwards port 8090 to the Raphael web runner on `ai-master`, using user `maynard`. This provides access to the AI/RAG interface through the pihole node's network position.
 
-### Profile Registration
+### Drift Status
 
-In `profile_infra.yaml`, the node is registered with roles `dns-sinkhole`, `reverse-proxy`, and `pxe-boot-server`. No future roles are planned. Both defined and detected services match — no drift.
+All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are defined, detected, and running. No future roles are planned. Drift: **none**.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **DNS** | Domain Name System — translates human-readable domain names into IP addresses. |
-| **PXE** | Preboot Execution Environment — allows machines to boot from the network instead of local storage. |
-| **FTL** | Fast Telephony Handlers — the core DNS engine inside Pi-hole that replaces dnsmasq. |
-| **dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used during PXE boot to deliver boot images. |
-| **Caddy** | A web server that also functions as a reverse proxy, handling HTTP routing. |
-| **autossh** | A program that starts an SSH connection and monitors it, restarting if it drops. |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; used for UEFI boot. |
-| **TLD** | Top-Level Domain — the suffix of a domain name (e.g., `.home`, `.dev`). |
-| **Drift** | Discrepancy between defined (intended) state and detected (actual) state of a node. |
-| **Sinkhole** | A DNS technique that blocks requests to known ad/tracker domains by returning no answer. |
-| **MAC prefix** | The first half of a MAC address, used to identify device manufacturers or types. |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **FTL** | Faster Than Light — Pi-hole's core DNS engine daemon |
+| **PXE** | Preboot Execution Environment — booting machines over the network |
+| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IPs to network clients |
+| **dnsmasq** | Lightweight DNS/DHCP server; Pi-hole embeds it internally |
+| **Caddy** | Web server acting as reverse proxy, routing HTTP to services |
+| **autossh** | Auto-restarting SSH tunnel tool for persistent port forwarding |
+| **FQDN** | Fully Qualified Domain Name — complete domain like `wiki.home` |
+| **drift** | Mismatch between defined (intended) and detected (actual) state |
+| **sinkhole** | Blocking DNS queries by returning no answer (ad-blocking) |
+| **Tailscale** | WireGuard-based mesh VPN for private networking between nodes |
+| **EFI** | Extensible Firmware Interface — modern boot firmware replacing BIOS |
+| **RAG** | Retrieval-Augmented Generation — AI pattern using document retrieval |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 02:25 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 03:04 AM EST.*
