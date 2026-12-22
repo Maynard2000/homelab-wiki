@@ -21,66 +21,65 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Control Plane** | `ai-master` (`192.168.1.102`) | Raphael control plane (`raphael-web`), Ansible controller |
 | **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router, STT/TTS, Qdrant, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
-| **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror |
-| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Network-wide DNS sinkhole |
-| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
-| **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance role |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Testing & experimentation |
-| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose worker node |
+| **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
+| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Network-wide DNS sinkhole and ad blocking |
+| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Supporting infrastructure services |
+| **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / disposable testing |
+| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
 
 ### Hardware Specs (Probed)
 
-| Hostname | CPU | RAM / Storage | GPU |
+| Hostname (`IP`) | CPU / Arch | RAM | GPU / Accelerator |
 |:---|:---|:---|:---|
-| `ai-master` | i5-8500T, 6c, x86_64 | 16 GB DDR4 / 238 GB NVMe | Intel UHD 630 (iGPU) |
-| `orin-nano` | Cortex-A78AE, 8c, aarch64 | 466 GB NVMe | Orin nvgpu |
-| `agx-orin` | Cortex-A78AE, 12c, aarch64 | 119 GB NVMe + 59 GB eMMC | Orin nvgpu |
-| `maynard-Z170N` | i7-6700K, 8c, x86_64 | 16 GB DDR4 / 2 TB NVMe + 3×1.8 TB HDD | GTX 1080 Ti 11 GB |
-| `pihole` | Cortex-A72, 4c, aarch64 | 30 GB eMMC | — |
-| `appliance` | 4c, aarch64 (Pi 4B) | — | — |
-| `infra-pi-01` | 4c, aarch64 (Pi 4B) | — | — |
-| `sandbox` | Cortex-A72, 4c, aarch64 | 7.4 GB eMMC | — |
-| `worker-01` | 4c, aarch64 (Pi 4B) | — | — |
+| `ai-master` (`192.168.1.102`) | i5-8500T 6C x86_64 | 16 GB DDR4 | Intel UHD 630 (iGPU) |
+| `maynard-Z170N-Gaming-5` (`192.168.1.103`) | i7-6700K 8C x86_64 | 16 GB DDR4 | GTX 1080 Ti 11 GB |
+| `orin-nano` (`192.168.1.116`) | Cortex-A78AE 8C aarch64 | — | Orin nvgpu |
+| `agx-orin` (`192.168.1.128`) | Cortex-A78AE 12C aarch64 | — | Orin nvgpu |
+| `pihole` (`192.168.1.2`) | Cortex-A72 4C aarch64 | — | — |
+| `appliance` (`192.168.1.167`) | 4C aarch64 (Pi 4B) | — | — |
+| `infra-pi-01` (`192.168.1.110`) | 4C aarch64 (Pi 4B) | — | — |
+| `sandbox` (`192.168.1.99`) | Cortex-A72 4C aarch64 | — | — |
+| `worker-01` (`192.168.1.196`) | 4C aarch64 (Pi 4B) | — | — |
 
-### Services & Ports (Defined in `profile_infra.yaml`)
+### Storage Highlights
+
+| Hostname | Primary Storage | Secondary |
+|:---|:---|:---|
+| `ai-master` | 238.5 GB NVMe (Lenovo) | — |
+| `maynard-Z170N-Gaming-5` | 1.8 TB NVMe (Samsung 970 EVO+) | 3× 1.8 TB SATA HDD, 112 GB SATA SSD |
+| `orin-nano` | 465.8 GB NVMe (Flexxon) | — |
+| `agx-orin` | 119.2 GB NVMe (Fanxiang S501) | 59.3 GB eMMC |
+
+### Services & Ports (from `profile_infra.yaml`)
 
 | Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
 | `agx-orin` | `llama-server` | 8080 | `llama-server.service` |
 | `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
 | `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
-| `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
+| `maynard-Z170N-Gaming-5` | `llama-server` | 8080 | `llama-server.service` |
 
-`agx-orin` runs model `Qwen4-35B-A3B-UD-IQ4_XS` (split GGUF, 2 shards). `maynard-Z170N` runs `qwen2.5-coder-7b`. Both report **drift: none** — defined and detected states are in sync.
-
-### Ansible Groups (`inventory.ini`)
-
-| Group | Members | Notes |
-|:---|:---|:---|
-| `[control]` | `ai-master` | `ansible_connection=local` |
-| `[infra]` | `pihole`, `infra-pi-01` | DNS & infra services |
-| `[appliances]` | `appliance`, `sandbox` | Dedicated-purpose Pi nodes |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated workloads |
-| `[workers]` | `worker-01` | General-purpose |
-
-All hosts use `ansible_user=maynard` with SSH key authentication. `z170n` and `thinkpad-p53` have `wol=true` (Wake-on-LAN enabled).
+Loaded models: `agx-orin` runs **Qwen4-35B-A3B-UD-IQ4_XS** (GGUF, 2-shard); `maynard-Z170N-Gaming-5` runs **qwen2.5-coder-7b**.
 
 ## Deployment & Wiring
 
-### Discovery & Probing Pipeline
+### Ansible Inventory Groups (`inventory.ini`)
 
-1. **`discover_nodes`** populates `inventory.json` with live addresses, MACs, and specs.
-2. **`hardware_inventory.py`** iterates nodes from `inventory.json`, probes each via SSH, and writes per-host YAML (e.g., `agx-orin.yaml`) with CPU lines, block devices, NIC state, PCI devices, and a `probed_utc` timestamp.
-3. **`telemetry_payload.py`** reads the YAML files and `inventory.json` to build the dashboard payload: per-node role badges, hardware/service status, headline metrics, resource bars, and specs.
-
-### IP Addressing
-
-IPs are assigned via DHCP and resolved dynamically. The `profile_infra.yaml` variable references (`${INVENTORY.<host>.ip}`) ensure a single update point. Current live addresses from probed YAML files:
-
-| Hostname | IP | MAC |
+| Group | Hosts | Notes |
 |:---|:---|:---|
-| `ai-master` | `192.168.1.102` | `e8:6a:64:e8:3f:5b` |
-| `orin-nano` | `192.168.1.116` | `48:b0:2d:f
+| `[control]` | `ai-master` | `ansible_connection=local` |
+| `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
+| `[appliances]` | `appliance`, `sandbox` | Dedicated-purpose Pi nodes |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated workloads |
+| `[workers]` | `worker-01` | General-purpose worker |
+
+All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN (`wol=true`) is enabled on `z170n` and `thinkpad-p53`.
+
+### Discovery & Telemetry Pipeline
+
+1. **`discover_nodes`** — Populates `inventory.json` with live addresses, MACs, and specs.
+2. **`hardware_inventory
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 01:23 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 02:02 AM EST.*
