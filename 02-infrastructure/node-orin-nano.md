@@ -45,43 +45,46 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-| Port | Model |
-|---|---|
-| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
+The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage decisions at the edge.
 
 ### Key Software Stack
 
-The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+The STT sidecar uses `faster-whisper` with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
 
-The TTS sidecar uses **Kokoro-82M** via `kokoro-onnx` with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) written to `raphael_dsp.json`. The ONNX model and voice bundle are pre-staged and copied from the control node.
-
-The RAG stack uses **Qdrant** as the vector database with local storage at `/opt/raphael-rag/qdrant_storage` and a cache directory at `/opt/raphael-rag/cache`.
+The TTS sidecar uses `kokoro-onnx` with the Kokoro-82M ONNX model and a custom DSP parameter set (`raphael_dsp.json`) containing tuned pitch, pre-emphasis, and reverb tap values for the Great Sage voice profile.
 
 ## Deployment & Wiring
 
-### Directory Layout
-
-All application code lives under `/opt/raphael-multimodal` with subdirectories for STT, TTS, and Kokoro models. The RAG stack uses `/opt/raphael-rag`. A dedicated Python virtual environment at `/opt/raphael-multimodal/venv` isolates all dependencies.
-
-### System Dependencies
-
-Installed via Ansible: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`. Python packages include `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, and `numpy`.
-
 ### Ansible Playbooks
 
-Two primary playbooks target orin-nano:
+Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG, Qdrant). Creates directory structure, venv, installs dependencies, copies Kokoro models, writes DSP config, and deploys the STT server script.
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on port 8003.
+**`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack:
 
-Both playbooks target `hosts: orin-nano` with `become: true` for privileged operations.
+- Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`)
+- Creates directory structure under `/opt/raphael-multimodal` (STT, TTS) and `/opt/raphael-rag` (Qdrant storage, cache)
+- Builds an isolated Python venv with `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and FastAPI
+- Copies pre-staged Kokoro-82M [ONNX](/glossary#onnx) model and voices bundle from ai-master
+- Writes [DSP](/glossary#dsp) parameters and [FastAPI](/06-learning/how-rag-works) server scripts for both [STT](/glossary#stt) and [TTS](/glossary#tts)
 
-### Port Map Summary
+**`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (port 8003).
+
+### Directory Layout
+
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT & TTS root |
+| `/opt/raphael-multimodal/stt/` | Whisper STT server |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro TTS + models |
+| `/opt/raphael-rag/` | RAG API root |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+
+### Port Map
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
-| 6333 | Qdrant HTTP API | HTTP |
+| 6333 | Qdrant | HTTP |
 | 8001 | STT (Whisper) | HTTP |
 | 8002 | RAG API | HTTP |
 | 8003 | Mapper | HTTP |
@@ -89,30 +92,29 @@ Both playbooks target `hosts: orin-nano` with `become: true` for privileged oper
 | 8085 | Router (LLM) | HTTP |
 | 8880 | TTS (Kokoro) | HTTP |
 
-### Drift Status
-
-Defined state: **active**. Detected state: **active**. [Drift](/glossary#drift): **none**. All eight services are confirmed running and match their declared intent.
+All services run as systemd units under the `maynard` user context, with `become: true` for privileged operations during deployment.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, improving factual accuracy. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination. |
 | **STT** | Speech-to-Text — converting audio input into written text using models like Whisper. |
 | **TTS** | Text-to-Speech — synthesizing human-like audio from written text using models like Kokoro. |
-| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other machines can mount them remotely. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `orin-nano.home.lan`) that uniquely identifies a host. |
-| **aarch64** | The 64-bit ARM instruction set architecture, used by Jetson devices and many modern ARM servers. |
+| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other machines can mount them. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `orin-nano.local`). |
+| **aarch64** | The 64-bit ARM instruction set architecture, used by Jetson devices and Apple Silicon. |
 | **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, used here for AI inference acceleration. |
-| **systemd** | The init system and service manager on modern Linux; controls which services start at boot and monitors their health. |
-| **Docker** | A containerization platform that packages applications with their dependencies into portable, isolated containers. |
-| **SSH** | Secure Shell — an encrypted protocol for remote terminal access to a machine over a network. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing trained machine learning models, enabling cross-platform inference. |
-| **DSP** | Digital Signal Processing — mathematical manipulation of audio signals (pitch, reverb, emphasis) to shape output quality. |
-| **Drift** | The difference between declared intent (defined state) and observed reality (detected state); zero drift means the system matches its configuration perfectly. |
-| **Tier-0** | The fastest, lowest-latency layer of the inference pipeline — handles quick routing and sensory tasks before escalating to heavier compute. |
-| **Qdrant** | An open-source vector database optimized for storing and searching high-dimensional embeddings used in RAG pipelines. |
+| **systemd** | The init system and service manager on modern Linux; controls how daemons start, stop, and restart. |
+| **Docker** | A platform for running applications in isolated containers, portable across architectures. |
+| **SSH** | Secure Shell — encrypted remote terminal access to a machine. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis) to shape voice output. |
+| **Qdrant** | An open-source vector database optimized for fast similarity search over embeddings. |
+| **Drift** | The difference between defined (intended) state and detected (actual) state; zero drift means perfect alignment. |
+| **Tier-0** | The fastest, lowest-latency layer of the Raphael pipeline — handles routing and sensory I/O before heavier tiers engage. |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference. |
 | **Ansible** | An automation tool that uses YAML playbooks to configure and deploy software across remote machines over SSH. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 04:05 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 04:42 PM EST.*
