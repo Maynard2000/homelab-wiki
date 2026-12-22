@@ -21,75 +21,57 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `config.py` within the `lab-runner` directory, with environment-specific overrides loaded from a `.env` file via `python-dotenv`.
+All model paths, host addresses, and service URLs are centralized in `config.py` within the `lab-runner` directory, with environment overrides loaded from a `.env` file. Key configuration variables:
 
-### Model Identifiers
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-…gguf` | Tier-2 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-| Tier | Config Variable | Model Path / ID |
-|------|----------------|-----------------|
-| Tier-0 | `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| Tier-1 | `Z170N_MODEL` | `qwen2.5-coder-7b` |
-| Tier-2 | `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined** roles, services, and hardware specs alongside **detected** (machine-observed) state. Drift is tracked as the delta between defined and detected — currently all three GPU nodes report `drift: none`.
 
-### Service Endpoints
-
-| Service | Host | Port | URL Pattern |
-|---------|------|------|-------------|
-| Tier-0 Router | `orin-nano` | 8085 | `http://orin-nano.home:8085/v1` |
-| Tier-1 LLM | `z170n` | 8080 | `http://z170n.home` |
-| Tier-2 LLM | `agx-orin` | 8080 | `http://agx-orin.home:8080/v1` |
-| RAG API | `agx-orin` | 8002 | `http://agx-orin.home:8002` |
-| Qdrant DB | `agx-orin` | 6333 | (internal) |
-| Vision | `agx-orin` | 8082 | `http://agx-orin.home:8082/v1/chat/completions` |
-| STT | `orin-nano` | 8001 | `http://orin-nano.home:8001/v1/audio/transcriptions` |
-| TTS | `orin-nano` | 8880 | `http://orin-nano.home:8880/v1/audio/speech` |
-| Mapper | `orin-nano` | 8003 | `http://orin-nano.home:8003` |
-
-The `config.py` also supports an `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects) for dynamically adding inference backends without code changes.
-
-### Infrastructure Profile
-
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined** state (operator intent), **detected** state (machine-observed reality), and **future** state (planned work). Drift is calculated by comparing defined vs. detected. All three GPU nodes currently show `drift: none`, meaning the running services match the declared intent exactly.
+Additional services on `orin-nano` include speech-to-text (port 8001), text-to-speech (port 8880), and a mapper service (port 8003). The `ai-master` node also hosts a PXE HTTP service on port 8081 for network boot provisioning.
 
 ## Deployment & Wiring
 
-### Systemd Services
+Each inference node runs `llama-server` as a systemd unit. The service topology:
 
-Each GPU node runs `llama-server` as a systemd unit:
+| Node | Service | Port | Unit |
+|------|---------|------|------|
+| `agx-orin` | llama-server | 8080 | `llama-server.service` |
+| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` | qdrant | 6333 | `qdrant.service` |
+| `maynard-Z170N-Gaming-5` | llama-server | 8080 | (inventory-defined) |
+| `orin-nano` | router | 8085 | (inventory-defined) |
 
-| Node | Unit Name | Port | Status |
-|------|-----------|------|--------|
-| `agx-orin` | `llama-server.service` | 8080 | enabled, running |
-| `maynard-Z170N-Gaming-5` | `llama-server.service` | 8080 | enabled, running |
-| `orin-nano` | (router on 8085) | 8085 | enabled |
+All three GPU nodes run Ubuntu (22.04.5 LTS for the Jetsons, 26.04.1 LTS for the Z170N) with systemd init. The `ai-master` control plane runs Ubuntu 26.04.1 LTS with Docker available for containerized tooling.
 
-On `agx-orin`, two additional systemd services support the RAG pipeline:
+The `lab-runner` wiki planner (`_wiki_planner.py`) tracks file watchers that trigger documentation regeneration when source files change — watching `config.py`, `router_triage.py`, `profile_infra.yaml`, and `profile_user.yaml` among others. This ensures wiki pages stay synchronized with live infrastructure state.
 
-- `qdrant.service` — vector database on port 6333
-- `raphael-rag.service` — retrieval API on port 8002
+Node discovery and inventory are managed through `inventory.json`, updated via automated probing (`live_util_probe.py`), which reports GPU utilization, CPU load, and service health. The `profile_infra.yaml` references this inventory via `${INVENTORY.*}` variable interpolation, keeping hardware specs and endpoints in a single source of truth.
 
-### Network Topology
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-All nodes communicate over the `192.168.1.0/24` LAN. The control plane (`ai-master`) reaches each tier via hostname resolution (`.home` domain). SSH access uses a configured key path (`SSH_KEY_PATH`) and user (`SSH_USER`, defaults to current user or `ubuntu`).
-
-### Playbooks & Automation
-
-The `lab-runner` toolset includes `_wiki_planner.py`, which defines watch groups for automated documentation updates. Key watch configurations:
-
-- **Architecture overview** watches `profile_user.yaml`, `README.md`, `config.py`
-- **RAG & triage** watches `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`
-- **Inference servers** watches `router_triage.py`, `config.py`, `profile_infra.yaml`
-
-The `inventory.json` (updated `2026-12-21`) serves as the single source of truth for node metadata — IP addresses, hardware specs, OS versions, Docker availability, and online/offline status. The `profile_infra.yaml` references this inventory via `${INVENTORY.<hostname>.<field>` variable interpolation.
-
-### Hardware Summary
-
-| Node | Hardware | RAM | GPU |
-|------|----------|-----|-----|
-| `ai-master` (`192.168.1.20`) | Intel i5-8500T | 15 GB | none |
-| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | Intel i7-6700K | 15.1 GB | GTX 1080 Ti |
-| `orin-nano` (`192.168.1.41`) | Jetson Orin NX | 15.3 GB | Orin (nvgpu) |
-| `agx-orin` (`192.168.1.42`) | Jetson AGX Orin | 30 GB | Orin (nvgpu
+| Term | Definition |
+|------|------------|
+| **VRAM** | Video Random-Access Memory — dedicated GPU memory. On Jetson boards, CPU and GPU share unified memory. |
+| **AGX Orin** | NVIDIA Jetson AGX Orin — a developer kit with 30 GB unified memory and an Ampere-generation GPU, used here as the Tier-2 deep strategist. |
+| **Orin NX** | NVIDIA Jetson Orin NX — a smaller form-factor module (~15 GB RAM) used for Tier-0 triage and auxiliary services. |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient CPU/GPU inference. |
+| **Q4_K_M / UD-IQ4_XS** | Quantization schemes — 4-bit weight compression variants that reduce VRAM usage at minimal quality cost. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into a prompt for better context. |
+| **Qdrant** | An open-source vector database used for storing and querying embeddings for the RAG pipeline. |
+| **llama-server** | The HTTP server from llama.cpp that exposes an OpenAI-compatible API for running GGUF models. |
+| **Control plane** | The orchestration layer (`lab-runner` on `ai-master`) that routes, gates, and budgets requests across tiers. |
+| **Drift** | The difference between *defined* intent (in YAML) and *detected* reality (from probing). Zero drift = no config divergence. |
+| **PXE** | Preboot Execution Environment — network boot protocol; `ai-master` serves boot images on port 8081. |
+| **Capability gating** | A decision step that evaluates whether a prompt is simple enough for Tier-0 or needs escalation to Tier-1/2. |
+| **History budget** | Context window management — allocating token limits across conversation history so large models don't overflow. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 03:21 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 04:02 AM EST.*
