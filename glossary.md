@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 122 Terms · Updated: 2026-12-22 11:30 AM EST
+> **Auto-Compiled by Raphael** · 123 Terms · Updated: 2026-12-22 11:32 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -12,16 +12,17 @@
 | <a id="ansible"></a>**Ansible** | An agentless automation tool that uses YAML playbooks to configure and manage remote machines over SSH. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="api-glossary-api"></a>**[API](/glossary#api)** | Application Programming Interface; the HTTP endpoints the frontend calls. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apkovl"></a>**APKOVl** | Alpine Package Keep Over — overlay archive persisting config across PXE boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of work into small, individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="autossh"></a>**autossh** | Wrapper around SSH that auto-reconnects dropped tunnels | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running AI models directly on hardware without containerization overhead | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
+| <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models by Beijing Academy of AI; `bge-small-en-v1.5` produces 384-dim vectors | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="capability-gate-glossary-capability-gate"></a>**[Capability Gate](/glossary#capability-gate)** | The logic that classifies user intent and determines which tools (if any) are available. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review/scouting workflows | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control Plane** | The management layer responsible for orchestrating and coordinating other nodes, as opposed to running workloads directly. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | Tools always injected to ensure answers are grounded in real data | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="cosine-similarity"></a>**Cosine Similarity** | A measure of similarity between two vectors (0 to 1) based on the angle between them | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="cosine-similarity"></a>**Cosine similarity** | A measure of vector similarity (0–1) based on the angle between two vectors; used to rank search results | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="css-glossary-css"></a>**[CSS](/glossary#css)** | Cascading Style Sheets; the styling language driving visual themes. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="cuda"></a>**CUDA** | NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate SDRAM; current mainstream memory standard | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -41,7 +42,7 @@
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastapi"></a>**FastAPI** | A modern Python web framework used to expose the RAG server's HTTP endpoints | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastapi-06-learning-how-rag-works"></a>**[FastAPI](/06-learning/how-rag-works)** | A Python web framework used for the backend server. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without GPU overhead | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without heavy dependencies | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name that uniquely identifies a node on the network (e.g., `worker-01.lab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="fsm"></a>**FSM** | Finite State Machine; the turn lifecycle managed in `harness_fsm.py`. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -61,6 +62,7 @@
 | <a id="llm"></a>**LLM** | Large Language Model — an AI model trained on text data for generation and reasoning tasks. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mac-prefix"></a>**MAC prefix** | First half of a MAC address identifying hardware manufacturer | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | Maximum Performance power mode on Jetson devices (`nvpmodel -m 0`) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="md5"></a>**MD5** | A 128-bit hash function; used here only for generating deterministic point IDs (not for security) | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="msata"></a>**mSATA** | Mini-SATA SSD form factor used for persistent storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—measures memory bandwidth speed | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | Set of tools that modify state (write, delete, deploy) — require confirmation | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -76,7 +78,7 @@
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from a network interface instead of a local disk. The node downloads its OS image over the network. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="pxe-glossary-pxe"></a>**[PXE](/glossary#pxe)** | Preboot Execution Environment; network booting protocol used by the netboot wizard. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="qdrant"></a>**Qdrant** | An open-source vector database optimized for similarity search on high-dimensional vectors | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="qdrant"></a>**Qdrant** | An open-source vector similarity search engine used for RAG retrieval | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="quantized-q4-k-m"></a>**Quantized (Q4_K_M)** | A model compressed to ~4-bit precision to reduce memory and speed inference, with minimal quality loss | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that retrieves relevant documents at query time and injects them into an LLM prompt for grounded answers | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="rag-06-learning-how-rag-works"></a>**[RAG](/06-learning/how-rag-works)** | Retrieval-Augmented Generation; injecting external knowledge into LLM prompts. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
@@ -86,8 +88,8 @@
 | <a id="rolling-average"></a>**Rolling average** | A metric computed over a sliding time window (here, 30 seconds) to smooth spikes | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="router-url"></a>**ROUTER_URL** | The HTTP endpoint for the lightweight 3B model used for triage/gating | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard. SeaweedFS provides an S3-compatible layer. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="sha-256"></a>**SHA-256** | Secure Hash Algorithm 256-bit — cryptographic hash used to detect file changes between syncs | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="sidecar"></a>**Sidecar** | An auxiliary service running alongside the main application, providing a supporting function (here, knowledge retrieval) | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="sha-256"></a>**SHA-256** | A cryptographic hash function producing a 256-bit digest; used here for change detection | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="sidecar"></a>**Sidecar** | A lightweight companion service running alongside a main application to handle one specific task | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="sinkhole"></a>**sinkhole** | DNS technique that blocks unwanted domains by returning no answer | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol / its open-source Linux implementation — enables file sharing over the network. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on a Chip — all major computing components integrated onto a single circuit | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -108,7 +110,6 @@
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand abbreviation of three characters (e.g., GPU, SSH, IaC). | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — encryption protocol for HTTPS | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a RAM-backed filesystem. A diskless node uses this as its root filesystem; all data is lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="top-k"></a>**Top-K** | The number of most-similar results returned from a vector search | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time To Live; not directly used here but relevant to [DHCP](/glossary#dhcp) lease reservations. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
