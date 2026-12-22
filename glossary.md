@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 101 Terms · Updated: 2026-12-22 08:15 AM EST
+> **Auto-Compiled by Raphael** · 101 Terms · Updated: 2026-12-22 08:17 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -86,7 +86,7 @@
 | <a id="sshd"></a>**SSHD** | Secure Shell Daemon — the background service that accepts incoming SSH connections. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="stdlib-only"></a>**stdlib-only** | A Python program using only the standard library with no external pip-installed dependencies. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="stem-based-scoring"></a>**Stem-based scoring** | A lightweight fuzzy-match technique: words are truncated to 5 characters and scored against tool names/descriptions to find relevant tools without exact name matches. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into written text. Here, powered by faster-whisper. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into written text. Here, powered by faster-whisper. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="syslog"></a>**Syslog** | The system logging facility on Linux; collects and stores log messages from the kernel and applications. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The init system and service manager used by most modern Linux distributions; manages how services start, stop, and restart. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="systemd-unit"></a>**Systemd unit** | A service definition file managed by systemd, Linux's init system, controlling how daemons start/stop. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
