@@ -21,58 +21,54 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and port assignments are centralized in `config.py` within the `lab-runner` directory. Key environment variables loaded from `.env`:
+All model paths, host addresses, and port assignments are centralized in `config.py` within the `lab-runner` directory. Environment variables are loaded from a `.env` file via `python-dotenv`. Key configuration variables:
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
+| Variable | Default / Value | Purpose |
+|----------|----------------|---------|
 | `ORIN_MODEL` | Qwen4-35B-A3B GGUF path | Tier-2 model identifier |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
 | `ORIN_NANO_MODEL` | Qwen2.5-3B GGUF path | Tier-0 model identifier |
-| `ROUTER_URL` | `orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `ORIN_LLM_URL` | `agx-orin.home:8080/v1` | Tier-2 inference endpoint |
-| `Z170N_LLM_URL` | `z170n.home` | Tier-1 inference endpoint |
-| `RAG_URL` | `agx-orin.home:8002` | RAG retrieval endpoint |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-The `profile_infra.yaml` file in `homelab-iac` declares each node's **defined** roles, services, and hardware specs alongside **detected** state from live discovery. Drift between defined and detected is tracked per-node. The `inventory.json` file provides the authoritative IP-to-hostname mapping refreshed by periodic discovery.
+Infrastructure state is declared in `profile_infra.yaml`, which tracks each node's defined roles, services, and drift status. The inventory (`inventory.json`) provides the authoritative IP-to-hostname mapping and hardware specs. Both files use a three-state semantics model: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work excluded from drift calculations).
 
-Additional services on `orin-nano` include STT (speech-to-text, port 8001), TTS (text-to-speech, port 8880), and a mapper service (port 8003). The `ai-master` node also exposes a PXE HTTP service on port 8081 for network boot provisioning.
+The wiki planner (`_wiki_planner.py`) watches key files and triggers regeneration when sources change. It maps wiki slugs to RAG queries and file watches — for example, the architecture overview watches `profile_infra.yaml`, `config.py`, and `inventory.json`.
 
 ## Deployment & Wiring
 
-Each inference node runs `llama-server` as a **systemd** unit:
+Each inference node runs `llama-server` as a systemd service. The port and service assignments per node:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `maynard-Z170N-Gaming-5` | llama-server | 8080 | (inventory-defined) |
-| `orin-nano` | router | 8085 | (inventory-defined) |
+| `agx-orin` (`192.168.1.42`) | llama-server | 8080 | `llama-server.service` |
+| `agx-orin` (`192.168.1.42`) | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` (`192.168.1.42`) | qdrant | 6333 | `qdrant.service` |
+| `maynard-Z170N` (`192.168.1.40`) | llama-server | 8080 | `llama-server.service` |
+| `orin-nano` (`192.168.1.41`) | router | 8085 | — |
 
-All three inference services are declared `enabled` in `profile_infra.yaml` and confirmed `running` in detected state. The AGX Orin hosts the heaviest stack — inference, RAG, and vector DB — all on a single node with 30 GB unified memory.
+All three inference services are in `enabled` state and detected as `running` with zero drift. The AGX Orin additionally hosts a vision endpoint (port 8082, planned as on-demand).
 
-The `lab-runner` on `ai-master` connects outbound to all three tiers via HTTP. SSH access uses a configurable `SSH_USER` and key path. The wiki planner (`_wiki_planner.py`) watches `config.py`, `router_triage.py`, and `profile_infra.yaml` for changes, triggering documentation updates when architecture-relevant files are modified.
+The control plane on `ai-master` communicates with each tier over the LAN using the URLs defined in `config.py`. The router on `orin-nano` (port 8085) serves as the entry point for incoming requests; `router_triage.py` on `ai-master` classifies prompts and forwards them to the appropriate backend. Speech-to-text (port 8001) and text-to-speech (port 8880) also run on `orin-nano`.
 
-Ansible playbooks in `homelab-iac` manage node provisioning and service deployment. The `profile_infra.yaml` schema version `1.0` with `state_semantics` (defined/detected/future) provides a declarative contract between operator intent and machine reality.
+The `profile_infra.yaml` file references the IaC repo at `~/homelab-iac` and uses variable interpolation (e.g., `${INVENTORY.agx-orin.ip}`) to keep a single source of truth. Ansible playbooks in the IaC repo handle provisioning and service deployment across nodes.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video RAM — dedicated memory on a GPU. The hard ceiling for model size on discrete-GPU nodes. |
-| **GGUF** | A quantized model file format used by llama.cpp / llama-server for efficient CPU+GPU inference. |
-| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt context before inference. |
-| **Qdrant** | An open-source vector database that stores embeddings and performs similarity search for RAG. |
-| **Control Plane** | The orchestration layer (`lab-runner`) that decides which tier handles a request — not doing inference itself. |
-| **Capability Gate** | A pre-check that determines whether a prompt is simple enough for Tier-0 or needs escalation. |
-| **Router Triage** | Classification logic that maps incoming prompts to the correct inference backend based on complexity. |
-| **History Budget** | A mechanism that allocates context-window tokens across conversation turns and tiers to avoid overflow. |
-| **Unified Memory** | On Jetson devices, CPU and GPU share the same physical RAM pool — no separate VRAM allocation. |
-| **Drift** | The difference between *defined* state (operator intent in YAML) and *detected* state (what's actually running). |
-| **Systemd** | The init system and service manager on Ubuntu/Debian; each service runs as a `.service` unit file. |
-| **PXE** | Preboot eXecution Environment — network booting a machine without a local OS, served via HTTP/TFTP. |
-| **STT / TTS** | Speech-to-Text / Text-to-Speech — audio transcription and synthesis services on `orin-nano`. |
-| **Asymmetric** | Describing the architecture: tiers differ in hardware, model size, and role rather than being identical replicas. |
+| Term | Plain-English Definition |
+|------|--------------------------|
+| **VRAM** | Video RAM — dedicated memory on a GPU used to load model weights and run inference. |
+| **GGUF** | A file format for storing quantized large language models, used by llama.cpp. |
+| **RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents from a vector store and injects them into the prompt context. |
+| **Triage** | Quickly classifying a request to decide which tier or handler should process it. |
+| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`) in infrastructure state. |
+| **Control plane** | The orchestration layer that routes, gates, and manages requests without performing inference itself. |
+| **llama-server** | The HTTP server from llama.cpp that exposes an OpenAI-compatible API for running GGUF models. |
+| **Qdrant** | An open-source vector database used to store and query embeddings for RAG. |
+| **IaC** | Infrastructure as Code — declaring server configuration in version-controlled files rather than manual setup. |
+| **systemd** | The init system and service manager on most Linux distributions; manages unit files that define how services start. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 06:43 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 07:21 AM EST.*
