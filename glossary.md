@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 03:28 AM EST
+> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-22 03:30 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -36,11 +36,12 @@
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without GPU dependencies | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), as opposed to a short hostname. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that processes inputs through defined states and transitions. Here, `harness_fsm.py` manages each chat turn through plan → execute → commit phases. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that transitions through defined states based on inputs. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table (`/etc/fstab`) — declares which devices mount where at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Faster Than Light — Pi-hole's core DNS engine daemon | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — llama.cpp's model file format for quantized LLM weights | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="hud"></a>**HUD** | Head-Up Display — the persistent header bar showing core status, commit badge, and controls. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — managing systems through declarative config files rather than manual setup | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="incremental-sync"></a>**Incremental Sync** | Only processing files that changed since the last sync, rather than rebuilding everything | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="init"></a>**INIT** | The first process started at boot; responsible for managing all other processes and services. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -51,7 +52,7 @@
 | <a id="iptables"></a>**IPTABLES** | A user-space utility for configuring the Linux kernel packet filtering ruleset (firewall, NAT, etc.). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="json"></a>**JSON** | JavaScript Object Notation — a lightweight data format used here for `inventory.json` | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value — in this context, KV prompt prefixes are structured prompt zones (system context, tool definitions, history, user query) applied before sending to the LLM. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="kv"></a>**KV** | Key-Value — in this context, KV prompt prefixes that inject structured context zones into the LLM prompt. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**lbu** | Alpine Local Backup — tool persisting changes to diskless Alpine overlays | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI models (e.g., Qwen) served by `llama-server` on inference nodes | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="md5"></a>**MD5** | Message Digest 5 — used for generating stable point IDs in Qdrant | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -68,13 +69,13 @@
 | <a id="payload"></a>**Payload** | Metadata stored alongside a vector in Qdrant (source, path, chunk text, etc.) | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="playbook"></a>**Playbook** | An Ansible YAML file containing a set of tasks to automate configuration on target nodes | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest, service worker, and HTTPS. Raphael's control plane uses PWA meta tags for mobile home-screen installation. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest and service worker. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at startup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and search document embeddings for the RAG pipeline. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that injects relevant documents into the LLM prompt to ground responses in factual data. Raw mode disables RAG preambles for clean benchmarks. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where the model retrieves relevant documents from a vector store before answering, grounding its response in real data. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="ram"></a>**RAM** | Random Access Memory — volatile working memory; capacity affects how many models/services a node can host | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="raphael"></a>**Raphael** | The homelab's custom web UI and RAG system — the operator's primary interface to the infrastructure | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="registry"></a>**REGISTRY** | A Python dict mapping tool names to metadata (description, etc.). It is the authoritative list of all tools the system can invoke. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="registry"></a>**`REGISTRY`** | A Python dict mapping tool names to metadata (description, etc.). It is the authoritative list of all tools the system can invoke. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard. "S3-compatible" means a system speaks the same HTTP API for storing and retrieving objects. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="sha-256"></a>**SHA-256** | Secure Hash Algorithm (256-bit) — used here to detect file changes via content hashing | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="sidecar"></a>**Sidecar** | An auxiliary service running alongside the main application, providing supplementary capability | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -97,6 +98,7 @@
 | <a id="tmpfs"></a>**tmpfs** | Temporary filesystem — a RAM-backed filesystem whose contents exist only until reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="top-k"></a>**Top-K** | The number of most-similar results returned from a vector search | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ttl"></a>**TTL** | Time-To-Live — not used here, but commonly a duration after which data expires. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text to audio | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — protocol enabling command queuing over USB; disabled here for stability | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | A 4-bit quantization scheme using importance weighting; compresses model weights while minimizing quality loss | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
