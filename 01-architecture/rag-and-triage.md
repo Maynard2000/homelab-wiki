@@ -29,56 +29,58 @@ Both `router_triage.py` and `capability_gate.py` share the `ROUTER_URL` endpoint
 
 ### router_triage.py — Tier Classification
 
-This script classifies every incoming prompt into one of three tiers using a layered strategy:
+This script classifies every incoming prompt into one of three tiers using explicit user directives and heuristic fallback:
 
-**Tier 1 — Explicit directives.** User-supplied `@`-mentions override all logic:
+- **CHAT** — Triggered by `@router`, `@3b`, or trivial greetings (`hi`, `hello`, `thanks`, `ping`, `ok`).
+- **CODE** — Triggered by `@14b`, `@7b`, or `@tactician`.
+- **STRATEGY** — Triggered by `@32b`, `@35b`, `@strategist`, `@architect`, or `@think`.
 
-| Mention | Tier |
-|---------|------|
-| `@router`, `@3b` | CHAT |
-| `@14b`, `@tactician` | CODE |
-| `@32b`, `@35b`, `@strategist`, `@think` | STRATEGY |
-
-**Tier 2 — Keyword heuristics.** Prompts ≥ 601 characters auto-escalate to STRATEGY. A `strat_triggers` tuple catches architecture, Ansible, systemd, and multi-file surgery keywords. A `tool_triggers` tuple catches hardware, status, scan, deploy, git, and inventory keywords for CODE. Short prompts (≤ 4 words) with no known target host or file extension default to CHAT.
-
-**Tier 3 — LLM fallback.** If heuristics are inconclusive, the prompt (truncated to 500 chars) is sent to `qwen2.5-3b-instruct` via `ROUTER_URL/chat/completions` with `max_tokens: 6` and `temperature: 0.0`. The response is parsed for the first matching tier keyword. If the LLM call fails or times out (2.5 s), a final keyword fallback defaults to STRATEGY or CODE.
+**Default behavior:** All substantive requests that don't match a directive or trivial-chat pattern are routed to **STRATEGY** (the AI Architect on `agx-orin`), ensuring grounded reasoning and tool accuracy by default.
 
 ### capability_gate.py — Intent & Tool Matching
 
-The gate evaluates each prompt against the **Tool Registry** (`REGISTRY` imported from `tools/`). It produces a JSON verdict:
+The `evaluate_capability_gate()` function is the core decision engine. It returns a structured dict with four fields:
 
-```json
-{
-  "intent": "REASONING | ACTION_AVAILABLE | ACTION_MISSING",
-  "matched_tools": ["tool_name"],
-  "mutating": false,
-  "missing_capability": null
-}
-```
+| Field | Values | Meaning |
+|-------|--------|---------|
+| `intent` | `ACTION_AVAILABLE` | A tool can handle this |
+| `matched_tools` | list of tool names | Candidates selected |
+| `mutating` | `True`/`False` | Will change state? |
+| `missing_capability` | string or `None` | Gap description |
 
-**[Intent](/glossary#intent) rules:**
+The matching logic operates in three phases:
 
-- **REASONING** — Purely conceptual, math, or standalone coding help needing no live cluster data, repo scan, files, wiki, memory, or history lookup.
-- **ACTION_AVAILABLE** — Any request to scan, audit, check, verify, inspect, read, or list live state where a tool in `REGISTRY` matches.
-- **ACTION_MISSING** — User commands an external action or hardware control that no registered tool can perform.
+1. **Explicit tool creation** — Detects cues like `"make a tool"`, `"build a tool"`, `"scaffold a tool"` or confirmation of a previously offered `create_tool` action. Returns immediately with `mutating: True`.
 
-**Mutating flag** is set `true` only when the user explicitly asks to write, save, edit, restart, deploy, create, delete, or commit.
+2. **Confirmation replay** — If the previous assistant message offered a mutating action (`"Ready to execute this task. Please confirm"`), and the user replies with a confirmation word (`yes`, `proceed`, `do it`, `go ahead`), the gate re-evaluates the *previous user prompt* and marks the result as mutating.
 
-**Candidate selection** (`_top_candidates`) uses a stem-matching algorithm: prompt words (≥ 3 chars, stop words removed) are stemmed to 5 characters and scored against tool names (weight 3) and descriptions (weight 2). Context words from previous turns score weight 1. The top 8 candidates are passed to the LLM gate prompt for final classification.
+3. **Stem-based fuzzy matching** — For all other prompts, it:
+   - Extracts words ≥3 chars, removes stop words (`the`, `and`, `for`, `with`, etc.).
+   - Stems words to 5 characters for partial matching.
+   - Scores each tool in `REGISTRY` by stem overlap against tool name + description.
+   - Selects the top 6 scored tools not already matched.
+   - Always appends **core grounding tools** (`read_inventory`, `read_file`, `repo_map`, `grep_repo`, `rag_search`, `wiki_search`, `find_tool`, `search_output`, `read_output`) to ensure the model has filesystem and knowledge access.
 
-**Special-case shortcuts** bypass the [LLM](/06-learning/how-rag-works) entirely:
+The `MUTATING_TOOLS` set (imported from `harness_policy`) determines whether any matched tool will alter cluster state, enabling confirmation gates before destructive operations.
 
-- Incident-related keywords (`lesson`, `oom`, `incident`, `root cause`) auto-match `rag_search`, `read_file`, `grep_repo`.
-- Wiki-related keywords auto-match `curate_wiki`.
-- Tool creation flows detect `create_tool` cues and confirmation phrases (`yes`, `confirm`, `go ahead`, `stage it`) from previous assistant turns.
+### Tool Registry (`tools/__init__.py`)
 
-### Tool Registry
+The `REGISTRY` dict maps tool names to metadata (description, handler). Tools are organized under `lab-runner/tools/` with archived tools moved to `_archived/`. Active tools include:
 
-The `REGISTRY` dict (in `tools/`) maps tool names to metadata including `desc` (description). Tools cover SSH operations, Ansible playbooks, Docker management, wiki curation, RAG search, file reading, repo grep, and hardware discovery. The `_wiki_planner.py` module watches `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, and `sync_rag.py` for changes to trigger wiki regeneration.
+| Tool | Purpose |
+|------|---------|
+| `read_file` | Read files from cluster |
+| `repo_map` | Map repository structure |
+| `grep_repo` | Search repo contents |
+| `inspect_docker` | Docker container inspection |
+| `cluster_health` | Cluster status check |
+| `ingest_reference` | Add docs to RAG index |
 
-### history_budget.py — Context Window Management
+Archived tools (`check_docker.py`, `code_audit_indexer.py`, `scan_source_directories.py`, `subnet_readonly_inspector.py`) are preserved but no longer registered.
 
-This module trims conversation history to fit within the model's token limit, ensuring the system prompt and current turn always fit while dropping the oldest messages first.
+### Wiki Planner (`_wiki_planner.py`)
+
+The wiki planner defines page slugs with associated RAG queries, file watches, and source file lists. It monitors changes to `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, and `sync_rag.py` to trigger documentation updates.
 
 ---
 
@@ -86,20 +88,40 @@ This module trims conversation history to fit within the model's token limit, en
 
 ### Ports & Endpoints
 
-| Service | Endpoint | Role |
-|---------|----------|------|
-| Router LLM | `ROUTER_URL` (from `config.py`) | OpenAI-compat `/chat/completions`, `/models` |
-| Qdrant | Vector DB | RAG index for `rag_search` |
+- **ROUTER_URL** — Configured in `config.py`, points to the OpenAI-compatible endpoint serving `qwen2.5-3b-instruct`. Used by both triage and capability gate for `/chat/completions` calls.
+- **Qdrant** — Vector database for RAG; populated by `sync_rag.py` and queried via `rag_search` tool.
 
-The `ROUTER_URL` is configured in `config.py` and points to the local inference server hosting `qwen2.5-3b-instruct`. Both triage and gate calls use `urllib.request` with short timeouts (2.0–2.5 s) to avoid blocking the pipeline.
+### File Structure
 
-### File Watch & Wiki Sync
+```
+lab-runner/
+├── capability_gate.py
+├── router_triage.py
+├── history_budget.py
+├── runner.py
+├── config.py
+├── harness_policy.py
+└── tools/
+    ├── __init__.py        # REGISTRY definition
+    ├── read_file.py
+    ├── repo_map.py
+    ├── grep_repo.py
+    ├── inspect_docker.py
+    ├── cluster_health.py
+    ├── ingest_reference.py
+    ├── sync_rag.py
+    ├── _wiki_planner.py
+    ├── _ingest_worker.py
+    └── _archived/
+```
 
-`_wiki_planner.py` defines a watch list for the core pipeline files. When any watched file changes, the wiki planner regenerates the corresponding documentation page using a RAG query against the knowledge base. The tool registry page (`tools/03-tool-registry.md`) watches the entire `tools/` directory and injects a live tool table via `_tool_table()`.
+### Ingestion Worker
 
-### Model Resolution
+`_ingest_worker.py` handles background RAG ingestion, processing documents into the Qdrant vector store. It's invoked by `ingest_reference.py` when new documentation needs indexing.
 
-`_get_router_model()` queries `ROUTER_URL/models` at first call, caches the result in `_ROUTER_MODEL`, and falls back to `qwen2.5-3b-instruct` if the endpoint is unreachable. This avoids repeated network calls on every prompt.
+### Watch & Reload
+
+The wiki planner's `watch` lists ensure that modifications to core pipeline files (`capability_gate.py`, `router_triage.py`, etc.) trigger re-evaluation of documentation pages, keeping the wiki synchronized with code changes.
 
 ---
 
@@ -107,13 +129,12 @@ The `ROUTER_URL` is configured in `config.py` and points to the local inference 
 
 | Term | Definition |
 |------|------------|
-| **VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model resident so large models can load/unload without contention. |
-| **Tier-0** | The first processing stage; the lightweight routing/triage layer that runs before any heavy model. |
-| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt for grounded answers. |
-| **Qdrant** | An open-source vector database used to store and search document embeddings for the RAG pipeline. |
-| **REGISTRY** | The Python dict mapping tool names to metadata (description, handler). Central source of truth for what tools the system can invoke. |
-| **REASONING** | Gate intent meaning "no live action needed" — the prompt is answered purely from model knowledge. |
-| **ACTION_AVAILABLE** | Gate intent meaning "a
+| **VRAM** | Video RAM — GPU memory. "VRAM isolation" means keeping small models on GPU while larger models load only when needed. |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt for grounded answers. |
+| **TTLA** | Tier-0 Lightweight LLM — the 3B routing model that triages before heavier models activate. |
+| **REGISTRY** | The Python dict in `tools/__init__.py` mapping tool names to metadata and handlers. |
+| **MUTATING_TOOLS** | A set defined in `harness_policy.py` listing tools that change system state (require confirmation). |
+| **CORE_GROUNDING_TO
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 05:30 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 12:05 AM EST.*
