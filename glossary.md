@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 101 Terms · Updated: 2026-12-22 08:21 AM EST
+> **Auto-Compiled by Raphael** · 99 Terms · Updated: 2026-12-22 08:23 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -60,8 +60,6 @@
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write, delete, restart); these require explicit user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can mount them remotely. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="nginx"></a>**Nginx** | A high-performance web server and reverse proxy, commonly used to serve static content or proxy applications. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="nic"></a>**NIC** | Network Interface Card — the hardware port that connects a machine to the network. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) |
-| <a id="nvme"></a>**NVMe** | Non-Volatile Memory Express — a fast storage protocol for SSDs connected directly via PCIe. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="openrc"></a>**OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions, serving as an alternative to `systemd`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="orchestrator"></a>**Orchestrator** | A system or node that coordinates and automates the deployment and configuration of other systems. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
