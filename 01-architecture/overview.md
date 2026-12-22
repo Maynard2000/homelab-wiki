@@ -21,80 +21,60 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and service URLs are centralized in `config.py` within the `lab-runner` directory. Environment variables (loaded from `.env`) override defaults, making the system portable across environments.
+All model paths, host addresses, and service URLs are centralized in `config.py` within the `lab-runner` directory. Environment variables are loaded from a `.env` file via `python-dotenv`. Key configuration entries:
 
-### Model Identifiers
+| Variable | Default Value | Purpose |
+|----------|--------------|---------|
+| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-…gguf` | Tier-2 model path |
+| `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
+| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
+| `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
+| `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-Each tier's model is declared as a constant in `config.py`:
+Infrastructure intent is declared in `profile_infra.yaml`, which tracks each node's defined roles, services, and drift status. The inventory (`inventory.json`) provides machine-observed reality — hostname, IP, hardware specs, OS, and online status — refreshed by discovery. The `profile_infra.yaml` uses a three-state semantic model:
 
-| Variable | Model Path / Identifier |
-|----------|------------------------|
-| `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
-| `Z170N_MODEL` | `qwen2.5-coder-7b` |
-| `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` |
+- **[Defined](/glossary#defined)**: operator-authored intent (authoritative).
+- **[Detected](/glossary#detected)**: machine-observed reality (read-only, refreshed by discovery).
+- **[Future](/glossary#future)**: planned work (excluded from drift calculations).
 
-The Tier-2 model uses a **UD-IQ4_XS** quantization split across two [GGUF](/glossary#gguf) shards, reflecting the trade-off between model quality and the AGX Orin's 30 GB unified memory ceiling. The Tier-0 model uses **Q4_K_M** quantization for fast inference on constrained hardware.
-
-### Service Endpoints
-
-`config.py` defines the URL for every inference and auxiliary service:
-
-| Service | URL Pattern | Node |
-|---------|-------------|------|
-| Router (Tier-0) | `http://orin-nano.home:8085/v1` | `orin-nano` |
-| Tier-1 LLM | `http://z170n.home` (port 8080) | `maynard-Z170N-Gaming-5` |
-| Tier-2 LLM | `http://agx-orin.home:8080/v1` | `agx-orin` |
-| RAG API | `http://agx-orin.home:8002` | `agx-orin` |
-| Vision | `http://agx-orin.home:8082/v1/chat/completions` | `agx-orin` |
-| STT | `http://orin-nano.home:8001/v1/audio/transcriptions` | `orin-nano` |
-| TTS | `http://orin-nano.home:8880/v1/audio/speech` | `orin-nano` |
-| Mapper | `http://orin-nano.home:8003` | `orin-nano` |
-
-The `get_extra_llm_nodes()` function allows dynamic addition of LLM endpoints via the `EXTRA_LLM_NODES` environment variable (JSON array of `{id, url}` objects), enabling horizontal scaling without config changes.
-
-### Infrastructure Profile
-
-`profile_infra.yaml` declares each node's **defined** state (operator intent) and **detected** state (machine-observed reality). Drift between the two is tracked per-node. All three GPU nodes currently show `drift: none`, meaning detected services match defined services exactly.
+The wiki planner (`_wiki_planner.py`) watches key files (`config.py`, `profile_infra.yaml`, `profile_user.yaml`) and triggers re-indexing when they change, keeping the RAG knowledge base synchronized with infrastructure state.
 
 ## Deployment & Wiring
 
-### Ports & systemd Units
-
-Each inference node runs `llama-server` as a systemd service. The port assignments are consistent:
+Each inference tier runs a `llama-server` instance managed by systemd. The service topology:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `agx-orin` | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `maynard-Z170N-Gaming-5` | llama-server | 8080 | (inventory-defined) |
-| `orin-nano` | router | 8085 | (inventory-defined) |
+| `agx-orin` (`192.168.1.42`) | llama-server | 8080 | `llama-server.service` |
+| `agx-orin` (`192.168.1.42`) | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` (`192.168.1.42`) | qdrant | 6333 | `qdrant.service` |
+| `orin-nano` (`192.168.1.41`) | router | 8085 | — |
+| `orin-nano` (`192.168.1.41`) | STT | 8001 | — |
+| `orin-nano` (`192.168.1.41`) | TTS | 8880 | — |
+| `orin-nano` (`192.168.1.41`) | mapper | 8003 | — |
+| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | llama-server | 8080 | — |
 
-All services are in `enabled` state, meaning they start on boot. The `agx-orin` node is the most service-dense, hosting the Tier-2 model, the RAG retrieval API, and the Qdrant vector database simultaneously — feasible because the AGX Orin's 30 GB unified memory accommodates the 35B model alongside the vector store.
+All three inference services are in `enabled` state and detected as `running` with zero drift. The loaded models match intent:
 
-### Node Hardware Summary
+- **`agx-orin`**: `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` on port 8080
+- **`maynard-Z170N-Gaming-5`**: `qwen2.5-coder-7b` on port 8080
+- **`orin-nano`**: Qwen2.5-3B-Instruct on port 8085 (router role)
 
-| Node | CPU | RAM | GPU |
-|------|-----|-----|-----|
-| `ai-master` | i5-8500T @ 2.10 GHz | 15 GB | none |
-| `maynard-Z170N-Gaming-5` | i7-6700K @ 4.00 GHz | 15.1 GB | GTX 1080 Ti |
-| `orin-nano` | ARM (Orin NX) | 15.3 GB | Orin (nvgpu) |
-| `agx-orin` | ARM (AGX Orin) | 30 GB | Orin (nvgpu) |
+The `orin-nano` node also hosts auxiliary services — speech-to-text (port 8001), text-to-speech (port 8880), and a network mapper (port 8003) — making it the edge-AI workhorse beyond simple triage.
 
-The `ai-master` node has no GPU and serves exclusively as the control plane. The `maynard-Z170N-Gaming-5` runs bare-metal (no Docker), while both Jetson nodes and `ai-master` have Docker available.
+The control plane on `ai-master` communicates with all tiers over the LAN. The `lab-runner` codebase includes `runner.py` (main execution loop), `web.py` (web interface), and the wiki curation tools (`curate_wiki.py`, `_wiki_planner.py`). An `EXTRA_LLM_NODES` environment variable allows dynamic registration of additional inference endpoints via JSON, parsed by `get_extra_llm_nodes()` in `config.py`.
 
-### Request Flow
+The `profile_infra.yaml` references the IaC repo at `~/homelab-iac` with an inventory snapshot dated 2026-12-03. All nodes use `systemd` as their init system (except Alpine-based nodes using `openrc`). Docker is enabled on `ai-master`, `orin-nano`, and `agx-orin`, but the inference servers run as bare-metal systemd services rather than containers.
 
-1. A request arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates whether Tier-0 can handle it.
-3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
-4. `history_budget.py` allocates context window space across the conversation history.
-5. For knowledge-grounded responses, `raphael-rag` on `agx-orin` queries Qdrant and returns relevant chunks.
-6. The selected tier's `llama-server` generates the response.
+## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-### Playbooks & Automation
-
-The `_wiki_planner.py` file defines automated wiki generation subjects that watch specific files for changes. Key watch pairs include
+| Term | Plain-English Definition |
+|------|--------------------------|
+| **VRAM** | Video RAM — dedicated memory on a GPU. The bottleneck that determines which model size a node can serve. |
+| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt context before the LLM generates a response. |
+| **TTLA
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 12:26 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 01:20 AM EST.*
