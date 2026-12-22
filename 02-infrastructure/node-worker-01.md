@@ -30,9 +30,9 @@ Defined and detected states are fully aligned — **no drift is present**. The n
 
 ### Hardware
 
-Hardware specs are templated through the inventory system, pulling values from `inventory.json` at render time:
+Hardware specs are templated from the inventory source (`~/homelab-iac/inventory.json`) via variable interpolation:
 
-| Spec | Source Variable |
+| Spec | Value (template ref) |
 |---|---|
 | Model | `${INVENTORY.worker-01.hardware}` |
 | RAM | `${INVENTORY.worker-01.ram_gb}` |
@@ -40,88 +40,97 @@ Hardware specs are templated through the inventory system, pulling values from `
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-This templating approach keeps `profile_infra.yaml` portable — the same profile structure works across heterogeneous nodes (ARM Jetsons, x86 desktops) without hardcoding hardware details. The actual values resolve from the inventory snapshot (last captured `2026-12-03T13:50:21Z`).
+Because the node is diskless, hardware details are resolved at boot time from the inventory file rather than being hardcoded. This keeps the profile declarative and avoids stale hardware references if the physical node is swapped.
 
 ### Endpoint
 
-Network identity is likewise inventory-driven:
-
-| Field | Source |
+| Field | Template Reference |
 |---|---|
 | IP address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-### Roles
-
-| State | Roles |
-|---|---|
-| Defined | `diskless-alpine-worker` |
-| Detected | `diskless-alpine-worker` |
-| Future | `seaweedfs-volume` |
-
-The `future` role is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. When `seaweedfs-volume` is activated, the node will host SeaweedFS volume server processes, contributing distributed object storage capacity to the cluster.
+All three are resolved from `inventory.json` at profile-render time. The node is marked `registered: true`, meaning discovery and telemetry pipelines will include it in topology scans.
 
 ### Services
 
-No services are currently defined, detected, or planned in the immediate term. The `services` arrays are all empty:
+The services block is intentionally empty across all three states:
 
-```yaml
-services:
-  defined: []
-  detected: []
-  future: []
-```
+- **Defined:** `[]` — no operator-authored service intent.
+- **Detected:** `[]` — discovery confirms nothing is running.
+- **Future:** `[]` — no planned services yet (the `seaweedfs-volume` role is listed under `roles.future`, not `services.future`).
 
-This contrasts with other cluster nodes like `agx-orin` (running `qdrant`, `raphael-rag`, `llama-server`) or `maynard-Z170N-Gaming-5` (running `llama-server`). Worker-01 is intentionally idle — a blank slate awaiting workload assignment.
+This is by design. Worker-01 is a raw compute slot. When a workload is assigned, the operator adds service entries following the pattern used on other nodes (e.g., `agx-orin` defines `qdrant`, `raphael-rag`, and `llama-server` with explicit ports, units, and states).
+
+### Role Roadmap
+
+| State | Roles |
+|---|---|
+| Defined | diskless-alpine-worker |
+| Detected | diskless-alpine-worker |
+| Future | seaweedfs-volume |
+
+The `future` role is excluded from drift calculations per the `state_semantics` block in `profile_infra.yaml`. This means the cluster won't flag worker-01 as drifted just because SeaweedFS isn't running yet — it's a planned expansion, not a gap.
 
 ---
 
 ## Deployment & Wiring
 
-### Network Boot
+### Network Boot & Diskless Operation
 
-As a diskless node, `worker-01` relies on network boot infrastructure (PXE/DHCP/TFTP or iPXE) to load its Alpine Linux image into RAM. The specific boot mechanism is managed outside `profile_infra.yaml` — the profile only tracks the node's *runtime* state, not its provisioning pipeline.
+As a diskless Alpine node, worker-01 relies on network boot (PXE/iPXE) to load its kernel and [initramfs](/glossary#initramfs) into [RAM](/glossary#ram). There is no local disk to partition, mount, or wear. The [init system](/glossary#init-system) and Docker availability are declared via inventory variables, suggesting the node's boot environment is configurable per-deployment.
 
 ### Telemetry Integration
 
-The telemetry pipeline (`lab-runner/telemetry_payload.py`) collects node data via `build_topology_json()`. For worker-01, the pipeline:
+The telemetry pipeline (`lab-runner/telemetry_payload.py`) processes worker-01 through the standard `build_topology_json()` flow:
 
-1. Reads the node entry from `inventory.json`.
-2. Merges metadata — since no explicit services are defined, the `expected_services` list remains empty.
-3. Assigns the default badge `WORKER` and purpose `"Cluster node."`
-4. Reports status as `active` with no drift.
+1. Reads `inventory.json` for node registration and endpoint data.
+2. Merges metadata via `_merged_meta()`, which applies defaults (`role_badge: "WORKER"`, `purpose: "Cluster node."`) for nodes lacking explicit metadata.
+3. Collects live telemetry (if `live=True`) or uses cached data.
+4. Builds the expected services list by iterating `services.defined` entries, extracting `unit` or `name` fields.
 
-### Drift Monitoring
+Since worker-01 has no defined services, its `expected_services` list will be empty — the telemetry pipeline handles this gracefully without errors.
 
-The `state_semantics` section defines drift as the delta between `defined` (operator intent) and `detected` (observed reality). Worker-01 shows `drift: none`, meaning the discovery process confirms the node is running exactly as declared — active, with the `diskless-alpine-worker` role, and no unexpected services.
+### Drift Detection
 
-### Future: SeaweedFS Volume Server
+The cluster's drift model compares `defined` vs. `detected` states. For worker-01, both are `active` with matching roles, so drift is `none`. If the node were to go offline or report a different role, drift would surface immediately through the discovery pipeline.
 
-When the `seaweedfs-volume` role is activated, the node will run SeaweedFS volume server processes. This would require:
+### Adding Services (Future)
 
-- A systemd unit (e.g., `seaweedfs-volume.service`) added to the `services.defined` block.
-- Port assignments for the volume server (typically 8080 for data, 9333 for master communication).
-- Network-mounted or RAM-backed storage for volume data.
+When workloads are assigned, follow the established pattern from `profile_infra.yaml`:
 
-No playbook or unit file exists yet — this remains a planned expansion.
+```yaml
+services:
+  defined:
+  - name: <service-name>
+    port: '<port>'
+    unit: <service>.service
+    state: enabled
+```
+
+Each service entry requires a `name`, `port`, `unit` (systemd unit file), and `state`. The discovery pipeline will then verify the service is `running` and populate the `detected` block automatically.
+
+### SeaweedFS Volume (Planned)
+
+The `seaweedfs-volume` future role suggests worker-01 will eventually run a SeaweedFS volume server, providing distributed object storage to the cluster. This would leverage the node's diskless nature — data stored in RAM-backed volumes with replication across other cluster nodes for durability. No ports, units, or configuration details are defined yet for this role.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at startup. |
-| **S3** | Simple Storage Service — Amazon's object storage API, now an industry standard. SeaweedFS provides an S3-compatible layer, meaning apps written for AWS S3 can talk to it unchanged. |
-| **FQDN** | Fully Qualified Domain Name — the complete hostname including the domain suffix (e.g., `worker-01.lab.local`), as opposed to just `worker-01`. |
-| **Drift** | The difference between what the operator *declared* should be running (`defined`) and what is *actually* running (`detected`). Zero drift means perfect alignment. |
-| **SeaweedFS** | An open-source distributed file system optimized for storing large numbers of small files. It provides S3-compatible object storage and is designed for horizontal scaling. |
-| **RAM disk** | A portion of system memory treated as a block device. Diskless nodes run entirely from RAM — fast, but data is lost on reboot. |
-| **iPXE** | An enhanced open-source PXE implementation that supports HTTP boot, scripting, and more flexible network boot configurations. |
-| **TFTP** | Trivial File Transfer Protocol — a simple protocol often used alongside PXE to deliver boot files to network-booting machines. |
-| **Systemd unit** | A configuration file that tells the systemd init system how to start, stop, and manage a service (daemon) on Linux. |
-| **Telemetry** | Automated collection of runtime data (status, services, hardware) from nodes, used for monitoring and drift detection. |
+| **PXE** | Preboot Execution Environment — a protocol for booting a computer over the network without a local OS or disk. |
+| **SOP** | Standard Operating Procedure — a documented, repeatable process for performing a task consistently. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name identifying a node (e.g., `worker-01.lab.local`). |
+| **TLA** | Three-Letter Acronym — a shorthand abbreviation formed from initial letters (e.g., RAM, CPU). |
+| **Drift** | The difference between an operator's declared intent (`defined`) and what a machine is actually doing (`detected`). Zero drift means perfect alignment. |
+| **Diskless** | A node with no local storage; it boots and runs entirely from RAM, loading its OS image over the network. |
+| **SeaweedFS** | An open-source distributed object storage system designed for handling large clusters of small files with S3-compatible APIs. |
+| **Init system** | The first process started at boot (PID 1) that manages all other processes — e.g., systemd, OpenRC, or BusyBox init. |
+| **Telemetry** | Automated collection and reporting of metrics, status, and configuration data from nodes to a central pipeline. |
+| **Inventory** | A structured JSON file (`inventory.json`) serving as the single source of truth for node endpoints, hardware specs, and configuration variables. |
+| **RAM** | Random Access Memory — volatile
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 02:24 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 03:01 PM EST.*
