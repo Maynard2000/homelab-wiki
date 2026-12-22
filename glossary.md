@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-22 02:05 PM EST
+> **Auto-Compiled by Raphael** · 109 Terms · Updated: 2026-12-22 02:07 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -21,7 +21,6 @@
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | A planned future role for automated code review or code-quality scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control plane** | The management layer responsible for orchestrating, deploying, and monitoring workloads — as opposed to the data plane, which handles actual computation. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A fixed set of tools always injected into the matched list so the model can always access live inventory, files, repos, and wiki data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cosine-similarity"></a>**Cosine similarity** | A measure of vector similarity (0–1) based on the angle between two vectors; used to rank retrieved chunks against a query. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="css"></a>**CSS** | Cascading Style Sheets — the styling language driving Raphael's visual themes | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="cuda"></a>**CUDA** | NVIDIA's parallel computing platform and API. Lets software use the GPU for general-purpose computation, not just graphics. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -60,7 +59,6 @@
 | <a id="msata"></a>**mSATA** | Mini-SATA — compact SSD form factor used for persistent storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mse"></a>**MSE** | Mean Squared Error — a metric measuring how close predicted values are to targets | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—a measure of memory bandwidth speed. Higher is faster. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write, delete, execute). These require explicit user confirmation before running. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="netboot-xyz"></a>**netboot.xyz** | A project providing network-bootable images for multiple OS installers and utilities. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol for accessing files over a network as if they were local | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="nopasswd"></a>**NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. Used here for automation convenience. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -79,7 +77,7 @@
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt before the LLM generates a response. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="raphael"></a>**Raphael** | The custom web UI and RAG system serving as the operator's dashboard for this homelab. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata (description, capabilities). Central manifest for all available tools. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata (description, etc.) in `tools/__init__.py`. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="reverse-proxy"></a>**Reverse Proxy** | A server that sits in front of other services, routing incoming HTTP requests to the correct backend. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="rolling-average"></a>**Rolling Average** | A statistical mean computed over a sliding time window (here, 30 seconds) to smooth out instantaneous spikes. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard. SeaweedFS provides an S3-compatible layer. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -98,7 +96,7 @@
 | <a id="sudoers"></a>**sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as superuser. Drop-in files in `/etc/sudoers.d/` extend it modularly. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**Systemd** | The init system and service manager for most modern Linux distributions; handles starting, stopping, and monitoring services. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used during PXE boot to deliver boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="tier-0"></a>**Tier-0** | The first processing layer; lightweight routing/triage before heavy inference. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="tier-0"></a>**Tier-0** | The first processing stage; lightweight routing/triage before heavier models engage. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | A role designation meaning this node handles quick, latency-sensitive inference requests—first responder in the model routing hierarchy. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (handled by Caddy). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary filesystem — a filesystem residing in RAM, cleared on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
