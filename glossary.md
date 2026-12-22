@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 109 Terms · Updated: 2026-12-22 04:00 AM EST
+> **Auto-Compiled by Raphael** · 109 Terms · Updated: 2026-12-22 04:02 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 | <a id="ansible-playbook"></a>**Ansible playbook** | A YAML file defining a sequence of automation tasks to run on target hosts. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — tarball persisting state across PXE reboots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Smallest isolated unit of development work, individually testable | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="autossh"></a>**Autossh** | SSH wrapper that automatically reconnects dropped tunnels | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — the family of embedding models (`bge-small-en-v1.5`) used here | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
