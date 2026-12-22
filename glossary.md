@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 101 Terms · Updated: 2026-12-22 08:17 AM EST
+> **Auto-Compiled by Raphael** · 101 Terms · Updated: 2026-12-22 08:19 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | *Alpine Package Keeper Overlay* — A tarball storing Alpine Linux customizations, applied on boot for diskless setups. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="arm64-aarch64"></a>**ARM64 / aarch64** | A 64-bit processor architecture used in mobile devices, embedded systems, and servers like the Jetson. Different instruction set from x86_64. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="autossh"></a>**autossh** | Auto-reconnecting SSH tunnel wrapper | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal-inference** | Running inference directly on hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models (`BAAI/bge-small-en-v1.5` used here, 384 dimensions). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
