@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 98 Terms · Updated: 2026-12-22 06:02 PM EST
+> **Auto-Compiled by Raphael** · 98 Terms · Updated: 2026-12-22 06:05 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -32,7 +32,7 @@
 | <a id="dvt"></a>**DVT** | Design Validation Test — second phase confirming the design meets specs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS in system boot | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — first hardware build phase to verify design intent | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ext4"></a>**ext4** | Fourth Extended Filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastapi"></a>**FastAPI** | A Python web framework used to build the RAG server's HTTP API | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for running embedding models locally without heavy dependencies | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `ai-master.home.local`), including both hostname and domain. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -46,7 +46,7 @@
 | <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files (YAML, JSON) rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ina3221"></a>**INA3221** | A three-channel I2C current/power sensor IC used for rail monitoring | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="init"></a>**Init** | Initialization system — the first process started at boot that manages all other processes. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a temporary root filesystem loaded into memory during early boot, used to mount the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="inventory"></a>**Inventory** | The `inventory.json` file that stores per-node runtime values (IPs, ports, paths) referenced by templates in `profile_infra.yaml`. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput used to detect disk bottlenecks. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -90,8 +90,8 @@
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand abbreviation formed from initial letters (e.g., CPU, RAM, GPU). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tld"></a>**TLD** | Top-Level Domain — the suffix of a domain (e.g., `.home`, `.dev`) | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="tmpfs"></a>**tmpfs** | Temporary filesystem — a filesystem that lives in RAM, offering fast reads/writes but no persistence across reboots. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB enclosures often don't support it reliably. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="tmpfs"></a>**tmpfs** | Temporary Filesystem — a RAM-backed filesystem whose contents are lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time-To-Live — not directly used here, but relevant to PXE lease durations | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into synthesized audio output. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol that enables command queuing over USB but can cause instability on certain bridge chips; disabled here via kernel quirk. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
