@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 98 Terms · Updated: 2026-12-22 05:47 PM EST
+> **Auto-Compiled by Raphael** · 98 Terms · Updated: 2026-12-22 05:49 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -20,7 +20,7 @@
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review or scouting workflows (not yet active). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control plane** | The management layer that orchestrates and coordinates other nodes, as opposed to running workloads directly. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A tuple of essential tools (`read_inventory`, `rag_search`, etc.) always injected into matched tools to ensure the model can access live data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A fixed set of read-only tools always injected into matched results to ensure grounding capability. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU-accelerated general-purpose processing. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM—the memory standard used on this board. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -59,7 +59,7 @@
 | <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | Maximum Performance mode on Jetson — all cores and GPU at full clock, highest power draw. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—measures how many data transfers a memory module completes per second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify system state; these require user confirmation before execution. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write, delete, restart); triggers a confirmation prompt before execution. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can mount them remotely. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="nvpmodel"></a>**nvpmodel** | NVIDIA's power-model CLI tool for Jetson devices; mode 0 = MAXN (maximum performance). | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing trained ML models so they can run across different frameworks and hardware. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -74,7 +74,7 @@
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector store before generating a response, improving factual accuracy. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ram"></a>**RAM** | Random Access Memory — the system's working memory, measured here in gigabytes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ram-disk"></a>**RAM disk** | A portion of system memory (RAM) treated as if it were a block storage device. Data is lost on reboot, making it ideal for stateless/diskless nodes. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata (description, etc.) in `tools/__init__.py`. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="registry"></a>**REGISTRY** | The Python dict of all available tools and their metadata, imported from `tools/__init__.py`. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="reverse-proxy"></a>**Reverse Proxy** | Server that forwards requests to backend services (here, Caddy) | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="rolling-average"></a>**Rolling Average** | A statistical mean computed over a sliding time window (here, 30 seconds) to smooth out instantaneous spikes. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="seaweedfs"></a>**SeaweedFS** | A distributed file system designed for handling large amounts of small files, planned as a future role for this node. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -86,7 +86,7 @@
 | <a id="sudo"></a>**Sudo** | Superuser Do — a program that allows permitted users to execute commands as another user (typically root). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The init system and service manager for most modern Linux distributions; manages unit files that define how services start, stop, and restart. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="tier-0"></a>**Tier-0** | The first processing stage; lightweight routing/triage before heavier models engage. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="tier-0"></a>**Tier-0** | The first processing stage; lightweight routing/triage before heavier inference. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role label for a node optimized for fast, low-latency inference—typically smaller models with quick response times. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a shorthand term formed from initial letters (e.g., RAM, CPU). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tld"></a>**TLD** | Top-Level Domain — suffix like `.home` or `.dev` | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -98,7 +98,7 @@
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirks to avoid xHCI resets. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | A quantization scheme (Ultra-Dense 4-bit eXtra Small) that compresses model weights to ~4 bits per parameter, reducing memory usage at minimal quality loss. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="unit"></a>**Unit** | A systemd unit file — a configuration file that tells systemd how to manage a specific service, mount, timer, or other resource. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on GPU while larger models load only when needed. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on GPU while offloading or swapping larger ones. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes without locking the database. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="x86-64"></a>**x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs, as opposed to ARM-based architectures like aarch64. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
