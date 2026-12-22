@@ -51,72 +51,85 @@ pihole-FTL --config misc.etc_dnsmasq_d true
 
 ### dnsmasq Drop-in Files
 
-Two drop-in configs are deployed to `/etc/dnsmasq.d/`:
+Two custom drop-in files are deployed to `/etc/dnsmasq.d/`:
 
-| File | Purpose |
-|------|---------|
-| `02-pxe.conf` | PXE boot server (TFTP, DHCP matching) |
-| `05-raphael-dns.conf` | Explicit DNS for `raphael.home` |
+**`02-pxe.conf`** — PXE boot configuration:
 
-**PXE config (`02-pxe.conf`)** enables TFTP from `/opt/infra/pxe` and matches client architectures (BIOS, EFI x86_64) to serve `netboot.xyz.kpxe` or `netboot.xyz.efi`. Raspberry Pi MAC addresses are matched separately for Pi-specific boot handling.
+- Matches BIOS (`client-arch 0`), EFI x86-64 (`client-arch 7, 9`)
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
+- Enables TFTP with root at `/opt/infra/pxe`
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2`
+- Raspberry Pis get a dedicated "Raspberry Pi Boot" PXE service prompt
+
+**`05-raphael-dns.conf`** — Explicit DNS override:
+
+- `address=/raphael.home/192.168.1.2`
 
 ### Installed Packages
 
-The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, `tailscale`.
 
 ### Directory Structure
 
-Key paths under `/opt/infra/` (owned by user `maynard`):
+Created under `/opt/infra/` owned by user `maynard`:
 
-- `/opt/infra/caddy/` — Caddy config and data
-- `/opt/infra/pxe/` — TFTP root for PXE boot files
+- `/opt/infra/caddy/` — Caddy config root
+- `/opt/infra/caddy/data/` — Caddy data directory
 
 ## 3. Deployment & Wiring
 
-### Services & Ports
+### Service Ports
 
 | Service | Port | Unit | State |
 |---------|------|------|-------|
 | pihole-FTL | 53 | `pihole-FTL.service` | enabled/running |
 | caddy | 80 | `caddy.service` | enabled/running |
+| autossh tunnel | 8090 | — | to `ai-master` |
 
-### Ansible Playbook
+### Ansible Playbook (`pihole.yml`)
 
-The node is provisioned via `pihole.yml` targeting `hosts: pihole` with `become: true`. Key tasks:
+The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
 
 1. **Install packages** — apt with cache refresh
-2. **Enable dnsmasq.d loading** — Pi-hole v6 CLI config
-3. **Set upstream DNS** — via `pihole-FTL --config dns.upstreams`
-4. **Deploy dnsmasq drop-ins** — copies config files, notifies handler to restart `pihole-FTL`
-5. **Create directory structure** — `/opt/infra` tree with correct ownership
-6. **Configure autossh tunnels** — persistent tunnel to `ai-master` on port 8090
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+3. **Configure upstreams** — `pihole-FTL --config dns.upstreams`
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler restarts `pihole-FTL`
+5. **Create directory structure** — `/opt/infra` tree owned by `maynard`
 
 ### Autossh Tunnel
 
-A tunnel named `raphael-tunnel` forwards port 8090 to the Raphael web runner on `ai-master`, using user `maynard`. This provides access to the AI/RAG interface through the pihole node's network position.
+A tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master.home`, allowing local access to the AI interface through the pihole node.
 
-### Drift Status
+### Drift Monitoring
 
-All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are defined, detected, and running. No future roles are planned. Drift: **none**.
+The `profile_infra.yaml` tracks three states:
+
+- **Defined:** operator-authored intent (roles, services)
+- **Detected:** machine-observed reality (running services)
+- **Future:** planned work (currently empty `[]`)
+
+All three align with `drift: none`, confirming the node matches its declared intent exactly.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
 | **DNS** | Domain Name System — translates domain names to IP addresses |
-| **FTL** | Faster Than Light — Pi-hole's core DNS engine daemon |
-| **PXE** | Preboot Execution Environment — booting machines over the network |
+| **PXE** | Preboot Execution Environment — boots machines over the network |
+| **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
 | **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
-| **DHCP** | Dynamic Host Configuration Protocol — assigns IPs to network clients |
-| **dnsmasq** | Lightweight DNS/DHCP server; Pi-hole embeds it internally |
-| **Caddy** | Web server acting as reverse proxy, routing HTTP to services |
-| **autossh** | Auto-restarting SSH tunnel tool for persistent port forwarding |
-| **FQDN** | Fully Qualified Domain Name — complete domain like `wiki.home` |
-| **drift** | Mismatch between defined (intended) and detected (actual) state |
-| **sinkhole** | Blocking DNS queries by returning no answer (ad-blocking) |
-| **Tailscale** | WireGuard-based mesh VPN for private networking between nodes |
-| **EFI** | Extensible Firmware Interface — modern boot firmware replacing BIOS |
-| **RAG** | Retrieval-Augmented Generation — AI pattern using document retrieval |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
+| **BIOS** | Basic Input/Output System — legacy firmware interface |
+| **MAC** | Media Access Control — unique hardware address for network interfaces |
+| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `pihole.home`) |
+| **SSH** | Secure Shell — encrypted remote terminal protocol |
+| **Tailscale** | WireGuard-based mesh VPN for private networking |
+| **Drift** | Mismatch between declared intent and observed reality |
+| **Sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
+| **Reverse Proxy** | Server that forwards requests to backend services (here, Caddy) |
+| **dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole |
+| **Autossh** | SSH wrapper that automatically reconnects dropped tunnels |
+| **Systemd** | Linux init system managing service lifecycle |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 03:04 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 03:43 AM EST.*
