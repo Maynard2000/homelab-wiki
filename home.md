@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 05:10 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `133/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 05:13 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `134/2`
 
 ## Homelab Knowledge Index
 
@@ -14,7 +14,7 @@
 | Learning Guide: How RAG (Retrieval-Augmented Generation) Works | [`06-learning/how-rag-works`](/06-learning/how-rag-works) | 2026-12-22 05:06 PM EST |
 | Raphael Web Control Plane: Modes (Agent, Brainstorm, Raw) & Wizards | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) | 2026-12-22 05:08 PM EST |
 | Capability Gate, Context Budget & Tool Registry | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) | 2026-12-22 05:10 PM EST |
-| Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-22 04:35 PM EST |
+| Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-22 05:13 PM EST |
 | Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-22 04:38 PM EST |
 | Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-22 04:40 PM EST |
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-22 04:42 PM EST |
