@@ -25,56 +25,51 @@ The inventory is organized into Ansible groups mapping to node roles. Live addre
 | Node / Role | Hostname (`IP`) | Key Services |
 |:--|:--|:--|
 | Control Plane | `ai-master` | FastAPI `:8090`, Ansible controller |
-| Sensory & RAG Hub | `orin-nano` | STT `:8001`, TTS `:8880`, RAG `:8002`, Qdrant `:6333` |
+| Sensory & RAG Hub | `orin-nano` | STT `:8001`, TTS `:8880`, RAG `:8002` |
 | Tier-1 Fast Tactician | `z170n` | `llama-server` `:8080` (14B Coder) |
-| Tier-2 Deep Strategist | `agx-orin` | `llama-server` `:8080` (32B), Vision `:8082` |
-| Edge / DNS / Gateway | `pihole` | Pi-hole FTL, Caddy, Tailscale, PXE/TFTP |
-| CI / Staging Sandbox | `sandbox-pi` (`192.168.1.99`) | `--check --diff` dry runs |
-| Standalone Appliance | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC, `cloudflared` |
+| Tier-2 Deep Strategist | `agx-orin` | `llama-server` `:8080` (32B) |
+| Edge / DNS / Gateway | `pihole` | Pi-hole, Caddy, Tailscale, PXE |
+| CI / Staging Sandbox | `sandbox-pi` (`192.168.1.99`) | `--check --diff` staging |
+| Standalone Appliance | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC |
 
 ### DNS & Reverse-Proxy Ownership
 
-DNS and DHCP records are owned **exclusively** by `inventory.ini`, `scripts/render_network_truth.py`, and `playbooks/sync-network-truth.yml`. Never add `pihole-FTL --config dns.hosts` tasks to service playbooks. To add a subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to service playbooks.
 
-```bash
-ansible-playbook playbooks/sync-network-truth.yml
-```
+Caddy configuration lives at `pihole:/opt/infra/caddy/Caddyfile` and is **solely managed** by `deploy-cloudflare-https.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers inside that playbook so `deploy-ee-kanban.yml` remains idempotent.
 
-Caddy configuration lives at `pihole:/opt/infra/caddy/Caddyfile` and is owned solely by `deploy-cloudflare-https.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers so `deploy-ee-kanban.yml` stays idempotent.
+### Platform-Specific Quirks
 
-### Tailscale & Ingress
-
-Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. The `pihole` node must advertise `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`. External clients connect through **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy.
-
-### Cluster Health Monitoring
-
-The `cluster_health.py` tool in `lab-runner/tools/` runs concurrent health checks across all nodes (8-thread pool). It reads `inventory.json` for node addresses and sends a Pushover alert if `pihole`'s Tailscale subnet route drops or `tailscaled` becomes unhealthy.
+- **`sandbox-pi` (`192.168.1.99`):** ARM64—always verify container images support `linux/arm64`. Ensure `ansible_connection` is SSH (never `local`).
+- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with `apk` + OpenRC (no `systemd`). Use `community.general.apk` and `ansible.builtin.service`.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Playbook Ownership Map
+### Key Playbooks
 
-| Playbook | Target | Manages |
+| Playbook | Target | Purpose |
 |:--|:--|:--|
-| `pihole.yml` | `pihole` | Pi-hole FTL, dnsmasq drop-ins, autossh tunnels, Docker |
-| `sync-network-truth.yml` | `pihole` | DNS hosts, DHCP hosts, `/etc/hosts` |
-| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile, docker-compose, Caddy container |
-| `deploy-ee-kanban.yml` | `pihole` | Kanban route blocks (idempotent) |
+| `pihole.yml` | `pihole` | DNS, dnsmasq, PXE/TFTP, autossh |
+| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP/hosts from inventory |
+| `deploy-cloudflare-https.yml` | `pihole` | Caddy + Docker Compose |
 
-### Pi-hole Service Configuration
+### Ports & Services on `pihole`
 
-The `pihole.yml` playbook installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`. It enables Pi-hole v6's `/etc/dnsmasq.d` loading, configures upstream DNS (`1.1.1.1`, `1.0.0.1`), and deploys custom dnsmasq drop-ins including PXE/TFTP boot support (`02-pxe.conf`) and Raphael DNS routing (`05-raphael-dns.conf`). An `autossh` tunnel forwards port `8090` from `pihole` to `ai-master` for external Raphael access.
+- **Pi-hole FTL:** DNS on `:53`, web UI on `:8080`/`:8443` (`dns.listeningMode = ALL`).
+- **Caddy:** `network_mode: host`—required so Tailscale subnet clients route directly without Docker `userland-proxy` stalls.
+- **Tailscale:** Must advertise `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
+- **PXE/TFTP:** dnsmasq drop-in `02-pxe.conf` serves `netboot.xyz.kpxe`/`.efi` from `/opt/infra/pxe`.
+- **Autossh:** Tunnels port `8090` back to `ai-master` for Raphael web runner access.
 
-### Sandbox & Appliance Constraints
+### Health Monitoring
 
-- **`sandbox-pi` (`192.168.1.99`):** ARM64 Raspberry Pi. Always verify container images support `linux/arm64`. Ensure `ansible_connection` is `ssh` (never `local`) before running playbooks.
-- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with OpenRC (no `systemd`, busybox userland). Use `community.general.apk` for packages and `ansible.builtin.service` for service management.
+The `cluster_health.py` tool runs concurrent health checks across all inventory nodes (8-thread pool). It specifically monitors `pihole` for Tailscale health—if `tailscale: unhealthy` is detected or the `192.168.1.0/24` subnet route drops, it fires a push notification alert.
 
 ### Post-Deploy Verification
 
-After Caddyfile edits, always run `docker restart caddy` and verify `docker ps` shows `Up` (not `Restarting`) plus `HTTP/2 200` on the target domain. Check `route print 192.168.1.*` on Windows to confirm no stale persistent routes exist.
+After Caddyfile edits: run `docker restart caddy`, then verify `docker ps` shows `Up` (not `Restarting`) and confirm `HTTP/2 200` on the target domain. After network-truth syncs, confirm Pi-hole resolves new hostnames locally.
 
 ---
 
@@ -82,13 +77,16 @@ After Caddyfile edits, always run `docker restart caddy` and verify `docker ps` 
 
 | Term | Plain-English Definition |
 |:--|:--|
-| **IaC** | Infrastructure-as-Code—declaring all infrastructure in version-controlled files rather than manual setup |
-| **DNS** | Domain Name System—translates human-readable hostnames to IP addresses |
-| **DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on a network |
-| **PXE** | Preboot Execution Environment—boots a machine over the network instead of from local disk |
-| **TFTP** | Trivial File Transfer Protocol—simple protocol used to serve boot files during PXE |
-| **STT** | Speech-to-Text—converts spoken audio into written text |
-| **TTS** | Text-to
+| **IaC** | Infrastructure-as-Code—declaring servers, networks, and services in version-controlled files rather than manual setup. |
+| **STT** | Speech-to-Text—converting spoken audio into written text (handled by `faster-whisper` on `orin-nano`). |
+| **TTS** | Text-to-Speech—synthesizing spoken audio from text (handled by `Kokoro-82M` on `orin-nano`). |
+| **RAG** | Retrieval-Augmented Generation—fetching relevant documents from a vector database before sending context to an LLM. |
+| **PXE** | Preboot Execution Environment—booting a machine over the network instead of from local disk. |
+| **TFTP** | Trivial File Transfer Protocol—a simple file-transfer protocol used by PXE to deliver boot images. |
+| **DNS** | Domain Name System—translating human-readable hostnames (e.g., `raphael.home`) into IP addresses. |
+| **DHCP** | Dynamic Host Configuration Protocol—automatically assigning IP addresses to devices on a network. |
+| **VLAN** | Virtual Local Area Network—logically segmenting a physical network; disabled here to keep all nodes on one flat subnet. |
+| **SFP+** | Small Form-Factor Pluggable Plus—a 10 Gigabit fiber/copper transceiver slot for high-speed networking. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:15 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:52 AM EST.*
