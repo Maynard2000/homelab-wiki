@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 10:43 AM EST
+> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 10:46 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -45,7 +45,7 @@
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, widely used for ML inference and training. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hub-and-spoke"></a>**hub-and-spoke** | A topology where all agents (spokes) report to a central server (hub) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hud"></a>**HUD** | Head-Up Display — always-visible status overlay in the UI | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ina3221"></a>**INA3221** | I²C power monitor chip used to measure voltage and current draw | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="init-system"></a>**Init System** | The first process started at boot that manages all other processes. Common examples include `systemd` (most Linux distros) and `OpenRC` (Alpine, Gentoo). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="int8"></a>**INT8** | 8-bit integer quantization — reducing model precision from 32-bit floats to 8-bit integers to save memory and speed up inference with minimal quality loss. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
