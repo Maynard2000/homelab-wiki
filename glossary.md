@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 01:32 AM EST
+> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 01:34 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -16,7 +16,7 @@
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running AI model serving directly on hardware without containerization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bge"></a>**BGE** | BAAI General Embedding — a family of embedding models from the Beijing Academy of AI; `bge-small-en-v1.5` is the small English variant used here. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="caddy"></a>**Caddy** | A web server that acts as a reverse proxy, forwarding HTTP requests to the correct backend service | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="caddy"></a>**Caddy** | A web server acting as reverse proxy, handling TLS termination and routing for `maynard-homelab.dev`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="chunk"></a>**Chunk** | A slice of a document (here ~900 chars) embedded and stored individually so retrieval can return precise passages. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role: automated code review or code-quality scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -27,7 +27,7 @@
 | <a id="detected"></a>**Detected** | Machine-observed reality, refreshed by automated discovery; read-only | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—the physical stick of RAM that plugs into a motherboard slot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, board info). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `example.com`) into IP addresses. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight, combined DNS forwarder and DHCP server commonly used on small networks. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="docker"></a>**Docker** | A platform for running applications in lightweight containers — isolated processes that share the host kernel but have their own filesystem and network. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -44,15 +44,16 @@
 | <a id="future"></a>**Future** | Planned work items excluded from drift calculations — not yet implemented | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="gguf"></a>**GGUF** | A file format for storing large language models optimized for use with llama.cpp; supports quantization and metadata in a single file. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a parallel processor originally for graphics, now widely used for AI inference and training. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="grafana"></a>**Grafana** | Open-source dashboarding platform used here to visualize telemetry from SQLite. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — managing systems through declarative, version-controlled files rather than manual configuration | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="init"></a>**Init** | The first process started at boot (PID 1). On Alpine Linux, this is typically OpenRC; on most other distros, it's systemd. Determines how services are managed. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="init-system"></a>**init system** | The first process started at boot that manages all other services (e.g., systemd, OpenRC). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="iptables"></a>**iptables** | A user-space program to configure the Linux kernel's packet filtering rules (firewall). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="kanban"></a>**Kanban** | A visual workflow board (columns like To Do, In Progress, Done) for tracking tasks. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value (cache) — the LLM's attention memory; `kv_prompt_bridge` manages prefix zones and compaction. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="lbu"></a>**lbu** | Alpine's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless Alpine systems | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless/alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ld-library-path"></a>**LD_LIBRARY_PATH** | An environment variable telling the Linux dynamic linker where to find shared libraries (.so files) at runtime. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="llama-server"></a>**llama-server** | The inference server binary (from llama.cpp) that loads GGUF models and exposes an OpenAI-compatible API. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="llm"></a>**LLM** | Large Language Model — a neural network trained on text that can generate, reason about, and summarize language. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -83,6 +84,7 @@
 | <a id="smb-samba"></a>**SMB / Samba** | Server Message Block — a network file-sharing protocol. Samba is the open-source Linux implementation. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, repeatable process for completing a task. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="split-dns"></a>**Split-DNS** | Routing different DNS responses based on whether the query comes from inside or outside the network. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="sqlite"></a>**SQLite** | A self-contained, file-based relational database engine — chosen for zero-ops simplicity on a single-node collector. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="srcdoc"></a>**srcdoc** | An HTML iframe attribute that renders content directly in the page without a separate URL. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="stem-matching"></a>**Stem matching** | Truncating words to 5 characters for fuzzy comparison, allowing partial matches between prompt words and tool descriptions. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stt"></a>**STT** | Speech-to-Text — converting spoken audio into written text using a model like Whisper. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -92,11 +94,12 @@
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used during PXE boot to deliver boot images | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier-0"></a>**Tier 0** | The first processing layer — triage and routing before any heavy model sees the prompt. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role label: a low-latency, quick-response inference node for time-sensitive tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (successor to SSL) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="tla"></a>**TLA** | Three-Line Algorithm or, in this context, Three-letter Acronym — shorthand identifiers for technologies. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="tls"></a>**TLS** | *Transport Layer Security* — Encryption protocol that secures HTTP traffic (HTTPS). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | A temporary filesystem stored in RAM; fast but volatile (contents lost on reboot). | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB enclosures often don't support it reliably. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — synthesizing human-like audio from written text using a model like Kokoro. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here to avoid xHCI resets | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirk to avoid xHCI resets on the ASMedia bridge. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="uefi-efi"></a>**UEFI / EFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; UEFI boots use `.efi` files | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="unit"></a>**Unit** | A systemd configuration file describing a service, mount, timer, or other system resource. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="upsert"></a>**Upsert** | Update or insert — if a point already exists it's replaced; otherwise it's created. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -105,6 +108,6 @@
 | <a id="venv"></a>**venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="visudo"></a>**visudo** | A safe editor for sudoers files that validates syntax before saving. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wheel"></a>**wheel** | A traditional Unix group name for administrative users; on Alpine, configured here for passwordless sudo. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
