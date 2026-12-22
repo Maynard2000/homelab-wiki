@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 04:50 AM EST
+> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-22 04:52 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -10,7 +10,7 @@
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox, commonly used in containers and minimal deployments. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote systems using YAML-based playbooks. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Linux overlay archive — captures persistent state for diskless boot restoration | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — structured representation of source code used for programmatic analysis and editing | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="autossh"></a>**autossh** | A program that launches SSH connections and automatically restarts them if they drop, used for persistent tunnels. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running AI models directly on hardware without containerization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — the legacy firmware interface; BIOS clients use `client-arch 0`. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -31,8 +31,9 @@
 | <a id="efi"></a>**EFI** | Extensible Firmware Interface — the modern replacement for BIOS; EFI x86-64 clients use `client-arch 7` or `9`. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — first physical prototype build to verify design feasibility | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="fastapi"></a>**FastAPI** | A Python web framework used to build the RAG server's HTTP API | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastapi-uvicorn"></a>**FastAPI / Uvicorn** | A modern Python web framework (FastAPI) paired with an ASGI server (Uvicorn) for serving HTTP APIs efficiently. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings using ONNX-optimized models on CPU | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name (e.g., `orin-nano.home.lan`) that uniquely identifies a host. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that moves through defined states based on inputs and transitions. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | File System Table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -56,7 +57,6 @@
 | <a id="llama-server"></a>**llama-server** | The inference runtime (from llama.cpp) that serves GGUF-format language models via an HTTP API. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., 3B, 7B, 35B parameter models) that generates responses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address (e.g., `dc:a6:32`), used here to identify Raspberry Pi hardware for PXE exclusion rules. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="md5"></a>**MD5** | Message Digest 5 — fast hash used for generating stable point IDs in Qdrant | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="msata"></a>**mSATA** | Mini-SATA SSD form factor — compact solid-state storage used here for persistence | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures how many times per second memory can move data. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that change system state (write, delete, restart). Matched tools in this set flag `mutating: True`, requiring user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -68,7 +68,7 @@
 | <a id="pvt"></a>**PVT** | Production Validation Test — final build validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — indicated by `manifest.json` and apple-mobile-web-app meta tags, enabling install-to-home-screen. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that allows a computer to boot from the network instead of a local disk, used here for bare-metal provisioning. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="qdrant"></a>**Qdrant** | An open-source vector database optimized for storing and searching high-dimensional embeddings | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="qdrant"></a>**Qdrant** | An open-source vector database used here to store document embeddings for semantic search. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="qwen4-35b-a3b"></a>**Qwen4-35B-A3B** | A large language model with 35 billion parameters using a Mixture-of-Experts architecture with 3B active parameters per token. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="ram"></a>**RAM** | Random Access Memory — volatile memory used by a machine for active processes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -79,7 +79,6 @@
 | <a id="router-url"></a>**ROUTER_URL** | The OpenAI-compatible API endpoint for the small routing model, configured in `config.py`. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object-storage API, widely adopted as a de facto standard for distributed storage. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source, horizontally-scalable distributed storage system offering S3-compatible object storage and a POSIX-like file system. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="sha-256"></a>**SHA-256** | Secure Hash Algorithm (256-bit) — cryptographic hash used here for change detection, not security | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol; Samba is the open-source implementation allowing Linux to share files with Windows and other SMB clients. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on Chip — all core components (CPU, GPU, memory controller) integrated onto a single chip. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
