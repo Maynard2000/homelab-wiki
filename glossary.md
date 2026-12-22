@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 97 Terms · Updated: 2026-12-22 10:08 AM EST
+> **Auto-Compiled by Raphael** · 97 Terms · Updated: 2026-12-22 10:11 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -10,13 +10,13 @@
 | <a id="ansible"></a>**Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage remote machines over SSH. It requires no agent on target nodes. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper—the package manager for Alpine Linux, analogous to `apt` or `dnf`. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Keeper Overlay — archive capturing persistent state for diskless Alpine | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of tasks into small, isolated, individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="autossh"></a>**autossh** | A program that wraps SSH to automatically reconnect if the tunnel drops. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running model inference directly on physical hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — the legacy firmware interface for booting PCs. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="caddy"></a>**Caddy** | A web server that acts as a reverse proxy, automatically handling TLS certificates. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="cloudflare-dns-01"></a>**Cloudflare DNS-01** | DNS-based challenge method for obtaining TLS certificates via a DNS provider | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="code-scout"></a>**Code-scout** | A planned future role for automated code review or scouting workflows (not yet active). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control plane** | The management layer of a system responsible for orchestrating, configuring, and monitoring other nodes — as opposed to the data plane, which handles actual workloads. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
