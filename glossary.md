@@ -1,13 +1,13 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 120 Terms · Updated: 2026-12-22 12:39 PM EST
+> **Auto-Compiled by Raphael** · 120 Terms · Updated: 2026-12-22 12:41 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | ARM 64-bit instruction set architecture, used by Jetson devices. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard that allows the OS to manage power, sleep states, and hardware events. The `acpid` daemon listens for ACPI events (e.g., power button press). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution built on `musl libc` and `BusyBox`. Known for its small footprint (~5 MB base), making it ideal for containers and minimal appliances. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="ansible"></a>**Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage remote machines over SSH. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="ansible"></a>**Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage remote machines over SSH. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="api"></a>**API** | Application Programming Interface — the HTTP endpoints the frontend calls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**APKOVl** | Alpine Package Keeper Overlay — persistent config archive for diskless Alpine | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
