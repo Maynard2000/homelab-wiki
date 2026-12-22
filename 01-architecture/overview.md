@@ -21,10 +21,10 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and port assignments are centralized in `config.py` within the `lab-runner` directory, with environment overrides loaded from a `.env` file. The key configuration variables are:
+All model paths, host addresses, and port assignments are centralized in `config.py` (with a `.env` file for secrets and overrides). Key environment variables:
 
-| Variable | Default Value | Purpose |
-|----------|---------------|---------|
+| Variable | Default | Purpose |
+|----------|---------|---------|
 | `ORIN_NANO_MODEL` | `/opt/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
 | `ORIN_MODEL` | `/opt/models/UD-IQ4_XS/Qwen4-35B-A3B-...gguf` | Tier-2 model path |
@@ -33,47 +33,51 @@ All model paths, host addresses, and port assignments are centralized in `config
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
 | `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-Additional service endpoints are also defined: `VISION_URL` (port 8082 on `agx-orin`) for vision inference, `STT_URL` (port 8001 on `orin-nano`) for speech-to-text, `TTS_URL` (port 8880 on `orin-nano`) for text-to-speech, and `MAPPER_URL` (port 8003 on `orin-nano`) for the network mapper service.
+Infrastructure state is declared in `profile_infra.yaml`, which tracks each node's **defined** (operator-authored intent), **detected** (machine-observed reality), and **future** (planned) roles and services. Drift is calculated by comparing defined vs. detected states. The `inventory.json` file provides the authoritative IP-to-hostname mapping and hardware specs for every node.
 
-The infrastructure profile (`profile_infra.yaml`) declares each node's roles, services, and hardware specs. It uses a three-state semantics model:
-
-- **Defined**: operator-authored intent; authoritative.
-- **Detected**: machine-observed reality; read-only, refreshed by discovery.
-- **Future**: planned work; excluded from drift calculations.
-
-Each node's `status.drift` field reports whether defined and detected states agree. Currently all three GPU nodes report `drift: none`, meaning the running services match the declared intent.
-
-The `inventory.json` file serves as the canonical hardware registry, updated by discovery probes. It records hostname, IP, OS, architecture, RAM, GPU, Docker availability, and online/offline status for every node in the lab.
+The `get_extra_llm_nodes()` function in `config.py` allows dynamic addition of inference backends via the `EXTRA_LLM_NODES` environment variable (a JSON array of objects with `id` and `url` keys), enabling horizontal scaling without config file edits.
 
 ## Deployment & Wiring
 
-Each inference tier runs `llama-server` as a systemd service on port 8080 (except Tier-0's router, which listens on 8085). The full service map across the three GPU nodes:
+### Port Map
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `agx-orin` (`192.168.1.42`) | llama-server | 8080 | `llama-server.service` |
-| `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | qdrant | 6333 | `qdrant.service` |
-| `maynard-Z170N` (`192.168.1.40`) | llama-server | 8080 | `llama-server.service` |
-| `orin-nano` (`192.168.1.41`) | router | 8085 | — |
+| `orin-nano` (`192.168.1.41`) | llama-server (Tier-0) | 8085 | systemd |
+| `orin-nano` (`192.168.1.41`) | STT (speech-to-text) | 8001 | systemd |
+| `orin-nano` (`192.168.1.41`) | TTS (text-to-speech) | 8880 | systemd |
+| `orin-nano` (`192.168.1.41`) | Mapper | 8003 | systemd |
+| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | llama-server (Tier-1) | 8080 | systemd |
+| `agx-orin` (`192.168.1.42`) | llama-server (Tier-2) | 8080 | `llama-server.service` |
+| `agx-orin` (`192.168.1.42`) | raphael-rag | 8002 | `raphael-rag.service` |
+| `agx-orin` (`192.168.1.42`) | Qdrant vector DB | 6333 | `qdrant.service` |
 
-All three nodes run Ubuntu with `systemd` as the init system. The two Jetson nodes (`agx-orin`, `orin-nano`) run Ubuntu 22.04.5 LTS on aarch64 architecture; the GTX 1080 Ti node (`maynard-Z170N-Gaming-5`) runs Ubuntu 26.04.1 LTS on x86_64. Docker is enabled on both Jetsons but not on the Z170N desktop.
+All three inference nodes run `llama-server` as a systemd unit. The AGX Orin's unit is explicitly named `llama-server.service` and loads the Qwen4-35B-A3B GGUF model (split across two shards: `00001-of-00002`). The Z170N desktop runs bare-metal (no Docker) with `qwen2.5-coder-7b`. The Orin NX runs Docker-enabled Ubuntu 22.04 and hosts the router on port 8085.
 
-The control plane on `ai-master` communicates with all tiers over the LAN using the URLs defined in `config.py`. SSH access uses a configurable `SSH_USER` and `SSH_KEY_PATH`. The `EXTRA_LLM_NODES` environment variable accepts a JSON array of additional inference endpoints (each requiring `id` and `url` fields), parsed by `get_extra_llm_nodes()` in `config.py`.
+### Request Flow
 
-The wiki planner (`_wiki_planner.py`) tracks which source files to watch for each documentation subject, ensuring wiki pages stay synchronized with code changes. Key watched files include `config.py`, `router_triage.py`, `profile_infra.yaml`, and `capability_gate.py`.
+1. A prompt arrives at the control plane (`ai-master`).
+2. `capability_gate.py` evaluates whether Tier-0 can handle it alone.
+3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
+4. `history_budget.py` trims conversation history to fit the target model's context window.
+5. The request is dispatched to the appropriate `llama-server` endpoint.
+6. For knowledge-intensive tasks, `raphael-rag` queries Qdrant (port 6333) and injects retrieved context before inference.
+
+### Planned Extensions
+
+Per `profile_infra.yaml`, the AGX Orin has **future** roles for `vision-inference` and `ml-offload`, with a vision model service planned on a dedicated port (on-demand state). The Z170N has a future `code-scout` role. These are excluded from drift calculations until promoted to defined state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
-|------|------------|
-| **VRAM** | Video Random-Access Memory — dedicated memory on a GPU used to hold model weights during inference. |
-| **GGUF** | A file format for storing quantized large language models, used by `llama.cpp` and `llama-server`. |
-| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt context before inference. |
-| **Qdrant** | An open-source vector database used to store and query embeddings for the RAG pipeline. |
-| **llama-server** | The HTTP inference server from `llama.cpp` that serves GGUF models via an OpenAI-compatible API. |
-| **Tier-0 / Tier-1 / Tier-2** | The three escalation levels: Tier-0 handles fast triage and routing, Tier-1 handles mid-complexity coding tasks, Tier-2 handles deep strategic reasoning. |
-| **Control plane** | The orchestration layer (`lab-runner` on `ai-master
+| Term | Meaning |
+|------|---------|
+| **VRAM** | Video Random-Access Memory — dedicated GPU memory; the primary constraint on model size |
+| **GGUF** | GPT-Generated Unified Format — the quantized model file format used by llama.cpp |
+| **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store and injecting them into the prompt context |
+| **Qdrant** | An open-source vector database used for storing and querying embeddings |
+| **STT** | Speech-to-Text — converting audio input to transcribed text |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from text output |
+| **Systemd** | The init system and service manager on most Linux distributions; manages unit files that define how
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 12:41 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 01:19 PM EST.*
