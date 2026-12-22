@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 105 Terms · Updated: 2026-12-22 03:32 AM EST
+> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-22 03:34 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -23,7 +23,7 @@
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM — the memory standard used on this board. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module — the physical stick of RAM inserted into a motherboard slot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data (manufacturer, serial, board info) exposed by the BIOS/UEFI. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `example.com`) into IP addresses. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dns-01"></a>**DNS-01** | A certificate issuance challenge method using DNS record ownership | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight, combined DNS forwarder and DHCP server commonly used on small networks and homelabs. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -40,7 +40,7 @@
 | <a id="fstab"></a>**fstab** | Filesystem table (`/etc/fstab`) — declares which devices mount where at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Faster Than Light — Pi-hole's core DNS engine daemon | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — llama.cpp's model file format for quantized LLM weights | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="gpu"></a>**GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="gpu"></a>**GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hud"></a>**HUD** | Head-Up Display — the persistent header bar showing core status, commit badge, and controls. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — managing systems through declarative config files rather than manual setup | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="incremental-sync"></a>**Incremental Sync** | Only processing files that changed since the last sync, rather than rebuilding everything | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -49,11 +49,12 @@
 | <a id="int8"></a>**INT8** | 8-bit integer quantization — reduces model size/speed tradeoff | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="intent"></a>**Intent** | The classification result: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools can help), or `ACTION_MISSING` (no tool exists for this). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="inventory"></a>**Inventory** | The Ansible (or custom) file listing all managed nodes, their addresses, and connection details | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput expressed as discrete read/write operations. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="iptables"></a>**IPTABLES** | A user-space utility for configuring the Linux kernel packet filtering ruleset (firewall, NAT, etc.). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="json"></a>**JSON** | JavaScript Object Notation — a lightweight data format used here for `inventory.json` | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — in this context, KV prompt prefixes that inject structured context zones into the LLM prompt. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="lbu"></a>**lbu** | Alpine Local Backup — tool persisting changes to diskless Alpine overlays | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay commit layer on diskless/alpine-virtual installations. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI models (e.g., Qwen) served by `llama-server` on inference nodes | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="md5"></a>**MD5** | Message Digest 5 — used for generating stable point IDs in Qdrant | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures how many data transfers a memory module performs per second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -99,13 +100,13 @@
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time-To-Live — not used here, but commonly a duration after which data expires. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text to audio | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="uas"></a>**UAS** | USB Attached SCSI — protocol enabling command queuing over USB; disabled here for stability | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB for faster storage; disabled here via quirk to avoid xHCI resets. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | A 4-bit quantization scheme using importance weighting; compresses model weights while minimizing quality loss | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="unit"></a>**Unit** | A systemd unit file — a configuration file that defines how a service starts, stops, and behaves | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="upsert"></a>**Upsert** | Update or Insert — a database operation that creates new records or updates existing ones | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="venv"></a>**Venv** | Python virtual environment — isolated dependency space | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model resident so larger models can load/unload without contention. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="wal"></a>**WAL** | Write-Ahead Logging — SQLite journaling mode allowing concurrent reads during writes | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads while a write is in progress, preventing lock contention. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="x86-64"></a>**x86_64** | The 64-bit Intel/AMD architecture — standard desktop/server CPU instruction set | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — USB 3.x controller standard | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard; VL805 is a common Raspberry Pi variant. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="yaml"></a>**YAML** | YAML Ain't Markup Language — a human-readable data format used for `profile_infra.yaml` and playbooks | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
