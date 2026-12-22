@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 01:08 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `22/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 01:10 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `23/2`
 
 ## Homelab Knowledge Index
 
@@ -22,4 +22,4 @@
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-22 01:04 PM EST |
 | Compute Node: sandbox | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) | 2026-12-22 01:06 PM EST |
 | Compute Node: appliance | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) | 2026-12-22 01:08 PM EST |
-| Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-22 12:33 PM EST |
+| Compute Node: worker-01 | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) | 2026-12-22 01:10 PM EST |
