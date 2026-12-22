@@ -30,9 +30,9 @@ Defined and detected states are fully aligned — **no drift is present**. The n
 
 ### Hardware
 
-Hardware specs are templated from the inventory source (`~/homelab-iac/inventory.json`) via variable substitution in `profile_infra.yaml`:
+Hardware specs are parameterized through inventory variables, keeping the profile DRY and portable:
 
-| Spec | Value (template ref) |
+| Property | Source Variable |
 |---|---|
 | Model | `${INVENTORY.worker-01.hardware}` |
 | RAM | `${INVENTORY.worker-01.ram_gb}` |
@@ -40,29 +40,29 @@ Hardware specs are templated from the inventory source (`~/homelab-iac/inventory
 | Init system | `${INVENTORY.worker-01.init}` |
 | Docker | `${INVENTORY.worker-01.docker}` |
 
-Because the node is diskless, hardware details are resolved at boot time from the inventory file rather than hardcoded. The OS field resolves to Alpine Linux, and the init system is whatever the PXE-booted image provides (typically [OpenRC](/glossary#openrc) or BusyBox init).
+Because the node is diskless, hardware details are resolved at boot time from the inventory file (`~/homelab-iac/inventory.json`). The `profile_infra.yaml` schema references these variables rather than hardcoding values, so a physical swap of the node requires only an inventory update — no profile edit.
 
 ### Endpoint
 
-| Field | Template Reference |
+| Field | Source |
 |---|---|
-| Address | `${INVENTORY.worker-01.ip}` |
+| IP address | `${INVENTORY.worker-01.ip}` |
 | SSH port | `${INVENTORY.worker-01.ssh_port}` |
 | FQDN | `${INVENTORY.worker-01.fqdn}` |
 
-All three values are pulled from `inventory.json` at profile-render time. This means the node's IP can change between reboots (common with DHCP on diskless nodes) without requiring a profile edit — the inventory is the single source of truth.
+All three are templated from inventory, meaning the node's network identity is managed centrally. This is critical for a diskless node: if the node's IP changes (e.g., DHCP lease renewal), updating `inventory.json` propagates the change across the entire IaC stack without touching individual node profiles.
 
 ### Services
 
-The services block is empty across all three states:
+The services arrays are empty across all three states:
 
-- **Defined:** `[]` — no services are declared in the operator-authored intent.
+- **Defined:** `[]` — no services are declared in the operator's intent.
 - **Detected:** `[]` — discovery confirms nothing is running.
-- **Future:** `[]` — no services are planned in the immediate roadmap.
+- **Future:** `[]` — no services are planned yet beyond the `seaweedfs-volume` role.
 
-This is intentional. `worker-01` is a raw compute slot. When a workload is assigned, the operator adds service entries (name, port, unit, state) to the `defined` block, and the telemetry pipeline will begin tracking them. The `build_topology_json()` function in `telemetry_payload.py` iterates over `services.defined` entries, extracting `unit` and `name` fields to build the expected-services list for drift detection.
+This contrasts sharply with nodes like `agx-orin` (which runs `qdrant`, `raphael-rag`, and `llama-server`) or `maynard-Z170N-Gaming-5` (which runs `llama-server` with `qwen2.5-coder-7b`). Worker-01 is intentionally blank — a clean slate awaiting workload assignment.
 
-### Role Roadmap
+### Role Trajectory
 
 | State | Roles |
 |---|---|
@@ -70,63 +70,51 @@ This is intentional. `worker-01` is a raw compute slot. When a workload is assig
 | Detected | diskless-alpine-worker |
 | Future | seaweedfs-volume |
 
-The `seaweedfs-volume` future role signals that this node is earmarked to become a **SeaweedFS volume server** — a distributed, S3-compatible object store. When activated, it would run a `seaweed-fuse` or `seaweed-volume` systemd unit, accept data-plane traffic, and replicate across cluster peers. This role is excluded from drift calculations per the `state_semantics` rules in `profile_infra.yaml`.
+The `future` role of `seaweedfs-volume` signals a planned transition. When activated, worker-01 would host SeaweedFS volume server processes, contributing distributed object storage capacity to the cluster. This would require:
+
+- A [SeaweedFS](/glossary#seaweedfs) volume server binary available in the [RAM](/glossary#ram) disk image.
+- Network-accessible storage targets or replication peers.
+- A [systemd](/glossary#systemd) unit (or equivalent init service) to manage the volume server lifecycle.
+- Port declarations added to the `services.defined` array.
+
+Per the `state_semantics` in `profile_infra.yaml`, future roles are **excluded from drift calculations**, so the current `drift: none` status remains valid even with the planned seaweedfs expansion pending.
 
 ---
 
 ## Deployment & Wiring
 
-### Network Boot
+### Network Boot & Provisioning
 
-As a diskless node, `worker-01` has no local boot media. Deployment relies on:
+As a diskless node, worker-01's deployment pipeline differs from persistent-storage nodes:
 
-1. **[PXE](/glossary#pxe) boot** — the node's NIC requests an IP via [DHCP](/glossary#dhcp), fetches a bootloader (iPXE or GRUB), and loads a kernel + [initramfs](/glossary#initramfs) over TFTP/HTTP.
-2. **Initramfs overlay** — the Alpine mini-root filesystem is served via [NFS](/glossary#nfs), iSCSI, or an HTTP-based overlay. The node mounts this as its root filesystem.
-3. **Inventory registration** — once booted, the node's IP and hostname are recorded in `inventory.json`, making it discoverable by the telemetry pipeline and Ansible.
-
-### Ports & Firewall
-
-Since no services are defined, **no inbound ports are expected**. The only network activity is:
-
-- **DHCP** (UDP 67/68) during boot
-- **TFTP/HTTP** for image retrieval during boot
-- **SSH** on `${INVENTORY.worker-01.ssh_port}` for management access
-
-When `seaweedfs-volume` is activated, expect new ports for the SeaweedFS volume server (default 8080 for volume, 9333 for master) to be added to the `defined` services block and opened in the firewall.
+1. **PXE/TFTP boot** — the node's firmware requests an address and boot image over the network. The [Alpine Linux](/glossary#alpine-linux) netboot image is served to the node.
+2. **Initramfs into RAM** — the kernel and initial filesystem load entirely into memory. No local disk is written.
+3. **Service discovery** — once booted, the homelab discovery pipeline detects the node and populates the `detected` state in telemetry. The `lab-runner/telemetry_payload.py` script collects this data and merges it with inventory metadata.
 
 ### Telemetry Integration
 
-The `lab-runner/telemetry_payload.py` script collects node state via `collect_telemetry()` and merges it with metadata from `_merged_meta()`. For `worker-01`, the default metadata applies:
+The telemetry pipeline processes worker-01 through the standard flow:
 
-```python
-default(host, {
-    "role_badge": "WORKER",
-    "purpose": "Cluster node.",
-    "expected_services": []
-})
-```
+- `collect_telemetry()` gathers live node state.
+- `_merged_meta()` combines inventory data with operator-authored metadata from `profile_infra.yaml`.
+- Since worker-01 has no explicit `expected_services`, the telemetry script's default logic applies: `default(host, {"role_badge": "WORKER", "purpose": "Cluster node.", "expected_services": []})`.
+- The `build_topology_json()` function includes worker-01 in the cluster topology map, reading from `inventory.json` and threshold configurations.
 
-Because `services.defined` is empty, the expected-services list remains `[]`. When services are added to the profile, the script automatically appends them to the expected list, enabling drift detection between declared and running services.
+### Ports & Firewall
+
+No ports are currently declared or open. When the `seaweedfs-volume` role is activated, the following will need to be configured:
+
+- **SeaweedFS volume server port** (default `8080`) — add to `services.defined` with unit name and state.
+- **SSH access** — already parameterized via `${INVENTORY.worker-01.ssh_port}`.
+- Any firewall rules on adjacent nodes to permit traffic to the new volume server endpoints.
+
+### Systemd & Init
+
+The `init` field is templated (`${INVENTORY.worker-01.init}`), indicating the init system is resolved from inventory. For Alpine Linux, this is typically **OpenRC**, though the node could be configured with systemd if the RAM disk image includes it. When services are eventually defined, they will follow the homelab convention of declaring `unit` names (e.g., `seaweedfs-volume.service`) and `state` values (`enabled`) in the profile, matching the pattern used on `agx-orin` and `maynard-Z170N-Gaming-5`.
 
 ### Drift Monitoring
 
-The `drift: none` status confirms that the node's detected state matches its defined state. The drift calculation compares:
-
-- **Roles:** defined vs. detected (both `diskless-alpine-worker` ✓)
-- **Services:** defined vs. detected (both `[]` ✓)
-- **Status:** defined vs. detected (both `active` ✓)
-
-Future roles and services are excluded from drift calculations, so the planned `seaweedfs-volume` role does not trigger a false positive.
-
-### Playbook & Automation
-
-No Ansible playbooks or systemd units are currently associated with `worker-01`. When the node is activated for a role (e.g., SeaweedFS), the standard service bringup SOP (`homelab-iac/docs/runbooks/service-bringup-sop.md`) should be followed:
-
-1. Define the service in `profile_infra.yaml` under `services.defined`.
-2. Create the [systemd](/glossary#systemd) unit file on the node (or in a configuration management repo).
-3. Enable and start the unit.
-4. Verify detection via telemetry.
-5. Confirm drift is `none`.
+Worker-01's drift status is `none`, meaning the discovery pipeline confirms the node's runtime state matches the operator's declared intent. This is the expected steady state for a node with no services — there is nothing to drift *from* or *to*. Once services are added, the drift detection will compare `services.defined` against `services.detected` and flag any mismatches.
 
 ---
 
@@ -134,9 +122,9 @@ No Ansible playbooks or systemd units are currently associated with `worker-01`.
 
 | Term | Plain-English Definition |
 |---|---|
-| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over the network at startup. |
-| **DHCP** | Dynamic Host Configuration Protocol — the network service that automatically assigns an IP address to a device when it joins the network. |
-| **TFTP** | Trivial File Transfer Protocol — a simple,
+| **PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at power-on. |
+| **RAM disk** | A portion of system memory (RAM) treated as if it were a block storage device. Data is lost on reboot, making it ideal for stateless/diskless nodes. |
+|
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 04:53 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 05:30 PM EST.*
