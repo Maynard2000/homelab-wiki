@@ -1,10 +1,10 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 06:17 AM EST
+> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 06:19 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
-| <a id="aarch64"></a>**aarch64** | 64-bit ARM architecture — the instruction set used by the Jetson AGX Orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="aarch64"></a>**aarch64** | ARM 64-bit architecture — the CPU instruction set used by Jetson devices | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — standard for power management and hardware event reporting | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines using YAML-based playbooks. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -26,7 +26,7 @@
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI, used to populate `node_inventory`. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="drift"></a>**Drift** | The difference between what an operator *intends* a system to look like (defined) and what it *actually* looks like (detected). Zero drift means perfect alignment. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="drift"></a>**Drift** | The difference between what an operator *intends* a system to look like (defined) and what it *actually* looks like (detected). Zero drift means perfect alignment. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — mathematical manipulation of audio (pitch, reverb, emphasis) | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="dvt"></a>**DVT** | Design Validation Test — second phase confirming the design meets specs under real conditions | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — first hardware build phase to verify design feasibility | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -45,22 +45,20 @@
 | <a id="intent-classification"></a>**Intent classification** | Determining whether a prompt needs pure reasoning (`REASONING`), a tool that exists (`ACTION_AVAILABLE`), or something impossible (`ACTION_MISSING`). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — disk throughput metric stored as `disk_iops` in `node_metrics`. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ip"></a>**IP** | Internet Protocol — addressing and routing standard for networks | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA utility that locks CPU/GPU/EMC frequencies to their maximum values | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA utility that locks CPU/GPU/memory clocks to maximum for sustained performance | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="kanban"></a>**Kanban** | Visual workflow management method using boards and cards to track task state | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer models; "four-zone KV prompt prefixes" structures the prompt into system/context/user/assistant zones | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (lbu = "lbu package") — the diskless profile tool that commits local changes into a persistent overlay archive. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | Large Language Model—an AI model trained on text to generate, complete, or reason about language. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, identifying the hardware manufacturer — used here to detect Raspberry Pi devices. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="maxn"></a>**MAXN** | Maximum Power mode on Jetson — unlocks all CPU cores and GPU clocks for peak performance | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="maxn"></a>**MAXN** | Maximum Performance power mode (mode 0) on Jetson — all cores active at full frequency | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="msata"></a>**mSATA** | Mini-SATA — compact SSD form factor used for persistent storage on embedded boards | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mse"></a>**MSE** | Mean Squared Error — a loss metric measuring how close output is to target | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—a measure of memory bandwidth speed. Higher is faster. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that change system state (write files, restart services). The gate flags these so the runner can ask for confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — protocol for sharing files over a network | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="nmcli"></a>**nmcli** | NetworkManager command-line interface — manages network connections on Linux | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver module on Jetson/Linux | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="nvpmodel"></a>**nvpmodel** | NVIDIA power-model command — selects predefined power/performance profiles on Jetson | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="oneshot"></a>**oneshot** | Systemd service type for tasks that run once and exit (e.g., clock locking at boot) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver — the accelerator driver on Jetson platforms | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="nvpmodel"></a>**nvpmodel** | NVIDIA power management tool — selects predefined power/clock profiles on Jetson | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — open format for ML models that enables cross-platform inference | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="openrc"></a>**OpenRC** | Dependency-based init system used by Alpine Linux (alternative to `systemd`) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="overlayroot"></a>**overlayroot** | A Debian/Ubuntu package that layers a writable overlay on top of a read-only root filesystem, discarding all changes on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -95,7 +93,6 @@
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol often used during PXE boot to deliver boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="tier-0"></a>**Tier-0** | The first processing stage — lightweight routing/triage before any heavy model is invoked. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | A homelab role label meaning this node handles quick, latency-sensitive inference tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="tier-2-deep-strategist"></a>**Tier-2 deep strategist** | Role designation for the node handling complex, multi-step reasoning tasks (as opposed to fast tactical responses) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="tier-classifier"></a>**Tier Classifier** | Auto-routing logic (`classify_tier()`) that selects the smallest capable LLM node based on query complexity | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — shorthand abbreviations for technologies or protocols (e.g., WAL, DMI, PXE). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol encrypting HTTP traffic (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -104,7 +101,7 @@
 | <a id="ttl"></a>**TTL** | Time-To-Live — not directly used here, but relevant to DHCP lease durations in PXE provisioning | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol that can cause instability on certain USB-to-SATA bridges; disabled via kernel quirk on `infra-pi-01`. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Ultra-Dense 4-bit quantization with extra-small block size — reduces model size while preserving quality | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Ultra-Dense 4-bit Importance Quantization (Extra Small) — aggressive quantization reducing model size while preserving quality | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="uefi"></a>**UEFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; supports larger drives and faster boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="unit"></a>**Unit** | In systemd, a unit is a configuration file that defines a service, mount, timer, or other system resource. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="vram"></a>**VRAM** | Video RAM — memory on a GPU. "VRAM isolation" means keeping small models on separate GPU memory so large models aren't crowded out. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
