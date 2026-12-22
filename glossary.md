@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 122 Terms · Updated: 2026-12-22 11:21 AM EST
+> **Auto-Compiled by Raphael** · 122 Terms · Updated: 2026-12-22 11:23 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -50,7 +50,7 @@
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a hardware accelerator used for parallel computation, especially AI inference. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hot-reload"></a>**Hot-reload** | Automatically restarting a service when watched files change on disk | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="i-c"></a>**I²C** | Inter-Integrated Circuit — low-speed bus for sensor communication | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iac"></a>**IaC** | Infrastructure-as-Code — declaring servers, networks, and services in version-controlled files rather than manual setup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory at boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | Classification of what the user wants: reasoning, action, or impossible | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="iptables"></a>**IPTables** | A user-space utility for configuring the Linux kernel's packet filtering rules (firewall). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -96,7 +96,7 @@
 | <a id="ssh"></a>**SSH** | Secure Shell — a protocol for encrypted remote terminal access, used by Ansible to execute commands. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="stdlib-only"></a>**stdlib-only** | Python code using only the standard library with no external pip dependencies | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="stem-matching"></a>**Stem matching** | Truncating words to 5 characters for fuzzy matching without full NLP | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="stt"></a>**STT** | Speech-to-Text — converting audio into written text | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="stt"></a>**STT** | Speech-to-Text — converting spoken audio into written text (handled by `faster-whisper`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="sudoers"></a>**Sudoers** | The configuration file(s) that control which users can run commands as root or other users via `sudo`. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="sysfs"></a>**sysfs** | Linux virtual filesystem exposing kernel and device information | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="systemd"></a>**systemd** | The init system and service manager for Linux; manages unit files that define how services start and run. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
