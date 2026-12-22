@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-22 02:36 AM EST
+> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-22 02:39 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -23,10 +23,10 @@
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A tuple of tools always injected into `matched_tools` (e.g., `rag_search`, `read_file`) to ensure the model can always ground its answers in real data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cuda"></a>**CUDA** | NVIDIA's parallel computing platform and API model that allows GPU-accelerated computation, essential for fast LLM inference on NVIDIA hardware. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate SDRAM; the memory standard used here | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on the network | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—the physical RAM stick that slots into a motherboard | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, RAM slots). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="dns"></a>**DNS** | Domain Name System — translates human-readable hostnames (e.g., `raphael.home`) into IP addresses. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dns"></a>**DNS** | Domain Name System — translates human-readable hostnames (e.g., `raphael.home`) to IP addresses | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dns-01"></a>**DNS-01** | DNS-based domain validation method for issuing wildcard certificates | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight, combined DNS forwarder and DHCP server. Often used in small networks and homelabs. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="docker"></a>**Docker** | A platform for running applications in isolated containers, each with its own filesystem, networking, and process space. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -44,7 +44,7 @@
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | A network topology where all agents (spokes) report to a central server (hub), simplifying collection and management. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing core status, commit hash, and state pills. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="iac"></a>**IaC** | Infrastructure-as-Code — declaring all server configs in version-controlled files instead of manual edits. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iac"></a>**IaC** | Infrastructure-as-Code — declaring all server configs in version-controlled files instead of manual edits | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ina3221"></a>**INA3221** | I2C power monitor chip for measuring voltage, current, and power on rails | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="init-system"></a>**Init system** | The first process started at boot (PID 1) that manages all other processes. Common examples: `systemd`, `OpenRC` (used by Alpine Linux), `sysvinit`. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot, before the real root filesystem is mounted. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
