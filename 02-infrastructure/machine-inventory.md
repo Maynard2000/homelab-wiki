@@ -19,30 +19,30 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | Node / Role Slot | Hostname (`IP`) | Primary Responsibilities |
 |:---|:---|:---|
 | **Control Plane** | `ai-master` (`192.168.1.102`) | Raphael control plane (`raphael-web`), Ansible controller (`~/homelab-iac`) |
-| **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router (`raphael-router`), STT/TTS, Qdrant + `raphael-rag`, NFS |
+| **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router (`raphael-router`), STT/TTS, Qdrant + `raphael-rag`, OtterWiki, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
 | **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
-| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
+| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole and ad-blocking |
 | **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
 | **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / testing |
-| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose worker |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Isolated testing environment |
+| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
 
 ### Hardware Specs (Probed)
 
 | Hostname | CPU | RAM / Storage | GPU |
 |:---|:---|:---|:---|
-| `ai-master` | i5-8500T, 6c, x86_64 | 16 GB DDR4 / 238 GB NVMe | Intel UHD 630 (iGPU) |
-| `orin-nano` | Cortex-A78AE, 8c, aarch64 | 466 GB NVMe | Orin (nvgpu) |
-| `agx-orin` | Cortex-A78AE, 12c, aarch64 | 119 GB NVMe + 59 GB eMMC | Orin (nvgpu) |
-| `maynard-Z170N` | i7-6700K, 8c, x86_64 | 16 GB DDR4 / 2 TB NVMe + 3×1.8 TB HDD | GTX 1080 Ti 11 GB |
-| `pihole` | Cortex-A72, 4c, aarch64 | 30 GB eMMC | — |
-| `appliance` | 4c, aarch64 (Pi 4B) | — | — |
-| `infra-pi-01` | 4c, aarch64 (Pi 4B) | — | — |
-| `sandbox` | Cortex-A72, 4c, aarch64 | 7.4 GB eMMC | — |
-| `worker-01` | 4c, aarch64 (Pi 4B) | — | — |
+| `ai-master` | i5-8500T 6C/6T @ 3.5 GHz | 16 GB DDR4 / 238 GB NVMe | Intel UHD 630 (iGPU) |
+| `orin-nano` | Cortex-A78AE 8C @ 1.98 GHz | 465 GB NVMe | Orin nvgpu |
+| `maynard-Z170N` | i7-6700K 4C/8T @ 4.2 GHz | 16 GB DDR4 / 2 TB NVMe + 3×1.8 TB HDD | GTX 1080 Ti 11 GB |
+| `agx-orin` | Cortex-A78AE 12C @ 2.2 GHz | 59 GB eMMC + 119 GB NVMe | Orin nvgpu |
+| `pihole` | Cortex-A72 4C @ 1.5 GHz | 30 GB eMMC | — |
+| `appliance` | 4C @ 1.5 GHz (Pi 4B) | — | — |
+| `sandbox` | Cortex-A72 4C @ 1.8 GHz | 7.4 GB eMMC | — |
+| `worker-01` | 4C @ 1.5 GHz (Pi 4B) | — | — |
+| `infra-pi-01` | 4C @ 1.5 GHz (Pi 4B) | — | — |
 
-### Services & Ports (Defined in `profile_infra.yaml`)
+### Services & Ports (Defined)
 
 | Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
@@ -53,7 +53,7 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 
 ### Drift Status
 
-All registered nodes currently report **drift: none** — defined roles match detected roles. Future roles (e.g., `vision-inference` and `ml-offload` on `agx-orin`, `code-scout` on `maynard-Z170N`) are excluded from drift calculations.
+All registered nodes currently report **drift: none** — defined roles and detected roles are in alignment. The `agx-orin` has a **future** role for `vision-inference` and `ml-offload` that is excluded from drift calculations.
 
 ## Deployment & Wiring
 
@@ -64,20 +64,27 @@ All registered nodes currently report **drift: none** — defined roles match de
 | `[control]` | `ai-master` | `ansible_connection=local` |
 | `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
 | `[appliances]` | `appliance`, `sandbox` | Isolated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/AI nodes; `wol=true` on `z170n` & `thinkpad-p53` |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/edge compute; `wol=true` on z170n & P53 |
 | `[workers]` | `worker-01` | General worker |
 
 All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN is enabled for `z170n` and `thinkpad-p53`.
 
-### Hardware Inventory Pipeline
+### Hardware Discovery Pipeline
 
-1. **Discovery** — `discover_nodes` populates `inventory.json` with live addresses and specs.
-2. **Probing** — `hardware_inventory.py` reads `inventory.json`, SSHes into each node, and writes per-host YAML (e.g., `ai-master.yaml`) with CPU, memory slots, block devices, NICs, and PCI devices.
-3. **Telemetry** — `telemetry_payload.py` loads per-host YAML files, resolves role badges and service status, and outputs a JSON payload for the dashboard with headline metrics (Online / Offline / Tap Scan Nodes).
+1. **`discover_nodes`** — Populates `inventory.json` with live node addresses and specs.
+2. **`hardware_inventory.py`** — Probes each node via SSH, collects CPU/memory/storage/NIC/PCI data, writes per-host YAML (e.g., `ai-master.yaml`).
+3. **`telemetry_payload.py`** — Reads inventory + per-host YAML, renders dashboard JSON with role badges, hardware status, service status, and headline metrics.
 
-### IP Reconciliation Note
+### IP Resolution
 
-IPs in `inventory.ini` (static Ansible targets) may differ from probed IPs in per-host YAML files. The authoritative runtime address is resolved via `${INVENTORY.<host>.ip}` from `inventory.json`. For example, `inventory.ini` lists `agx-orin` at `192.168.1.42`, but the probed YAML shows `192.168.1.128`. The `profile_infra.yaml` variable reference resolves to the current live address automatically
+`profile_infra.yaml` references addresses via `${INVENTORY.<hostname>.ip}` variables. These resolve from `inventory.json` at runtime, so a single IP change in the JSON propagates everywhere. The `inventory_snapshot` timestamp (`2026-12-03T13:50:21Z`) records the last full sync.
+
+### MAC Addresses (Reference)
+
+| Hostname | MAC Address |
+|:---|:---|
+| `ai-master` | `e8:6a:64:e8:3f:5b` |
+| `pihole` | `dc:a6:32:4d:53:a4` |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:58 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 09:35 AM EST.*
