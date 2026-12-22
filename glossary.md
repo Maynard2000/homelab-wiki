@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 126 Terms · Updated: 2026-12-22 12:48 PM EST
+> **Auto-Compiled by Raphael** · 121 Terms · Updated: 2026-12-22 12:50 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -8,7 +8,6 @@
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard that allows the OS to manage power, sleep states, and hardware events. The `acpid` daemon listens for ACPI events (e.g., power button press). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution built on `musl libc` and `BusyBox`. Known for its small footprint (~5 MB base), making it ideal for containers and minimal appliances. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage remote machines over SSH. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="api"></a>**API** | Application Programming Interface — the HTTP endpoints the frontend calls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**APKOVl** | Alpine Package Keeper Overlay — persistent config archive for diskless Alpine | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -18,14 +17,12 @@
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models from Beijing Academy of AI; `bge-small-en-v1.5` is the small English variant used here | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="caddy"></a>**Caddy** | Web server providing automatic HTTPS with Cloudflare DNS-01 challenges | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="capability-gate"></a>**Capability Gate** | The `evaluate_capability_gate()` function that inspects user intent and decides which tools (if any) to invoke | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | A planned future role for automated code review or repository scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="conic-gradient"></a>**conic-gradient** | A CSS gradient that radiates from a center point, used for animated border effects | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="control-plane"></a>**Control plane** | The management layer of a system responsible for orchestration, configuration, and lifecycle — as opposed to the data/compute plane. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | Tools always injected into `matched_tools` so the model can always read live data regardless of prompt content. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cosine-distance"></a>**Cosine distance** | A similarity metric measuring the angle between two vectors; 0 = identical direction, 1 = orthogonal | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="css"></a>**CSS** | Cascading Style Sheets — the styling language driving Raphael's visual themes | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="ctx"></a>**ctx** | Context — the token window available to the model (e.g., 8192 tokens) | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's platform for GPU-accelerated computing | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM; the memory standard used here. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices on a network; critical for diskless boot. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -42,12 +39,12 @@
 | <a id="fastapi-uvicorn"></a>**FastAPI / Uvicorn** | A modern Python web framework (FastAPI) and its ASGI server (Uvicorn) for serving HTTP APIs. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without needing a GPU or API call | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name specifying a host's exact location (e.g., `appliance.homelab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="fsm"></a>**FSM** | Finite State Machine — the turn-state machine in `harness_fsm.py` that tracks each request's lifecycle | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="fsm"></a>**FSM** | Finite State Machine — the turn lifecycle in `harness_fsm.py` follows discrete phases | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | `/etc/fstab` — the file that defines how disk partitions are mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | A file format for storing quantized large language models, used by `llama.cpp` and `llama-server`. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel workloads like AI inference. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing core status, commit hash, and controls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing status, commit, and controls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ina3221"></a>**INA3221** | Texas Instruments power monitor IC for measuring rail voltage/current | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="init-system"></a>**Init system** | The process that starts and manages services on boot (e.g., `systemd`, `sysvinit`). | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -58,11 +55,10 @@
 | <a id="ipxe"></a>**iPXE** | An open-source network boot firmware, extending PXE with HTTP boot and scripting. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA utility that locks all CPU/GPU/encoder clocks to maximum frequency | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer models; "KV prompt bridge" manages prefix caching | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference; `kv_prompt_bridge` applies structured prompt prefixes | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="llama-server"></a>**llama-server** | The HTTP inference server from `llama.cpp` that serves GGUF models via an OpenAI-compatible API. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., GPT, Claude) that generates text based on prompts | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="localstorage"></a>**localStorage** | Browser-side key-value storage that persists across sessions without server involvement | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="mac"></a>**MAC** | Media Access Control — hardware address used for DHCP reservation and PXE boot targeting | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, used to identify hardware vendors | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | Maximum Performance mode (mode 0) — highest power draw, all cores at full speed | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—measures how many data transfers a memory module performs each second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -80,7 +76,7 @@
 | <a id="overlayroot"></a>**overlayroot** | A Debian package that layers a writable overlay on a read-only root filesystem, enabling immutability. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="playbook"></a>**Playbook** | An Ansible file containing a list of tasks/roles to execute on target nodes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating production process | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest and service worker | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="pwa"></a>**PWA** | Progressive Web App — `index.html` includes a manifest and apple-touch-icon for installability | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol allowing a machine to boot from the network without a local disk. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="q4-k-m"></a>**Q4_K_M** | A 4-bit quantization scheme for GGUF models — reduces memory usage with minimal quality loss. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="qa"></a>**QA** | Quality Assurance — automated validation layer before task promotion | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -97,6 +93,7 @@
 | <a id="soc"></a>**SoC** | System on a Chip — all computing components integrated into a single chip | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ssh"></a>**SSH** | Secure Shell — a cryptographic protocol for secure remote terminal access to a machine. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="staging-approval"></a>**Staging/Approval** | Safety mechanism where mutating actions are held in a pending state until the operator confirms | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="stem-matching"></a>**Stem matching** | A fuzzy text-matching technique: truncate words to their first 5 characters, then score overlap between prompt stems and tool descriptions. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stop-words"></a>**Stop words** | Common English words (`the`, `and`, `for`, etc.) excluded from matching to reduce noise. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into written text (here, using Whisper). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -111,13 +108,11 @@
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | A role designation for a node optimized for low-latency, quick-response inference tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tier-2-deep-strategist"></a>**Tier-2-deep-strategist** | A role for a node handling complex, multi-step reasoning (contrast with tier-1). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tier-chat-code-strategy"></a>**Tier (CHAT/CODE/STRATEGY)** | Routing tiers: CHAT = casual conversation, CODE = coding tasks, STRATEGY = complex grounded reasoning with tool access. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="tier-classifier"></a>**tier classifier** | Logic that auto-selects the smallest capable LLM node based on query complexity | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | A temporary filesystem stored in RAM. Fast but volatile — data is lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="tok-s"></a>**tok/s** | Tokens per second — LLM inference throughput metric | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="top-k"></a>**Top-K** | Returning the K most similar results from a search (default 5 in this system) | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ttl"></a>**TTL** | Time-To-Live — not used here, but generally a cache expiry duration | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="ttl"></a>**TTL** | Time-To-Live — not used here, but commonly seen in cache/DHCP contexts | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio (here, using Kokoro-82M). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tty"></a>**TTY** | Teletypewriter — in modern contexts, a text-based terminal session. `!requiretty` in sudoers allows sudo without an interactive terminal. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirks to avoid xHCI controller resets. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
