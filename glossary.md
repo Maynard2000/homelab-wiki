@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-22 05:21 AM EST
+> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-22 05:23 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -8,17 +8,17 @@
 | <a id="aarch64"></a>**aarch64** | The 64-bit ARM instruction set architecture used by Jetson devices. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="agx-orin"></a>**AGX Orin** | NVIDIA Jetson AGX Orin — embedded ARM compute module used as sandbox runtime | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing systems via playbooks (YAML-based scripts). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing systems via playbooks (YAML-based scripts). | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager used by Alpine Linux (analogous to `apt` or `dnf`). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**APKOVl** | Alpine Package Keeper Overlay — tarball persisting packages/config across reboots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — structured representation of source code used for programmatic analysis and editing | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured representation of source code used to analyze and edit code programmatically. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of work into the smallest individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="autossh"></a>**autossh** | Wrapper around SSH that automatically reconnects if the tunnel drops | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running AI model inference directly on physical hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface for PC hardware initialization | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="caddy"></a>**Caddy** | Web server with automatic HTTPS; used here as a reverse proxy | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="chroot"></a>**chroot** | Change root — temporarily altering the apparent root directory for a process | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and shipping code | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review or code-quality scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control Plane** | The management layer of a system responsible for orchestration, configuration, and lifecycle — as opposed to the data plane, which handles actual workloads. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | Tools always injected into `matched_tools` so the model can always read files, search the wiki, or query inventory — preventing hallucination. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
