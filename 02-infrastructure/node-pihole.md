@@ -16,7 +16,7 @@ The node runs as a native service host with Docker available for auxiliary workl
 
 - **Pi-hole FTL** handles DNS on port 53 (systemd unit `pihole-FTL.service`).
 - **Caddy** handles HTTP on port 80 (systemd unit `caddy.service`).
-- **[dnsmasq](/glossary#dnsmasq) [drop-in](/glossary#drop-in) configs** extend [Pi-hole](/glossary#pi-hole)'s built-in dnsmasq for [PXE](/glossary#pxe) boot and custom [DNS](/glossary#dns) records.
+- **[dnsmasq](/glossary#dnsmasq) drop-in configs** extend Pi-hole's built-in dnsmasq for [PXE](/glossary#pxe) boot and custom [DNS](/glossary#dns) records.
 - An **autossh tunnel** provides access to the Raphael web runner on `ai-master` via port 8090.
 
 **Status:** `active` — defined, detected, and future states all align. Drift: **none**.
@@ -43,26 +43,37 @@ Pi-hole v6 is configured via CLI (`pihole-FTL --config`) rather than legacy conf
 
 Each `.home` entry also has a corresponding `.maynard-homelab.dev` variant.
 
-Pi-hole v6's `/etc/dnsmasq.d` loading is enabled via:
-
-```bash
-pihole-FTL --config misc.etc_dnsmasq_d true
-```
-
 ### dnsmasq Drop-in Files
 
-Two custom drop-in configs are deployed to `/etc/dnsmasq.d/`:
+Pi-hole v6's `/etc/dnsmasq.d` loading is enabled via `pihole-FTL --config misc.etc_dnsmasq_d true`. Two drop-in files are deployed by the Ansible playbook:
 
-**`02-pxe.conf`** — PXE boot support:
+**`02-pxe.conf`** — PXE boot configuration:
 
-- Matches BIOS (`option:client-arch,0`) and EFI x86-64 (`option:client-arch,7`/`9`) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`).
+- Matches BIOS (`client-arch 0`) and EFI x86_64 (`client-arch 7, 9`) clients.
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them `rpi`.
 - Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients.
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-RPi clients from `192.168.1.2`.
 
 **`05-raphael-dns.conf`** — Explicit DNS override:
 
 - Pins `raphael.home` to `192.168.1.2`.
+
+### Installed Packages
+
+The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+
+### Directory Structure
+
+| Path | Purpose |
+|------|---------|
+| `/opt/infra` | Base infrastructure directory |
+| `/opt/infra/caddy` | Caddy config and data |
+| `/opt/infra/caddy/data` | Caddy persistent data |
+| `/opt/infra/pxe` | TFTP root for PXE boot files |
+
+All owned by user `maynard`.
+
+## 3. Deployment & Wiring
 
 ### Services & Ports
 
@@ -71,72 +82,43 @@ Two custom drop-in configs are deployed to `/etc/dnsmasq.d/`:
 | `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
 | `caddy` | 80 | `caddy.service` | enabled/running |
 
-### Installed Packages
+### Ansible Playbook
 
-The Ansible playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+The `pihole.yml` playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
+
+1. **Install packages** — apt with cache refresh.
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
+3. **Configure upstreams** — `pihole-FTL --config dns.upstreams` with JSON array.
+4. **Deploy dnsmasq drop-ins** — copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
+5. **Ensure directory structure** — creates `/opt/infra` tree owned by `maynard`.
 
 ### Autossh Tunnel
 
 A persistent SSH tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, using user `maynard`.
 
-## 3. Deployment & Wiring
+### Drift Status
 
-### Ansible Playbook: `pihole.yml`
-
-The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`.
-
-**Key variables:**
-
-| Variable | Value |
-|----------|-------|
-| `pihole_ip` | `192.168.1.2` |
-| `ai_master_ip` | `ai-master.home` |
-| `tunnel_user` | `maynard` |
-
-**Task sequence:**
-
-1. **Install packages** — `apt` installs autossh, docker.io, docker-compose, tailscale.
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Configure upstream DNS** — `pihole-FTL --config dns.upstreams '["1.1.1.1","1.0.0.1"]'`.
-4. **Deploy dnsmasq drop-ins** — Copies `02-pxe.conf` and `05-raphael-dns.conf` to `/etc/dnsmasq.d/`, notifies handler to restart `pihole-FTL`.
-5. **Create directory structure** — Ensures `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data` exist with correct ownership (`maynard:maynard`, mode `0755`).
-
-### Systemd Units
-
-Both core services run as [systemd](/glossary#systemd) units:
-
-- `pihole-FTL.service` — managed by the Pi-hole installer; listens on port 53.
-- `caddy.service` — standard Caddy systemd unit; listens on port 80.
-
-### Network Wiring
-
-- **Port 53 (TCP/UDP):** Primary DNS for all lab clients. Upstream forwards to Cloudflare.
-- **Port 80 (TCP):** Caddy [reverse proxy](/glossary#reverse-proxy); routes HTTP traffic to internal services by hostname.
-- **Port 69 (UDP):** TFTP for PXE boot file delivery (enabled via dnsmasq `enable-tftp`).
-- **Port 8090:** Autossh tunnel endpoint for Raphael web runner access.
-
-### Drift Monitoring
-
-The `profile_infra.yaml` tracks defined vs. detected state. Current status shows **zero drift** — all defined services are detected and running as expected.
+All three roles (`dns-sinkhole`, `reverse-proxy`, `pxe-boot-server`) are defined and detected with no future roles planned. No drift exists between declared intent and observed state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **DNS** | Domain Name System — translates hostnames to IP addresses |
-| **FTL** | Forked The Light — Pi-hole's core DNS engine (replaces legacy PHP/lighttpd) |
-| **PXE** | Preboot Execution Environment — network boot protocol for OS provisioning |
-| **TFTP** | Trivial File Transfer Protocol — simple UDP file transfer used for boot files |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **FTL** | Faster Than Light — Pi-hole's DNS engine daemon |
+| **PXE** | Preboot Execution Environment — boots machines over network |
+| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
 | **dnsmasq** | Lightweight DNS/DHCP server; Pi-hole embeds it internally |
-| **autossh** | Wrapper around SSH that auto-reconnects dropped tunnels |
-| **drift** | Divergence between defined (desired) state and detected (actual) state |
-| **sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
-| **reverse proxy** | Server that forwards requests to backend services based on hostname/path |
-| **systemd** | Linux init system and service manager; manages daemon lifecycle |
-| **MAC prefix** | First half of a MAC address identifying hardware manufacturer |
-| **netboot.xyz** | Project providing unified network boot menu for multiple OS installers |
-| **EFI** | Extensible Firmware Interface — modern BIOS replacement for UEFI boot |
-| **drop-in config** | Additional config file loaded by a service without modifying its main config |
+| **drop-in** | A config snippet placed in a directory to extend a service without editing its main config |
+| **autossh** | Auto-reconnecting SSH wrapper for persistent tunnels |
+| **Caddy** | Web server / reverse proxy with automatic HTTPS |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
+| **BIOS** | Basic Input/Output System — legacy firmware interface |
+| **MAC** | Media Access Control — unique hardware address of a network interface |
+| **FQDN** | Fully Qualified Domain Name — complete domain name (e.g., `pihole.home`) |
+| **drift** | Discrepancy between declared intent (defined) and observed reality (detected) |
+| **systemd** | Linux init system and service manager |
+| **netboot.xyz** | Project providing network-bootable OS installer images |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 11:10 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 11:47 AM EST.*
