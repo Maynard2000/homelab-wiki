@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 109 Terms · Updated: 2026-12-22 09:31 AM EST
+> **Auto-Compiled by Raphael** · 109 Terms · Updated: 2026-12-22 09:33 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -29,7 +29,7 @@
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—a standard form factor for RAM sticks that plug into a motherboard. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="diskless"></a>**Diskless** | A node with no local boot disk. It loads its operating system into RAM over the network, meaning all state is lost on reboot unless explicitly persisted elsewhere. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="dns"></a>**DNS** | Domain Name System. Translates human-readable domain names (like `example.com`) into IP addresses. `dnsmasq` provides lightweight DNS forwarding and caching. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dns"></a>**DNS** | Domain Name System. Translates human-readable domain names (like `example.com`) into IP addresses. `dnsmasq` provides lightweight DNS forwarding and caching. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dns-01"></a>**DNS-01** | ACME challenge type proving domain ownership via DNS record for wildcard certs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="dnsmasq"></a>**dnsmasq** | A compact tool that provides DNS forwarding, DHCP, and TFTP services in a single daemon. Ideal for small networks or homelab use where a full-featured DNS server would be overkill. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="docker"></a>**Docker** | Container platform for packaging and running applications | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -47,7 +47,7 @@
 | <a id="gguf"></a>**GGUF** | A file format for storing quantized LLM weights, used by llama.cpp. Models can be split into multiple shards. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, commonly used for AI model inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing status and controls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — managing servers through declarative config files and automation (here, Ansible playbooks and YAML profiles) rather than manual setup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
+| <a id="iac"></a>**IaC** | Infrastructure as Code — managing servers through declarative config files and automation (here, Ansible playbooks and YAML profiles) rather than manual setup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | The Capability Gate's classification of what the user wants: REASONING, ACTION_AVAILABLE, or ACTION_MISSING. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="inventory-inventory-json"></a>**Inventory (inventory.json)** | The central JSON file in `~/homelab-iac` that stores per-node variables like IP addresses, RAM, OS details, and SSH ports. All `${INVENTORY.*}` references resolve from this file. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
