@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 01:20 AM EST
+> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 01:23 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -73,7 +73,7 @@
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web app installable to home screen with offline capability | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at power-on. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and query document embeddings for the RAG pipeline. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents before asking an LLM a question, so the answer is grounded in real data rather than just training memory. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that fetches relevant documents before asking an LLM a question, so the answer is grounded in real data rather than just training memory. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="registry"></a>**REGISTRY** | A Python dict mapping every available tool name to its metadata (description, type, etc.). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="runit"></a>**runit** | An alternative init/service management system that uses simple directory-based service definitions. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, now an industry standard. "S3-compatible" means any system that speaks the same HTTP API for storing and retrieving objects. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -107,7 +107,7 @@
 | <a id="variable-interpolation"></a>**Variable interpolation** | Substituting placeholders like `${INVENTORY.ai-master.ip}` with live values from `inventory.json` at parse time | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="venv"></a>**venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="visudo"></a>**visudo** | A safe editor for sudoers files that validates syntax before saving. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wheel"></a>**wheel** | A traditional Unix group name for administrative users; on Alpine, configured here for passwordless sudo. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
