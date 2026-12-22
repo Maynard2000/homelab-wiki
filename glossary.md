@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-22 02:08 AM EST
+> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-22 02:10 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -36,21 +36,23 @@
 | <a id="evt"></a>**EVT** | *Engineering Validation Test* — First hardware build phase to verify design feasibility and core functionality. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain address of a machine, e.g., `worker-01.lab.internal`, as opposed to a bare hostname. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that drives the harness through discrete phases (plan → execute → commit). | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="fsm"></a>**FSM** | Finite State Machine — the `TurnState` lifecycle tracking each chat turn from plan through commit. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table — `/etc/fstab` declares which devices mount where at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering and query logging. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="future"></a>**Future** | Planned work items excluded from drift calculations — not yet implemented | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="gguf"></a>**GGUF** | A file format for storing quantized large language models, designed for use with llama.cpp. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a parallel processor originally for graphics, now widely used for AI inference and training. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="grafana"></a>**Grafana** | Open-source dashboarding platform used here to visualize telemetry from SQLite. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing core status, commit hash, and state pills. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of declaring server configs, roles, and services in version-controlled files (like YAML) rather than configuring machines by hand. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="init"></a>**Init** | Initialization system — the first process started at boot that manages all other services. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="kanban"></a>**Kanban** | A visual workflow management method using boards and cards to track work items through stages. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value (cache) — the LLM's attention memory; `kv_prompt_bridge` manages prefix zones and compaction. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference, or the four-zone KV prompt prefix system. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless/alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | *Large Language Model* — AI model (e.g., GPT, LLaMA) capable of reasoning, code generation, and text analysis. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="mac"></a>**MAC** | Media Access Control — unique hardware address used for DHCP reservation and PXE targeting. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, used to identify hardware vendors or device classes. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="msata"></a>**mSATA** | A compact form factor for SATA SSDs, used here as persistent USB-attached storage. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—measures how many data transfers a memory module completes per second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -65,7 +67,7 @@
 | <a id="openrc"></a>**OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions, an alternative to `systemd`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="overlayroot"></a>**overlayroot** | A Debian package that layers a writable overlay on a read-only root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="pvt"></a>**PVT** | *Production Validation Test* — Final phase validating the manufacturing process at production scale. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs to the home screen and works offline via a manifest and service worker. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="pwa"></a>**PWA** | Progressive Web App — a web app installable to a device's home screen with offline/native-like capabilities. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over the network at startup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="qwen4-35b-a3b"></a>**Qwen4-35B-A3B** | A 35-billion-parameter language model from the Qwen4 family with 3B active parameters (Mixture-of-Experts style) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -96,6 +98,7 @@
 | <a id="tls"></a>**TLS** | *Transport Layer Security* — Encrypts network traffic; here managed via Cloudflare DNS-01 wildcard certs. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a RAM-backed filesystem whose contents vanish on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that informs SSDs which blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ttl"></a>**TTL** | Time-To-Live — not directly used here, but relevant to DHCP lease durations in PXE provisioning. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — synthesizing human-like audio from written text using a model like Kokoro. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here via quirk to avoid xHCI resets on the ASMedia bridge. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | A quantization scheme (Ultra-Dense 4-bit Extra Small) that compresses model weights to ~4 bits per parameter | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
