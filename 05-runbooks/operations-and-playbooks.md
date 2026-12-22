@@ -25,47 +25,45 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. `ansible_connection` must always be set to `ssh`. When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
-### Ingress & DNS Guardrails
+### DNS & Ingress Ownership
 
-Three strict ownership rules govern ingress, [DNS](/glossary#dns), and [Caddy](/glossary#caddy):
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
 
-1. **DNS & DHCP** — `inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run `ansible-playbook playbooks/sync-network-truth.yml`.
+```bash
+ansible-playbook playbooks/sync-network-truth.yml
+```
 
-2. **Caddy** — `deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Never re-add Caddyfile tasks to `pihole.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` stays idempotent.
+### Caddy & Reverse Proxy Ownership
 
-3. **Networking** — Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`) so Tailscale subnet clients route directly. Ensure `pihole` advertises `192.168.1.0/24`.
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Caddy runs with `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` plus `HTTP/2 200` on the target domain.
 
-### EE-Kanban Dual-Instance CI/CD
+### EE-Kanban Dual-Instance Deployment
 
-| Plane | Host & Port | Workspace |
+| Environment | Host & Port | Branch |
 |---|---|---|
-| Prod | `infra-pi-01.home` (`:8088`) | `/mnt/telemetry-data/kanban` |
-| Dev | `infra-pi-01.home` (`:8089`) | `/mnt/telemetry-data/kanban-dev` |
+| Prod | `infra-pi-01.home` (`:8088`) | `main` |
+| Dev | `infra-pi-01.home` (`:8089`) | `develop` |
 
 Deploy commands from `~/homelab-iac`:
 
 ```bash
-# Prod (main branch)
+# Prod
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
-
-# Dev (develop branch)
+# Dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
-
 # Specific PR branch to Dev
-ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
-  -e target_env=dev -e git_branch=fix/<branch>
+ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev -e git_branch=fix/<branch>
 ```
 
-OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are persisted into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
+Persistence: OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
 
-### Scout & Surgeon Pipeline
+### Scout & Surgeon Pipeline Nodes
 
 | Stage | Node | Role |
 |---|---|---|
-| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
-| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
-| Verify | `ai-master` → `orin-nano` | Syntax check |
+| Map | `orin-nano` (`192.168.1.116`) | AST/contract mapping |
+| Scout | `z170n` (`192.168.1.103`) | Target slice ID |
+| Surgeon | `agx-orin` (`192.168.1.128`) | Edit generation |
 
 Verified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json` and require human approval via the web UI before applying.
 
@@ -73,41 +71,44 @@ Verified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timesta
 
 ### Service Bringup SOP
 
-1. **Select node** from inventory based on service requirements (CPU, [RAM](/glossary#ram), [GPU](/glossary#gpu)).
-2. **Verify port availability** and memory/VRAM budget.
-3. **Prepare directory** on target (e.g., `/opt/<service>`).
-4. **Deploy** via `ansible-playbook -i inventory.ini playbooks/<service>.yml`.
-5. **Start & enable** using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
-6. **Verify** health checks and logs; rollback if needed.
-7. **Post-deploy**: commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
+1. **Select Node** from inventory based on service requirements (CPU, RAM, [GPU](/glossary#gpu)).
+2. **Prepare Directory** on the target node (e.g., `/opt/<service>`).
+3. **Deploy** via the relevant [Ansible](/glossary#ansible) playbook.
+4. **Start & Enable** using the node's init system (systemd or [OpenRC](/glossary#openrc)).
+5. **Verify** service status, logs, and health checks.
+
+Post-deployment: commit to `homelab-iac`, update the wiki, and run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
 
 ### OtterWiki Migration
 
 ```bash
 # 1. Stop container on source
 docker-compose -f /opt/otterwiki/docker-compose.yml down
-
 # 2. Sync data
-rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ \
-  user@target:/opt/otterwiki/app-data/
-
+rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/
 # 3. Update hosts in otterwiki.yml and pihole.yml, then verify
-ansible-playbook -i inventory.ini playbooks/otterwiki.yml --check --diff
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
 ```
 
-### Key Gotchas
+### Common Gotchas
 
-- **Diskless Alpine OpenRC**: `HOME` is unset for background daemons. Store SSH keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `-o StrictHostKeyChecking=no`.
-- **`scp -r` on `.git` dirs**: Read-only `.git/objects/*` (`0444`) cause failures. Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
-- **`pkill -f` self-termination**: Remote command string matches its own process. Filter by PID (`int(p) != os.getpid()`) and use `subprocess.Popen(..., start_new_session=True)`.
-- **Caddy `{uri}` in Ansible `-a`**: Jinja2 conflicts. Use `ansible -m script` or `blockinfile` instead.
-- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format. Strip `[`/`]`, split on `,`, write back as JSON array.
+- **Diskless Alpine `HOME` unset**: OpenRC daemons fail with exit 255. Store deploy keys on the persistent mount and pass `-o StrictHostKeyChecking` explicitly.
+- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 template syntax errors. Use `ansible -m script` or `blockinfile` instead.
+- **Pi-hole v6 `dns.hosts` format**: Output is unquoted bracketed items. Strip `[`/`]`, split on `,`, write back as a JSON array.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **Ansible** | Open-source automation tool
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. |
+| **DNS** | Domain Name System — translates domain names (e.g., `kanban.home`) to IP addresses. |
+| **IaC** | Infrastructure as Code — managing infrastructure through declarative, version-controlled configuration files. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and Gentoo, an alternative to systemd. |
+| **RAG** | Retrieval-Augmented Generation — a technique that indexes documents into a vector database for semantic search. |
+| **RCA** | Root Cause Analysis — the process of identifying the underlying cause of a failure. |
+| **SOP** | Standard Operating Procedure — a documented
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 06:41 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 07:19 AM EST.*
