@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 07:30 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `176/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 07:32 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `177/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -32,7 +32,7 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-22 06:54 AM EST |
+| Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-22 07:32 AM EST |
 
 ## 04 — Engineering & Future Projects
 *Active R&D repositories and future hardware/software systems.*
