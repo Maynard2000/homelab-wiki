@@ -31,9 +31,7 @@ The node carries three defined roles:
 
 ### Current Status
 
-The node YAML shows `registered: false` and `detected: unreachable`, with **drift present**. The defined roles have not been confirmed by discovery, and no services are currently detected as running. This indicates the node is either offline or has not yet completed its first discovery cycle.
-
----
+The node YAML shows `registered: false` and `detected: unreachable`, with **drift present**. The defined roles have not been confirmed by discovery, and no services are currently detected as running. This indicates the node is either offline or has not yet completed its initial registration cycle.
 
 ## Configuration & Components
 
@@ -43,82 +41,95 @@ The sandbox is managed by a suite of [Ansible](/glossary#ansible) playbooks, eac
 
 | Playbook | Purpose |
 |---|---|
-| `sandbox-immutable.yml` | Install & configure overlayroot |
-| `setup_sandbox_ssd.yml` | Format, mount, persist USB SSD |
-| `fix_sandbox_usb_quirk.yml` | Kernel USB quirk for ASMedia |
-| `enable_sandbox_services.yml` | Enable Docker & Samba in overlay |
-| `deploy_ee_kanban_sandbox.yml` | Samba share + Kanban web server |
-| `sandbox_nginx.yml` | Dockerized Nginx reverse proxy |
+| `sandbox-immutable.yml` | Installs overlayroot, writes config, rebuilds initramfs |
+| `setup_sandbox_ssd.yml` | Formats USB SSD, mounts at `/mnt/ssd`, persists fstab |
+| `fix_sandbox_usb_quirk.yml` | Adds USB quirk to `cmdline.txt`, reboots |
+| `enable_sandbox_services.yml` | Enables Docker & Samba inside read-only rootfs |
+| `sandbox_nginx.yml` | Deploys Nginx container on port 8088 |
+| `deploy_ee_kanban_sandbox.yml` | Samba share + static web server for Kanban |
 
-### Key Configuration Details
+### Key Design Decisions
 
-**Overlayroot** (`sandbox-immutable.yml`): The playbook installs the `overlayroot` package, writes `/etc/overlayroot.conf` with `overlayroot="tmpfs:size=1536m"`, and rebuilds the initramfs via `update-initramfs -u` so the overlay hook activates at boot. The overlay mode is parameterized — pass `-e overlay_mode=disabled` to temporarily disable it for maintenance.
+**Overlayroot-chroot for persistence.** Because the root filesystem is read-only, systemd unit enables and fstab entries must be written *inside* the persistent base image using `overlayroot-chroot`. The `enable_sandbox_services.yml` playbook demonstrates this pattern — it shells into `overlayroot-chroot /bin/bash -c 'systemctl enable docker.service smbd.service'` to bake service enables into the base image so they survive reboots.
 
-**SSD Setup** (`setup_sandbox_ssd.yml`): Formats `/dev/sda1` as ext4 with label `ee-ssd` and the `nodiscard` flag. The mount is applied immediately and persisted into the base image's `/etc/fstab` using `overlayroot-chroot` — a critical step since direct writes to the read-only base are impossible.
+**USB quirk enforcement.** The ASMedia bridge chip (`174c:55aa`) requires the `u` (unusual) quirk flag to enumerate reliably. The `fix_sandbox_usb_quirk.yml` playbook prepends this to the kernel command line and triggers a reboot with a 120-second timeout.
 
-**USB Quirk** (`fix_sandbox_usb_quirk.yml`): Prepends `usb-storage.quirks=174c:55aa:u` to `/boot/firmware/cmdline.txt` using a regex guard that prevents duplication, then reboots to apply.
+**Docker-based workloads.** Nginx runs as a container (`nginx:alpine`) with port mapping `8088:80`. The user `maynard` is added to the `docker` group. The container uses `restart_policy: unless-stopped` for resilience.
 
-**Service Persistence** (`enable_sandbox_services.yml`): Because the root is read-only, enabling services requires `overlayroot-chroot` to run `systemctl enable` inside the base image. Docker and Samba are enabled this way, then started in the live overlay.
+### Services & Ports
 
-### Deployed Services
+| Service | Port | Type |
+|---|---|---|
+| Nginx (Docker) | 8088 | Container |
+| EE Kanban Web | 8088 | systemd (Python http.server) |
+| Samba (`smbd`) | 445 | Native |
+| Docker | — | Native |
 
-**EE Kanban** (`deploy_ee_kanban_sandbox.yml`): Configures an authenticated Samba share at `/srv/ee-workspace` (user `maynard`, no guest access) and deploys a systemd static web server (`ee-kanban-web.service`) serving Kanban HTML on port **8088** via Python's built-in `http.server`.
-
-**Nginx Container** (`sandbox_nginx.yml`): Runs `nginx:alpine` in Docker, mapping host port **8088** to container port 80. The user `maynard` is added to the `docker` group. A post-deploy health check polls the endpoint until HTTP 200 is confirmed.
-
-> **Note:** Both the Kanban web server and Nginx container target port 8088. Only one can bind at a time — coordinate deployments to avoid conflicts.
-
----
+> **Note:** Both Nginx and EE Kanban Web target port 8088. Only one can bind at a time; the active service depends on which was deployed last.
 
 ## Deployment & Wiring
 
-### Ports
+### Boot Sequence
 
-| Service | Port | Protocol |
-|---|---|---|
-| EE Kanban (systemd) | 8088 | HTTP |
-| Nginx (Docker) | 8088→80 | HTTP |
+1. **Initramfs** activates [overlayroot](/glossary#overlayroot) hook — [RAM](/glossary#ram) overlay layered on read-only base.
+2. **Kernel** applies `usb-storage.quirks=174c:55aa:u` from `cmdline.txt`.
+3. **systemd** mounts `/mnt/ssd` via `fstab` entry (`LABEL=ee-ssd`).
+4. **Enabled services** start: `docker`, `smbd`, and any overlay-baked units.
+
+### Applying Changes
+
+To modify the base OS (e.g., add a new service permanently):
+
+```bash
+# 1. Disable overlay
+ansible-playbook sandbox-immutable.yml -e overlay_mode=disabled
+
+# 2. Reboot, make changes (install packages, enable services)
+# 3. Re-enable overlay
+ansible-playbook sandbox-immutable.yml -e overlay_mode=tmpfs:size=1536m
+```
+
+### Samba Share Configuration
+
+The `deploy_ee_kanban_sandbox.yml` playbook configures an authenticated Samba share at `/srv/ee-workspace`:
+
+- **Share name:** `ee-workspace`
+- **Access:** user `maynard` only (guest access denied)
+- **Permissions:** `create mask = 0664`, `directory mask = 0775`
+- **Force user:** `maynard`
 
 ### Systemd Units
 
-- **`ee-kanban-web.service`** — runs as user `maynard`, working directory `/srv/ee-workspace/web`, executes `python3 -m http.server 8088`, restart policy `always`, enabled at `multi-user.target`.
+The EE Kanban web server runs as `ee-kanban-web.service`:
 
-### Deployment Sequence
+- **User:** `maynard`
+- **Working directory:** `/srv/ee-workspace/web`
+- **ExecStart:** `/usr/bin/python3 -m http.server 8088`
+- **Restart policy:** `always`
+- **Wanted by:** `multi-user.target`
 
-1. **Flash base image** to SD card with Debian.
-2. **Run `fix_sandbox_usb_quirk.yml`** — applies kernel quirk, reboots.
-3. **Run `setup_sandbox_ssd.yml`** — formats and mounts USB SSD, persists fstab via `overlayroot-chroot`.
-4. **Run `sandbox-immutable.yml`** — installs overlayroot, rebuilds initramfs, reboots.
-5. **Run `enable_sandbox_services.yml`** — enables Docker and Samba in the base image, starts them live.
-6. **Run `deploy_ee_kanban_sandbox.yml`** or **`sandbox_nginx.yml`** — deploys web services as needed.
+### Drift & Remediation
 
-### Maintenance
-
-To patch the base OS:
-
-```bash
-ansible-playbook sandbox-immutable.yml -e overlay_mode=disabled
-# reboot, apply updates, then re-enable:
-ansible-playbook sandbox-immutable.yml
-```
-
----
+Current drift (`defined: active` vs `detected: unreachable`) means discovery cannot confirm the node's state. Bringing it online and re-running discovery will populate `detected` roles and services, clearing drift.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and shipping code. |
-| **tmpfs** | Temporary file system — a RAM-backed filesystem whose contents are lost on reboot. |
-| **overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, discarding changes at boot. |
-| **initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root. |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. |
+| **tmpfs** | Temporary filesystem — a RAM-backed filesystem whose contents exist only until reboot. |
+| **overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, discarding changes on reboot. |
+| **initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. |
 | **ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. |
 | **TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. |
-| **Samba (smbd)** | A free reimplementation of SMB/CIFS protocols, allowing Linux to share files with Windows and other systems. |
+| **USB quirk** | A kernel flag that forces special handling for a USB device that doesn't conform to standard protocols. |
 | **fstab** | Filesystem table — `/etc/fstab` lists devices and mount points to be mounted at boot. |
-| **systemd** | The default init system and service manager on most modern Linux distributions. |
-| **drift** | A divergence between defined (intended) state and detected (actual) state in infrastructure management. |
-| **overlayroot-chroot** | A utility that enters a chroot of the underlying read-only base image, allowing persistent configuration changes. |
+| **systemd** | The default init system and service manager on modern Linux distributions. |
+| **Samba / smbd** | Software providing file and print services over SMB/CIFS protocol, enabling Windows-compatible network shares. |
+| **Docker** | A platform for running applications in isolated containers with their own filesystems and networks. |
+| **Nginx** | A high-performance web server and reverse proxy, commonly used to serve static content or proxy applications. |
+| **Drift** | The difference between defined (desired) state and detected (actual) state in infrastructure management. |
+| **
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 07:08 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:06 AM EST.*
