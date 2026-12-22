@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 102 Terms · Updated: 2026-12-22 08:03 AM EST
+> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-22 08:06 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -13,11 +13,10 @@
 | <a id="arm64-aarch64"></a>**ARM64 / aarch64** | A 64-bit processor architecture used in mobile devices, embedded systems, and servers like the Jetson. Different instruction set from x86_64. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of tasks into small, isolated, individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="autossh"></a>**autossh** | A program that starts SSH connections and automatically restarts them if they drop — ideal for persistent tunnels. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="autossh"></a>**autossh** | Auto-reconnecting SSH tunnel wrapper | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal-inference** | Running inference directly on hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models (`BAAI/bge-small-en-v1.5` used here, 384 dimensions). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="bios"></a>**BIOS** | Basic Input/Output System — the legacy firmware interface for PC hardware initialization. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="caddy"></a>**Caddy** | A web server with automatic HTTPS; here used as a reverse proxy to route HTTP traffic to internal services. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and shipping code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | A planned future role for automated code review or code-quality scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control plane** | The management layer of a system — the part that makes decisions and issues commands, as opposed to the data/compute plane that does the heavy lifting. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -31,19 +30,20 @@
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — a standard for reporting hardware information (serial numbers, BIOS, memory slots). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `wiki.home`) into IP addresses. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dns-01"></a>**DNS-01** | ACME challenge type proving domain ownership via DNS record for TLS certs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="dnsmasq"></a>**dnsmasq** | A lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="dnsmasq"></a>**dnsmasq** | Lightweight DNS/DHCP server; Pi-hole embeds it internally | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="docker"></a>**Docker** | A platform for running applications in isolated containers, portable across systems. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="drift"></a>**Drift** | The difference between what the operator *intends* (defined state) and what the machine *actually runs* (detected state). Zero drift means perfect alignment. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="drop-in"></a>**drop-in** | A small config file that extends a larger service's configuration | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — algorithmic manipulation of audio signals (pitch, reverb, equalization). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="dvt"></a>**DVT** | Design Validation Test — second phase confirming the design meets specs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="efi"></a>**EFI** | Extensible Firmware Interface — the modern replacement for BIOS; supports larger boot partitions and UEFI boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — first hardware build phase to verify design intent | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastapi"></a>**FastAPI** | A modern Python web framework used to serve the RAG search/index API endpoints. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without heavy dependencies. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), including both hostname and domain suffix. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="fstab"></a>**fstab** | Filesystem table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ftl"></a>**FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering, query logging, and DHCP. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="ftl"></a>**FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | See GGUF above — the model file format used by llama.cpp for quantized inference. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, commonly used for AI inference and rendering. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="hub-and-spoke"></a>**Hub-and-Spoke** | A network topology where all agents (spokes) report to a central server (hub). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
@@ -56,7 +56,7 @@
 | <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay on diskless Alpine systems. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., GPT, Llama) that generates text based on prompts. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address (e.g., `dc:a6:32`), identifying the hardware manufacturer — used here to detect Raspberry Pi devices. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="mac"></a>**MAC** | Media Access Control — unique hardware network address | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="msata"></a>**mSATA** | Mini-SATA SSD form factor used for persistent USB-attached storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures how many data transfers a memory module performs per second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write, delete, restart); these require explicit user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -82,9 +82,10 @@
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object-storage API, now an industry standard for storing files via HTTP REST calls. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="samba-smbd"></a>**Samba (smbd)** | A free reimplementation of SMB/CIFS protocols, allowing Linux to share files with Windows and other systems. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed file system optimized for storing large numbers of small files, with an S3-compatible API layer. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="sinkhole"></a>**sinkhole** | DNS technique that blocks unwanted domains by returning no answer | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, repeatable process for performing a task consistently. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="srcdoc"></a>**srcdoc** | HTML iframe attribute for inline document rendering without external URLs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ssh"></a>**SSH** | Secure Shell — a protocol for securely accessing and executing commands on a remote machine over a network. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="ssh"></a>**SSH** | Secure Shell — a protocol for securely accessing and executing commands on a remote machine over a network. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="stdlib-only"></a>**stdlib-only** | A Python program using only the standard library with no external pip-installed dependencies. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="stem-based-scoring"></a>**Stem-based scoring** | A lightweight fuzzy-match technique: words are truncated to 5 characters and scored against tool names/descriptions to find relevant tools without exact name matches. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into written text. Here, powered by faster-whisper. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -97,7 +98,7 @@
 | <a id="tier-0"></a>**Tier-0** | The fastest, lightest inference tier — small models for quick routing and sensory tasks before escalating to heavier tiers. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role designation for a node optimized for low-latency, quick-response inference tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word in a term. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (successor to SSL). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (successor to SSL). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a RAM-backed filesystem whose contents are lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio. Here, powered by Kokoro-82M. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
