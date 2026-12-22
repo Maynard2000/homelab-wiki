@@ -27,7 +27,7 @@ The inventory uses standard YAML structure (`all → children → groups`) with 
 
 ### DNS & Ingress Ownership
 
-`inventory.ini`, `scripts/render_network_truth.py`, and `playbooks/sync-network-truth.yml` are the **sole owners** of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain or node, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts` on `pihole`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain or node, update `VHOSTS` in `scripts/render_network_truth.py` or `inventory.ini` and run:
 
 ```bash
 ansible-playbook playbooks/sync-network-truth.yml
@@ -35,11 +35,11 @@ ansible-playbook playbooks/sync-network-truth.yml
 
 ### Caddy & Reverse Proxy
 
-`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Caddy runs with `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` plus `HTTP/2 200` on the target domain.
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` remains idempotent. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` (not `Restarting`).
 
 ### EE-Kanban Dual-Instance CI/CD
 
-The EE-Kanban deployment uses a prod/dev split on `infra-pi-01.home`:
+The EE-Kanban system runs two planes on `infra-pi-01.home`:
 
 | Plane | Port | Workspace |
 |---|---|---|
@@ -57,64 +57,56 @@ ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev -e git_branch=fix/<branch>
 ```
 
-OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are persisted into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
-
-### Scout & Surgeon Pipeline
-
-The 5-stage [AST](/06-learning/how-rag-works) editing workflow operates across three inference nodes:
-
-| Stage | Node | Role |
-|---|---|---|
-| Map | `orin-nano` (`192.168.1.116`) | AST/contract tarball |
-| Scout | `z170n` (`192.168.1.103`) | Target slice ID |
-| Surgeon | `agx-orin` (`192.168.1.128`) | Edit generation |
-
-Verified diffs are staged to `~/lab-runner/.pending_tools/` and require explicit human approval via the web UI before any file is modified.
-
-## Deployment & Wiring
+The self-healing PR pipeline: escalated tasks trigger `worker.py` to snapshot project state, check out `fix/<rca-id>`, patch and run `pytest -v`, replay on Dev (`:8089`), then open a GitHub PR for human merge.
 
 ### Service Bringup SOP
 
-1. **Select node** from inventory based on service requirements (CPU, RAM, [GPU](/glossary#gpu)).
-2. **Verify port availability** and memory/VRAM budget.
-3. **Create service directory** on the target node (e.g., `/opt/<service>`).
-4. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`).
-5. **Start and enable** the service using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
-6. **Verify** with health checks and log review.
-7. **Commit** changes to `homelab-iac`, update wiki, and reindex Qdrant RAG.
+1. **Select node** from inventory based on service requirements.
+2. **Prepare directory** on the node (e.g., `/opt/<service>`).
+3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
+4. **Start & enable** using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
+5. **Verify** health checks and logs.
+6. **Post-deploy**: commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
+
+### Network Invariants
+
+- Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`).
+- Ensure `pihole` advertises `192.168.1.0/24` via Tailscale.
+- Verify no stale persistent routes on Windows (`route print 192.168.1.*`).
+
+## Deployment & Wiring
+
+### Scout & Surgeon Pipeline Stages
+
+| Stage | Node | Role |
+|---|---|---|
+| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
+| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
+| Verify | `ai-master` → `orin-nano` | Syntax check |
+| Approve | Web UI | Human gate |
 
 ### OtterWiki Migration
 
-To migrate OtterWiki between nodes:
+1. Stop container: `docker-compose -f /opt/otterwiki/docker-compose.yml down`
+2. Sync data: `rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/`
+3. Update `hosts:` in `otterwiki.yml` and upstream IP in `pihole.yml`
+4. Verify with `--check --diff`, then apply and confirm `http://wiki.home` loads.
 
-```bash
-# 1. Stop container on source
-docker-compose -f /opt/otterwiki/docker-compose.yml down
-# 2. Sync data preserving UIDs
-rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/
-# 3. Update hosts in otterwiki.yml and pihole.yml, then verify
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
-```
+### Lessons Learned & Gotchas
 
-### Common Gotchas
-
-- **Diskless Alpine `HOME` unset**: OpenRC background processes fail with exit 255. Store deploy keys on the persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `StrictHostKeyChecking` explicitly.
-- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
-- **`pkill -f` self-termination**: The remote command string matches its own process. Filter by PID (`int(p) != os.getpid()`) and launch with `start_new_session=True`.
-- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 template syntax errors. Use `ansible -m script` or `blockinfile` instead.
-- **Pi-hole v6 `dns.hosts` format**: Output is unquoted bracketed items, not valid JSON. Strip brackets, split on commas, and write back as a proper JSON array.
-
-### Post-Deployment Hygiene
-
-- Commit all changes to the `homelab-iac` repository.
-- Link the runbook in `home.md` and update the `services/` section.
-- Run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
+- **Diskless Alpine OpenRC**: Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`); pass `-o StrictHostKeyChecking=no` for background processes.
+- **`scp -r` on `.git/objects`**: Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
+- **`pkill -f` self-termination**: Filter `int(p) != os.getpid()` and launch via `subprocess.Popen(..., start_new_session=True)`.
+- **Caddy `{uri}` in Ansible `-a`**: Use `ansible -m script` or `blockinfile` instead of inline shell strings containing `{uri}`.
+- **Pi-hole v6 `dns.hosts` format**: Strip brackets, split on `,`, write back as JSON array via `pihole-FTL --config`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **AST
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
+| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 07:46 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:17 AM EST.*
