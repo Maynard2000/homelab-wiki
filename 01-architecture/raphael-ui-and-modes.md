@@ -23,9 +23,9 @@ The workspace is organized into exclusive navigation tabs — **Chat**, **Machin
 | `brainstorm` | Lightweight conversational prompt | Disabled | Persisted |
 | `raw` | Stateless benchmark, no preamble | Disabled | Cleared |
 
-**Agent (default):** Runs `evaluate_capability_gate()` against the user prompt, loads the full tool catalog (`REGISTRY`), applies four-zone KV prompt prefixes via `apply_four_zone_prefix()`, and enforces staging/approval gates (`STAGED_PATCH`, `STAGED_TOOL`). Mutating tool calls require explicit confirmation words (`yes`, `confirm`, `proceed`, `@force`, etc.) before execution.
+**Agent (default):** Runs `evaluate_capability_gate()` from `capability_gate.py`, loads the full tool catalog (`REGISTRY` from `tools.py`), applies four-zone KV prompt prefixes via `kv_prompt_bridge.py`, and enforces staging/approval gates (`STAGED_PATCH`, `STAGED_TOOL`). Mutating tool calls require explicit confirmation words (`yes`, `confirm`, `proceed`, `@force`, etc.) before execution.
 
-**Brainstorm:** Disables `evaluate_capability_gate()` and all cluster tools. Applies a lightweight conversational system prompt focused on architecture, trade-offs, and conceptual clarity without unprompted code dumps. The gate is forced to `{"intent": "REASONING", "matched_tools": [], "mutating": False}`.
+**Brainstorm:** Disables `evaluate_capability_gate()` and all cluster tools. Applies a lightweight conversational system prompt focused on architecture, trade-offs, and conceptual clarity without unprompted code dumps. The gate is hard-set to `{"intent": "REASONING", "matched_tools": [], "mutating": False}`.
 
 **Raw (Stateless Benchmark):** Clears conversation history (`llm_saved = []`), skips system prompts (`history = []`), and disables KV/RAG preambles so single-turn latency and `tok/s` benchmarks across nodes are isolated.
 
@@ -36,14 +36,14 @@ The `/api/nodes` endpoint returns the available LLM targets:
 | Node ID | Label | Role |
 |---------|-------|------|
 | `auto` | Auto | Tier classifier decides |
-| `orin-nano` | Nano (3B) | Fast triage / light tasks |
+| `orin-nano` | Nano (3B) | Fast triage / simple queries |
 | `z170n` | 1080 Ti (7B) | Mid-tier reasoning |
 | `agx-orin` | AGX Orin (35B) | Heavy reasoning |
-| `agx-orin-think` | AGX Think | Extended chain-of-thought |
+| `agx-orin-think` | AGX Think | Strategist / deep analysis |
 
-Selecting a specific node bypasses `classify_tier()` and routes directly to the target `llama-server` endpoint. The `_needs_strategist()` function auto-escalates to the 35B model when the prompt exceeds 600 characters, contains `@32b`/`@35b`/`@strategist`/`@think` tags, or matches trigger keywords (`architect`, `refactor`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd`).
+Selecting a specific node bypasses `classify_tier()` and routes directly to the target `llama-server` endpoint. The `_needs_strategist()` function auto-escalates to the 35B model when prompts exceed 600 characters, contain trigger keywords (`architect`, `refactor`, `diagnose`, `root cause`, `ansible`, `playbook`, `systemd`), or include explicit `@32b`, `@35b`, `@strategist`, or `@think` tags.
 
-Custom LLM endpoints are supported via `get_extra_llm_nodes()` in `config.py`, parsing `EXTRA_LLM_NODES` JSON from `.env` (fields: `id`, `label`, `url`, `model`, `api_key`, `max_tokens`).
+Custom LLM endpoints are supported via `EXTRA_LLM_NODES` JSON in `.env`, parsed by `get_extra_llm_nodes()` in `config.py`. Each entry supplies `id`, `label`, `url`, `model`, `api_key`, and `max_tokens`.
 
 ### Visual Themes
 
@@ -55,50 +55,55 @@ Each mode drives a distinct CSS theme via `document.body.dataset.mode`:
 
 ### Wizards & Profiles
 
-The sidebar exposes **Profile**, **Wizards**, **Projects**, and **Digest** buttons. The Wizards modal (`wizard_modal.css`) launches structured provisioning workflows. The `provision_pi_netboot.py` workflow (`Universal Node Netboot Wizard`) demonstrates the pattern: it accepts fields (hostname, MAC, architecture, inventory group, IP), validates inputs, checks for hostname collisions in `homelab-iac/inventory.ini`, reserves DHCP via Pi-hole, stages PXE boot files, and auto-enrolls the node on first boot.
+The sidebar exposes **Profile**, **Wizards**, **Projects**, and **Digest** buttons. The Wizard system uses `WORKFLOW_SPEC` dictionaries (e.g., `provision_pi_netboot.py`) that define structured field schemas — hostname, architecture, MAC address, inventory group — rendered as modal forms. Each wizard's `run(params)` function executes the provisioning pipeline (PXE staging, Pi-hole DHCP reservation, Ansible inventory updates) and returns a structured result.
 
-### FSM Turn Lifecycle
+### FSM & Turn Lifecycle
 
-The `harness_fsm.py` module manages each conversation turn through a `TurnState` dataclass tracking `task_id`, `op_mode`, `node_sel`, `gate` results, `tools_ran`, `ctx_used`, `tps`, and `reply`. The `_phase_plan()` function determines whether to invoke tools or pass through to the LLM based on mode and gate outcome. `_commit_turn()` persists the exchange to thread history, appends an action receipt if tools ran, and emits telemetry metrics (`tps`, `ctx_used`, `ctx_limit`).
+The `harness_fsm.py` module manages the finite state machine for each conversation turn via a `TurnState` dataclass. Key fields include `op_mode`, `node_sel`, `gate`, `history`, `tools_ran`, `ctx_used`, and `tps`. The `_phase_plan()` function determines the gate result based on mode and pending actions, while `_commit_turn()` persists history, appends action receipts, and emits telemetry metrics (tokens-per-second, context utilization percentage).
 
 ## 3. Deployment & Wiring
 
 ### Ports & Endpoints
 
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/api/chat` | POST | Main chat dispatch |
-| `/api/nodes` | GET | List available LLM nodes |
-| `/api/ui/versions` | GET | Live git commit metadata |
+The [FastAPI](/06-learning/how-rag-works) app serves the control plane on a single port. Key [API](/glossary#api) routes:
 
-The FastAPI app serves static files from `/static/` and exposes the API under `/api/`. The `ChatReq` model accepts `message`, `mode`, `target_node`, and `thread_id`.
+| Route | Method | Purpose |
+|-------|--------|---------|
+| `/api/chat` | POST | Main chat endpoint (mode + node routing) |
+| `/api/nodes` | GET | List available LLM compute nodes |
+| `/api/ui/versions` | GET | Live Git commit hash + subject |
 
 ### Frontend Assets
 
-- `index.html` — PWA shell with manifest, apple-touch-icon, and theme-color `#06080c`.
-- `raphael.css` — Core layout, mode themes, `.mode-strip`, `.input-dock` (12–14px border-radius).
-- `wizard_modal.css` — Wizard overlay styling.
-- `app.js` — Tab switching, localStorage persistence, node/mode selectors.
-- `ui_version.js` — Live commit badge (`#liveCommitBadge`) in HUD header.
+Static files are served from `~/lab-runner/static/`:
 
-### Thread Sidebar
+- `index.html` — PWA shell with manifest, apple-touch-icon, and viewport-fit cover.
+- `raphael.css` — Core styles, mode themes, sidebar, workspace tabs.
+- `app.js` — Chat logic, tab switching, localStorage persistence.
+- `wizard_modal.css` — Modal form styling for wizard workflows.
+- `profiles.css` — Profile panel styling.
 
-The sidebar (`#threadSidebar`) provides multi-thread navigation with sections for workspace tools, background daemons (`#daemonsPanelBox`), and active memory threads (`#threadList`). On mobile (≤768px), the sidebar auto-closes when opening modals. A backdrop overlay (`#sidebarBackdrop`) dismisses on click.
+The PWA manifest (`manifest.json`) and icon (`icon-192.png`) enable home-screen installation on mobile devices.
 
-### Pull-to-Refresh & Metrics
+### Thread Sidebar & Multi-Thread Architecture
 
-The Machines tab uses a touch/click pull-down refresh banner (`#machinesPullHint`) with `overscroll-behavior-y: contain` to prevent browser reloads. The Metrics tab initializes node channels and 1 Hz telemetry immediately upon opening via `toggleScopePanel()`.
+The sidebar (`#threadSidebar`) provides multi-thread management with a "+ New Directive" button, active memory thread list (`#threadList`), background daemon status panel (`#daemonsPanelBox`), and homelab quick-links (`#homelabLinksBox`). Threads are resolved via `deps["resolve_thread"]` and persisted through `append_history()`.
+
+### Metrics & Telemetry
+
+The Metrics tab initializes node channels and 1 Hz telemetry polling immediately upon opening via `toggleScopePanel(tab === 'metrics')`. The Machines tab uses a pull-to-refresh banner (`#machinesPullHint`) with `overscroll-behavior-y: contain` to prevent browser page reloads on mobile swipe.
+
+### UI Version Tracking
+
+The `ui_versions.py` module exposes `/api/ui/versions` with a `head` field from `git log -1 --format=%h · %s`. The frontend displays this in the `#liveCommitBadge` pill in the HUD header, and the snapshot rollback selector lives inside `#settingsMenu`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **PWA** | Progressive Web App — a web application that installs to the home screen and works offline via a manifest and service worker. |
-| **PXE** | Preboot Execution Environment — network boot protocol allowing machines to load an OS without a local disk. |
-| **KV** | Key-Value — refers to the KV cache in transformer models; also "KV prompt bridge" for structured prompt zones. |
-| **FSM** | Finite State Machine — a computational model that drives the turn lifecycle through discrete phases. |
-| **RAG** | Retrieval-Augmented Generation — augmenting LLM prompts with retrieved context from external knowledge. |
-| **LLM** | Large Language Model — the AI
+| **PWA** | Progressive Web App — a website installable to a device's home screen, working offline-capable with a manifest and service worker. |
+| **PXE** | Preboot Execution Environment — network booting protocol that lets machines load an OS over the network without a local disk. |
+| **KV** | Key-Value — in this context, KV prompt prefixes are structured prompt zones that prime the LLM with system context before
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 07:28 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 07:41 AM EST.*
