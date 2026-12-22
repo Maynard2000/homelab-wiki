@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-22 07:50 AM EST
+> **Auto-Compiled by Raphael** · 108 Terms · Updated: 2026-12-22 07:52 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -58,7 +58,9 @@
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures memory bandwidth (often loosely called MHz) | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write, delete, restart); these require explicit user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing a machine to share directories over the network so other nodes can mount them. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="nic"></a>**NIC** | Network Interface Card — the hardware port that connects a machine to the network. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) |
 | <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver module on Jetson platforms | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="nvme"></a>**NVMe** | Non-Volatile Memory Express — a fast storage protocol for SSDs connected directly via PCIe. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) |
 | <a id="nvpmodel"></a>**nvpmodel** | NVIDIA power model tool — selects predefined power/clock profiles on Jetson devices | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="oneshot"></a>**oneshot** | A systemd service type that runs once and exits (used for boot-time tasks like clock locking) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
