@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 02:31 PM EST
+> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 02:33 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 | <a id="api"></a>**API** | Application Programming Interface — the HTTP endpoints the frontend calls on the FastAPI backend | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — tarball preserving state across diskless boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="asgi"></a>**ASGI** | Asynchronous Server Gateway Interface — Python async web standard | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="autossh"></a>**Autossh** | Auto-restarting SSH tunnel wrapper for persistent port forwarding | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models from the Beijing Academy of AI; `bge-small-en-v1.5` produces 384-dim vectors. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System—firmware that initializes hardware at boot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
