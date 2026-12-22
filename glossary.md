@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-22 07:28 AM EST
+> **Auto-Compiled by Raphael** · 112 Terms · Updated: 2026-12-22 07:30 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -39,7 +39,7 @@
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without heavy dependencies. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), including both hostname and domain suffix. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="frser-sqlite-datasource"></a>**frser-sqlite-datasource** | A Grafana plugin enabling direct SQL queries against SQLite databases without an intermediary | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="fsm"></a>**FSM** | Finite State Machine — a model of computation that moves through discrete states based on inputs; here used to orchestrate each chat turn through phases (plan → execute → commit). | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that drives the turn lifecycle through discrete phases. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Fast Telemetry Layer — the core engine of Pi-hole that handles DNS filtering, query logging, and DHCP. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — llama.cpp's model file format for quantized LLMs | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -51,7 +51,7 @@
 | <a id="intent"></a>**Intent** | Classification of a prompt as `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools matched), or `ACTION_MISSING` (no tool can fulfill the request). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — disk throughput metric | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states (e.g., To Do, In Progress, Done) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer models, a memory of previously computed attention keys/values that speeds up inference; "four-zone KV prompt prefixes" are structured prompt segments optimized for cache reuse. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer models; also "KV prompt bridge" for structured prompt zones. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages persistent overlay packages on diskless systems | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | The HTTP server from llama.cpp that exposes an OpenAI-compatible API for running GGUF models. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., GPT, Claude) that generates text based on prompts. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -71,10 +71,11 @@
 | <a id="overlayroot-chroot"></a>**overlayroot-chroot** | A utility that enters a chroot of the underlying read-only base image, allowing persistent configuration changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="payload"></a>**Payload** | In Qdrant, the metadata stored alongside each vector (source, path, text, etc.). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating the design at manufacturing scale | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs to the home screen and works offline via a manifest and service worker. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The machine fetches a boot image via DHCP and TFTP. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="qa"></a>**QA** | Quality Assurance — automated checks ensuring code behaves correctly | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database optimized for storing and searching high-dimensional embeddings used in RAG pipelines. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched and injected into the prompt before the LLM generates a response, grounding answers in factual data. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, grounding outputs in factual data. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ram-disk"></a>**RAM disk** | A portion of volatile memory (RAM) used as if it were a block device. Data is lost on power-off, making it ideal for stateless nodes. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="rca"></a>**RCA** | Root Cause Analysis — the process of identifying the underlying cause of a failure. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) |
 | <a id="registry"></a>**REGISTRY** | A Python dict mapping tool names to metadata; the single source of truth for available tools. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
