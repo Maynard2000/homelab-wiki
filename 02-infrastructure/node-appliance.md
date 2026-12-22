@@ -30,31 +30,31 @@ The `appliance.yml` Ansible playbook provisions the node using `community.genera
 
 | Category | Packages |
 |---|---|
-| Networking | `dnsmasq`, `iptables`, `openssh`, `openssh-client`, `openssl` |
-| Shell & Tools | `bash`, `curl`, `git`, `sudo` |
-| Disk & FS | `dosfstools`, `e2fsprogs` |
-| Python | `python3`, `py3-pip`, `py3-virtualenv` |
+| **Networking** | `dnsmasq`, `iptables`, `openssh`, `openssh-client` |
+| **Disk & FS tools** | `dosfstools`, `e2fsprogs` |
+| **Python tooling** | `python3`, `py3-pip`, `py3-virtualenv` |
+| **Utilities** | `bash`, `curl`, `git`, `openssl`, `sudo` |
 
-### Privilege Configuration
+### Sudo & User Configuration
 
 The playbook configures passwordless sudo for the `maynard` user and the `wheel` group. It ensures `/etc/sudoers` includes the `/etc/sudoers.d` drop-in directory and writes a dedicated file at `/etc/sudoers.d/wheel` with the following rules:
 
-- `maynard` and `%wheel` are granted `NOPASSWD: ALL`
-- `requiretty` is disabled for `maynard` to allow non-interactive Ansible runs
+- `maynard` and `%wheel` members can execute any command without a password.
+- `requiretty` is disabled for `maynard`, allowing non-interactive sudo usage (e.g., from scripts or CI pipelines).
 
-All sudoers changes are validated with `visudo -cf` to prevent syntax errors from locking out access.
+All sudoers files are validated with `visudo -cf` to prevent syntax errors that could lock out access.
 
 ### OpenRC Services
 
-Because the node uses OpenRC instead of `systemd`, service management is handled via the `ansible.builtin.service` module, which maps to OpenRC's `rc-service` and `rc-update` commands. The playbook enables and starts three essential services:
+Because the node uses OpenRC instead of `systemd`, service management is handled through the `ansible.builtin.service` module, which maps to OpenRC's `rc-service` and `rc-update` commands under the hood. The playbook enables and starts three essential services:
 
 | Service | Purpose |
 |---|---|
-| `sshd` | Remote SSH access |
-| `acpid` | ACPI event handling (power events) |
-| `syslog` | System logging |
+| `sshd` | Remote SSH access for administration |
+| `acpid` | ACPI event daemon (power button, lid events) |
+| `syslog` | System logging (Alpine's built-in syslogd) |
 
-No additional services are registered in the node profile. `dnsmasq` and `iptables` are installed but not yet enabled as managed services—they are available for on-demand configuration.
+These are the minimum services required for a manageable, observable node. No application-level services (such as `dnsmasq` or `iptables` rules) are enabled by default—they are available but require explicit configuration before activation.
 
 ---
 
@@ -62,31 +62,32 @@ No additional services are registered in the node profile. `dnsmasq` and `iptabl
 
 ### Ansible Playbook
 
-The node is provisioned by `appliance.yml`, which targets `hosts: appliance` with `become: true` for root-level access. The playbook is idempotent: package installs use `state: present`, sudoers rules use `copy` with validation, and services use `enabled: true` / `state: started`.
+The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook is idempotent: package installation uses `state: present`, sudoers files are managed declaratively, and service states are set to `enabled` and `started`.
 
-### Service Bringup
+To deploy or re-apply configuration:
 
-Per the homelab Service Bringup SOP, the `appliance` node is listed as a valid target for new service deployments. The standard procedure applies:
+```bash
+ansible-playbook -i ~/homelab-iac/inventory.json appliance.yml
+```
 
-1. **Select node** based on service requirements (low-resource, network-focused tasks are a good fit here).
-2. **Prepare directory** at `/opt/<service>` on the node.
-3. **Deploy service files** using OpenRC conventions (not `systemd` unit files).
-4. **Verify port availability** before binding any new listeners.
+### Service Bringup SOP
 
-### Port Considerations
+Per the homelab Service Bringup Standard Operating Procedure, `appliance` is a valid node selection when deploying new services. The standard workflow is:
 
-No ports are currently registered in the node's profile. When deploying `dnsmasq`, the standard ports are:
+1. **Select node** — confirm `appliance` has sufficient resources for the service.
+2. **Prepare directory** — create `/opt/<service>` on the node.
+3. **Deploy service files** — place binaries, configs, and [OpenRC](/glossary#openrc) init scripts.
+4. **Enable and start** — use `rc-update add <service> default` and `rc-service <service> start`.
 
-| Service | Port | Protocol |
-|---|---|---|
-| DNS | 53 | UDP/TCP |
-| DHCP | 67 | UDP |
+Note that the standard systemd unit file pattern used on other nodes (e.g., `deploy_mapper.yml` writing to `/etc/systemd/system/`) does **not** apply here. OpenRC requires init scripts in `/etc/init.d/` and `rc.conf` entries instead.
 
-These must be verified as available before enabling `dnsmasq` as a managed OpenRC service.
+### Ports & Network
 
-### Future Role: SeaweedFS Volume
+No service ports are currently registered in the node profile. When `dnsmasq` is activated, it will bind to **port 53** (DNS) and potentially **port 67/68** (DHCP). The `iptables` package provides packet filtering but does not open ports—it restricts them. Verify port availability before binding new services per the SOP pre-flight checklist.
 
-The node has a planned future role as a `seaweedfs-volume` node for distributed storage. This is tracked in the profile under `roles.future` but is not yet implemented. When activated, it will require additional packages, volume mount configuration, and a SeaweedFS volume server service definition.
+### Drift Monitoring
+
+The node's status is tracked in `profile_infra.yaml` with defined, detected, and future states all set to `active` and drift reported as `none`. Any manual changes outside the Ansible playbook will be flagged as drift on the next discovery cycle.
 
 ---
 
@@ -94,20 +95,22 @@ The node has a planned future role as a `seaweedfs-volume` node for distributed 
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface—standard for OS-level power management and hardware event handling. |
-| **APK** | Alpine Package Keeper—the package manager for Alpine Linux, analogous to `apt` or `dnf`. |
-| **DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on a network. |
-| **DNS** | Domain Name System—translates domain names (e.g., `homelab.local`) to IP addresses. |
-| **Drift** | A mismatch between defined (intended) configuration and detected (actual) state on a node. |
-| **FQDN** | Fully Qualified Domain Name—the complete domain name for a host, including the domain suffix. |
-| **IaC** | Infrastructure as Code—managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **Init** | Initialization system—the first process started at boot that manages all other services. |
-| **NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux, an alternative to `systemd`. |
-| **SeaweedFS** | A distributed file system designed for storing large amounts of small files, often used for object storage. |
-| **SOP** | Standard Operating Procedure—a documented, repeatable process for performing a task consistently. |
-| **Sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as superuser. |
-| **Syslog** | The system logging facility that collects and stores log messages from services and the kernel. |
+| **ACPI** | Advanced Configuration and Power Interface. A standard that lets the OS manage power events like sleep, shutdown, and lid close. `acpid` is the daemon that listens for these events. |
+| **Alpine Linux** | A security-oriented, lightweight Linux distribution built on musl libc and BusyBox. Commonly used in containers and minimal-footprint appliances. |
+| **Ansible** | An agentless automation tool that uses YAML playbooks to configure and manage remote machines over SSH. |
+| **APK** | Alpine Package Keeper. The package manager for Alpine Linux, equivalent to `apt` on Debian or `dnf` on Fedora. |
+| **DHCP** | Dynamic Host Configuration Protocol. Automatically assigns IP addresses to devices on a network. `dnsmasq` can serve this role. |
+| **DNS** | Domain Name System. Translates human-readable domain names (e.g., `homelab.local`) into IP addresses. |
+| **DNSMASQ** | A lightweight, combined DNS forwarder and DHCP server. Ideal for small networks and homelabs where a full BIND or ISC DHCP setup would be overkill. |
+| **Drift** | A state where the actual configuration of a node diverges from its declared intent in the IaC (Infrastructure as Code) repository. |
+| **IaC** | Infrastructure as Code. The practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
+| **Init System** | The first process started at boot that manages all other processes. Common examples include `systemd` (most Linux distros) and `OpenRC` (Alpine, Gentoo). |
+| **Iptables** | A user-space program to configure the Linux kernel packet filtering ruleset. Used for firewalling, NAT, and port forwarding. |
+| **Musl libc** | A lightweight, standards-compliant C standard library used by Alpine Linux as an alternative to glibc. |
+| **NOPASSWD** | A sudoers directive that allows a user to run commands as root without entering a password. |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and Gentoo. Manages services via scripts in `/etc/init.d/` and runlevel configuration in `/etc/conf.d/`. |
+| **SOP** | Standard Operating Procedure. A documented, repeatable process for performing routine operations. |
+| **Sudoers
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 10:00 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 10:37 AM EST.*
