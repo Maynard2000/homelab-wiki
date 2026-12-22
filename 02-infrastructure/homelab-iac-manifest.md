@@ -25,52 +25,54 @@ The inventory is organized into Ansible groups that map directly to node roles. 
 | Group / Role | Hostname (`IP`) | Primary Responsibilities |
 |:--|:--|:--|
 | `[control]` | `ai-master` (`192.168.1.20`) | FastAPI harness (`:8090`), Ansible controller |
-| `[sensory]` | `orin-nano` | STT (`:8001`), TTS (`:8880`), RAG (`:8002`/`:6333`) |
+| `[tier0]` | `orin-nano` | STT (`:8001`), TTS (`:8880`), RAG (`:8002`), Qdrant (`:6333`) |
 | `[tier1]` | `z170n` | `llama-server` 14B Coder (`:8080`) |
 | `[tier2]` | `agx-orin` | `llama-server` 32B (`:8080`), Vision (`:8082`) |
-| `[edge]` | `pihole` (`192.168.1.2`) | Pi-hole DNS, Caddy proxy, Tailscale gateway |
-| `[sandbox]` | `sandbox-pi` (`192.168.1.99`) | ARM64 staging, `--check --diff` dry runs |
-| `[appliance]` | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC, standalone worker |
+| `[edge]` | `pihole` (`192.168.1.2`) | Pi-hole DNS, Caddy proxy, Tailscale, PXE/TFTP |
+| `[sandbox]` | `sandbox-pi` (`192.168.1.99`) | Ansible `--check --diff` staging |
+| `[appliance]` | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC, `apk` packages |
 
 ### DNS & Reverse-Proxy Ownership
 
-DNS and DHCP records are owned by **exactly one pipeline**: `inventory.ini` → `scripts/render_network_truth.py` → `playbooks/sync-network-truth.yml`. This playbook is the sole writer of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts` on `pihole`. Service playbooks (e.g., `pihole.yml`) must **never** add `pihole-FTL --config dns.hosts` tasks.
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add DNS host tasks to service playbooks like `pihole.yml`. To add a subdomain, update `VHOSTS` in `render_network_truth.py` and run:
 
-Caddy configuration is owned exclusively by `deploy-cloudflare-https.yml`, which manages `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. The `deploy-ee-kanban.yml` playbook appends routes idempotently using `# BEGIN/END ANSIBLE MANAGED` markers to avoid duplicate `@matcher` blocks.
+```bash
+ansible-playbook playbooks/sync-network-truth.yml
+```
 
-### Key Service Ports
+### Caddy & Cloudflare Ingress
 
-| Service | Host | Port | Protocol |
-|:--|:--|:--|:--|
-| Raphael Web UI | `ai-master` | `8090` | HTTP/FastAPI |
-| STT (Whisper) | `orin-nano` | `8001` | HTTP |
-| TTS (Kokoro) | `orin-nano` | `8880` | HTTP |
-| Qdrant Vector DB | `orin-nano` | `6333` | HTTP/gRPC |
-| LLM Inference | `z170n` / `agx-orin` | `8080` | HTTP |
-| Caddy Reverse Proxy | `pihole` | `80`/`443` | HTTP/HTTPS |
-| Pi-hole Admin | `pihole` | `8080`/`8443` | HTTP/HTTPS |
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Preserve `# BEGIN/END ANSIBLE MANAGED` markers inside the playbook so `deploy-ee-kanban.yml` stays idempotent.
+
+### Tailscale Invariants
+
+`pihole` must advertise `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`. The `cluster_health.py` tool monitors this and sends a push notification if the subnet route drops or `tailscaled` becomes unhealthy.
 
 ---
 
-## 3. Deployment & Wiring
+## 3. Deployment, Wiring & Playbooks
 
-### Playbook Execution Order
+### Key Playbooks
 
-1. **Network truth sync:** `ansible-playbook playbooks/sync-network-truth.yml` — pushes DNS/DHCP records to Pi-hole.
-2. **Service provisioning:** Run role-specific playbooks (`pihole.yml`, etc.) to install packages, deploy configs, and enable services.
-3. **Caddy & Cloudflare:** `deploy-cloudflare-https.yml` deploys the Caddyfile and restarts the container. Always verify with `docker ps` (status `Up`, not `Restarting`) and confirm `HTTP/2 200` on the target domain.
+| Playbook | Target | Purpose |
+|:--|:--|:--|
+| `pihole.yml` | `pihole` | Pi-hole v6, dnsmasq drop-ins, autossh tunnels, Docker |
+| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP/hosts from inventory |
+| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile, Docker Compose, Cloudflare tunnel |
+| `deploy-ee-kanban.yml` | `pihole` | Kanban route injection (idempotent) |
 
-### Systemd & Init Systems
+### Systemd & Service Units
 
-Most nodes run **systemd**-managed services (`raphael-web`, `raphael-router`, `llama-server`). The `appliance-pi` is an exception: it runs **Alpine Linux with OpenRC** (no `systemd`), using `community.general.apk` for packages and `ansible.builtin.service` for service management.
+On `ai-master`, the Raphael web runner operates as a systemd service (`raphael-web`) on port `8090`. On `orin-nano`, services include `raphael-router`, `raphael-stt`, `raphael-tts`, and `raphael-rag`. On `z170n` and `agx-orin`, `llama-server` runs as a systemd unit with `24,576` context, `q8_0` KV cache, and Flash Attention enabled.
 
-### Tailscale & Remote Access
+### Sandbox & Appliance Pitfalls
 
-`pihole` advertises the `192.168.1.0/24` subnet route via `tailscale set --advertise-routes=192.168.1.0/24`. Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. External access flows through **Cloudflare Tunnel + Cloudflare Access** with Service Tokens. The `cluster_health.py` tool monitors Tailscale health and sends push alerts if the subnet route drops.
+- **`sandbox-pi` (`192.168.1.99`):** ARM64. Always verify container images support `linux/arm64`. Ensure `ansible_connection` is `ssh` (never `local`) before running playbooks.
+- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service` modules.
 
-### Sandbox Rules
+### Health Monitoring
 
-Before running playbooks against `sandbox-pi` (`192.168.1.99`), always verify `ansible_connection` is set to `ssh` (never `local`). Container images must support `linux/arm64`. Use `--check --diff` for dry runs before committing changes to production nodes.
+The `cluster_health.py` tool reads `inventory.json`, fans out parallel health checks across all nodes (8 workers), and returns consolidated status. It specifically watches for Tailscale subnet-route failures on `pihole` and triggers push alerts.
 
 ---
 
@@ -78,15 +80,18 @@ Before running playbooks against `sandbox-pi` (`192.168.1.99`), always verify `a
 
 | Term | Definition |
 |:--|:--|
-| **IaC** | Infrastructure-as-Code — declaring all server configs in version-controlled files rather than manual edits |
-| **DNS** | Domain Name System — translates hostnames (e.g., `raphael.home`) to IP addresses |
-| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices on the network |
-| **VLAN** | Virtual LAN — logical network segmentation; disabled here so all nodes share one flat subnet |
-| **STT** | Speech-to-Text — converting voice audio into written text (handled by Whisper on `orin-nano`) |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (handled by Kokoro on `orin-nano`) |
-| **RAG** | Retrieval-Augmented Generation — searching a vector database for relevant context before sending it to an LLM |
-| **VRAM** | Video RAM — dedicated memory on a GPU, used for fast model inference |
-| **PXE** | Preboot
+| **IaC** | Infrastructure-as-Code — declaring all infrastructure state in version-controlled files rather than manual edits |
+| **DNS** | Domain Name System — translates domain names to IP addresses |
+| **DHCP** | Dynamic Host Configuration Protocol — assigns IP addresses to devices on a network |
+| **VLAN** | Virtual Local Area Network — logical network segmentation; disabled here (`DIR-004`) for flat L2 connectivity |
+| **L2** | Layer 2 (Data Link) — the OSI layer governing direct MAC-address communication on a local subnet |
+| **STT** | Speech-to-Text — converting audio to written text (handled by `faster-whisper` on `orin-nano`) |
+| **TTS** | Text-to-Speech — converting written text to spoken audio (handled by `Kokoro-82M` on `orin-nano`) |
+| **RAG** | Retrieval-Augmented Generation — searching a vector database for relevant context before LLM inference |
+| **VRAM** | Video RAM — dedicated memory on a GPU, used for model weights and KV cache |
+| **KV Cache** | Key-Value Cache — stored attention state that speeds up repeated LLM inference |
+| **PXE** | Preboot Execution Environment — booting a machine over the network via TFTP |
+|
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 03:58 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 04:40 AM EST.*
