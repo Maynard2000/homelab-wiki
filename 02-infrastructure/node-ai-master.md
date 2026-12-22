@@ -39,75 +39,67 @@ Hardware model, RAM, OS, init system, and Docker availability are dynamically re
 | SSH port | `${INVENTORY.ai-master.ssh_port}` |
 | FQDN | `${INVENTORY.ai-master.fqdn}` |
 
-All endpoint values resolve at runtime from `inventory.json`. The node is reachable via SSH on the configured port and is registered in the homelab inventory (`registered: true`).
+All endpoint values resolve at runtime from `inventory.json`. The node is reachable over SSH on the configured port for Ansible playbook execution.
 
 ### Services
 
-`ai-master` runs a single managed service:
+`ai-master` runs a single defined service:
 
 | Service | Port | Unit | State |
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is defined as `enabled` in `profile_infra.yaml` and detected as `running`, confirming zero drift on the service dimension.
+The `raphael-web` service is the operator-facing dashboard — the web UI through which the homelab owner interacts with the fleet. It is defined as `enabled` in `profile_infra.yaml` and confirmed `running` by discovery. No future services are planned for this node.
 
-No other services are defined, detected, or planned for this node. The `future` arrays for both services and roles are empty, indicating no scheduled additions.
-
-### Model Workloads
+### Loaded Models
 
 ```
 loaded_models: []
 ```
 
-The node carries **zero loaded models**. This is by design — `ai-master` is the orchestration brain, not an inference worker. For comparison:
+This node intentionally carries zero model workloads. Model inference is handled by:
 
-| Node | Model | Port |
-|---|---|---|
-| `agx-orin` | Qwen4-35B-A3B-UD-IQ4_XS | `8080` |
-| `maynard-Z170N-Gaming-5` | qwen2.5-coder-7b | `8080` |
-| `ai-master` | *(none)* | — |
+- **`agx-orin`** — runs `Qwen4-35B-A3B-UD-IQ4_XS` via `llama-server` on port `8080`
+- **`maynard-Z170N-Gaming-5`** — runs `qwen2.5-coder-7b` via `llama-server` on port `8080`
 
 ## Deployment & Wiring
 
-### Systemd Unit
+### Systemd
 
-The `raphael-web` service is managed as a systemd unit (`raphael-web.service`). It is set to `enabled` (starts on boot) and confirmed `running` at discovery time. The unit binds to port **8090**.
+The sole service on `ai-master` is managed by systemd:
+
+- **Unit**: `raphael-web.service`
+- **Port**: `8090`
+- **State**: `enabled` (starts on boot)
+
+The unit file is deployed via Ansible playbooks from the `~/homelab-iac` repository. Since `ai-master` is the Ansible orchestrator itself, its own service configuration is managed through the same playbook infrastructure it drives for other nodes.
 
 ### Ansible Orchestration
 
-As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac` and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file (schema version `1.0`) serves as the authoritative state manifest, with an inventory snapshot timestamp of `2026-12-03T13:50:21Z`.
+The IaC repository lives at `~/homelab-iac`. The `profile_infra.yaml` file serves as the declarative source of truth for all node definitions, with live values interpolated from `inventory.json`. The inventory snapshot timestamp is `2026-12-03T13:50:21Z`.
 
-### State Semantics
+Key orchestration responsibilities:
 
-The homelab uses a three-state model for all node attributes:
+1. **Playbook dispatch** — `ai-master` issues Ansible playbooks to all registered nodes
+2. **Inventory management** — maintains `inventory.json` with live addresses and specs
+3. **Profile authority** — `profile_infra.yaml` defines intent (`defined`) and tracks observed reality (`detected`) for drift detection
 
-- **defined** — Operator-authored intent; authoritative.
-- **detected** — Machine-observed reality; read-only, refreshed by discovery.
-- **future** — Planned work; excluded from drift calculations.
+### Port Map
 
-Drift is computed by comparing `defined` against `detected`. For `ai-master`, drift is **none** across all dimensions.
-
-### Network Wiring
-
-| Direction | Target | Purpose |
+| Port | Service | Direction |
 |---|---|---|
-| Inbound | Operator browser | Raphael web UI on `:8090` |
-| Outbound | All fleet nodes | Ansible SSH orchestration |
-| Inbound | SSH | Remote management |
+| `${INVENTORY.ai-master.ssh_port}` | SSH (Ansible) | inbound |
+| `8090` | `raphael-web` | inbound |
 
-No inference traffic routes through this node. It does not expose model-serving ports (e.g., `8080` for llama-server).
+### Drift Detection
 
-### Drift Status
+The state semantics follow a three-layer model:
 
-```
-status:
-  defined: active
-  detected: active
-  future: active
-  drift: none
-```
+- **`defined`** — operator-authored intent; authoritative
+- **`detected`** — machine-observed reality; read-only, refreshed by discovery
+- **`future`** — planned work; excluded from drift calculations
 
-All three state dimensions agree. The node is fully converged — no configuration gaps, no unplanned services, no missing roles.
+For `ai-master`, all three layers agree: status is `active`, roles are `control-plane` and `ansible-orchestrator`, and the single service `raphael-web` is both defined and running. Drift is **none**.
 
 ---
 
@@ -116,16 +108,16 @@ All three state dimensions agree. The node is fully converged — no configurati
 | Term | Plain-English Definition |
 |---|---|
 | **Ansible** | An open-source automation tool that uses YAML-based playbooks to configure and manage remote machines over SSH. |
-| **Control plane** | The management layer responsible for orchestrating, monitoring, and directing other nodes — as opposed to doing the actual work. |
-| **Drift** | The difference between what you *intended* a system to look like (defined) and what it *actually* looks like (detected). Zero drift means perfect alignment. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `ai-master.homelab.local`). |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, commonly used for AI inference. |
+| **Control plane** | The management layer of a system — the node or set of nodes responsible for coordinating, configuring, and monitoring other nodes rather than doing direct work. |
+| **Drift** | A mismatch between what the operator *intends* a system to look like (`defined`) and what it *actually* looks like (`detected`). Zero drift means intent and reality are in sync. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `ai-master.home.lan`), as opposed to a bare hostname. |
+| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, commonly used for AI model inference. |
 | **IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. |
-| **Orchestrator** | A system or node that coordinates and automates the deployment and configuration of other systems. |
-| **Playbook** | An Ansible file (written in YAML) that describes a set of tasks to automate on target machines. |
-| **SSH** | Secure Shell — a protocol for securely accessing and controlling a remote machine over a network. |
-| **Systemd** | The init system and service manager used by most modern Linux distributions; manages how services start, stop, and restart. |
-| **x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs. |
+| **Orchestrator** | A system or node that coordinates and automates the deployment, configuration, and lifecycle of other systems. |
+| **SSH** | Secure Shell — a protocol for encrypted remote login and command execution, commonly used by Ansible to manage servers. |
+| **Systemd** | The default init system and service manager on most modern Linux distributions; manages how services start, stop, and restart. |
+| **Unit** | In systemd, a unit is a single manageable piece of configuration — a service, mount point, timer, etc. `raphael-web.service` is a service unit. |
+| **YAML** | Yet Another Markup Language — a human-readable data format used extensively in Ansible playbooks and configuration files. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:39 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 09:16 AM EST.*
