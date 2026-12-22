@@ -27,7 +27,7 @@ The inventory uses standard YAML structure (`all → children → groups`) with 
 
 ### DNS & Ingress Ownership
 
-`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain or node, update `VHOSTS` in `scripts/render_network_truth.py` or `inventory.ini` and run:
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts` on `pihole`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain or node, update `VHOSTS` in `scripts/render_network_truth.py` or `inventory.ini` and run:
 
 ```bash
 ansible-playbook playbooks/sync-network-truth.yml
@@ -45,10 +45,12 @@ Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.list
 
 ### EE-Kanban Dual-Instance CI/CD
 
-| Environment | Host & Port | Branch |
+The EE-Kanban system runs two planes on `infra-pi-01.home`:
+
+| Plane | Port | Services |
 |---|---|---|
-| Prod | `infra-pi-01.home` (`:8088`) | `main` |
-| Dev | `infra-pi-01.home` (`:8089`) | `develop` |
+| Prod (`main`) | `:8088` | `ee-kanban` + worker |
+| Dev (`develop`) | `:8089` | `ee-kanban-dev` + worker |
 
 Deploy commands from `~/homelab-iac`:
 
@@ -64,56 +66,45 @@ ansible-playbook -i inventory.ini deploy-ee-kanban.yml \
   -e target_env=dev -e git_branch=fix/<branch>
 ```
 
-Persistence: OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
+Persistence is handled via OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`. The self-healing PR pipeline freezes project state under `/mnt/telemetry-data/kanban/rca_snapshots/<RCA_ID>/`, patches harness code, runs `pytest -v`, replays on Dev (`:8089`), and opens a GitHub PR for human merge.
 
 ### Service Bringup SOP
 
 1. **Select Node** from inventory based on service requirements (CPU, [RAM](/glossary#ram), [GPU](/glossary#gpu)).
 2. **Prepare Directory** on the target node (e.g., `/opt/<service>`).
-3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
+3. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`).
 4. **Start & Enable** using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
-5. **Verify** service status, logs, and health checks.
-6. **Post-Deploy Hygiene**: commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
+5. **Verify** service status, logs, and health check.
+6. **Post-deploy hygiene**: commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
 
 ### OtterWiki Migration
 
-```bash
-# 1. Stop container on source
-docker-compose -f /opt/otterwiki/docker-compose.yml down
+Stop the container on the source (`docker-compose down`), sync data with `rsync -aHAX --numeric-ids`, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `--check --diff` before applying.
 
-# 2. Sync data
-rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ \
-  user@target:/opt/otterwiki/app-data/
-
-# 3. Update hosts in otterwiki.yml & pihole.yml, then verify
-ansible-playbook -i ~/homelab-iac/inventory.ini \
-  ~/homelab-iac/playbooks/otterwiki.yml --check --diff
-```
-
-### Scout & Surgeon Pipeline
+### Scout & Surgeon Pipeline Stages
 
 | Stage | Node | Role |
 |---|---|---|
-| Map | `orin-nano` (`192.168.1.116:8003`) | AST/Contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
-| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
-| Verify | `ai-master` → `orin-nano` | Syntax check |
+| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target slice ID |
+| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
+| Verify | `ai-master` → `orin-nano` | Syntax & diff check |
 | Approve | Web UI | Human gate |
 
 ### Key Gotchas
 
-- **Diskless Alpine OpenRC**: `HOME` unset breaks SSH background processes. Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`).
-- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Use `tar --exclude=.git` piped over SSH instead.
-- **`pkill -f` self-termination**: Remote command string matches its own process. Filter by PID and use `subprocess.Popen(..., start_new_session=True)`.
-- **Caddy `{uri}` in Ansible `-a`**: Jinja2 conflicts. Use `ansible -m script` or `blockinfile` instead.
-- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format, not valid JSON. Strip brackets, split on comma, write back as JSON array.
+- **Diskless Alpine OpenRC**: `HOME` is unset; store deploy keys on persistent mounts and pass `-o StrictHostKeyChecking=no`.
+- **`scp -r` on `.git/objects`**: Use `tar --exclude=.git` piped over SSH instead.
+- **`pkill -f` self-termination**: Filter by PID and use `subprocess.Popen(..., start_new_session=True)`.
+- **Caddy `{uri}` in Ansible `-a`**: Use `ansible -m script` or `blockinfile` instead of inline shell strings.
+- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format; strip brackets and split on commas before JSON parsing.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — structured representation of source code used for programmatic analysis and editing |
-| **CI/CD** | Continuous Integration
+| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
+| **CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 10:46 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 11:23 AM EST.*
