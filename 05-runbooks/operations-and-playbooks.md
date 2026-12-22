@@ -35,18 +35,16 @@ ansible-playbook playbooks/sync-network-truth.yml
 
 ### Caddy & Reverse Proxy
 
-`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Caddy runs with `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` (not `Restarting`).
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` remains idempotent. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` plus `HTTP/2 200`.
 
 ### EE-Kanban Dual-Instance CI/CD
-
-The EE-Kanban deployment uses a dual-plane architecture:
 
 | Plane | Host & Port | Branch |
 |---|---|---|
 | Prod | `infra-pi-01.home` (`:8088`) | `main` |
 | Dev | `infra-pi-01.home` (`:8089`) | `develop` |
 
-Deploy commands from `~/homelab-iac`:
+Deploy commands:
 
 ```bash
 # Prod
@@ -57,15 +55,16 @@ ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev -e git_branch=fix/<branch>
 ```
 
-Persistence is handled via OpenRC scripts and `/etc/sudoers.d/ee-kanban-dev` committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
+Persistence: OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
 
 ### Scout & Surgeon Pipeline Stages
 
 | Stage | Node | Role |
 |---|---|---|
 | Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Target slice ID |
-| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit generation |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
+| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
+| Verify | `ai-master` → `orin-nano` | Sandbox diff |
 
 Verified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json` and require human approval via the web UI before applying.
 
@@ -73,46 +72,43 @@ Verified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timesta
 
 ### Service Bringup SOP
 
-1. **Select node** from inventory based on service requirements (CPU, RAM, [GPU](/glossary#gpu)).
-2. **Verify port availability** and memory/VRAM budget on the target.
-3. **Create service directory** on the node (e.g., `/opt/<service>`).
-4. **Deploy via Ansible** playbook (`~/homelab-iac/playbooks/<service>.yml`).
-5. **Start and enable** the service using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
-6. **Verify** via health check and log review.
-7. **Commit** changes to `homelab-iac` and update the wiki.
+1. **Select Node** — choose from inventory based on service requirements (CPU, [RAM](/glossary#ram), [GPU](/glossary#gpu)).
+2. **Prepare Directory** — create `/opt/<service>` on the target node.
+3. **Deploy** — run the relevant Ansible playbook from `~/homelab-iac/playbooks/`.
+4. **Start Service** — enable via `systemd` or `OpenRC` as appropriate.
+5. **Verify** — health check, review logs, confirm rollback path.
+6. **Post-Deploy Hygiene** — commit to `homelab-iac`, update wiki, reindex Qdrant RAG.
+
+### Network Invariants
+
+- Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`) so Tailscale subnet clients route directly without Docker `userland-proxy` stalls.
+- Ensure `pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
+- Windows must have no stale persistent routes (`route print 192.168.1.*`).
 
 ### OtterWiki Migration
 
 ```bash
-# Stop source container
+# 1. Stop container on source
 docker-compose -f /opt/otterwiki/docker-compose.yml down
-# Sync data preserving UIDs
+# 2. Sync data
 rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/
-# Dry-run playbook changes
-ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
+# 3. Update hosts in otterwiki.yml and pihole.yml, then verify
+ansible-playbook -i inventory.ini playbooks/otterwiki.yml --check --diff
 ```
-
-Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml` to the new target node.
 
 ### Common Gotchas
 
-- **Diskless Alpine `HOME` unset**: OpenRC background processes fail with exit 255. Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `-o StrictHostKeyChecking=no`.
-- **`scp -r` over read-only `.git/objects`**: Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
-- **`pkill -f` self-termination**: Pass a Python snippet via stdin that filters `int(p) != os.getpid()` and launches with `start_new_session=True`.
-- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 conflicts. Use `ansible -m script` or `blockinfile` instead.
-
-### Post-Deployment Hygiene
-
-After any deployment: commit to `homelab-iac`, link the runbook in `home.md`, update the `services/` section, and run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
+- **Diskless Alpine OpenRC**: `HOME` unset breaks SSH background processes. Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`).
+- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Use `tar --exclude=.git -cf - . | ssh ... tar -xf -`.
+- **`pkill -f` self-termination**: Remote command string matches its own process. Filter by PID and use `subprocess.Popen(..., start_new_session=True)`.
+- **Caddy `{uri}` in Ansible `-a`**: Jinja2 conflicts. Use `ansible -m script` or `blockinfile` instead.
+- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format. Strip `[`/`]`, split on `,`, write back as JSON array.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **Ansible** | Open-source automation tool that pushes configuration to remote nodes over SSH using YAML playbooks. |
-| **AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. |
-| **Caddy** | A web server acting as a reverse proxy, handling
+| **AST** | Abstract
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 12:39 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 01:17 PM EST.*
