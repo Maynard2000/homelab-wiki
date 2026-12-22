@@ -1,23 +1,21 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 126 Terms · Updated: 2026-12-22 11:56 AM EST
+> **Auto-Compiled by Raphael** · 125 Terms · Updated: 2026-12-22 11:58 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | ARM 64-bit architecture — the instruction set used by the Jetson's processor | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface. A standard that allows the OS to manage power events (sleep, shutdown buttons, thermal events). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="agx-orin"></a>**AGX Orin** | NVIDIA Jetson edge AI module used as a hardware test target | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines via SSH using declarative YAML playbooks. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="api"></a>**API** | Application Programming Interface — a set of endpoints that allow software to communicate over the network | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
+| <a id="api"></a>**API** | Application Programming Interface — a set of endpoints that allow software to communicate over the network | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper. The package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="apkovl"></a>**APKOVl** | Alpine Package Keep Over — overlay archive persisting config across PXE boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="apkovl"></a>**APKOVl** | Alpine Package Keeper Overlay — tarball storing persistent config across PXE reboots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of work into small, individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="autossh"></a>**autossh** | Auto-reconnecting SSH wrapper for persistent tunnels | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running model inference directly on hardware without containers | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models by Beijing Academy of AI; `bge-small-en-v1.5` produces 384-dim vectors | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="caddy"></a>**Caddy** | Web server / reverse proxy with automatic HTTPS | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="caddy"></a>**Caddy** | Web server with automatic HTTPS; used here for TLS termination | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="capability-gate"></a>**Capability Gate** | Logic that evaluates whether a request needs tool execution and enforces approval for mutating actions | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review workflows | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -36,9 +34,9 @@
 | <a id="drift"></a>**Drift** | The difference between what the operator *declared* a node should look like (`defined`) and what the node *actually* looks like (`detected`). Zero drift means perfect alignment. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="drop-in"></a>**drop-in** | A config snippet placed in a directory to extend a service without editing its main config | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis) | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="dvt"></a>**DVT** | Design Validation Test — mid-phase confirming the design meets specs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="dvt"></a>**DVT** | Design Validation Test — second phase confirming the design meets specs under real conditions | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="evt"></a>**EVT** | Engineering Validation Test — early hardware build phase to verify design intent | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="evt"></a>**EVT** | Engineering Validation Test — first prototype build phase to verify design feasibility | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — a standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastapi"></a>**FastAPI** | A modern Python web framework used to expose the RAG server's HTTP endpoints | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without heavy dependencies | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -48,12 +46,13 @@
 | <a id="fstab"></a>**fstab** | Filesystem Table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Faster Than Light — Pi-hole's DNS engine daemon | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — file format for storing quantized LLM weights used by llama.cpp | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hot-reload"></a>**Hot-reload** | Automatically reloading code when watched files change, avoiding manual restarts. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="hub-and-spoke"></a>**hub-and-spoke** | Architecture where all agents (spokes) report to a central server (hub) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hud"></a>**HUD** | Heads-Up Display — the persistent status overlay in the UI header | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="i-c"></a>**I²C** | Inter-Integrated Circuit — low-speed bus for sensor communication | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="i-c"></a>**I²C** | Inter-Integrated Circuit — low-speed serial bus for sensor communication | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — managing servers, networks, and services through version-controlled config files rather than manual setup. The homelab uses `profile_infra.yaml` as its IaC source of truth. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="ina3221"></a>**INA3221** | I²C power monitor chip used to measure voltage and current on hardware rails | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="init-system"></a>**Init system** | The first process started at boot that manages all other processes. This node uses OpenRC; most others use systemd. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | Classification of a prompt as `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools can help), or `ACTION_MISSING` (no tool exists). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -62,15 +61,15 @@
 | <a id="iptables"></a>**iptables** | A user-space utility for configuring Linux kernel packet filtering rules (firewall). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA utility that pins CPU, GPU, and memory frequencies to maximum for consistent performance | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="json"></a>**JSON** | JavaScript Object Notation — a lightweight data-interchange format used here for `inventory.json`. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="kanban"></a>**Kanban** | Visual workflow board with columns representing task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="kanban"></a>**Kanban** | Visual workflow management method using boards and cards to track task state | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference, or the four-zone prompt prefix system | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**lbu** | Alpine's `lbu` (Local Backup Utility) — manages persistent overlay packages on diskless Alpine | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | A lightweight HTTP server for running GGUF-format language models | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="llm"></a>**LLM** | Large Language Model — the AI model that generates text based on prompts | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="llm"></a>**LLM** | Large Language Model — AI model (e.g., GPT, Llama) used for reasoning and code generation | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | Maximum Performance power mode on Jetson — unlocks all CPU/GPU cores at highest clock speeds | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="md5"></a>**MD5** | A 128-bit hash function; used here only for generating deterministic point IDs (not for security) | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="msata"></a>**mSATA** | Mini-SATA SSD form factor used for persistent storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="msata"></a>**mSATA** | Mini-SATA — compact SSD form factor used for persistent storage on embedded boards | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second; measures memory bandwidth speed | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A curated list of tools that change system state (e.g., restart services, write files), requiring user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="netboot-xyz"></a>**netboot.xyz** | Project providing network-bootable OS installer images | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -84,7 +83,8 @@
 | <a id="orchestrator"></a>**Orchestrator** | A system or role that coordinates and automates the deployment and management of other systems. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="overlayroot"></a>**overlayroot** | A Debian package that layers a writable overlay on a read-only root filesystem, discarding changes on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="playbook"></a>**Playbook** | An Ansible YAML file containing a list of tasks/roles to execute on target nodes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="prometheus"></a>**Prometheus** | Metrics collection and alerting toolkit; standard for infrastructure monitoring | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating the design at manufacturing scale | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at startup. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and query document embeddings for RAG. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="qwen2-5-coder-7b"></a>**qwen2.5-coder-7b** | A 7B parameter code-specialized LLM from Alibaba's Qwen 2.5 family | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -97,7 +97,7 @@
 | <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol / Samba — file-sharing services allowing Linux to interoperate with Windows-style network shares. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on a Chip — all core computing components integrated onto a single circuit board | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure. A documented, repeatable process for performing a task consistently. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="srcdoc"></a>**srcdoc** | HTML attribute for embedding inline document content in an iframe | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="split-dns"></a>**Split-DNS** | DNS configuration that resolves internal hostnames differently from public ones | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ssd"></a>**SSD** | Solid-State Drive — non-volatile flash storage with no moving parts. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ssh"></a>**SSH** | Secure Shell — a cryptographic protocol for secure remote terminal access, used by Ansible to reach managed nodes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="state-semantics"></a>**State semantics** | Rules defining how defined/detected/future states interact in drift calculations | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -106,7 +106,6 @@
 | <a id="strategist"></a>**Strategist** | The 35B model tier auto-selected for complex prompts requiring deep reasoning | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="stt"></a>**STT** | Speech-to-Text — converting spoken audio into written text (handled by `faster-whisper`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="sudo"></a>**sudo** | Superuser Do. A program that grants permitted users temporary root-level privileges. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="sysfs"></a>**sysfs** | Linux virtual filesystem exposing kernel and device information | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="syslog"></a>**syslog** | The system logging service that collects and stores log messages from the OS and applications. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The default init system and service manager on most modern Linux distributions; manages units (services, timers, mounts). | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
