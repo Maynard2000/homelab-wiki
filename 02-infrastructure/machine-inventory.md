@@ -21,70 +21,68 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Control Plane** | `ai-master` (`192.168.1.102`) | Raphael control plane (`raphael-web`), Ansible controller |
 | **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router, STT/TTS, Qdrant, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
-| **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror |
-| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
-| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
+| **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
+| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Network-wide DNS sinkhole |
+| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure utilities |
 | **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / testing |
-| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose worker node |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / disposable testing |
+| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
 
-### Hardware Specs (Probed)
+### Hardware Specs at a Glance
 
-| Hostname (`IP`) | CPU / Arch | RAM | GPU / Accelerator |
+| Hostname | CPU | RAM | GPU / Accelerator |
 |:---|:---|:---|:---|
-| `ai-master` (`192.168.1.102`) | i5-8500T 6C x86_64 | 16 GB DDR4 | Intel UHD 630 (iGPU) |
-| `maynard-Z170N` (`192.168.1.103`) | i7-6700K 8C x86_64 | 16 GB DDR4 | GTX 1080 Ti 11 GB |
-| `orin-nano` (`192.168.1.116`) | Cortex-A78AE 8C aarch64 | — | Orin nvgpu |
-| `agx-orin` (`192.168.1.128`) | Cortex-A78AE 12C aarch64 | — | Orin nvgpu |
-| `pihole` (`192.168.1.2`) | Cortex-A72 4C aarch64 | — | — |
-| `infra-pi-01` (`192.168.1.110`) | 4C aarch64 (Pi 4B) | — | — |
-| `appliance` (`192.168.1.167`) | 4C aarch64 (Pi 4B) | — | — |
-| `sandbox` (`192.168.1.99`) | Cortex-A72 4C aarch64 | — | — |
-| `worker-01` (`192.168.1.196`) | 4C aarch64 (Pi 4B) | — | — |
+| `ai-master` | i5-8500T 6C @ 2.1 GHz | 16 GB DDR4 | Intel UHD 630 (iGPU) |
+| `maynard-Z170N-Gaming-5` | i7-6700K 8T @ 4.0 GHz | 16 GB DDR4 | GTX 1080 Ti 11 GB |
+| `orin-nano` | Cortex-A78AE 8C @ 1.98 GHz | (onboard) | Orin nvgpu |
+| `agx-orin` | Cortex-A78AE 12C @ 2.2 GHz | (onboard) | Orin nvgpu |
+| `pihole` | Cortex-A72 4C @ 1.5 GHz | (onboard) | — |
+| `appliance` | 4C @ 1.5 GHz (Pi 4B) | (onboard) | — |
+| `infra-pi-01` | 4C @ 1.5 GHz (Pi 4B) | (onboard) | — |
+| `sandbox` | Cortex-A72 4C @ 1.8 GHz | (onboard) | — |
+| `worker-01` | 4C @ 1.5 GHz (Pi 4B) | (onboard) | — |
 
 ### Storage Highlights
 
 | Hostname | Primary Drive | Secondary / Bulk |
 |:---|:---|:---|
-| `ai-master` | NVMe 256 GB Lenovo | — |
-| `maynard-Z170N` | NVMe 2 TB Samsung 970 EVO+ | 3× 1.8 TB HDD + 120 GB SSD |
-| `orin-nano` | NVMe 466 GB Flexxon | — |
-| `agx-orin` | NVMe 119 GB Fanxiang S501 | eMMC 59 GB |
+| `ai-master` | NVMe Lenovo 256 GB | — |
+| `maynard-Z170N-Gaming-5` | NVMe Samsung 970 EVO 2 TB | 3× 1.8 TB HDD + 112 GB SSD |
+| `orin-nano` | NVMe FLEXXON 466 GB | — |
+| `agx-orin` | NVMe Fanxiang 128 GB | eMMC 59 GB |
 | `pihole` | eMMC 30 GB | — |
+| `sandbox` | eMMC 7.4 GB | — |
 
-### Services & Ports (from `profile_infra.yaml`)
+### Services & Ports (Active Nodes)
 
-| Node | Service | Port | Unit |
+| Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
 | `agx-orin` | `llama-server` | 8080 | `llama-server.service` |
-| `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
 | `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
-| `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
+| `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
+| `maynard-Z170N-Gaming-5` | `llama-server` | 8080 | `llama-server.service` |
 
-Loaded models: `agx-orin` runs **Qwen4-35B-A3B-UD-IQ4_XS** (GGUF, 2-shard); `maynard-Z170N` runs **qwen2.5-coder-7b**.
+Loaded models: `agx-orin` runs **Qwen4-35B-A3B-UD-IQ4_XS** (GGUF, 2-shard); `maynard-Z170N-Gaming-5` runs **qwen2.5-coder-7b**.
 
 ### Ansible Groups (`inventory.ini`)
 
 | Group | Members | Notes |
 |:---|:---|:---|
-| `[control]` | `ai-master` | Local connection, Ansible controller |
-| `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
+| `[control]` | `ai-master` | `ansible_connection=local` |
+| `[infra]` | `pihole`, `infra-pi-01` | DNS + infra utilities |
 | `[appliances]` | `appliance`, `sandbox` | Dedicated / experimental |
 | `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU & AI workloads |
 | `[workers]` | `worker-01` | General-purpose |
 
-All hosts use `ansible_user=maynard` with SSH key authentication. Wake-on-LAN (`wol=true`) is enabled on `z170n` and `thinkpad-p53`.
+All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN (`wol=true`) is enabled on `z170n` and `thinkpad-p53`.
 
 ## Deployment & Wiring
 
-### Discovery & Probing
+### Discovery & Probing Pipeline
 
-`hardware_inventory.py` reads `inventory.json` to enumerate nodes, then SSHes into each host to collect:
-
-- **CPU** topology (cores, threads, MHz)
-- **Memory** slots and capacity
-- **Block devices** (NVMe, eMMC, SATA)
-- **[NIC](/glossary#nic)** state, speed, [MAC](/glossary#mac), driver
+1. **`discover_nodes`** — Populates `inventory.json` with live addresses, SSH ports, FQDNs, and basic specs.
+2. **`hardware_inventory.py`** — Reads `inventory.json`, SSHes into each node, collects `lscpu`, `lsblk`, `ip addr`, `lspci`, `dmidecode` data, and writes per-host YAML (e.g., `agx-orin.yaml`). Each file includes a `probed_utc` timestamp.
+3. **`telemetry_payload.py`** — Aggregates per-host YAML into a dashboard payload with `updated_utc`, per-node `
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 05:23 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 12:07 AM EST.*
