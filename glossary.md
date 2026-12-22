@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 124 Terms · Updated: 2026-12-22 11:47 AM EST
+> **Auto-Compiled by Raphael** · 123 Terms · Updated: 2026-12-22 11:49 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -13,9 +13,11 @@
 | <a id="apkovl"></a>**APKOVl** | Alpine Package Keep Over — overlay archive persisting config across PXE boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a structured representation of source code used for programmatic analysis and editing. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of work into small, individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="autossh"></a>**autossh** | Wrapper around SSH that auto-reconnects dropped tunnels | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="autossh"></a>**autossh** | Auto-reconnecting SSH wrapper for persistent tunnels | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running model inference directly on hardware without containers | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bge"></a>**BGE** | BAAI General Embeddings — a family of embedding models by Beijing Academy of AI; `bge-small-en-v1.5` produces 384-dim vectors | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="caddy"></a>**Caddy** | Web server / reverse proxy with automatic HTTPS | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="capability-gate"></a>**Capability Gate** | Logic that evaluates whether a request needs tool execution and enforces approval for mutating actions | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review workflows | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -32,19 +34,19 @@
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight, combined DNS forwarder and DHCP server. Ideal for small networks and homelab use. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="docker"></a>**Docker** | Container platform — packages applications with their dependencies into portable, isolated containers | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="drift"></a>**Drift** | The difference between *defined* intent (what the operator wants) and *detected* reality (what the machine is actually doing). Zero drift means perfect alignment. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="drop-in-config"></a>**drop-in config** | Additional config file loaded by a service without modifying its main config | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="drop-in"></a>**drop-in** | A config snippet placed in a directory to extend a service without editing its main config | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis) | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="dvt"></a>**DVT** | Design Validation Test — mid-phase confirming the design meets specs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern BIOS replacement for UEFI boot | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — early hardware build phase to verify design intent | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastapi"></a>**FastAPI** | A modern Python web framework used to expose the RAG server's HTTP endpoints | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without heavy dependencies | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name that uniquely identifies a node on the network (e.g., `worker-01.lab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name that uniquely identifies a node on the network (e.g., `worker-01.lab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="frser-sqlite-datasource"></a>**frser-sqlite-datasource** | A Grafana plugin enabling direct SQLite queries as a dashboard data source | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a model of computation with discrete states and transitions | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ftl"></a>**FTL** | Forked The Light — Pi-hole's core DNS engine (replaces legacy PHP/lighttpd) | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="ftl"></a>**FTL** | Faster Than Light — Pi-hole's DNS engine daemon | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — file format for storing quantized LLM weights used by llama.cpp | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel computation, commonly used for AI inference. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hot-reload"></a>**Hot-reload** | Automatically reloading code when watched files change, avoiding manual restarts. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -64,14 +66,13 @@
 | <a id="lbu"></a>**lbu** | Alpine's `lbu` (Local Backup Utility) — manages persistent overlay packages on diskless Alpine | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | A lightweight HTTP server for running GGUF-format language models | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model that generates text based on prompts | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="mac-prefix"></a>**MAC prefix** | First half of a MAC address identifying hardware manufacturer | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="maxn"></a>**MAXN** | Maximum Performance power mode on Jetson — unlocks all CPU/GPU cores at highest clock speeds | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="md5"></a>**MD5** | A 128-bit hash function; used here only for generating deterministic point IDs (not for security) | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="msata"></a>**mSATA** | Mini-SATA SSD form factor used for persistent storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second; measures memory bandwidth speed | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A curated list of tools that change system state (e.g., restart services, write files), requiring user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="netboot-xyz"></a>**netboot.xyz** | Project providing unified network boot menu for multiple OS installers | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="netboot-xyz"></a>**netboot.xyz** | Project providing network-bootable OS installer images | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="nfs"></a>**NFS** | Network File System — protocol for sharing directories over the network | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="nmcli"></a>**nmcli** | NetworkManager command-line interface — tool for configuring network connections on Linux | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver — enables Linux to interface with NVIDIA hardware | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -88,10 +89,8 @@
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique that retrieves relevant documents at query time and injects them into an LLM prompt for grounded answers | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ram"></a>**RAM** | Random Access Memory — the volatile working memory of a computer. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="registry"></a>**`REGISTRY`** | The Python dictionary cataloging all available tools and their metadata. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="reverse-proxy"></a>**reverse proxy** | Server that forwards requests to backend services based on hostname/path | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard. SeaweedFS provides an S3-compatible layer. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="sha-256"></a>**SHA-256** | A cryptographic hash function producing a 256-bit digest; used here for change detection | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="sinkhole"></a>**sinkhole** | DNS technique that blocks unwanted domains by returning no answer | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol / its open-source Linux implementation — enables file sharing over the network. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on a Chip — all core computing components integrated onto a single circuit board | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, repeatable process for completing a task consistently. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -106,7 +105,7 @@
 | <a id="sysfs"></a>**sysfs** | Linux virtual filesystem exposing kernel and device information | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="systemd"></a>**systemd** | The default init system and service manager on most modern Linux distributions; manages units (services, timers, mounts). | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="telemetry"></a>**Telemetry** | Automated collection of runtime data (status, services, roles) from nodes, used to build topology views and detect drift. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple UDP file transfer used for boot files | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier-0"></a>**Tier-0** | The first processing layer; lightweight routing/triage before heavier models engage. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Role label for a low-latency, quick-response inference node | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — a short abbreviation formed from initial letters (e.g., RAM, SSH, IaC). | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
