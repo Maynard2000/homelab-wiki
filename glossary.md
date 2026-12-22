@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 03:10 PM EST
+> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 03:12 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -69,7 +69,7 @@
 | <a id="pxe-glossary-pxe"></a>**[PXE](/glossary#pxe)** | Preboot Execution Environment; a protocol for booting machines over the network, used in the netboot wizard. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="q4-k-m"></a>**Q4_K_M** | A 4-bit quantization scheme for GGUF models — compresses model weights to reduce memory usage while preserving reasonable quality | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and search document embeddings. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM is given relevant documents retrieved from a vector database before generating a response, improving factual accuracy. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM is given relevant documents retrieved from a vector database before generating a response, improving factual accuracy. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="rag-06-learning-how-rag-works"></a>**[RAG](/06-learning/how-rag-works)** | Retrieval-Augmented Generation; a technique that feeds relevant documents to the LLM before generating a response. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ram"></a>**RAM** | Random Access Memory — the volatile working memory of a computer. Capacity is resolved dynamically from inventory. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="raphael"></a>**Raphael** | The custom web UI and RAG (Retrieval-Augmented Generation) system built for this homelab. The web interface runs on `ai-master:8090`; the RAG backend runs on `agx-orin:8002`. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -104,7 +104,7 @@
 | <a id="ui"></a>**UI** | User Interface; the visual frontend the operator interacts with. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="vector-db"></a>**Vector DB** | A database optimized for storing and searching high-dimensional embedding vectors — the backbone of semantic search in RAG systems | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="visudo"></a>**visudo** | A safe editor for sudoers files that validates syntax before saving. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wheel"></a>**wheel** | A traditional Unix group name for privileged/administrative users. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
