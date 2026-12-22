@@ -22,67 +22,74 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router (`raphael-router`), STT/TTS, Qdrant + `raphael-rag`, OtterWiki, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
 | **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
-| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
-| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
+| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Network-wide DNS sinkhole and ad blocking |
+| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Supporting infrastructure services |
 | **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Isolated testing environment |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Isolated testing and experimentation |
 | **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
 
 ### Hardware Specs (Probed)
 
-| Hostname | CPU | RAM | GPU |
+| Hostname | CPU | RAM / Storage | GPU |
 |:---|:---|:---|:---|
-| `ai-master` | i5-8500T @ 2.1 GHz (6c) | 16 GB DDR4-2666 | UHD 630 (iGPU) |
-| `maynard-Z170N-Gaming-5` | i7-6700K @ 4.0 GHz (8t) | 16 GB DDR4-2133 | GTX 1080 Ti 11 GB |
-| `orin-nano` | Cortex-A78AE ×8 @ 1.98 GHz | (onboard) | Orin nvgpu |
-| `agx-orin` | Cortex-A78AE ×12 @ 2.2 GHz | (onboard) | Orin nvgpu |
-| `pihole` | Cortex-A72 ×4 @ 1.5 GHz | (onboard) | — |
-| `appliance` | Cortex-A72 ×4 @ 1.5 GHz | (onboard) | — |
-| `infra-pi-01` | Cortex-A72 ×4 @ 1.5 GHz | (onboard) | — |
-| `sandbox` | Cortex-A72 ×4 @ 1.8 GHz | (onboard) | — |
-| `worker-01` | Cortex-A72 ×4 @ 1.5 GHz | (onboard) | — |
+| `ai-master` | i5-8500T 6C x86_64 | 16 GB DDR4 / 256 GB NVMe | Intel UHD 630 (iGPU) |
+| `orin-nano` | Cortex-A78AE 8C aarch64 | 465 GB NVMe | Orin (nvgpu) |
+| `maynard-Z170N` | i7-6700K 8C x86_64 | 16 GB DDR4 / 2 TB NVMe + 3×1.8 TB HDD | GTX 1080 Ti 11 GB |
+| `agx-orin` | Cortex-A78AE 12C aarch64 | 119 GB NVMe + 59 GB eMMC | Orin (nvgpu) |
+| `pihole` | Cortex-A72 4C aarch64 | 30 GB eMMC | — |
+| `infra-pi-01` | 4C aarch64 | — | — |
+| `appliance` | 4C aarch64 | — | — |
+| `sandbox` | Cortex-A72 4C aarch64 | 7.4 GB eMMC | — |
+| `worker-01` | 4C aarch64 | — | — |
 
-### Storage Highlights
+### Services & Ports (from `profile_infra.yaml`)
 
-| Hostname | Primary Storage | Secondary |
-|:---|:---|:---|
-| `ai-master` | NVMe 256 GB (Lenovo) | — |
-| `maynard-Z170N-Gaming-5` | NVMe 2 TB (Samsung 970 EVO+) | 3× 1.8 TB SATA HDD + 120 GB SSD |
-| `orin-nano` | NVMe 466 GB (Flexxon) | — |
-| `agx-orin` | NVMe 119 GB (Fanxiang S501) | eMMC 59 GB |
-
-### Inference Services & Models
-
-| Hostname | Service | Port | Loaded Model |
+| Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
-| `maynard-Z170N-Gaming-5` | `llama-server` | 8080 | qwen2.5-coder-7b |
-| `agx-orin` | `llama-server` | 8080 | Qwen4-35B-A3B-UD-IQ4_XS |
-| `agx-orin` | `qdrant` | 6333 | — |
-| `agx-orin` | `raphael-rag` | 8002 | — |
+| `agx-orin` | `llama-server` | 8080 | `llama-server.service` |
+| `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
+| `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
+| `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
 
 ### Drift Status
 
-All registered nodes in `profile_infra.yaml` report **drift: none** — defined roles match detected roles. Future roles (e.g., `vision-inference`, `ml-offload` on `agx-orin`; `code-scout` on `maynard-Z170N-Gaming-5`) are excluded from drift calculations.
+All registered nodes currently report **drift: none** — defined roles match detected roles. Loaded models:
+
+- `agx-orin` → `Qwen4-35B-A3B-UD-IQ4_XS` on `:8080`
+- `maynard-Z170N` → `qwen2.5-coder-7b` on `:8080`
 
 ## Deployment & Wiring
 
 ### Ansible Groups (`inventory.ini`)
 
-| Group | Hosts | Notes |
+| Group | Members | Notes |
 |:---|:---|:---|
-| `[control]` | `ai-master` | `ansible_connection=local` |
+| `[control]` | `ai-master` | Local connection, Ansible controller |
 | `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
-| `[appliances]` | `appliance`, `sandbox` | Isolated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/edge compute; `wol=true` on z170n & p53 |
+| `[appliances]` | `appliance`, `sandbox` | Dedicated workloads |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/edge AI; WOL on `z170n` & `thinkpad-p53` |
 | `[workers]` | `worker-01` | General worker |
 
 All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN is enabled on `z170n` and `thinkpad-p53`.
 
-### Discovery & Probing Pipeline
+### Hardware Inventory Probing
 
-1. **`discover_nodes`** — Populates `inventory.json` with live addresses, MACs, and basic specs.
-2. **`hardware_inventory.py`** — SSHes into each node, runs `lscpu`, `lsblk`, `ip link`, `lspci`, and writes per-host YAML (e.g., `ai-master.yaml`).
-3. **`telemetry_payload.py`** — Aggregates per-host YAML + `profile_infra.yaml` into a JSON payload for the dashboard. Each node gets
+`hardware_inventory.py` reads `inventory.json`, SSHes into each node, and writes per-host YAML files. The `run()` function accepts `node="all"` or a specific hostname, with a `refresh` flag to force re-probe. Output includes CPU lines, GPU lines, block devices, NIC lines, and PCI devices — all captured with a `probed_utc` timestamp.
+
+### Telemetry & Dashboard
+
+`telemetry_payload.py` assembles the dashboard payload. For each node it resolves:
+
+- **Role badge** — defaults to "CONTROL PLANE" for `ai-master`, "WORKER" otherwise.
+- **Hardware status** and **service status** — derived from probed YAML and [systemd](/glossary#systemd) state.
+- **Headline metric** — shows "Online", "Offline", or "Tap Scan Nodes" depending on live reachability.
+- **Bars, specs, and services** — rendered from `load_hw_specs()` and service definitions.
+
+The final payload includes `updated_utc` and a `nodes` array consumed by the Raphael web UI.
+
+### Playbook & IaC Layout
+
+The `~/homelab-iac`
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 05:41 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 06:18 PM EST.*
