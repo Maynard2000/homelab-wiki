@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 108 Terms · Updated: 2026-12-22 03:43 PM EST
+> **Auto-Compiled by Raphael** · 108 Terms · Updated: 2026-12-22 03:45 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -47,7 +47,7 @@
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | Architecture where all nodes report to a central server (the hub) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hwmon"></a>**hwmon** | Hardware Monitor — Linux subsystem exposing sensor data via sysfs | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="i-c"></a>**I²C** | Inter-Integrated Circuit — a low-speed serial bus for connecting sensors and chips | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="init-system"></a>**Init system** | The first process started at boot that manages all other processes and services. Common examples include `systemd` and `OpenRC`. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a minimal filesystem loaded into memory during early boot to mount the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | The capability gate's classification of a prompt: REASONING (no tools needed), ACTION_AVAILABLE (tools matched), or ACTION_MISSING (no tool can fulfill). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
