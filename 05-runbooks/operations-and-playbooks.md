@@ -25,26 +25,26 @@ The **Scout & Surgeon** pipeline (`tools/scout_and_surgery.py`) extends Ansible 
 
 The inventory uses standard YAML structure (`all → children → groups`) with SSH as the mandatory connection method. `ansible_connection` must always be set to `ssh`. When a node's IP changes, run `ssh-keygen -f ~/.ssh/known_hosts -R <ip>` on `ai-master`, verify via `discover_nodes` (updating `inventory.json`), and commit with `git_sync`.
 
-### Ingress & DNS Ownership Guardrails
+### DNS & Ingress Ownership
 
-Three strict ownership rules prevent configuration drift:
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
 
-1. **DNS & DHCP**: `inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook. To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run `ansible-playbook playbooks/sync-network-truth.yml`.
+```bash
+ansible-playbook playbooks/sync-network-truth.yml
+```
 
-2. **Caddy**: `deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Never re-add Caddyfile tasks to `pihole.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` stays idempotent.
+### Caddy & Reverse Proxy
 
-3. **Networking**: Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`) so Tailscale subnet clients route directly without Docker `userland-proxy` stalls.
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Caddy runs with `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` (not `Restarting`).
 
 ### EE-Kanban Dual-Instance CI/CD
 
-The EE-Kanban system runs two planes on `infra-pi-01.home`:
+| Plane | Host & Port | Branch |
+|---|---|---|
+| Prod | `infra-pi-01.home` (`:8088`) | `main` |
+| Dev | `infra-pi-01.home` (`:8089`) | `develop` |
 
-| Plane | Port | Workspace | Ingress |
-|---|---|---|---|
-| Prod (`main`) | `:8088` | `/mnt/telemetry-data/kanban` | `kanban.home` |
-| Dev (`develop`) | `:8089` | `/mnt/telemetry-data/kanban-dev` | `kanban-dev.home` |
-
-Deploy commands from `~/homelab-iac`:
+Deploy commands:
 
 ```bash
 # Prod
@@ -55,52 +55,55 @@ ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev -e git_branch=fix/<branch>
 ```
 
-Persistence is handled via OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
+Persistence: OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
 
-### Scout & Surgeon Pipeline
-
-The 5-stage [AST](/06-learning/how-rag-works) editing workflow spans four nodes:
+### Scout & Surgeon Pipeline Stages
 
 | Stage | Node | Role |
 |---|---|---|
-| Map | `orin-nano` (`192.168.1.116`) | AST/contract tarball |
-| Scout | `z170n` (`192.168.1.103`) | Identify target slices |
-| Surgeon | `agx-orin` (`192.168.1.128`) | Generate edits |
-| Verify | `ai-master` → `orin-nano` | Syntax check & diff |
-
-Verified diffs are written to `~/lab-runner/.pending_tools/patch_<repo>_<timestamp>.json`. Files are only modified after explicit human approval via the web UI.
+| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
+| Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
+| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
+| Verify | `ai-master` → `orin-nano` | Syntax check |
+| Approve | Web UI | Human gate |
 
 ## Deployment & Wiring
 
 ### Service Bringup SOP
 
-1. **Select node** from inventory based on service requirements (CPU, RAM, [GPU](/glossary#gpu)).
-2. **Prepare directory** on the target node (e.g., `/opt/<service>`).
+1. **Select Node** from inventory based on service requirements (CPU, [RAM](/glossary#ram), [GPU](/glossary#gpu)).
+2. **Prepare Directory** — create `/opt/<service>` on the target node.
 3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
-4. **Start & enable** using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
-5. **Verify** service status, logs, and health checks.
+4. **Start & Enable** using the appropriate init system (systemd or [OpenRC](/glossary#openrc)).
+5. **Verify** — health check, review logs, confirm service status.
 
-Post-deployment: commit to `homelab-iac`, update the wiki, and run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
+Post-deployment: commit to `homelab-iac`, link the runbook in `home.md`, and run `wiki_manage` with `action="reindex"` to update the Qdrant RAG index.
 
 ### OtterWiki Migration
 
-Stop the container on the source (`docker-compose down`), sync data with `rsync -aHAX --numeric-ids`, update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml`, then verify with `--check --diff` before applying.
+```bash
+# 1. Stop container on source
+docker-compose -f /opt/otterwiki/docker-compose.yml down
+# 2. Sync data
+rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/
+# 3. Update hosts in otterwiki.yml and pihole.yml, then dry-run
+ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
+# 4. Verify http://wiki.home loads correctly
+```
 
-### Common Gotchas
+### Common Gotchas & Fixes
 
-- **Diskless Alpine OpenRC**: `HOME` is unset; store deploy keys on persistent mounts and pass `-o StrictHostKeyChecking=no`.
+- **Diskless Alpine OpenRC**: `HOME` is unset in background daemons. Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `-o StrictHostKeyChecking` explicitly.
 - **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` instead.
-- **`pkill -f` self-termination**: The remote command string matches its own pattern. Use a Python snippet via `stdin` that filters `int(p) != os.getpid()`.
-- **Caddy `{uri}` in Ansible `-a`**: Jinja2 template syntax errors. Use `ansible -m script` or `blockinfile` instead of inline `-a` strings.
-- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format. Strip brackets, split on commas, and write back as a JSON array.
+- **`pkill -f` self-termination**: The remote command string matches its own pattern. Pass a Python snippet via stdin that filters `int(p) != os.getpid()` and launches with `start_new_session=True`.
+- **Caddy `{uri}` in Ansible `-a` strings**: Jinja2 template syntax errors. Use `ansible -m script` or `ansible.builtin.blockinfile` instead of inline `-a` strings.
+- **Pi-hole v6 `dns.hosts` format**: Output is unquoted bracketed items, not valid JSON. Strip `[`/`]`, split on `,`, and write back via `pihole-FTL --config dns.hosts '<json_array>'`.
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
+### Tailscale & Networking Invariants
 
-| Term | Definition |
-|---|---|
-| **Ansible** | An open-source automation tool that configures and deploys software over SSH using YAML playbooks. |
-| **AST** | Abstract Syntax Tree — a structured representation of source code used to analyze and edit code programmatically. |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. |
+- Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`).
+- Ensure `pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
+- Verify Windows has no stale persistent routes
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 05:21 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 05:59 AM EST.*
