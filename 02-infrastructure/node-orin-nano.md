@@ -2,7 +2,7 @@
 
 ## Purpose & Architecture
 
-The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the [Raphael](/glossary#raphael) pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation ([RAG](/06-learning/how-rag-works)).
+The **orin-nano** is an NVIDIA Jetson Orin Nano edge device serving as the homelab's **sensory hub** and **memory-RAG host**. It sits at the front of the Raphael pipeline — the first node to receive voice input, the first to triage incoming requests, and the local vector-database anchor for retrieval-augmented generation ([RAG](/06-learning/how-rag-works)).
 
 Architecturally, orin-nano fulfills three defined roles:
 
@@ -45,41 +45,37 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on constrained hardware.
+| Port | Model |
+|---|---|
+| 8085 | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` |
 
-### Key Software Stack
-
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
-
-The [TTS](/glossary#tts) sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the homelab voice profile.
-
-Both sidecars operate inside an isolated Python virtualenv at `/opt/raphael-multimodal/venv`.
-
-## Deployment & Wiring
+The router model is a quantized 3B-parameter instruct model served via llama-server, chosen for fast token throughput on the Jetson's GPU. The STT sidecar uses `faster-whisper` with the `small.en` model at `int8` precision. The TTS sidecar runs Kokoro-82M via ONNX Runtime with custom DSP parameters (pitch lift 1.08, pre-emphasis 0.085, three-tap reverb).
 
 ### Directory Layout
 
+Key paths provisioned by [Ansible](/glossary#ansible) on the NVMe drive:
+
 | Path | Purpose |
 |---|---|
-| `/opt/raphael-multimodal/` | STT + TTS root |
-| `/opt/raphael-multimodal/stt/` | Whisper server code |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro model + voices |
-| `/opt/raphael-rag/` | RAG service root |
+| `/opt/raphael-multimodal/` | STT & TTS sidecars |
+| `/opt/raphael-multimodal/venv/` | Isolated Python venv |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M ONNX model |
+| `/opt/raphael-rag/` | RAG API root |
 | `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+
+All directories are owned by user `maynard` with mode `0755`.
+
+## Deployment & Wiring
 
 ### Ansible Playbooks
 
-Two primary playbooks deploy orin-nano services:
+Two primary playbooks target orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1, python3-venv), creates the directory structure, builds the Python venv, installs faster-whisper/kokoro-onnx/onnxruntime, copies the Kokoro-82M ONNX model and voices bundle, writes DSP parameters, and deploys the STT server with the homelab vocabulary prompt.
+1. **`migrate-tier0-to-orin-nano.yml`** — Installs system audio/Python dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates the directory structure, builds an isolated Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and `FastAPI`/`uvicorn`, copies the pre-staged Kokoro-82M ONNX model and voices bundle from `ai-master`, writes the STT server (`server.py`) with a homelab vocabulary prompt, and deploys the TTS server with fitted DSP parameters.
 
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (port 8003).
+2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on port 8003.
 
-Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
-
-### Systemd Units
-
-Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-rag.service`, `raphael-tts.service`, `raphael-router.service`, `raphael-mapper.service`, `qdrant.service`, `otterwiki.service`, `nfs-kernel-server.service`). All are enabled at boot and confirmed running with no drift between defined intent and detected state.
+Both playbooks run with `become: true` (sudo) and target `hosts: orin-nano`.
 
 ### Port Map Summary
 
@@ -94,26 +90,36 @@ Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-r
 | 8085 | Raphael Router | HTTP |
 | 8880 | Raphael TTS | HTTP |
 
----
+### Systemd Units
+
+Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-rag.service`, etc.), all in `enabled` state. The status block confirms `drift: none` — defined intent matches detected reality across all eight services.
+
+### STT Server Details
+
+The [STT](/glossary#stt) sidecar exposes two endpoints:
+
+- `GET /health` — returns status, node name, and model identifier.
+- `POST /v1/audio/transcriptions` — accepts audio file uploads, transcribes using `faster-whisper` with `small.en` at `int8` compute type, and includes a homelab vocabulary prompt to improve recognition of domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |---|---|
-| **STT** | Speech-to-Text — converting audio into written text |
-| **TTS** | Text-to-Speech — converting written text into spoken audio |
-| **RAG** | Retrieval-Augmented Generation — enhancing LLM answers by fetching relevant documents from a vector store before generating a response |
-| **NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can mount them |
-| **DSP** | Digital Signal Processing — mathematical adjustments to audio (pitch, reverb, emphasis) |
-| **ONNX** | Open Neural Network Exchange — an open format for running ML models across different runtimes |
-| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.home.local`) |
-| **aarch64** | 64-bit ARM processor architecture — used by Jetson devices, Raspberry Pi, and Apple Silicon |
-| **systemd** | The init system and service manager on most modern Linux distributions |
-| **Ansible** | An automation tool that uses YAML "playbooks" to configure and deploy software across servers |
-| **Drift** | The difference between what is *defined* (intended configuration) and what is *detected* (actual running state) |
-| **Vector DB** | A database optimized for storing and searching high-dimensional embeddings — the backbone of RAG systems |
-| **Quantized (Q4_K_M)** | A model compressed to ~4-bit precision to reduce memory and speed inference, with minimal quality loss |
-| **Sidecar** | A lightweight companion service running alongside a main application to handle one specific task |
+| **AST** | Abstract Syntax Tree — a tree representation of code structure used for static analysis |
+| **DSP** | Digital Signal Processing — algorithmic manipulation of audio (pitch, reverb, emphasis) |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host |
+| **GGUF** | A quantized model file format used by llama.cpp for efficient local LLM inference |
+| **GPU** | Graphics Processing Unit — parallel compute hardware used for AI acceleration |
+| **NFS** | Network File System — protocol for sharing directories over the network |
+| **ONNX** | Open Neural Network Exchange — an open format for representing ML models |
+| **RAG** | Retrieval-Augmented Generation — technique combining LLMs with vector DB lookups |
+| **SSH** | Secure Shell — encrypted protocol for remote terminal access |
+| **STT** | Speech-to-Text — converting audio input into written text |
+| **TTS** | Text-to-Speech — synthesizing spoken audio from written text |
+| **Venv** | Python virtual environment — an isolated directory for Python packages |
+| **aarch64** | 64-bit ARM architecture — the CPU instruction set used by Jetson devices |
+| **Drift** | Discrepancy between defined (desired) state and detected (actual) state |
+| **Tier-0** | The fastest, lowest-latency processing tier — handles routing and sensory I/O |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 11:05 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 11:43 AM EST.*
