@@ -16,7 +16,7 @@ The node runs as a native service host with Docker available for auxiliary workl
 
 - **Pi-hole FTL** handles DNS on port 53 (systemd unit `pihole-FTL.service`).
 - **Caddy** handles HTTP on port 80 (systemd unit `caddy.service`).
-- **dnsmasq drop-in configs** extend Pi-hole's built-in dnsmasq for [PXE](/glossary#pxe) boot and custom [DNS](/glossary#dns) records.
+- **dnsmasq drop-in configs** extend Pi-hole's built-in dnsmasq for [PXE](#learning-corner) boot and custom DNS records.
 - An **autossh tunnel** provides access to the Raphael web runner on `ai-master` via port 8090.
 
 **Status:** `active` — defined, detected, and future states all align. Drift: **none**.
@@ -45,7 +45,7 @@ Each `.home` entry also has a corresponding `.maynard-homelab.dev` variant.
 
 ### dnsmasq Drop-in Files
 
-Pi-hole v6's built-in dnsmasq is extended via drop-in configs in `/etc/dnsmasq.d/`. The playbook enables this with:
+Pi-hole v6's built-in dnsmasq is extended via drop-in configs in `/etc/dnsmasq.d/`. The Ansible playbook enables this with:
 
 ```bash
 pihole-FTL --config misc.etc_dnsmasq_d true
@@ -55,22 +55,27 @@ Two drop-in files are deployed:
 
 **`02-pxe.conf`** — PXE boot server configuration:
 
-- Matches BIOS (`option:client-arch,0`) and EFI x86_64 (`option:client-arch,7/9`) clients.
-- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`) and tags them separately.
-- Enables TFTP with root at `/opt/infra/pxe`.
-- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) from `192.168.1.2` to non-RPi clients.
+- Matches BIOS (`client-arch 0`), EFI x86-64 (`client-arch 7, 9`)
+- Identifies Raspberry Pi devices by MAC prefix (`dc:a6:32`, `e4:5f:01`, `d8:3a:dd`, `2c:cf:67`)
+- Enables TFTP with root at `/opt/infra/pxe`
+- Serves `netboot.xyz.kpxe` (BIOS) and `netboot.xyz.efi` (EFI) to non-Pi clients
 
-**`05-raphael-dns.conf`** — Custom DNS override:
+**`05-raphael-dns.conf`** — Explicit DNS override:
 
-- Pins `raphael.home` to `192.168.1.2`.
+- Pins `raphael.home` to `192.168.1.2`
 
 ### Installed Packages
 
-The playbook installs: `autossh`, `docker.io`, `docker-compose`, and `tailscale`.
+The playbook installs: `autossh`, `docker.io`, `docker-compose`, `tailscale`.
 
 ### Directory Structure
 
-The playbook ensures `/opt/infra` and subdirectories (`/opt/infra/caddy`, `/opt/infra/caddy/data`) exist, owned by user `maynard`.
+| Path | Owner | Purpose |
+|------|-------|---------|
+| `/opt/infra` | `maynard` | Base infrastructure dir |
+| `/opt/infra/caddy` | `maynard` | Caddy config root |
+| `/opt/infra/caddy/data` | `maynard` | Caddy data store |
+| `/opt/infra/pxe` | root | TFTP boot files |
 
 ## 3. Deployment & Wiring
 
@@ -78,50 +83,48 @@ The playbook ensures `/opt/infra` and subdirectories (`/opt/infra/caddy`, `/opt/
 
 | Service | Port | Unit | State |
 |---------|------|------|-------|
-| `pihole-FTL` | 53 | `pihole-FTL.service` | enabled/running |
-| `caddy` | 80 | `caddy.service` | enabled/running |
+| Pi-hole FTL | 53 | `pihole-FTL.service` | enabled/running |
+| Caddy | 80 | `caddy.service` | enabled/running |
+| autossh tunnel | 8090 | (tunnel to `ai-master`) | active |
 
 ### Ansible Playbook (`pihole.yml`)
 
-The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key tasks:
+The playbook targets `hosts: pihole` with `become: true` and loads secrets from `../vars/secrets.yml`. Key task flow:
 
-1. **Install packages** — apt with cache refresh.
-2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`.
-3. **Configure upstreams** — `pihole-FTL --config dns.upstreams` with JSON array.
-4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler to restart `pihole-FTL`.
-5. **Ensure directory structure** — `/opt/infra` tree owned by `maynard`.
+1. **Install packages** — apt with cache refresh
+2. **Enable dnsmasq.d loading** — `pihole-FTL --config misc.etc_dnsmasq_d true`
+3. **Configure upstreams** — `pihole-FTL --config dns.upstreams`
+4. **Deploy dnsmasq drop-ins** — copy to `/etc/dnsmasq.d/`, notify handler to restart `pihole-FTL`
+5. **Create directory structure** — `/opt/infra` tree owned by `maynard`
+6. **Configure autossh tunnel** — port 8090 to `ai-master.home`
 
 ### Autossh Tunnel
 
-A tunnel named `raphael-tunnel` forwards port **8090** to the Raphael web runner on `ai-master`, using user `maynard`.
+The `raphael-tunnel` provides SSH-tunneled access to the Raphael web runner on `ai-master` at local port 8090. Tunnel user: `maynard`.
 
-### Drift Monitoring
+### Drift Detection
 
-The node's status is tracked across three dimensions in `profile_infra.yaml`:
-
-- **Defined:** operator-authored intent (active)
-- **Detected:** machine-observed reality (active)
-- **Future:** planned work (active, no pending changes)
-
-[Drift](/glossary#drift) is **none** — all three states align.
+The profile tracks defined vs. detected state. Both roles and services match exactly — no drift detected. No future roles or services are planned for this node.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **DNS** | Domain Name System — translates domain names (e.g., `wiki.home`) to IP addresses. |
-| **PXE** | Preboot Execution Environment — protocol for booting a machine over the network instead of from local storage. |
-| **FTL** | Fast Telemetry Layer — the core DNS engine inside Pi-hole that replaces dnsmasq in v5+; handles query resolution, blocking, and logging. |
-| **dnsmasq** | Lightweight DNS forwarder and DHCP server; Pi-hole embeds it internally, and drop-in configs in `/etc/dnsmasq.d/` extend its behavior. |
-| **TFTP** | Trivial File Transfer Protocol — simple file transfer used during PXE boot to deliver boot images to clients. |
-| **EFI** | Extensible Firmware Interface — modern replacement for BIOS; UEFI firmware uses `.efi` boot files. |
-| **BIOS** | Basic Input/Output System — legacy firmware interface; uses `.kpxe` boot files for network booting. |
-| **autossh** | Utility that maintains a persistent SSH tunnel, automatically reconnecting if the connection drops. |
-| **Caddy** | Web server and reverse proxy that automatically manages TLS certificates; here it routes HTTP traffic on port 80. |
-| **Drift** | Discrepancy between defined (desired) state and detected (actual) state; `none` means the node matches its declared configuration. |
-| **Sinkhole** | DNS technique where blocked domains resolve to `0.0.0.0` or a null address, effectively "swallowing" the request. |
-| **MAC prefix** | First half of a MAC address (e.g., `dc:a6:32`) identifying the hardware manufacturer; used here to detect Raspberry Pi devices. |
-| **netboot.xyz** | Project providing universal network boot menus; serves as the PXE boot payload for x86 machines in this lab. |
+| **DNS** | Domain Name System — translates hostnames to IP addresses |
+| **PXE** | Preboot Execution Environment — boots machines over the network |
+| **FTL** | Fast Telemetry Layer — Pi-hole's core DNS engine |
+| **TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot |
+| **EFI** | Extensible Firmware Interface — modern replacement for BIOS |
+| **BIOS** | Basic Input/Output System — legacy firmware interface |
+| **MAC** | Media Access Control — unique hardware address for network interfaces |
+| **SSH** | Secure Shell — encrypted remote terminal protocol |
+| **TLS** | Transport Layer Security — encryption protocol for HTTPS |
+| **Drift** | Divergence between declared intent (defined) and observed reality (detected) |
+| **Sinkhole** | DNS technique that blocks unwanted domains by returning no answer |
+| **Reverse Proxy** | Server that forwards requests to backend services (here, Caddy) |
+| **autossh** | Wrapper around SSH that auto-reconnects dropped tunnels |
+| **dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole |
+| **netboot.xyz** | Project providing network-bootable OS installers via PXE |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 02:55 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 03:32 PM EST.*
