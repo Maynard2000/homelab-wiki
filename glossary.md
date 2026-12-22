@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 05:57 AM EST
+> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 05:59 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -41,7 +41,7 @@
 | <a id="http"></a>**HTTP** | HyperText Transfer Protocol — the foundation of data communication on the web. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hub-and-spoke"></a>**Hub-and-spoke** | A topology where all agents (spokes) send data to a central server (hub), simplifying collection and storage at the cost of a single point of failure. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="hud"></a>**HUD** | Heads-Up Display — the persistent header bar showing status, commit info, and controls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning IT infrastructure using machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning IT infrastructure using machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="int8"></a>**INT8** | 8-bit integer quantization — compressing model weights to reduce memory and speed inference | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="intent"></a>**Intent** | The classification result: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools matched), or `ACTION_MISSING` (no tool can fulfill the request). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -92,7 +92,7 @@
 | <a id="stdlib-only"></a>**Stdlib-only** | Python code using only the standard library with no external pip dependencies, minimizing attack surface and deployment complexity. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="stem-matching"></a>**Stem matching** | Truncating words to 5 characters to catch morphological variants (e.g., "inspect" → "inspe" matches "inspection"). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stop-words"></a>**Stop words** | Common English words ("the", "and", "for") filtered out before scoring to avoid false matches. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into transcribed text (handled by `faster-whisper`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="stt"></a>**STT** | Speech-to-Text — converting audio into written text | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="syslog"></a>**Syslog** | System logging standard for message tracking in Unix-like systems | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**Systemd** | The init system and service manager used by most modern Linux distributions; manages daemons via unit files. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="systemd-unit"></a>**Systemd unit** | A service definition file managed by systemd, Linux's init system, controlling how daemons start and stop. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
@@ -105,7 +105,7 @@
 | <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication; terminated at the Caddy reverse proxy. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a filesystem that lives in RAM, offering fast reads/writes but no persistence across reboots. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB bridges often don't support it reliably. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="tts"></a>**TTS** | Text-to-Speech — synthesizing spoken audio from text output (handled by `Kokoro-82M`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB for faster storage; disabled here via quirk to avoid xHCI controller resets. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Ultra-Dense 4-bit quantization with extra-small block size — reduces model size while preserving quality | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="uefi"></a>**UEFI** | Unified Extensible Firmware Interface — the modern replacement for BIOS; supports larger drives and faster boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
