@@ -21,77 +21,56 @@ The control plane — `lab-runner` — runs on `ai-master` (`192.168.1.20`, Inte
 
 ## Configuration & Components
 
-All model paths, host addresses, and port assignments are centralized in `config.py` within the `lab-runner` directory. Environment variables are loaded from a `.env` file at the project root. Key configuration variables:
+All model paths, host addresses, and port assignments are centralized in `config.py` within the `lab-runner` directory, with environment overrides loaded from a `.env` file. The key configuration variables are:
 
-| Variable | Default / Value | Purpose |
-|----------|-----------------|---------|
-| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
+| Variable | Default Value | Purpose |
+|----------|---------------|---------|
+| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS` GGUF | Tier-2 model path |
 | `Z170N_MODEL` | `qwen2.5-coder-7b` | Tier-1 model identifier |
-| `ORIN_MODEL` | `Qwen4-35B-A3B-UD-IQ4_XS…gguf` | Tier-2 model path |
+| `ORIN_NANO_MODEL` | `Qwen2.5-3B-Instruct-Q4_K_M.gguf` | Tier-0 model path |
 | `ROUTER_URL` | `http://orin-nano.home:8085/v1` | Tier-0 router endpoint |
-| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
 | `ORIN_LLM_URL` | `http://agx-orin.home:8080/v1` | Tier-2 inference endpoint |
+| `Z170N_LLM_URL` | `http://z170n.home` | Tier-1 inference endpoint |
 | `RAG_URL` | `http://agx-orin.home:8002` | RAG retrieval endpoint |
 
-The infrastructure profile (`profile_infra.yaml`) declares each node's roles, services, and hardware specs. It uses a three-state model: **defined** (operator intent), **detected** (machine-observed reality), and **future** (planned work excluded from drift calculations). All three GPU nodes currently show `drift: none`, meaning detected state matches defined intent.
+Infrastructure state is declared in `profile_infra.yaml`, which tracks each node's defined roles, services, and drift status. The file uses a three-state semantics model: **defined** (operator-authored intent), **detected** (machine-observed reality), and **future** (planned work excluded from drift calculations). All three GPU nodes currently show `drift: none`, meaning detected state matches defined intent.
 
-### Node Hardware Summary
-
-| Node | CPU | RAM | GPU |
-|------|-----|-----|-----|
-| `ai-master` (`192.168.1.20`) | i5-8500T @ 2.10 GHz | 15 GB | none |
-| `maynard-Z170N-Gaming-5` (`192.168.1.40`) | i7-6700K @ 4.00 GHz | 15.1 GB | GTX 1080 Ti |
-| `orin-nano` (`192.168.1.41`) | ARM (Orin NX) | 15.3 GB | Orin (nvgpu) |
-| `agx-orin` (`192.168.1.42`) | ARM (AGX Orin) | 30 GB | Orin (nvgpu) |
-
-### Auxiliary Services on `orin-nano`
-
-Beyond Tier-0 inference, `orin-nano` hosts several supporting services:
-
-- **[STT](/glossary#stt)** (speech-to-text) on port 8001
-- **[TTS](/glossary#tts)** (text-to-speech) on port 8880
-- **Mapper** (network/service discovery) on port 8003
-- **Wiki** (OtterWiki) hosted on `orin-nano`
+The `inventory.json` file provides the authoritative node registry with hardware specs, IP addresses, OS details, and online status. The wiki planner (`_wiki_planner.py`) watches key files (`config.py`, `profile_infra.yaml`, `router_triage.py`) and triggers documentation updates when changes are detected.
 
 ## Deployment & Wiring
 
-### Ports & Services
-
-Each inference node runs `llama-server` as a systemd unit. The port map across the architecture:
+Each inference node runs `llama-server` as a systemd service. The port and service assignments are:
 
 | Node | Service | Port | Unit |
 |------|---------|------|------|
-| `orin-nano` | llama-server (Tier-0) | 8085 | systemd |
-| `orin-nano` | STT | 8001 | systemd |
-| `orin-nano` | TTS | 8880 | systemd |
-| `orin-nano` | Mapper | 8003 | systemd |
-| `maynard-Z170N-Gaming-5` | llama-server (Tier-1) | 8080 | systemd |
-| `agx-orin` | llama-server (Tier-2) | 8080 | `llama-server.service` |
+| `agx-orin` | llama-server | 8080 | `llama-server.service` |
 | `agx-orin` | raphael-rag | 8002 | `raphael-rag.service` |
-| `agx-orin` | Qdrant | 6333 | `qdrant.service` |
+| `agx-orin` | qdrant | 6333 | `qdrant.service` |
+| `maynard-Z170N-Gaming-5` | llama-server | 8080 | (inventory-defined) |
+| `orin-nano` | router | 8085 | (inventory-defined) |
 
-All services on `agx-orin` are declared `enabled` in `profile_infra.yaml` and confirmed `running` in detected state. The Tier-2 model loaded is `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (a two-part GGUF split).
+The `orin-nano` node additionally hosts auxiliary services: STT (speech-to-text) on port 8001, TTS (text-to-speech) on port 8880, and the mapper service on port 8003. A vision endpoint is planned on `agx-orin` port 8082 (future state).
 
-### Control Plane Flow
+The control plane on `ai-master` communicates with all tiers via HTTP. The `ROUTER_URL` points to `orin-nano:8085` for triage dispatch, while `ORIN_LLM_URL` and `Z170N_LLM_URL` provide direct access to Tier-2 and Tier-1 inference respectively. SSH access uses a configurable `SSH_USER` and key path for remote management.
 
-1. A request arrives at `lab-runner` on `ai-master`.
-2. `capability_gate.py` evaluates whether Tier-0 can handle the prompt.
-3. If escalation is needed, `router_triage.py` classifies the task and selects Tier-1 or Tier-2.
-4. `history_budget.py` allocates context window tokens proportionally.
-5. For knowledge-grounded responses, `raphael-rag` queries Qdrant on `agx-orin:6333` and returns relevant chunks.
-6. The selected tier's `llama-server` generates the response.
-
-### Playbooks & IaC
-
-The `homelab-iac` repository contains `profile_infra.yaml` as the authoritative intent file. The wiki planner (`_wiki_planner.py`) watches key files — `config.py`, `router_triage.py`, `profile_infra.yaml`, `profile_user.yaml` — and triggers RAG-backed documentation updates when changes are detected. This keeps the wiki in sync with live infrastructure state without manual intervention.
-
----
+The `profile_infra.yaml` references an `iac_repo` at `~/homelab-iac` with an `inventory_source` at `~/homelab-iac/inventory.json`, indicating that infrastructure-as-code playbooks and Ansible inventories drive deployment. The wiki planner watches for changes to `profile_user.yaml`, `README.md`, and `config.py` to keep documentation synchronized with live state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
-|------|--------------------------|
-| **VRAM** | Video RAM — dedicated memory on a GPU used to hold model weights during
+| Term | Definition |
+|------|------------|
+| **VRAM** | Video Random-Access Memory — dedicated memory on a GPU. Limited capacity makes it the primary constraint for model size. |
+| **GGUF** | A file format for storing quantized large language models, used by llama.cpp and llama-server. |
+| **RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt context before inference. |
+| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
+| **Triage** | Quickly classifying an incoming request to decide which tier or service should handle it. |
+| **Drift** | The difference between defined (intended) infrastructure state and detected (actual) state. Zero drift means the system matches its specification. |
+| **Control Plane** | The orchestration layer that routes requests, gates capabilities, and manages context budgets — here, `lab-runner` on `ai-master`. |
+| **Unified Memory** | A shared memory pool used by NVIDIA Jetson devices where CPU and GPU access the same RAM, unlike discrete GPUs with separate VRAM. |
+| **Systemd** | The init system and service manager on most Linux distributions; each inference service runs as a systemd unit for automatic startup and restart. |
+| **IaC** | Infrastructure as Code — declaring server configuration in version-controlled files (YAML, JSON) rather than manual setup. |
+| **IQ4_XS** | A quantization scheme (importance-matrix 4-bit extra-small) that compresses model weights to reduce memory usage with minimal quality loss. |
+| **Q4_K_M** | A 4-bit K-quantization medium variant — a common GGUF quantization balancing size and quality. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:19 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:56 AM EST.*
