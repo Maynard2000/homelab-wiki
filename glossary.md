@@ -1,21 +1,21 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 05:59 AM EST
+> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 06:01 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | 64-bit ARM architecture — the instruction set used by the Jetson AGX Orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — standard for power management and hardware event reporting | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines using YAML-based playbooks. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines using YAML-based playbooks. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — archive preserving customizations across diskless boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="asgi"></a>**ASGI** | Asynchronous Server Gateway Interface — Python web server spec for async frameworks | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure used for semantic chunking in code-aware RAG | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="autossh"></a>**autossh** | A program that starts SSH connections and automatically restarts them if they drop — ideal for persistent tunnels. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal-inference"></a>**Bare-metal inference** | Running AI models directly on hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — legacy firmware interface for hardware initialization during boot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="caddy"></a>**Caddy** | Web server with automatic HTTPS, used here as a reverse proxy with TLS termination | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines for building, testing, and deploying code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | A planned future role for automated code review or code-quality scanning workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | Tools always injected into the matched set so the model can always read live data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and GPU programming model | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
