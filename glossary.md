@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 108 Terms · Updated: 2026-12-22 01:15 PM EST
+> **Auto-Compiled by Raphael** · 108 Terms · Updated: 2026-12-22 01:17 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -22,7 +22,7 @@
 | <a id="cosine-distance"></a>**Cosine distance** | A similarity metric measuring the angle between two vectors; 0 = identical direction, 1 = orthogonal | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's platform and API for general-purpose GPU computing. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM — current mainstream memory standard. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on a network. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on the network. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module — the physical RAM stick form factor used in desktop/server motherboards. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (serial numbers, board info). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System—translates human-readable domain names (e.g., `example.com`) into IP addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -93,7 +93,7 @@
 | <a id="systemd"></a>**systemd** | The default init system and service manager on most modern Linux distributions. Manages which services start on boot and keeps them running. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd-unit"></a>**Systemd unit** | A service definition file managed by systemd, the init system on most Linux distributions. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tailscale"></a>**Tailscale** | A mesh VPN service providing secure private networking between devices. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used by PXE clients to download boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file transfer protocol used by PXE clients to download boot images. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier-0"></a>**Tier-0** | The first processing layer; the initial triage/routing stage before any heavy model runs. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="tier-0-tier-1-tier-2"></a>**Tier-0 / Tier-1 / Tier-2** | The three escalation levels: Tier-0 handles fast triage and routing, Tier-1 handles mid-complexity coding tasks, Tier-2 handles deep strategic reasoning. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role designation for a low-latency, quick-response inference node handling time-sensitive tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
