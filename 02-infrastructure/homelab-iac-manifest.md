@@ -25,61 +25,56 @@ The inventory is organized into Ansible groups mapping to node roles. Live addre
 | Node / Role | Hostname (`IP`) | Key Services |
 |:--|:--|:--|
 | Control Plane | `ai-master` | FastAPI `:8090`, Ansible controller |
-| Sensory & RAG Hub | `orin-nano` | STT `:8001`, TTS `:8880`, Qdrant `:6333` |
-| Tier-1 Fast Tactician | `z170n` | `llama-server` `:8080` (14B) |
-| Tier-2 Deep Strategist | `agx-orin` | `llama-server` `:8080` (32B) |
-| Edge / DNS / PXE | `pihole` (`192.168.1.2`) | Pi-hole, Caddy, Tailscale |
-| CI / Staging Sandbox | `sandbox-pi` (`192.168.1.99`) | ARM64 `--check --diff` staging |
+| Sensory & RAG Hub | `orin-nano` | STT `:8001`, TTS `:8880`, RAG `:8002`, Qdrant `:6333` |
+| Tier-1 Fast Tactician | `z170n` | `llama-server` `:8080` (14B Coder) |
+| Tier-2 Deep Strategist | `agx-orin` | `llama-server` `:8080` (32B), Vision `:8082` |
+| Edge / DNS / Gateway | `pihole` | Pi-hole FTL, Caddy, Tailscale, PXE/TFTP |
+| CI / Staging Sandbox | `sandbox-pi` (`192.168.1.99`) | `--check --diff` dry runs |
 | Standalone Appliance | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC, `cloudflared` |
 
-### Ingress Guardrails (`ingress-guardrails.md`)
+### DNS & Reverse-Proxy Ownership
 
-Strict ownership rules prevent configuration drift:
+DNS and DHCP records are owned **exclusively** by `inventory.ini`, `scripts/render_network_truth.py`, and `playbooks/sync-network-truth.yml`. Never add `pihole-FTL --config dns.hosts` tasks to service playbooks. To add a subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
 
-- **DNS & DHCP:** `inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml`.
-- **Caddy:** `deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `docker-compose.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers for idempotent Kanban route injection.
-- **Tailscale:** Caddy must use `network_mode: host`; `pihole` must advertise `192.168.1.0/24` via `tailscale set --advertise-routes`.
+```bash
+ansible-playbook playbooks/sync-network-truth.yml
+```
+
+Caddy configuration lives at `pihole:/opt/infra/caddy/Caddyfile` and is owned solely by `deploy-cloudflare-https.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers so `deploy-ee-kanban.yml` stays idempotent.
+
+### Tailscale & Ingress
+
+Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. The `pihole` node must advertise `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`. External clients connect through **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy.
 
 ### Cluster Health Monitoring
 
-`lab-runner/tools/cluster_health.py` runs concurrent health checks (8-thread pool) across all nodes from `inventory.json`. It sends a Pushover alert if `pihole`'s Tailscale subnet route drops or `tailscaled` becomes unhealthy.
+The `cluster_health.py` tool in `lab-runner/tools/` runs concurrent health checks across all nodes (8-thread pool). It reads `inventory.json` for node addresses and sends a Pushover alert if `pihole`'s Tailscale subnet route drops or `tailscaled` becomes unhealthy.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Pi-hole Playbook (`playbooks/pihole.yml`)
+### Playbook Ownership Map
 
-Targets `hosts: pihole` with `become: true`. Key responsibilities:
+| Playbook | Target | Manages |
+|:--|:--|:--|
+| `pihole.yml` | `pihole` | Pi-hole FTL, dnsmasq drop-ins, autossh tunnels, Docker |
+| `sync-network-truth.yml` | `pihole` | DNS hosts, DHCP hosts, `/etc/hosts` |
+| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile, docker-compose, Caddy container |
+| `deploy-ee-kanban.yml` | `pihole` | Kanban route blocks (idempotent) |
 
-| Task Area | Detail |
-|:--|:--|
-| Packages | `autossh`, `docker.io`, `docker-compose`, `tailscale` |
-| Pi-hole v6 config | Enable `/etc/dnsmasq.d` loading, set upstreams (`1.1.1.1`, `1.0.0.1`) |
-| dnsmasq drop-ins | `02-pxe.conf` (PXE/TFTP boot), `05-raphael-dns.conf` (DNS pin) |
-| Directory structure | `/opt/infra`, `/opt/infra/caddy`, `/opt/infra/caddy/data` |
-| Autossh tunnels | `raphael-tunnel` → `ai-master:8090` |
+### Pi-hole Service Configuration
 
-**PXE/TFTP** is configured via `02-pxe.conf`: BIOS and EFI x86_64 clients boot `netboot.xyz` from `pihole`; Raspberry Pi MAC prefixes are excluded and get a dedicated boot prompt.
+The `pihole.yml` playbook installs `autossh`, `docker.io`, `docker-compose`, and `tailscale`. It enables Pi-hole v6's `/etc/dnsmasq.d` loading, configures upstream DNS (`1.1.1.1`, `1.0.0.1`), and deploys custom dnsmasq drop-ins including PXE/TFTP boot support (`02-pxe.conf`) and Raphael DNS routing (`05-raphael-dns.conf`). An `autossh` tunnel forwards port `8090` from `pihole` to `ai-master` for external Raphael access.
 
-### DNS Host Entries
+### Sandbox & Appliance Constraints
 
-`pihole.yml` declares `pihole_hosts` mapping all internal FQDNs to `192.168.1.2` (Caddy): `raphael.home`, `wiki.home`, `jellyfin.home`, `immich.home`, `kanban.home`, `telemetry.maynard-homelab.dev`, and their `.maynard-homelab.dev` counterparts.
-
-### Remote Access
-
-- **External:** Cloudflare Tunnel + Cloudflare Access (HTTPS TCP 443 via `cloudflared`).
-- **Internal LAN:** Split-DNS on `pihole` resolves domains directly to `caddy`—no internet traversal.
-- **Tailscale:** Subnet routing (`192.168.1.0/24`) from `pihole` gives mobile devices LAN access.
-
-### Sandbox & Appliance Pitfalls
-
-- **`sandbox-pi` (`192.168.1.99`):** ARM64—always verify container images support `linux/arm64`. Ensure `ansible_connection` is `ssh`, never `local`.
-- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with OpenRC (no `systemd`). Use `community.general.apk` and `ansible.builtin.service` modules.
+- **`sandbox-pi` (`192.168.1.99`):** ARM64 Raspberry Pi. Always verify container images support `linux/arm64`. Ensure `ansible_connection` is `ssh` (never `local`) before running playbooks.
+- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with OpenRC (no `systemd`, busybox userland). Use `community.general.apk` for packages and `ansible.builtin.service` for service management.
 
 ### Post-Deploy Verification
 
-After Caddyfile edits: `docker restart caddy`, then confirm `docker ps` shows `Up` (not `Restarting`) and `HTTP/2 200` on the target domain.
+After Caddyfile edits, always run `docker restart caddy` and verify `docker ps` shows `Up` (not `Restarting`) plus `HTTP/2 200` on the target domain. Check `route print 192.168.1.*` on Windows to confirm no stale persistent routes exist.
 
 ---
 
@@ -87,12 +82,13 @@ After Caddyfile edits: `docker restart caddy`, then confirm `docker ps` shows `U
 
 | Term | Plain-English Definition |
 |:--|:--|
-| **IaC** | Infrastructure as Code—declaring server configs in version-controlled files instead of manual edits. |
-| **DNS** | Domain Name System—translates human-readable names (e.g., `wiki.home`) to IP addresses. |
-| **DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on a network. |
-| **PXE** | Preboot Execution Environment—boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol—simple protocol used by PXE to download boot files. |
-| **ST
+| **IaC** | Infrastructure-as-Code—declaring all infrastructure in version-controlled files rather than manual setup |
+| **DNS** | Domain Name System—translates human-readable hostnames to IP addresses |
+| **DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on a network |
+| **PXE** | Preboot Execution Environment—boots a machine over the network instead of from local disk |
+| **TFTP** | Trivial File Transfer Protocol—simple protocol used to serve boot files during PXE |
+| **STT** | Speech-to-Text—converts spoken audio into written text |
+| **TTS** | Text-to
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 07:37 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:15 AM EST.*
