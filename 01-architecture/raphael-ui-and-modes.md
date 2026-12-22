@@ -23,15 +23,15 @@ The workspace is organized into exclusive navigation tabs — **Chat**, **Machin
 | `brainstorm` | Lightweight conversational prompt | Disabled | Persisted |
 | `raw` | Stateless benchmark, no preamble | Disabled | Cleared |
 
-**Agent mode** (default) runs `evaluate_capability_gate()` from `capability_gate.py`, loads the full tool catalog (`REGISTRY`), applies four-zone KV prompt prefixes via `kv_prompt_bridge.py`, and enforces staging/approval gates (`STAGED_PATCH`, `STAGED_TOOL`). Mutating actions require explicit confirmation — the operator must include a confirmation word (`yes`, `confirm`, `proceed`, `@force`, etc.) before the harness executes.
+**Agent mode** (default) runs `evaluate_capability_gate()` against the user's query, loads the full tool catalog (`REGISTRY`), applies four-zone KV prompt prefixes, and enforces staging/approval gates (`STAGED_PATCH`, `STAGED_TOOL`). Mutating tool calls require explicit confirmation via keywords (`yes`, `confirm`, `proceed`, `@force`, etc.) before execution.
 
 **Brainstorm mode** bypasses the capability gate entirely, setting `gate = {"intent": "REASONING", "matched_tools": [], "mutating": False}`. It applies a lightweight conversational system prompt focused on architecture, trade-offs, and conceptual clarity without unprompted code dumps.
 
 **Raw mode** clears conversation history (`llm_saved = []`), skips system prompts (`history = []`), and disables KV/RAG preambles so single-turn latency and `tok/s` benchmarks across nodes are isolated.
 
-### Compute Node Selection
+### Compute Node Routing
 
-The `target_node` parameter routes requests to specific `llama-server` endpoints:
+The `/api/nodes` endpoint returns the available LLM targets:
 
 | Node ID | Label | Role |
 |---------|-------|------|
@@ -39,11 +39,9 @@ The `target_node` parameter routes requests to specific `llama-server` endpoints
 | `orin-nano` | Nano (3B) | Fast triage / simple queries |
 | `z170n` | 1080 Ti (7B) | Mid-tier reasoning |
 | `agx-orin` | AGX Orin (35B) | Heavy reasoning |
-| `agx-orin-think` | AGX Think | Strategist / deep analysis |
+| `agx-orin-think` | AGX Think | Extended chain-of-thought |
 
-Selecting a specific node bypasses `classify_tier()` and routes directly to the target endpoint (`ROUTER_URL`, `Z170N_LLM_URL`, or `ORIN_LLM_URL`). The strategist heuristic (`_needs_strategist()`) auto-escalates to the 35B model when prompts exceed 601 characters, contain `@32b`/`@35b`/`@think` tags, or include trigger keywords like "architect", "refactor", "root cause", "ansible", or "playbook".
-
-Custom LLM endpoints are supported via `EXTRA_LLM_NODES` JSON in `.env`, parsed by `get_extra_llm_nodes()` in `config.py`. Each entry supplies `id`, `label`, `url`, `model`, `api_key`, and `max_tokens`.
+Selecting a specific node bypasses `classify_tier()` and routes directly to the target `llama-server` endpoint. The `_needs_strategist()` function auto-escalates to the 35B model when prompts exceed 600 characters, contain trigger keywords (`architect`, `refactor`, `diagnose`, `ansible`, `playbook`, `systemd`), or include explicit `@32b`/`@35b`/`@strategist`/`@think` tags.
 
 ### Visual Themes
 
@@ -55,47 +53,51 @@ Each mode drives a distinct CSS theme via `document.body.dataset.mode`:
 
 ### Wizards & Profiles
 
-The sidebar exposes **Wizards** (`openWizardModal()`) and **Profiles** (`openProfileModal()`) buttons. Wizards are workflow-driven provisioning tools defined by `WORKFLOW_SPEC` dictionaries (e.g., `provision_pi_netboot.py`). Each wizard declares its `id`, `title`, `category`, `fields` (with types, options, and validation), and a `run(params)` function that executes the provisioning logic — validating hostnames, checking inventory collisions, reserving DHCP leases, and staging PXE boot images.
+The sidebar exposes **Profile**, **Wizards**, **Projects**, and **Digest** buttons. The Wizard system uses `WORKFLOW_SPEC` dictionaries (e.g., `provision_pi_netboot`) that define structured field schemas — hostname, architecture, MAC address, inventory group — rendered as modal forms. Each wizard's `run(params)` function executes the provisioning logic (PXE staging, Pi-hole DHCP reservation, Ansible inventory updates) and returns a structured result.
+
+### Finite State Machine (`harness_fsm.py`)
+
+The `TurnState` dataclass tracks per-turn metadata: `task_id`, `op_mode`, `node_sel`, `gate` dict, `tools_ran` list, `ctx_used`, `tps`, and `reply`. The `_phase_plan()` function reads thread history, checks for pending actions, and applies mode-specific gate logic. The `_commit_turn()` function persists the conversation, appends tool action receipts, and emits telemetry metrics (`tps`, `ctx_used`, `ctx_limit`).
 
 ## 3. Deployment & Wiring
 
-### Backend Entry Point
+### Ports & Endpoints
 
-The FastAPI app (`web.py`) exposes key endpoints:
+The FastAPI app serves the frontend at `/` and exposes REST endpoints:
 
-- `POST /api/chat` — accepts `ChatReq` with `message`, `mode`, `target_node`, `thread_id`.
-- `GET /api/nodes` — returns the dynamic node list (built-in + `EXTRA_LLM_NODES`).
-- `GET /api/ui/versions` — returns live Git commit metadata (`head` field from `git log -1 --format=%h · %s`).
+- `GET /api/nodes` — dynamic LLM node list (built-in + `EXTRA_LLM_NODES` from `.env`).
+- `GET /api/ui/versions` — live Git commit hash and subject for the HUD badge.
+- `POST /chat` — primary chat endpoint accepting `ChatReq` with `target_node` and `mode` fields.
 
-### FSM Turn Lifecycle
+### Environment Configuration
 
-The `harness_fsm.py` module orchestrates each turn via a `TurnState` dataclass tracking `task_id`, `op_mode`, `node_sel`, `gate`, `history`, `tools_ran`, `ctx_used`, and `tps`. The `_phase_plan()` function evaluates the capability gate (or bypasses it for brainstorm/raw), checks for pending actions requiring confirmation, and routes to the appropriate LLM node. `_commit_turn()` persists the conversation, appends tool receipts, and returns telemetry metrics.
+Custom LLM endpoints are defined via `EXTRA_LLM_NODES` JSON in `.env`, parsed by `get_extra_llm_nodes()` in `config.py`. Each entry supports `id`, `label`, `url`, `model`, `api_key`, and `max_tokens`.
 
-### Frontend Static Assets
+### Frontend Assets
 
-Served from `~/lab-runner/static/`:
+Static files are versioned via query strings (`raphael.css?v=9`, `wizard_modal.css?v=2`). The PWA manifest (`manifest.json`) and Apple touch icon enable home-screen installation on mobile. The `viewport-fit=cover` meta tag and `apple-mobile-web-app-status-bar-style: black-translucent` ensure full-bleed rendering on iOS.
 
-- `index.html` — PWA shell with `manifest.json`, apple-touch-icon, and `viewport-fit=cover`.
-- `raphael.css` — mode-aware custom properties, rounded `.mode-strip` and `.input-dock` (12–14px).
-- `app.js` — tab switching, localStorage persistence, pull-to-refresh on Machines tab.
-- `wizard_modal.css` — wizard form styling.
+### Pull-to-Refresh & Telemetry
 
-The sidebar (`#threadSidebar`) provides thread management, homelab links, daemon status panels, and quick-access buttons for Profile, Wizards, Projects, and Digest.
+The Machines tab uses a touch/click pull-down refresh banner (`#machinesPullHint`) with `overscroll-behavior-y: contain` to prevent browser page reloads. The Metrics tab initializes node channels and 1 Hz telemetry immediately upon opening via `toggleScopePanel(tab === 'metrics')`.
 
-### Key Ports & Services
+### UI Versioning & Rollback
 
-The Raphael web app runs as a systemd service on the control node, binding to the homelab LAN. It communicates with `llama-server` instances on compute nodes (`orin-nano`, `z170n`, `agx-orin`) over their respective HTTP endpoints. The PXE host (`PXE_HOST`) is reached via SSH (`SSH_USER` + `SSH_KEY_PATH`) for netboot provisioning workflows.
+The `ui_versions.py` module exposes `/api/ui/versions` with `head` metadata (`git log -1 --format=%h · %s`). The live commit badge (`#liveCommitBadge`) displays in the upper-left HUD header. The UI snapshot rollback selector lives inside `#settingsMenu`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |------|------------|
-| **PWA** | Progressive Web App — a web application that installs to the home screen and works offline via a manifest and service worker. |
-| **PXE** | Preboot Execution Environment — network boot protocol allowing machines to load an OS image without a local disk. |
-| **FSM** | Finite State Machine — a computational model that drives the harness through discrete phases (plan → execute → commit). |
-| **KV** | Key-Value (cache) — the LLM's attention memory; `kv_prompt_bridge` manages prefix zones and compaction. |
-| **RAG** | Retrieval-Augmented Generation — injecting external knowledge into prompts before LLM inference. |
-| **LLM** | Large Language Model — the neural network that generates responses (here, quantized models on edge hardware
+| **RAG** | Retrieval-Augmented Generation — injecting external knowledge into LLM context before generation. |
+| **KV** | Key-Value — refers to the KV cache in transformer inference, or the four-zone KV prompt prefix system. |
+| **PXE** | Preboot Execution Environment — network booting protocol used to provision nodes without local media. |
+| **PWA** | Progressive Web App — a web app installable to a device's home screen with offline/native-like capabilities. |
+| **HUD** | Heads-Up Display — the persistent header bar showing core status, commit hash, and state pills. |
+| **FSM** | Finite State Machine — the `TurnState` lifecycle tracking each chat turn from plan through commit. |
+| **MAC** | Media Access Control — unique hardware address used for DHCP reservation and PXE targeting. |
+| **TTL** | Time-To-Live — not directly used here, but relevant to DHCP lease durations in PXE provisioning. |
+| **`REGISTRY`** | The Python dict
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 01:27 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 02:08 AM EST.*
