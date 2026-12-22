@@ -22,69 +22,71 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router (`raphael-router`), STT/TTS, Qdrant + `raphael-rag`, OtterWiki, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
 | **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
-| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
-| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
+| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Network-wide DNS sinkhole and ad blocking |
+| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Supporting infrastructure services |
 | **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Isolated testing environment |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Isolated testing and experimentation |
 | **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
 
-### Hardware Specs (Probed)
+### Hardware Specs (Probed Data)
 
-| Hostname | CPU | RAM / Storage | GPU |
-|:---|:---|:---|:---|
-| `ai-master` | i5-8500T 6c/6t @ 2.1 GHz | 16 GB DDR4 / 238 GB NVMe | UHD 630 (iGPU) |
-| `orin-nano` | Cortex-A78AE 8c @ 1.98 GHz | 465 GB NVMe | Orin nvgpu |
-| `maynard-Z170N` | i7-6700K 4c/8t @ 4.0 GHz | 16 GB DDR4 / 3.7 TB+ | GTX 1080 Ti 11 GB |
-| `agx-orin` | Cortex-A78AE 12c @ 2.2 GHz | 59 GB eMMC + 119 GB NVMe | Orin nvgpu |
-| `pihole` | Cortex-A72 4c @ 1.5 GHz | 30 GB eMMC | — |
-| `appliance` | 4c @ 1.5 GHz (Pi 4B) | — | — |
-| `sandbox` | Cortex-A72 4c @ 1.8 GHz | 7.4 GB eMMC | — |
-| `infra-pi-01` | 4c @ 1.5 GHz (Pi 4B) | — | — |
-| `worker-01` | 4c @ 1.5 GHz (Pi 4B) | — | — |
+| Hostname | CPU | RAM | GPU; Storage |
+| :--- | :--- | :--- | :--- |
+| `ai-master` | i5-8500T 6c/6t | 16 GB DDR4 | UHD 630 (iGPU); 238 GB NVMe |
+| `orin-nano` | Cortex-A78AE 8c | — | Orin nvgpu; 466 GB NVMe |
+| `maynard-Z170N` | i7-6700K 4c/8t | 16 GB DDR4 | GTX 1080 Ti 11 GB; 2 TB NVMe + 3×1.8 TB HDD |
+| `agx-orin` | Cortex-A78AE 12c | — | Orin nvgpu; 119 GB NVMe + 59 GB eMMC |
+| `pihole` | Cortex-A72 4c | — | —; 30 GB eMMC |
+| `appliance` | 4c @ 1.5 GHz | — | —; — |
+| `infra-pi-01` | 4c @ 1.5 GHz | — | —; — |
+| `sandbox` | Cortex-A72 4c | — | —; 7.4 GB eMMC |
+| `worker-01` | 4c @ 1.5 GHz | — | —; — |
 
-### Services & Ports (Defined)
+### Services & Ports (from `profile_infra.yaml`)
 
 | Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
 | `agx-orin` | `llama-server` | 8080 | `llama-server.service` |
-| `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
 | `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
+| `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
 | `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
 
-### Drift Status
+### Loaded Models
 
-All registered nodes currently report **drift: none** — defined roles match detected roles. Loaded models:
-
-- `agx-orin` → `Qwen4-35B-A3B-UD-IQ4_XS` on `:8080`
-- `maynard-Z170N` → `qwen2.5-coder-7b` on `:8080`
-
-## Deployment & Wiring
+- **`agx-orin`** — `Qwen4-35B-A3B-UD-IQ4_XS` (GGUF, 2-part split) on `:8080`
+- **`maynard-Z170N`** — `qwen2.5-coder-7b` on `:8080`
 
 ### Ansible Groups (`inventory.ini`)
 
 | Group | Members | Notes |
 |:---|:---|:---|
-| `[control]` | `ai-master` | Local connection, SSH key auth |
-| `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
-| `[appliances]` | `appliance`, `sandbox` | Isolated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated nodes |
-| `[workers]` | `worker-01` | General-purpose worker |
+| `[control]` | `ai-master` | `ansible_connection=local` |
+| `[infra]` | `pihole`, `infra-pi-01` | — |
+| `[appliances]` | `appliance`, `sandbox` | — |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | `wol=true` on z170n & p53 |
+| `[workers]` | `worker-01` | — |
 
-All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN (`wol=true`) is enabled on `z170n` and `thinkpad-p53`.
+## Deployment & Wiring
 
-### Discovery & Telemetry Pipeline
+### Discovery & Probing Pipeline
 
-1. **`discover_nodes`** populates `inventory.json` from live network scans.
-2. **`hardware_inventory.py`** probes each node (CPU, memory, block devices, NICs, PCI) and writes per-host YAML (e.g., `agx-orin.yaml`).
-3. **`telemetry_payload.py`** reads inventory + per-host YAML, resolves role badges, hardware/service status, and headline metrics for the dashboard.
-4. **`profile_infra.yaml`** references `${INVENTORY.<host>.ip}` variables that resolve from `inventory.json`, keeping IP changes centralized.
+1. **`discover_nodes`** — Populates `inventory.json` with live host data.
+2. **`hardware_inventory.py`** — Reads `inventory.json`, SSHes into each node, collects CPU/memory/storage/NIC/PCI data, and writes per-host YAML files (e.g., `ai-master.yaml`).
+3. **`telemetry_payload.py`** — Reads the YAML files and `inventory.json` to produce a dashboard-ready JSON payload with node status, hardware specs, service states, and headline metrics.
 
-### Network Interfaces (Active)
+### Drift Detection
 
-| Hostname | Interface | Speed | MAC |
-|:---|:---|:---|:---|
-| `ai-master` | `eno1` | 1 Gb/s | `e8:6a:64:e8:3f:5b` |
-| `orin-nano` | `enP8p1s0` | 1 Gb/s | `48:b0:2d:f7:a3:e
+`profile_infra.yaml` compares **defined** roles/services against **detected** roles/services. When they diverge, drift is flagged. Currently all registered nodes (`agx-orin`, `maynard-Z170N`, `orin-nano`) report `drift: none`.
+
+### Network & MAC Reference
+
+All nodes connect via wired Gigabit Ethernet on the `192.168.1.0/24` subnet. Key MAC addresses from `inventory.ini`:
+
+| Hostname | MAC Address |
+|:---|:---|
+| `ai-master` | `e8:6a:64:e8:3f:5b` |
+| `pihole` | `dc:a6:32:4d:53:a4` |
+| `orin-nano` | `48:b0:2d:f7:a3:e
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 06:04 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 06:45 AM EST.*
