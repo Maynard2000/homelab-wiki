@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 107 Terms · Updated: 2026-12-22 04:15 AM EST
+> **Auto-Compiled by Raphael** · 106 Terms · Updated: 2026-12-22 04:17 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -23,7 +23,7 @@
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM; current standard for this platform | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—the physical RAM stick that plugs into the motherboard | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data (manufacturer, serial, board info) exposed by the BIOS/UEFI. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data exposed by the BIOS/UEFI (manufacturer, serial, RAM slots). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates domain names (e.g., `wiki.home`) into IP addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dnsmasq"></a>**dnsmasq** | Lightweight DNS/DHCP server embedded within Pi-hole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="docker"></a>**Docker** | Container runtime for packaging applications in isolated environments | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -46,11 +46,10 @@
 | <a id="ina3221"></a>**INA3221** | Texas Instruments I²C power monitor chip for rail-level current sensing | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory at boot, before the real root is mounted. The overlayroot hook lives here. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | The classification of a prompt: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools can help), or `ACTION_MISSING` (no tool exists). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput expressed as discrete read/write operations. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="jetson-clocks"></a>**jetson_clocks** | NVIDIA utility that locks CPU, GPU, and memory clocks to maximum for consistent performance | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="kanban"></a>**Kanban** | Visual workflow board tracking tasks through stages (To Do → Done) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="kv"></a>**KV** | Key-Value — in this context, KV prompt prefixes that structure the system prompt into zones (identity, context, tools, instructions). | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (Local Backup Utility) — manages the persistent overlay commit layer on diskless/alpine-virtual installations. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="lbu"></a>**lbu** | Alpine Linux's `lbu` (Local Backup Utility) manages the persistent overlay on diskless/flash-based installations. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | The HTTP server from llama.cpp that exposes an OpenAI-compatible API for running GGUF models. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., 3B, 7B, 35B parameter models) that generates responses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mac"></a>**MAC** | Media Access Control — unique hardware address for network interfaces | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -97,17 +96,17 @@
 | <a id="tier-0"></a>**Tier-0** | The fastest, lightest inference tier — small models for quick routing and sensory tasks before escalating to heavier tiers. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tier-2-deep-strategist"></a>**Tier-2 deep strategist** | Role label for the node handling complex, high-context reasoning tasks | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="tier-classification"></a>**Tier classification** | Routing a prompt to CHAT (greetings), CODE (coding tasks), or STRATEGY (complex reasoning) based on rules and explicit tags. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="tls"></a>**TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (HTTPS). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a RAM-backed filesystem whose contents are lost on reboot. Used here as the writable overlay layer. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB-attached SSDs may not support it reliably. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time-To-Live — not used here, but commonly a duration after which data expires. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio (handled by Kokoro on `orin-nano`) | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB for faster storage; disabled here via quirk to avoid xHCI resets. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol for faster USB storage; disabled here via quirk to avoid xHCI controller resets. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Quantization scheme — ultra-dense 4-bit with extra-small group size; balances quality vs. memory | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="unit"></a>**Unit** | A systemd unit file — a configuration file that tells systemd how to manage a service, mount, timer, or other system component. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="usb-quirk"></a>**USB quirk** | A kernel flag that forces specific USB device behavior — here, the `u` flag tells the kernel to use the `usb-storage` driver instead of UAS for the ASMedia bridge. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="vlan"></a>**VLAN** | Virtual LAN — logical network segmentation; disabled here so all nodes share one flat subnet | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) |
 | <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping a small model resident so large models can load/unload without contention. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads while a write is in progress, preventing lock contention. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without locking the entire database. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="x86-64"></a>**x86_64** | The 64-bit processor architecture used by most Intel and AMD desktop/server CPUs, as opposed to ARM-based architectures like aarch64. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the modern USB 3+ host controller standard; VL805 is a common Raspberry Pi variant. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
