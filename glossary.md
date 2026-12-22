@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 102 Terms · Updated: 2026-12-22 01:29 AM EST
+> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 01:32 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -60,7 +60,7 @@
 | <a id="msata-ssd"></a>**mSATA SSD** | A small-form-factor solid-state drive used for persistent local storage. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second—measures how many data transfers a memory module performs each second (often loosely called "MHz"). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="musl-libc"></a>**musl libc** | A lightweight, standards-compliant C library used by Alpine Linux as an alternative to glibc. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write, delete, restart). The gate flags these so the system can require confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify state (write files, run commands) vs. read-only tools. Triggers confirmation flows. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing one machine to mount and read/write files on another over the network. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="nopasswd"></a>**NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing trained ML models that can run across different frameworks and hardware. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -71,9 +71,10 @@
 | <a id="pvt"></a>**PVT** | *Production Validation Test* — Final phase validating the manufacturing process at scale. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs to the home screen and works offline via a manifest and service worker. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot from the network instead of a local disk. The node downloads its OS image over Ethernet at power-on. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="qdrant"></a>**Qdrant** | An open-source vector database used to store and query document embeddings for the RAG pipeline. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="qdrant"></a>**Qdrant** | An open-source vector database that stores embeddings and performs similarity search. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where relevant documents are fetched from a vector store and injected into the prompt context before the LLM generates a response. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="registry"></a>**REGISTRY** | A Python dict mapping every available tool name to its metadata (description, type, etc.). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="registry"></a>**REGISTRY** | The Python dict mapping tool names to metadata; the authoritative list of actions the system can take. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="router-url"></a>**ROUTER_URL** | The HTTP endpoint (OpenAI-compatible) for the lightweight 3B routing model. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="runit"></a>**runit** | An alternative init/service management system that uses simple directory-based service definitions. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, now an industry standard. "S3-compatible" means any system that speaks the same HTTP API for storing and retrieving objects. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed object storage system designed for massive scale. It provides an S3-compatible API and is ideal for homelabs needing cheap, scalable file/object storage across multiple nodes. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -83,12 +84,13 @@
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, repeatable process for completing a task. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="split-dns"></a>**Split-DNS** | Routing different DNS responses based on whether the query comes from inside or outside the network. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="srcdoc"></a>**srcdoc** | An HTML iframe attribute that renders content directly in the page without a separate URL. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="stem-matching"></a>**Stem matching** | Truncating words to 5 characters for fuzzy comparison, allowing partial matches between prompt words and tool descriptions. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stt"></a>**STT** | Speech-to-Text — converting spoken audio into written text using a model like Whisper. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="sudoers"></a>**sudoers** | The configuration file(s) that define which users can run which commands as superuser. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The init system and service manager on most modern Linux distributions; manages unit files that define how services start. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="tailscale"></a>**Tailscale** | A mesh VPN service that creates private networks between devices without open ports | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — a simple file-transfer protocol used during PXE boot to deliver boot images | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="tier-0"></a>**Tier-0** | The first processing layer; here, the lightweight routing/triage stage before any heavy model runs. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="tier-0"></a>**Tier 0** | The first processing layer — triage and routing before any heavy model sees the prompt. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="tier-1-fast-tactician"></a>**Tier-1-fast-tactician** | Homelab role label: a low-latency, quick-response inference node for time-sensitive tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (successor to SSL) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tmpfs"></a>**tmpfs** | A temporary filesystem stored in RAM; fast but volatile (contents lost on reboot). | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
