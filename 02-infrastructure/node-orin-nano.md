@@ -45,50 +45,41 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized small language model optimized for fast intent classification and request triage at the edge.
+The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on constrained hardware.
 
-### Directory Layout
+### Key Software Stack
 
-The deployment playbook establishes the following structure on NVMe storage:
+The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
 
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/` | STT & TTS sidecars root |
-| `/opt/raphael-multimodal/stt/` | Whisper STT server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro-82M TTS + DSP |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
-| `/opt/raphael-rag/cache/` | RAG cache layer |
+The [TTS](/glossary#tts) sidecar runs **Kokoro-82M** via ONNX Runtime with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the homelab voice profile.
 
-### STT Server Details
-
-The faster-whisper STT sidecar runs `small.en` in INT8 precision with `device="auto"` for GPU acceleration. It includes a **homelab vocabulary prompt** that primes the model with domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.) to improve transcription accuracy for infrastructure jargon.
-
-### TTS Server Details
-
-The Kokoro-82M TTS sidecar uses ONNX Runtime for inference. A custom DSP configuration (`raphael_dsp.json`) applies mathematically fitted parameters:
-
-- **Pitch lift**: 1.08
-- **Pre-emphasis**: 0.085
-- **Multi-tap delay**: 3 taps at 8.0/15.5/24.0 ms
-- **Stereo width**: 6.8 ms
-- **MSE loss**: 0.20101
-
-These parameters shape the voice character of the "Great Sage" persona.
+Both sidecars operate inside an isolated Python virtualenv at `/opt/raphael-multimodal/venv`.
 
 ## Deployment & Wiring
 
+### Directory Layout
+
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/` | STT + TTS root |
+| `/opt/raphael-multimodal/stt/` | Whisper server code |
+| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro model + voices |
+| `/opt/raphael-rag/` | RAG service root |
+| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+
 ### Ansible Playbooks
 
-Two primary playbooks manage orin-nano:
+Two primary playbooks deploy orin-nano services:
 
-1. **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack (STT, TTS, RAG, Qdrant). Installs system dependencies (`ffmpeg`, `libsndfile1`, `python3-venv`), creates an isolated Python venv, installs `faster-whisper`, `kokoro-onnx`, `onnxruntime`, and `FastAPI`/`Uvicorn`, then copies pre-staged Kokoro model files and writes server scripts.
+- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1, python3-venv), creates the directory structure, builds the Python venv, installs faster-whisper/kokoro-onnx/onnxruntime, copies the Kokoro-82M ONNX model and voices bundle, writes DSP parameters, and deploys the STT server with the homelab vocabulary prompt.
 
-2. **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper to orin-nano with `become: true` (root privileges).
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper on orin-nano (port 8003).
 
-### Python Environment
+Both playbooks target `hosts: orin-nano` with `become: true` for root privileges.
 
-All ML sidecars run inside a dedicated virtualenv at `/opt/raphael-multimodal/venv`, owned by user `maynard`. This isolates dependencies from system Python and ensures reproducible deployments.
+### Systemd Units
+
+Each service runs as a dedicated systemd unit (`raphael-stt.service`, `raphael-rag.service`, `raphael-tts.service`, `raphael-router.service`, `raphael-mapper.service`, `qdrant.service`, `otterwiki.service`, `nfs-kernel-server.service`). All are enabled at boot and confirmed running with no drift between defined intent and detected state.
 
 ### Port Map Summary
 
@@ -96,33 +87,33 @@ All ML sidecars run inside a dedicated virtualenv at `/opt/raphael-multimodal/ve
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
 | 6333 | Qdrant | HTTP |
-| 8001 | STT (Whisper) | HTTP |
-| 8002 | RAG API | HTTP |
-| 8003 | Mapper | HTTP |
+| 8001 | Raphael STT | HTTP |
+| 8002 | Raphael RAG | HTTP |
+| 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Router (LLM) | HTTP |
-| 8880 | TTS (Kokoro) | HTTP |
+| 8085 | Raphael Router | HTTP |
+| 8880 | Raphael TTS | HTTP |
 
-### Drift Status
-
-The node reports **zero drift** — all defined services are detected as running, and no unplanned services are observed. The `future` state lists `high-speed-router` as a planned enhancement, indicating the router role is actively being refined.
+---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Definition |
+| Term | Plain-English Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, grounding outputs in factual data. |
-| **STT** | Speech-to-Text — converting audio input into written text, typically using models like Whisper. |
-| **TTS** | Text-to-Speech — converting written text into synthesized audio output. |
-| **NFS** | Network File System — a protocol allowing a machine to share directories over the network so other machines can mount and access them remotely. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `orin-nano.home.lan`), including both hostname and domain. |
-| **aarch64** | The 64-bit ARM processor architecture, used in mobile devices, embedded systems, and NVIDIA Jetson boards. |
-| **GPU** | Graphics Processing Unit — a specialized processor optimized for parallel math, widely used for ML inference and training. |
-| **Docker** | A platform for running applications in isolated containers, packaging software with its dependencies. |
-| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
-| **systemd** | The init system and service manager on most modern Linux distributions; manages startup, shutdown, and service lifecycle. |
-| **INT8** | 8-bit integer quantization — reducing model precision from 32-bit floats to 8-bit integers to save memory and speed up inference with minimal quality loss. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing ML models, enabling cross-platform inference with
+| **STT** | Speech-to-Text — converting audio into written text |
+| **TTS** | Text-to-Speech — converting written text into spoken audio |
+| **RAG** | Retrieval-Augmented Generation — enhancing LLM answers by fetching relevant documents from a vector store before generating a response |
+| **NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can mount them |
+| **DSP** | Digital Signal Processing — mathematical adjustments to audio (pitch, reverb, emphasis) |
+| **ONNX** | Open Neural Network Exchange — an open format for running ML models across different runtimes |
+| **FQDN** | Fully Qualified Domain Name — the complete domain address of a host (e.g., `orin-nano.home.local`) |
+| **aarch64** | 64-bit ARM processor architecture — used by Jetson devices, Raspberry Pi, and Apple Silicon |
+| **systemd** | The init system and service manager on most modern Linux distributions |
+| **Ansible** | An automation tool that uses YAML "playbooks" to configure and deploy software across servers |
+| **Drift** | The difference between what is *defined* (intended configuration) and what is *detected* (actual running state) |
+| **Vector DB** | A database optimized for storing and searching high-dimensional embeddings — the backbone of RAG systems |
+| **Quantized (Q4_K_M)** | A model compressed to ~4-bit precision to reduce memory and speed inference, with minimal quality loss |
+| **Sidecar** | A lightweight companion service running alongside a main application to handle one specific task |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 10:28 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 11:05 AM EST.*
