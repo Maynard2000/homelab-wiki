@@ -28,79 +28,77 @@ The inventory is organized into Ansible groups mapping to node roles. Live addre
 | Sensory & RAG Hub | `orin-nano` | STT `:8001`, TTS `:8880`, RAG `:8002` |
 | Tier-1 Fast Tactician | `z170n` | `llama-server` `:8080` (14B) |
 | Tier-2 Deep Strategist | `agx-orin` | `llama-server` `:8080` (32B) |
-| Edge / DNS / PXE | `pihole` | Pi-hole, Caddy, Tailscale, TFTP |
-| CI / Staging Sandbox | `sandbox-pi` (`192.168.1.99`) | `--check --diff` staging |
-| Standalone Appliance | `appliance-pi` (`192.168.1.167`) | Alpine Linux, OpenRC |
+| Edge / DNS / Gateway | `pihole` | Pi-hole, Caddy, Tailscale, PXE |
+| CI / Staging Sandbox | `sandbox-pi` | `--check --diff` staging |
+| Diskless PXE Workers | `appliance-pi` | Alpine Linux, `distcc` |
 
 ### DNS & Reverse-Proxy Ownership
 
-DNS and DHCP truth is governed by strict guardrails (`ingress-guardrails.md`):
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **sole owners** of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add `pihole-FTL --config dns.hosts` tasks to service playbooks. To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run:
 
-- **`inventory.ini`** + **`scripts/render_network_truth.py`** + **`playbooks/sync-network-truth.yml`** are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`.
-- **Never** add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook.
-- To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run `sync-network-truth.yml`.
+```bash
+ansible-playbook playbooks/sync-network-truth.yml
+```
 
-### Caddy & HTTPS Ownership
+### Caddy & Tailscale Invariants
 
-- **`deploy-cloudflare-https.yml`** is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`.
-- Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` stays idempotent.
-- Caddy runs with `network_mode: host` to avoid Docker `userland-proxy` stalls with Tailscale subnet routing.
-
-### Tailscale Invariants
-
+- `deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`.
+- Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls.
 - `pihole` must advertise `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
-- Windows clients must have no stale persistent routes (`route print 192.168.1.*`).
-- External access uses **Cloudflare Tunnel + Cloudflare Access**; local LAN resolves via split-DNS on `pihole` → `caddy` without internet traversal.
+- After any `Caddyfile` edit, run `docker restart caddy` and verify `docker ps` shows `Up` with `HTTP/2 200`.
 
-### Cluster Health Monitoring
+### Sandbox & Appliance Pitfalls
 
-The `cluster_health.py` tool in `lab-runner/tools/` runs concurrent health checks (8-thread pool) across all nodes listed in `inventory.json`. It specifically monitors `pihole` for Tailscale subnet-route drops and fires push notifications when `tailscaled` is unhealthy.
+- **`sandbox-pi` (`192.168.1.99`):** ARM64—always verify container images support `linux/arm64`. Ensure `ansible_connection` is `ssh` (never `local`).
+- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with OpenRC (no `systemd`, busybox userland). Use `community.general.apk` and `ansible.builtin.service`.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Playbook Ownership Map
+### Key Playbooks
 
-| Playbook | Target | Manages |
+| Playbook | Target | Purpose |
 |:--|:--|:--|
-| `pihole.yml` | `pihole` | Pi-hole, dnsmasq, PXE, autossh |
-| `sync-network-truth.yml` | `pihole` | DNS/DHCP hosts, `/etc/hosts` |
-| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile, docker-compose |
-| `deploy-ee-kanban.yml` | `pihole` | Kanban route blocks only |
+| `pihole.yml` | `pihole` | DNS, dnsmasq, PXE/TFTP, autossh |
+| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP/hosts truth |
+| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile + Docker Compose |
+| `deploy-ee-kanban.yml` | `pihole` | Kanban route (idempotent) |
 
-### Pi-hole Service Configuration
+### Port Map
 
-The `pihole.yml` playbook deploys:
+| Service | Port | Node |
+|:--|:--|:--|
+| Raphael Web UI | `:8090` | `ai-master` |
+| STT (Whisper) | `:8001` | `orin-nano` |
+| RAG / FastEmbed | `:8002` | `orin-nano` |
+| TTS (Kokoro) | `:8880` | `orin-nano` |
+| Qdrant Vector DB | `:6333` | `orin-nano` |
+| LLM Inference | `:8080` | `z170n`, `agx-orin` |
+| Vision (on-demand) | `:8082` | `agx-orin` |
+| Pi-hole Web UI | `:8080`/`:8443` | `pihole` |
+| Caddy Reverse Proxy | `:80`/`:443` | `pihole` |
 
-- **dnsmasq drop-ins** (`/etc/dnsmasq.d/`): PXE boot configs (`02-pxe.conf`) and Raphael DNS (`05-raphael-dns.conf`).
-- **Docker infrastructure** at `/opt/infra/` for Caddy and related services.
-- **Autossh tunnels** (e.g., `raphael-tunnel` forwarding `:8090` to `ai-master`).
-- **Upstream DNS** set to `1.1.1.1` and `1.0.0.1`.
+### Systemd & Service Management
 
-### Sandbox & Appliance Pitfalls
+Most inference nodes run `llama-server` as a systemd unit. On `appliance-pi` (Alpine/OpenRC), use `ansible.builtin.service` with OpenRC init scripts instead. The `pihole` node manages Caddy via Docker Compose (`/opt/infra/docker-compose.yml`) and autossh tunnels for remote access to `ai-master:8090`.
 
-From `LESSONS.md`:
+### Cluster Health Monitoring
 
-- **`sandbox-pi` (`192.168.1.99`):** ARM64—always verify container images support `linux/arm64`. Ensure `ansible_connection` is `ssh`, never `local`.
-- **`appliance-pi` (`192.168.1.167`):** Alpine Linux with OpenRC (no `systemd`). Use `community.general.apk` and `ansible.builtin.service` modules.
-
-### Post-Deploy Verification
-
-After Caddyfile edits: run `docker restart caddy`, then verify `docker ps` shows `Up` (not `Restarting`) and confirm `HTTP/2 200` on the target domain.
+The `cluster_health.py` tool in `lab-runner/tools/` runs concurrent health checks across all nodes (8-thread pool). It reads `inventory.json` for node addresses and sends push notifications if `pihole` Tailscale subnet routes drop.
 
 ---
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
-| Term | Plain-English Definition |
+| Term | Definition |
 |:--|:--|
-| **IaC** | Infrastructure-as-Code—declaring all server configs in version-controlled files instead of manual setup. |
-| **DNS** | Domain Name System—translates human-readable names (e.g., `wiki.home`) to IP addresses. |
-| **DHCP** | Dynamic Host Configuration Protocol—automatically assigns IP addresses to devices on the network. |
-| **PXE** | Preboot Execution Environment—boots a machine over the network instead of from local disk. |
-| **TFTP** | Trivial File Transfer Protocol—simple protocol used by PXE to download boot files. |
-| **ST
+| **IaC** | Infrastructure-as-Code—declaring all infrastructure in version-controlled files rather than manual setup |
+| **STT** | Speech-to-Text—transcribing voice audio into text (Whisper on `orin-nano`) |
+| **TTS** | Text-to-Speech—synthesizing spoken audio from text (Kokoro on `orin-nano`) |
+| **RAG** | Retrieval-Augmented Generation—fetching relevant documents from a vector DB to ground LLM answers |
+| **DNS** | Domain Name System—resolving hostnames to IP addresses |
+| **
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 01:15 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 01:52 PM EST.*
