@@ -22,70 +22,68 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Sensory & RAG Hub** | `orin-nano` (`192.168.1.116`) | Triage router, STT/TTS, Qdrant, NFS |
 | **Tier-1 Fast Tactician** | `maynard-Z170N-Gaming-5` (`192.168.1.103`) | Bare-metal GPU inference (`llama-server`) for fast code & ops tasks |
 | **Tier-2 Deep Strategist** | `agx-orin` (`192.168.1.128`) | High-context deep reasoning (`llama-server`), Qdrant/RAG mirror, vision/ML offload |
-| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Network-wide DNS sinkhole |
-| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Supporting infrastructure services |
-| **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / disposable environment |
-| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
+| **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
+| **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
+| **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance role |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Testing & experimentation |
+| **Worker** | `worker-01` (`192.168.1.196`) | General-purpose worker node |
 
-### Hardware Specs at a Glance
+### Hardware Specs (Probed)
 
-| Hostname | CPU | RAM | GPU; Storage |
-| :--- | :--- | :--- | :--- |
-| `ai-master` | i5-8500T 6c/6t | 16 GB DDR4 | UHD 630 (iGPU); 256 GB NVMe |
-| `maynard-Z170N` | i7-6700K 4c/8t | 16 GB DDR4 | GTX 1080 Ti 11 GB; 2 TB NVMe + 3×1.8 TB HDD |
-| `orin-nano` | Cortex-A78AE 8c | 8 GB | Orin nvgpu; 466 GB NVMe |
-| `agx-orin` | Cortex-A78AE 12c | 32 GB | Orin nvgpu; 128 GB NVMe |
-| `pihole` | Cortex-A72 4c | 4 GB | —; 30 GB eMMC |
-| `appliance` | Cortex-A72 4c | 4 GB | —; — |
-| `sandbox` | Cortex-A72 4c | 4 GB | —; 7.4 GB eMMC |
-| `infra-pi-01` | Cortex-A72 4c | 4 GB | —; — |
-| `worker-01` | Cortex-A72 4c | 4 GB | —; — |
+| Hostname | CPU | RAM / Storage | GPU |
+|:---|:---|:---|:---|
+| `ai-master` | i5-8500T 6C/6T | 16 GB DDR4 / 238 GB NVMe | Intel UHD 630 (iGPU) |
+| `orin-nano` | Cortex-A78AE 8C | 465 GB NVMe | Orin nvgpu |
+| `maynard-Z170N` | i7-6700K 4C/8T | 16 GB DDR4 / 2 TB NVMe + 3×1.8 TB HDD | GTX 1080 Ti 11 GB |
+| `agx-orin` | Cortex-A78AE 12C | 59 GB eMMC + 119 GB NVMe | Orin nvgpu |
+| `pihole` | Cortex-A72 4C | 30 GB eMMC | — |
+| `appliance` | 4C @ 1.5 GHz | — | — |
+| `sandbox` | Cortex-A72 4C | 7.4 GB eMMC | — |
+| `infra-pi-01` | 4C @ 1.5 GHz | — | — |
+| `worker-01` | 4C @ 1.5 GHz | — | — |
 
-### Services & Ports (Active Nodes)
+### Services & Ports (from `profile_infra.yaml`)
 
-| Hostname | Service | Port | Unit |
+| Host | Service | Port | Unit |
 |:---|:---|:---|:---|
 | `agx-orin` | `llama-server` | 8080 | `llama-server.service` |
-| `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
 | `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
+| `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
 | `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
 
-### Drift Status
+Both inference nodes currently report **drift: none** — defined and detected states match. `agx-orin` runs `Qwen4-35B-A3B-UD-IQ4_XS` (GGUF split across 2 shards); `maynard-Z170N` runs `qwen2.5-coder-7b`.
 
-`profile_infra.yaml` tracks drift per node. As of the latest snapshot, all registered nodes (`agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`) report **drift: none** — defined roles match detected roles. Future roles (e.g., `vision-inference` on `agx-orin`, `code-scout` on `maynard-Z170N`) are excluded from drift calculations.
-
-## Deployment & Wiring
-
-### Ansible Inventory Groups
-
-`inventory.ini` organizes hosts into five groups:
+### Ansible Groups (`inventory.ini`)
 
 | Group | Members | Notes |
 |:---|:---|:---|
-| `[control]` | `ai-master` | `ansible_connection=local` |
+| `[control]` | `ai-master` | Local connection, Ansible controller |
 | `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
-| `[appliances]` | `appliance`, `sandbox` | Dedicated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/edge AI; WOL on `z170n` & `thinkpad-p53` |
-| `[workers]` | `worker-01` | General worker |
+| `[appliances]` | `appliance`, `sandbox` | Dedicated-purpose Pi nodes |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated workloads |
+| `[workers]` | `worker-01` | General-purpose worker |
 
-All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN (`wol=true`) is enabled for `z170n` and `thinkpad-p53`.
+Note: `thinkpad-p53` (`192.168.1.43`) is listed in `[compute]` with WOL enabled but has no probed YAML file — it may be offline or not yet inventoried.
 
-### Hardware Discovery Pipeline
+## Deployment & Wiring
 
-1. **`discover_nodes`** — Populates `inventory.json` with live addresses and specs.
-2. **`hardware_inventory.py`** — Probes each node via SSH, collects CPU/memory/storage/NIC/PCI data, writes per-host YAML (e.g., `agx-orin.yaml`).
-3. **`telemetry_payload.py`** — Reads YAML files + `inventory.json`, renders dashboard JSON with role badges, hardware status, service status, and headline metrics.
+### Discovery & Probing Pipeline
 
-### Address Resolution
+1. **`discover_nodes`** populates `inventory.json` from `inventory.ini` and network scans.
+2. **`hardware_inventory.py`** iterates nodes from `inventory.json`, runs `lscpu`, `lsblk`, `ip addr`, `lspci`, and `dmidecode` on each host, and writes per-node YAML (e.g., `agx-orin.yaml`).
+3. **`telemetry_payload.py`** reads those YAML files plus `profile_infra.yaml` to build the dashboard JSON, assigning role badges (`CONTROL PLANE` vs `WORKER`), hardware status, service status, and headline metrics.
 
-`profile_infra.yaml` never hardcodes IPs. All addresses use `${INVENTORY.<hostname>.ip}` variable references that resolve from `inventory.json`. This means a DHCP lease change or static IP reassignment only requires updating `inventory.json` — every downstream consumer picks up the change automatically.
+### Key Paths & Conventions
 
-### Systemd Units
+- **IaC repo:** `~/homelab-iac` on `ai-master`.
+- **Inventory source:** `~/homelab-iac/inventory.json` (referenced by `profile_infra.yaml` via `inventory_source`).
+- **SSH:** All hosts use `ansible_user=maynard` with a shared private key. `StrictHostKeyChecking` is relaxed via `ansible_ssh_common_args`.
+- **WOL:** `z170n` and `thinkpad-p53` have `wol=true` for wake-on-LAN power management.
+- **MAC addresses** are recorded in `inventory.ini` for WOL and static DHCP lease binding.
 
-Key services run as systemd units: `llama-server.service` (port 8080 on both inference nodes), `raphael-rag.service` (port 8002), and `qdrant.service` (port 6333). All are set to `enabled` state, ensuring they start on boot.
+### Drift Detection
 
-## Learning Corner: Acronyms (TLAs
+`profile_infra.yaml` compares `roles.defined` vs
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 02:43 AM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 03:23 AM EST.*
