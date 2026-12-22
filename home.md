@@ -1,13 +1,13 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 07:34 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `1/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 07:37 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `2/2`
 
 ## Homelab Knowledge Index
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Project: EE Kanban & Hardware TDD Runner | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) | Queued |
-| Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | Queued |
+| Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-22 07:37 AM EST |
 | Ansible Deployment & Operational Runbooks | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) | Queued |
 | 3-Tier Asymmetric AI Architecture | [`01-architecture/overview`](/01-architecture/overview) | Queued |
 | Master Hardware & Machine Inventory (Connected, Offline & Auto-Discovered) | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) | Queued |
