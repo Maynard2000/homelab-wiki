@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 111 Terms · Updated: 2026-12-22 03:04 AM EST
+> **Auto-Compiled by Raphael** · 110 Terms · Updated: 2026-12-22 03:06 AM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -13,7 +13,7 @@
 | <a id="asgi"></a>**ASGI** | Asynchronous Server Gateway Interface — Python standard for async web servers | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of source code structure, used for semantic chunking of code files. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of work into the smallest individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="autossh"></a>**autossh** | A program that starts an SSH connection and monitors it, restarting if it drops. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="autossh"></a>**autossh** | Auto-restarting SSH tunnel tool for persistent port forwarding | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bge"></a>**BGE** | BAAI General Embedding — the family of models (`bge-small-en-v1.5`) used for text-to-vector conversion. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="caddy"></a>**Caddy** | Web server with automatic HTTPS, used here as reverse proxy and TLS terminator | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines for building, testing, and deploying code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
@@ -22,7 +22,7 @@
 | <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A fixed tuple of read-only tools (`read_inventory`, `rag_search`, `wiki_search`, etc.) that are always injected into the matched tool list, ensuring the model can always access grounded data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cosine-similarity"></a>**Cosine Similarity** | A measure of how similar two vectors are (0–1 scale), used here to rank search results by relevance. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="ddr4"></a>**DDR4** | Fourth-generation Double Data Rate Synchronous Dynamic RAM — the memory standard used on this board. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on the network | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on the network | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module — the physical stick of RAM inserted into a motherboard slot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — standardized hardware identification data | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="dns"></a>**DNS** | Domain Name System — translates human-readable hostnames (e.g., `raphael.home`) to IP addresses | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -32,15 +32,15 @@
 | <a id="drift"></a>**Drift** | A state-management concept: the difference between what is *defined* (intended configuration) and what is *detected* (actual running state). Zero drift means the node matches its declared profile. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="dsp"></a>**DSP** | Digital Signal Processing — mathematical manipulation of audio signals | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="dvt"></a>**DVT** | Design Validation Test — Second phase confirming the design meets specs in real conditions | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern replacement for BIOS; used for UEFI boot. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="efi"></a>**EFI** | Extensible Firmware Interface — modern boot firmware replacing BIOS | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="embedding"></a>**Embedding** | A numerical vector representation of text that captures semantic meaning; similar texts produce similar vectors. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="evt"></a>**EVT** | Engineering Validation Test — First hardware build phase to verify design feasibility | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="ext4"></a>**ext4** | Fourth Extended filesystem — a standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without needing a GPU or external API. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), as opposed to a short hostname. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), as opposed to a short hostname. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that processes inputs through defined states and transitions. Here, `harness_fsm.py` manages each chat turn through plan → execute → commit phases. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem Table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ftl"></a>**FTL** | Fast Telephony Handlers — the core DNS engine inside Pi-hole that replaces dnsmasq. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="ftl"></a>**FTL** | Faster Than Light — Pi-hole's core DNS engine daemon | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | GPT-Generated Unified Format — llama.cpp's model file format for quantized LLM weights | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — specialized hardware for parallel computation, commonly used for AI inference | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="iac"></a>**IaC** | Infrastructure-as-Code — declaring all server configs in version-controlled files instead of manual edits | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -56,7 +56,6 @@
 | <a id="kv"></a>**KV** | Key-Value — in this context, KV prompt prefixes are structured prompt zones (system context, tool definitions, history, user query) applied before sending to the LLM. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**lbu** | Alpine Local Backup — tool persisting changes to diskless Alpine overlays | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI models (e.g., Qwen) served by `llama-server` on inference nodes | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="mac-prefix"></a>**MAC prefix** | The first half of a MAC address, used to identify device manufacturers or types. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="msata"></a>**mSATA** | Mini-SATA SSD form factor used for compact persistent storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures how many data transfers a memory module performs per second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that perform write/modify operations (as opposed to read-only). The gate flags these so a confirmation step can be enforced. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -82,7 +81,7 @@
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed file system designed for storing large amounts of small files. It provides an S3-compatible API and is often used as a lightweight alternative to Ceph or MinIO. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="sha-256"></a>**SHA-256** | A cryptographic hash function used here to detect file changes by comparing content digests. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="sidecar"></a>**Sidecar** | A supporting service running alongside the main application (here, `server.py` runs beside the Raphael agent). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="sinkhole"></a>**Sinkhole** | A DNS technique that blocks requests to known ad/tracker domains by returning no answer. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="sinkhole"></a>**sinkhole** | Blocking DNS queries by returning no answer (ad-blocking) | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol / Samba — the Linux implementation of SMB file sharing, allowing other machines to access directories over the network. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on a Chip — all major components (CPU, GPU, memory controller) integrated into one package | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, repeatable process for performing a task consistently. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -93,12 +92,12 @@
 | <a id="stt"></a>**STT** | Speech-to-Text — converting audio to written text | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="sudoers"></a>**Sudoers** | The configuration file (`/etc/sudoers`) that defines which users can run which commands as superuser. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The init system and service manager on most modern Linux distributions; manages unit files | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="tailscale"></a>**Tailscale** | WireGuard-based mesh VPN for private networking between nodes | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="telemetry"></a>**Telemetry** | Automated collection of metrics and status data from systems. In this homelab, `telemetry_payload.py` gathers node health and service states to build a live topology map. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple file transfer used during PXE boot to deliver boot images. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
+| <a id="tftp"></a>**TFTP** | Trivial File Transfer Protocol — simple file transfer used for PXE boot | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tier"></a>**Tier** | A routing category: CHAT (lightweight), CODE (medium reasoning), or STRATEGY (deep reasoning). Determined by `router_triage.py`. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="tier-0"></a>**Tier-0** | The fastest, lightest compute tier handling routing and sensory I/O | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word in a phrase (e.g., PXE, S3, FQDN). | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="tld"></a>**TLD** | Top-Level Domain — the suffix of a domain name (e.g., `.home`, `.dev`). | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — Encryption protocol for HTTPS connections | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary file system — a filesystem that lives in RAM, offering fast reads/writes but losing data on power-off. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="top-k"></a>**Top-K** | The number of most-relevant results returned from a search (default: 5 in this system). | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
