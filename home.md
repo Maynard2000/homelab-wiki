@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 01:23 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `26/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 01:25 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `27/2`
 
 ## 01 — Architecture & AI Control Plane
 *System topology, capability gates, RAG, and tool registry.*
@@ -53,4 +53,4 @@
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
-| Learning Guide: How RAG (Retrieval-Augmented Generation) Works | [`06-learning/how-rag-works`](/06-learning/how-rag-works) | 2026-12-22 12:31 AM EST |
+| Learning Guide: How RAG (Retrieval-Augmented Generation) Works | [`06-learning/how-rag-works`](/06-learning/how-rag-works) | 2026-12-22 01:25 AM EST |
