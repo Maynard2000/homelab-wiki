@@ -38,14 +38,14 @@ The `appliance.yml` Ansible playbook provisions the node using `community.genera
 
 ### Sudoers Configuration
 
-The playbook enforces two sudoers rules:
+The playbook enforces two sudo-related tasks to ensure remote management is frictionless:
 
-1. **`/etc/sudoers`** — ensures the `#includedir /etc/sudoers.d` directive is present, validated with `visudo -cf`.
-2. **`/etc/sudoers.d/wheel`** — grants passwordless sudo to user `maynard` and the `wheel` group, with `!requiretty` set.
+1. **`/etc/sudoers` inclusion** — Ensures the `#includedir /etc/sudoers.d` directive is present, validated with `visudo -cf`.
+2. **`/etc/sudoers.d/wheel`** — Grants passwordless sudo to user `maynard` and the `wheel` group. The file is set to mode `0440` (read-only, root-owned) and validated on write.
 
 ### OpenRC Services
 
-Unlike systemd-based nodes, `appliance` manages services through OpenRC. The playbook enables and starts three core services:
+Unlike the systemd-based nodes, `appliance` manages services through OpenRC. The playbook enables and starts three core services:
 
 | Service | Purpose |
 |---|---|
@@ -53,29 +53,35 @@ Unlike systemd-based nodes, `appliance` manages services through OpenRC. The pla
 | `acpid` | ACPI event handling |
 | `syslog` | System logging |
 
+No additional services (e.g., `dnsmasq`, `iptables`) are enabled by default in the playbook—they are installed but require manual or future playbook activation.
+
 ---
 
 ## Deployment & Wiring
 
 ### Ansible Playbook
 
-The node is provisioned via `appliance.yml`, which targets `hosts: appliance` with `become: true`. The playbook executes in sequence:
+The node is provisioned via the `appliance.yml` playbook, which targets `hosts: appliance` with `become: true` for root-level access. The playbook executes in a linear sequence:
 
 1. **Package installation** — `community.general.apk` installs all baseline packages with cache update.
-2. **Sudoers hardening** — `lineinfile` and `copy` modules configure sudo access.
-3. **Service enablement** — `ansible.builtin.service` loops over `sshd`, `acpid`, `syslog`.
+2. **Sudoers hardening** — Ensures `/etc/sudoers.d` inclusion and deploys the `wheel` sudoers file.
+3. **Service activation** — Enables and starts `sshd`, `acpid`, and `syslog` via `ansible.builtin.service` (OpenRC-compatible).
 
 ### Service Bringup
 
-Per the Service Bringup SOP, `appliance` is listed as a valid node selection for new service deployments. The standard procedure applies: select the node, prepare a directory under `/opt/<service>`, and deploy. However, because `appliance` runs OpenRC rather than `systemd`, any new service unit files must use OpenRC init scripts (placed in `/etc/init.d/` and managed via `rc-service` / `rc-update`) rather than the `systemd` unit files used on other cluster nodes.
+Per the homelab Service Bringup SOP, `appliance` is a valid node selection for new services. The standard procedure applies:
 
-### Port & Network Considerations
+1. Select `appliance` based on resource requirements.
+2. Create a service directory (e.g., `/opt/<service>`).
+3. Deploy service files and configure [OpenRC](/glossary#openrc) init scripts (not systemd units, as on other nodes).
 
-No services are currently registered with defined ports in the node profile. When `dnsmasq` is activated, it will bind to standard ports **53** (DNS) and **67/68** (DHCP). The `iptables` package provides packet filtering but requires explicit rule configuration—no firewall rules are currently codified in the playbook.
+### Ports & Network
 
-### Drift & State
+No service ports are currently registered in the node's profile. The `dnsmasq` service, when activated, will bind to standard DNS ports (53/UDP, 53/TCP). Port availability should be verified before enabling any new service per the SOP pre-flight checklist.
 
-The node's status is `active` across defined, detected, and future states with **zero drift**. No models are loaded. The future `seaweedfs-volume` role is planned but not yet implemented.
+### Future Plans
+
+The node has a planned future role as a `seaweedfs-volume` node, which will add distributed storage capabilities. No services, ports, or units are defined for this role yet.
 
 ---
 
@@ -83,19 +89,21 @@ The node's status is `active` across defined, detected, and future states with *
 
 | Term | Definition |
 |---|---|
-| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` is the daemon that listens for ACPI events (e.g., power button presses). |
-| **Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal-footprint appliances. |
-| **Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems over SSH. |
+| **ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. `acpid` is the daemon that listens for ACPI events. |
 | **APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. |
-| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. `dnsmasq` can serve this role. |
-| **DNS** | Domain Name System — translates domain names (e.g., `wiki.home`) into IP addresses. `dnsmasq` provides lightweight DNS forwarding and resolution. |
-| **Drift** | A divergence between the *defined* (intended) configuration and the *detected* (actual) state of a node. Zero drift means the node matches its declared profile exactly. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name of a host, including the domain suffix (e.g., `appliance.homelab.local`). |
-| **Init system** | The first process started at boot that manages all other processes. This cluster uses `systemd` on most nodes but `OpenRC` on `appliance`. |
-| **OpenRC** | A dependency-based init system used by Alpine Linux and Gentoo. Services are managed with `rc-service` and `rc-update` instead of `systemctl`. |
-| **SeaweedFS** | A distributed file system designed for handling large amounts of small files. The `seaweedfs-volume` future role would make this node a storage volume server. |
-| **Syslog** | The system logging facility. On Alpine, the `syslog` service collects and stores log messages from the OS and applications. |
-| **Sudoers** | The configuration file(s) that define which users can run commands as superuser (root). Managed via `/etc/sudoers` and `/etc/sudoers.d/`. |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
+| **DNS** | Domain Name System — translates domain names (e.g., `example.com`) to IP addresses. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name for a host, including the top-level domain. |
+| **IaC** | Infrastructure as Code — managing infrastructure through machine-readable definition files rather than manual processes. |
+| **IP** | Internet Protocol — the core protocol for network communication; IP addresses uniquely identify devices. |
+| **iptables** | A user-space utility for configuring Linux kernel packet filtering rules (firewall). |
+| **OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions, as opposed to `systemd`. |
+| **SOP** | Standard Operating Procedure — a documented, repeatable process for completing a task. |
+| **SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. |
+| **sudo** | "Superuser Do" — allows permitted users to execute commands as another user (typically root). |
+| **systemd** | The dominant init system and service manager on most modern Linux distributions; not used on this node. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word (e.g., DNS, SSH). |
+| **dnsmasq** | A lightweight, combined DNS forwarder and DHCP server, commonly used in small networks and homelabs. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 05:07 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 12:16 AM EST.*
