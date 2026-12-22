@@ -35,7 +35,7 @@ ansible-playbook playbooks/sync-network-truth.yml
 
 ### Caddy & Reverse Proxy
 
-`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` remains idempotent. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` (not `Restarting`).
+`deploy-cloudflare-https.yml` is the **sole owner** of `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml` on `pihole`. Preserve `# BEGIN/END ANSIBLE MANAGED KANBAN ROUTE` markers so `deploy-ee-kanban.yml` remains idempotent. Always trigger `docker restart caddy` after Caddyfile edits and verify `docker ps` shows `Up` plus `HTTP/2 200`.
 
 ### EE-Kanban Dual-Instance CI/CD
 
@@ -47,68 +47,65 @@ ansible-playbook playbooks/sync-network-truth.yml
 Deploy commands from `~/homelab-iac`:
 
 ```bash
+# Prod
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=prod
+# Dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev
+# Specific PR branch to Dev
 ansible-playbook -i inventory.ini deploy-ee-kanban.yml -e target_env=dev -e git_branch=fix/<branch>
 ```
 
 Persistence: OpenRC scripts, `/opt/ee-kanban-runner*`, and `/etc/sudoers.d/ee-kanban-dev` are committed into `infra-pi-01.apkovl.tar.gz` on `pihole.home`.
 
+### Scout & Surgeon Pipeline Stages
+
+| Stage | Node | Role |
+|---|---|---|
+| 1 — Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
+| 2 — Scout | `z170n` (`192.168.1.103:8080`) | Target slices |
+| 3 — Surgeon | `agx-orin` (`192.168.1.128:8080`) | Edit hunks |
+| 4 — Verify | `ai-master` → `orin-nano` | Syntax check |
+| 5 — Approve | Web UI | Human gate |
+
 ## Deployment & Wiring
 
 ### Service Bringup SOP
 
-1. **Select Node** from inventory based on service requirements (CPU, [RAM](/glossary#ram), [GPU](/glossary#gpu)).
+1. **Select Node** from inventory based on service requirements (CPU, RAM, [GPU](/glossary#gpu)).
 2. **Prepare Directory** on the target node (e.g., `/opt/<service>`).
-3. **Deploy** via Ansible playbook (`~/homelab-iac/playbooks/<service>.yml`).
-4. **Start & Enable** using the appropriate init system ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
-5. **Verify** service status, logs, and health check.
+3. **Deploy via Ansible** using `~/homelab-iac/playbooks/<service>.yml`.
+4. **Start Service** using the appropriate [init system](/glossary#init-system) ([systemd](/glossary#systemd) or [OpenRC](/glossary#openrc)).
+5. **Verify** — health check, review logs, confirm port binding.
 
-Post-deployment: commit to `homelab-iac`, update wiki, and reindex Qdrant RAG via `wiki_manage` with `action="reindex"`.
+Post-deployment: commit to `homelab-iac`, update wiki, and reindex with `wiki_manage` (`action="reindex"`).
 
 ### OtterWiki Migration
 
 ```bash
-# Stop source container
+# 1. Stop container on source
 docker-compose -f /opt/otterwiki/docker-compose.yml down
-# Sync data preserving UIDs
+# 2. Sync data
 rsync -aHAX --numeric-ids /opt/otterwiki/app-data/ user@target:/opt/otterwiki/app-data/
-# Dry-run updated playbook
+# 3. Update hosts in otterwiki.yml and pihole.yml, then dry-run
 ansible-playbook -i ~/homelab-iac/inventory.ini ~/homelab-iac/playbooks/otterwiki.yml --check --diff
 ```
 
-Update `hosts:` in `otterwiki.yml` and the upstream IP in `pihole.yml` to the new target.
+### Common Gotchas
 
-### Scout & Surgeon Pipeline
+- **Diskless Alpine OpenRC**: `HOME` unset breaks SSH background processes. Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `StrictHostKeyChecking` explicitly.
+- **`scp -r` on `.git/objects`**: Read-only `0444` files cause failures. Stream via `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>`.
+- **Caddy `{uri}` in Ansible `-a`**: Jinja2 template syntax errors. Use `ansible -m script` or `blockinfile` instead.
+- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format. Strip `[`/`]`, split on `,`, write back as JSON array.
+- **`pkill -f` self-termination**: Remote command string matches itself. Filter by PID (`int(p) != os.getpid()`) and launch with `start_new_session=True`.
 
-| Stage | Node | Role |
-|---|---|---|
-| Map | `orin-nano` (`192.168.1.116:8003`) | AST/contract map |
-| Scout | `z170n` (`192.168.1.103:8080`) | Identify target slices |
-| Surgeon | `agx-orin` (`192.168.1.128:8080`) | Generate edits |
-| Verify | `ai-master` → `orin-nano` | Syntax & contract check |
-| Approve | Web UI | Human gate before apply |
+### Networking Invariants
 
-### Key Gotchas
-
-- **Diskless Alpine OpenRC**: Store deploy keys on persistent mount (`/mnt/telemetry-data/kanban/.ssh/`) and pass `-o StrictHostKeyChecking=no` since `HOME` is unset.
-- **`scp -r` on `.git/` dirs**: Use `tar --exclude=.git -cf - -C <src> . | ssh ... tar -xf - -C <dst>` to avoid read-only `.git/objects` failures.
-- **Caddy `{uri}` in Ansible `-a`**: Use `ansible -m script` or `blockinfile` instead of inline shell strings containing `{uri}`.
-- **Pi-hole v6 `dns.hosts`**: Output is unquoted bracketed format; strip `[`/`]`, split on `,`, write back as JSON array.
-- **`pkill -f` self-termination**: Pass a Python snippet via `stdin` that filters `int(p) != os.getpid()` and uses `start_new_session=True`.
+Keep Caddy on `network_mode: host` (Pi-hole web UI on `:8080`/`:8443`, `dns.listeningMode = ALL`) so Tailscale subnet clients route directly without Docker `userland-proxy` stalls. Ensure `pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **AST** | Abstract Syntax Tree — structured representation of source code used for programmatic analysis and editing |
-| **CI/CD** | Continuous Integration / Continuous Deployment — automated build, test, and deploy pipelines |
-| **CICD** | Same as CI/CD |
-| **DNS** | Domain Name System — translates domain names to IP addresses |
-| **FTL** | Pi-hole's Fast Telemetry engine (the core daemon) |
-| **IaC** | Infrastructure as Code — managing infrastructure via declarative, version-controlled files |
-| **NIC** | Network Interface Card — physical or virtual network adapter |
-| **
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-21 05:16 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 01:18 AM EST.*
