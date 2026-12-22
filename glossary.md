@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 03:08 PM EST
+> **Auto-Compiled by Raphael** · 104 Terms · Updated: 2026-12-22 03:10 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 | <a id="api"></a>**API** | Application Programming Interface — HTTP endpoints for programmatic access | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="api-glossary-api"></a>**[API](/glossary#api)** | Application Programming Interface; a defined way for software components to communicate. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay — tarball preserving OS customizations across boots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of code structure, used by the mapper to understand repository contents | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="ast"></a>**AST** | Abstract Syntax Tree — a tree representation of code structure, used by the mapper to understand repository contents | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="atomic-dev"></a>**Atomic Dev** | Decomposition of tasks into small, individually testable units | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="autossh"></a>**autossh** | Utility that maintains a persistent SSH tunnel, automatically reconnecting if the connection drops. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="bare-metal"></a>**Bare-metal** | Running directly on physical hardware without a hypervisor or virtualization layer. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
