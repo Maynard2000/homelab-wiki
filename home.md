@@ -1,6 +1,6 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-22 09:09 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `44/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-22 09:12 AM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `45/2`
 
 ## Homelab Knowledge Index
 
@@ -16,7 +16,7 @@
 | Capability Gate, Context Budget & Tool Registry | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) | 2026-12-22 09:05 AM EST |
 | Project: homelab-telemetry | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) | 2026-12-22 09:07 AM EST |
 | Compute Node: agx-orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) | 2026-12-22 09:09 AM EST |
-| Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-22 08:34 AM EST |
+| Compute Node: maynard-Z170N-Gaming-5 | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) | 2026-12-22 09:12 AM EST |
 | Compute Node: orin-nano | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) | 2026-12-22 08:37 AM EST |
 | Compute Node: ai-master | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) | 2026-12-22 08:39 AM EST |
 | Compute Node: pihole | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) | 2026-12-22 08:41 AM EST |
