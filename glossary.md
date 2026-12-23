@@ -1,13 +1,13 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 123 Terms · Updated: 2026-12-22 10:28 PM EST
+> **Auto-Compiled by Raphael** · 122 Terms · Updated: 2026-12-22 10:56 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | The 64-bit ARM processor architecture used by Jetson boards (not x86 like typical PCs). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event reporting. `acpid` is the daemon that listens for ACPI events (e.g., power button press). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution based on musl libc and BusyBox. Commonly used in containers and minimal deployments. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines using YAML-based playbooks. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="ansible"></a>**Ansible** | An open-source automation tool for configuring and managing remote machines using YAML-based playbooks. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible-callback-plugin"></a>**Ansible callback plugin** | A plugin that hooks into Ansible's execution lifecycle to emit events or metrics automatically | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="api"></a>**API** | Application Programming Interface — HTTP endpoints for programmatic control | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` on Debian or `dnf` on Fedora. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -18,8 +18,8 @@
 | <a id="bare-metal-inference"></a>**bare-metal-inference** | Running model inference directly on hardware without containerization or virtualization overhead. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="bios"></a>**BIOS** | Basic Input/Output System—firmware that initializes hardware before the OS boots. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="caddy"></a>**Caddy** | A web server that acts as a reverse proxy, routing incoming HTTP requests to the correct backend service based on the hostname. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="chroot"></a>**chroot** | Change Root — temporarily altering the apparent root directory for a process, used here to write to the overlay's persistent layer. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="chroot"></a>**chroot** | Change Root — temporarily changing the apparent root directory for a process, used here to write to the read-only base image. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**code-scout** | A planned future role for automated code review or scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control plane** | The management layer responsible for orchestrating, monitoring, and directing other systems — as opposed to doing the actual work. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="core-grounding-tools"></a>**Core grounding tools** | A fixed set of tools (`read_inventory`, `rag_search`, etc.) always included in matched tools to ensure the model can access live data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -45,7 +45,7 @@
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `ai-master.homelab.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="frser-sqlite-datasource"></a>**frser-sqlite-datasource** | A Grafana plugin enabling direct SQL queries against SQLite databases without an intermediary API | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that processes inputs through defined states and transitions. Here, it governs each chat turn's lifecycle. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="fstab"></a>**fstab** | Filesystem Table — `/etc/fstab` lists devices and mount points for automatic mounting at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="fstab"></a>**fstab** | Filesystem Table (`/etc/fstab`) — lists devices and mount points the OS should mount at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Forked The Lighttpd — the core DNS engine inside Pi-hole that handles query filtering, caching, and forwarding. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="future"></a>**Future** | Planned roles or services excluded from drift calculations — a roadmap marker, not a current requirement. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="gguf"></a>**GGUF** | A file format for storing quantized large language models, designed for the llama.cpp ecosystem. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -56,7 +56,7 @@
 | <a id="ina3221"></a>**INA3221** | Texas Instruments power monitor chip measuring voltage/current on I²C | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="init"></a>**Init** | The init system managing a node's boot process and service lifecycle (e.g., systemd, OpenRC). | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="init-system"></a>**Init system** | The process that starts and manages services on boot (e.g., systemd, SysVinit). | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="int8"></a>**int8** | 8-bit integer precision — a quantization method that reduces model size with minimal accuracy loss. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="intent"></a>**Intent** | The classified purpose of a prompt: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools can help), or `ACTION_MISSING` (no tool exists). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="inventory"></a>**Inventory** | A structured record of all nodes, their endpoints, hardware, roles, and services in the fleet. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
@@ -93,13 +93,12 @@
 | <a id="rolling-average"></a>**Rolling average** | A statistical mean computed over a sliding time window (here, 30 seconds) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="router-url"></a>**`ROUTER_URL`** | The OpenAI-compatible API endpoint for the lightweight triage model, shared by both triage and capability gate. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard for distributed storage systems. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="samba-smbd"></a>**Samba / smbd** | Software providing SMB/CIFS file sharing on Linux; `smbd` is the daemon process. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="samba-smbd"></a>**Samba / smbd** | Software providing file and print sharing between Linux and Windows systems using the SMB protocol. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="seaweedfs"></a>**SeaweedFS** | A distributed file system optimized for storing large amounts of small files. Designed for horizontal scaling. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="sha-256"></a>**SHA-256** | A cryptographic hash function used to detect file changes between sync runs. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
-| <a id="smb"></a>**SMB** | Server Message Block — a network file-sharing protocol used by Samba. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on a Chip — all core computing components integrated onto a single circuit. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented set of step-by-step instructions for routine operations. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="ssd"></a>**SSD** | Solid-State Drive — flash-based storage with no moving parts. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ssd"></a>**SSD** | Solid-State Drive — flash-based storage with no moving parts; faster and more durable than spinning disks. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ssh"></a>**SSH** | Secure Shell — encrypted remote login protocol for administering machines over a network. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="stem-matching"></a>**Stem matching** | A fuzzy text-matching technique: truncate words to their first 5 characters and check overlap against tool descriptions. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stop-words"></a>**Stop words** | Common English words (`the`, `and`, `for`) filtered out before matching to reduce noise. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -112,8 +111,8 @@
 | <a id="tier-1-fast-tactician"></a>**tier-1-fast-tactician** | A homelab role designation for a node optimized for low-latency, quick-turnaround inference tasks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="tla"></a>**TLA** | Three-Letter Acronym — an abbreviation formed from the initial letters of each word in a term (e.g., DNS, DHCP). | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="tls"></a>**TLS** | Transport Layer Security — cryptographic protocol providing encrypted communication (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="tmpfs"></a>**tmpfs** | Temporary Filesystem — a RAM-backed filesystem; contents are lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="trim"></a>**TRIM** | A command that tells SSDs which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="tmpfs"></a>**tmpfs** | Temporary Filesystem — a RAM-backed filesystem; contents are lost on reboot or power loss. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time-To-Live — not directly used here, but relevant to cache/session expiry concepts in the harness. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — synthesizing spoken audio from text (handled by `Kokoro-82M` on `orin-nano`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here to avoid xHCI resets | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
