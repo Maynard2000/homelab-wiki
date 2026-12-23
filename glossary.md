@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-23 03:41 PM EST
+> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-23 03:43 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
