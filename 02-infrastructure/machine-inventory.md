@@ -32,17 +32,17 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 
 | Hostname | CPU | RAM / Storage | GPU |
 |:---|:---|:---|:---|
-| `ai-master` | i5-8500T 6C/6T @ 2.1 GHz | 16 GB DDR4 / 256 GB NVMe | Intel UHD 630 (iGPU) |
-| `orin-nano` | Cortex-A78AE 8C @ 1.98 GHz | 8 GB (onboard) / 466 GB NVMe | Orin nvgpu |
-| `agx-orin` | Cortex-A78AE 12C @ 2.2 GHz | 32 GB (onboard) / 119 GB NVMe | Orin nvgpu |
-| `maynard-Z170N` | i7-6700K 4C/8T @ 4.0 GHz | 16 GB DDR4 / 2 TB NVMe + 3×1.8 TB HDD | GTX 1080 Ti 11 GB |
-| `pihole` | Cortex-A72 4C @ 1.5 GHz | 4 GB (Pi 4) / 30 GB eMMC | — |
-| `infra-pi-01` | Cortex-A72 4C @ 1.5 GHz | 4 GB (Pi 4) | — |
-| `appliance` | Cortex-A72 4C @ 1.5 GHz | 4 GB (Pi 4) | — |
-| `sandbox` | Cortex-A72 4C @ 1.8 GHz | 4 GB (Pi 4) / 7.4 GB eMMC | — |
-| `worker-01` | Cortex-A72 4C @ 1.5 GHz | 4 GB (Pi 4) | — |
+| `ai-master` | i5-8500T 6C/6T @ 2.1 GHz | 16 GB DDR4 / 238 GB NVMe | Intel UHD 630 (iGPU) |
+| `orin-nano` | Cortex-A78AE 8C @ 1.98 GHz | 465 GB NVMe | Orin nvgpu |
+| `maynard-Z170N` | i7-6700K 4C/8T @ 4.0 GHz | 16 GB DDR4 / 3.6 TB HDD + 1.8 TB NVMe | GTX 1080 Ti 11 GB |
+| `agx-orin` | Cortex-A78AE 12C @ 2.2 GHz | 59 GB eMMC + 119 GB NVMe | Orin nvgpu |
+| `pihole` | Cortex-A72 4C @ 1.5 GHz | 30 GB eMMC | — |
+| `appliance` | 4C @ 1.5 GHz (Pi 4B) | — | — |
+| `infra-pi-01` | 4C @ 1.5 GHz (Pi 4B) | — | — |
+| `sandbox` | Cortex-A72 4C @ 1.8 GHz | 7.4 GB eMMC | — |
+| `worker-01` | 4C @ 1.5 GHz (Pi 4B) | — | — |
 
-### Services & Ports (Defined)
+### Services & Ports (from `profile_infra.yaml`)
 
 | Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
@@ -51,38 +51,35 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
 | `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
 
-### Drift Status
+Loaded models: `agx-orin` runs `Qwen4-35B-A3B-UD-IQ4_XS` (GGUF split); `maynard-Z170N` runs `qwen2.5-coder-7b`.
 
-All registered nodes currently report **drift: none** — defined roles and detected services are in alignment. Loaded models:
+### Inventory Groups (`inventory.ini`)
 
-- `agx-orin` → `Qwen4-35B-A3B-UD-IQ4_XS` (GGUF, 2-part)
-- `maynard-Z170N` → `qwen2.5-coder-7b`
-
-## Deployment & Wiring
-
-### Ansible Inventory Groups
-
-`inventory.ini` organizes hosts into five groups:
-
-| Group | Hosts | Notes |
+| Group | Members | Notes |
 |:---|:---|:---|
 | `[control]` | `ai-master` | `ansible_connection=local` |
 | `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
 | `[appliances]` | `appliance`, `sandbox` | Isolated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated nodes; `wol=true` on z170n & thinkpad |
-| `[workers]` | `worker-01` | General-purpose worker |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated nodes; `wol=true` on `z170n` and `thinkpad-p53` |
+| `[workers]` | `worker-01` | General worker |
 
-All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN is enabled for `z170n` and `thinkpad-p53`.
+All hosts use `ansible_user=maynard` with a shared SSH private key and `StrictHostKeyChecking` disabled for automation.
+
+## Deployment & Wiring
 
 ### Discovery & Probing Pipeline
 
-1. **`discover_nodes`** — Populates `inventory.json` with live addresses and specs.
-2. **`hardware_inventory.py`** — SSHes into each node, runs `lscpu`, `lsblk`, `ip addr`, `lspci`, `dmidecode`, and writes per-host YAML (e.g., `ai-master.yaml`).
-3. **`telemetry_payload.py`** — Reads the YAML files and `inventory.json`, renders a JSON payload with `nodes[]` containing `specs`, `hw_specs`, `services`, `bars`, and `headline_metric` for the dashboard.
+1. **`discover_nodes`** — Populates `inventory.json` with live node addresses, specs, and metadata.
+2. **`hardware_inventory.py`** — Reads `inventory.json`, SSHes into each node, collects CPU/memory/storage/NIC/PCI data, and writes per-host YAML files (e.g., `ai-master.yaml`). Each file includes a `probed_utc` timestamp.
+3. **`telemetry_payload.py`** — Aggregates per-host YAML into a dashboard payload with `updated_utc`, per-node `bars`, `specs`, `hw_specs`, `services`, and a `headline_metric` string (Online / Offline / Tap Scan Nodes).
 
-### IP Address Reconciliation
+### Drift Detection
 
-IPs in `inventory.ini` (static Ansible targets) may differ from probed IPs in the YAML files (DHCP-assigned). The canonical
+`profile_infra.yaml` compares `roles.defined` vs. `roles.detected` and `services.defined` vs. `services.detected` for each node. The `status.drift` field reports `none` when they match. Future roles/services are excluded from drift calculations.
+
+### Wake-on-LAN
+
+Nodes `z170n` and `thinkpad-p53` have `wol=true` in `inventory.ini`, enabling Ansible to send magic packets to power them on before playbook execution.
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 09:24 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 10:00 PM EST.*
