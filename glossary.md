@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 07:54 PM EST
+> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 07:56 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -16,7 +16,6 @@
 | <a id="bios"></a>**BIOS** | Basic Input/Output System — the legacy firmware interface for older PCs; uses `.kpxe` boot files. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="caddy"></a>**Caddy** | A web server known for automatic HTTPS certificate management and reverse proxy capabilities. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="capability-gate"></a>**Capability Gate** | A function (`evaluate_capability_gate()`) that inspects the user's message to determine intent (reasoning vs. action) and whether tools should be offered | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="chroot"></a>**chroot** | Change root — temporarily altering the apparent root directory for a process, used here to write to the base image. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Deployment — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | A planned future role for automated code review or scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="context-size"></a>**Context size** | Maximum number of tokens (words/fragments) the model can consider at once; 65,536 allows very long documents | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -37,17 +36,18 @@
 | <a id="efi"></a>**EFI** | Extensible Firmware Interface — the modern replacement for BIOS; UEFI systems use `.efi` boot files. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="embedding"></a>**Embedding** | Numerical vector representation of text that captures semantic meaning | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="evt"></a>**EVT** | *Engineering Validation Test* — First hardware build phase to verify design feasibility and core functionality. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
+| <a id="ext4"></a>**ext4** | Fourth Extended Filesystem — the standard Linux journaling filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="fastapi"></a>**FastAPI** | Python web framework used to serve the RAG search/index API | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fastembed"></a>**FastEmbed** | Lightweight Python library for running embedding models locally | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host (e.g., `ai-master.home.local`). | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="fsm"></a>**FSM** | Finite State Machine — a model that processes inputs through defined states and transitions; here it governs each chat turn's lifecycle | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="fstab"></a>**fstab** | `/etc/fstab` — the system file that defines how disk partitions are mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="fstab"></a>**fstab** | Filesystem Table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Fast Tentative Layer — the core DNS engine inside Pi-hole that handles query filtering and forwarding. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | A model file format optimized for llama.cpp inference, supporting quantized weights. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a hardware accelerator optimized for parallel computation, commonly used for AI inference. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="init-system"></a>**Init System** | The first process started at boot that manages all other processes. Common examples: `systemd` (most Linux distros), `OpenRC` (Alpine, Gentoo). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="initramfs"></a>**initramfs** | Initial RAM filesystem — a minimal filesystem loaded into memory during early boot to mount the real root. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="intent"></a>**Intent** | The capability gate's classification: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools matched), or `ACTION_MISSING` (no tool can fulfill the request). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="inventory"></a>**Inventory** | The authoritative JSON file (`inventory.json`) containing hardware specs, IPs, and credentials for all cluster nodes. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
@@ -72,7 +72,7 @@
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="openrc"></a>**OpenRC** | A dependency-based init system used by Alpine Linux and others. Manages services via `/etc/init.d/` scripts and `rc-update`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="orchestrator"></a>**Orchestrator** | A system or role that coordinates and automates the deployment and lifecycle of services across multiple nodes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="overlayroot"></a>**overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, discarding changes at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="overlayroot"></a>**overlayroot** | A Debian/Ubuntu package that layers a writable overlay on top of a read-only root filesystem, making the system immutable. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="pvt"></a>**PVT** | *Production Validation Test* — Final phase validating the manufacturing process at scale before mass production. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest and service worker | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | *Preboot Execution Environment* — Network boot protocol allowing a machine to load an OS image over the network without a local disk. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
@@ -88,7 +88,7 @@
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, now a de facto standard for distributed object storage compatibility. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="seaweedfs"></a>**SeaweedFS** | A distributed file system designed for handling large amounts of small files. The planned `seaweedfs-volume` role would make `appliance` a storage node. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="sinkhole"></a>**Sinkhole** | A DNS technique where known ad/tracker domains are resolved to a non-routable address, effectively blocking them. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
-| <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol; Samba is the open-source implementation for file sharing on Linux. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="smb-samba"></a>**SMB / Samba** | Server Message Block protocol / Samba — the Linux implementation for file and print sharing over a network. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="soc"></a>**SoC** | System on a Chip — all computing components integrated onto a single chip | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="sop"></a>**SOP** | Standard Operating Procedure — a documented, step-by-step instructions for routine operations. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="split-dns"></a>**Split-DNS** | A configuration where internal DNS resolves hostnames to local IPs while external DNS resolves to public addresses. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -106,8 +106,8 @@
 | <a id="tla"></a>**TLA** | Three-Letter Acronym (synonym of TLP above) | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tlp"></a>**TLP** | Three-Letter Acronym — shorthand abbreviations used throughout networking and systems engineering | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="tls"></a>**TLS** | *Transport Layer Security* — Cryptographic protocol providing encrypted communication (successor to SSL). | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="tmpfs"></a>**tmpfs** | Temporary filesystem — a RAM-backed filesystem whose contents are lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="trim"></a>**TRIM** | A SATA/NVMe command that tells a SSD which data blocks are no longer in use, enabling garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="tmpfs"></a>**tmpfs** | Temporary Filesystem — a filesystem that lives in RAM; contents are lost on reboot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
+| <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. Disabled here (`nodiscard`) because USB bridges often don't support it reliably. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ttl"></a>**TTL** | Time To Live — in this context, a cache duration (3600 seconds) before Ansible re-checks package state. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio (here, via Kokoro). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="turnstate"></a>**`TurnState`** | A dataclass in `harness_fsm.py` that accumulates all state for a single chat turn (mode, node, tools run, context usage, reply) | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
