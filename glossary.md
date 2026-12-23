@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 124 Terms · Updated: 2026-12-22 08:53 PM EST
+> **Auto-Compiled by Raphael** · 121 Terms · Updated: 2026-12-22 08:56 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -21,6 +21,7 @@
 | <a id="chroot"></a>**chroot** | Change Root — temporarily changing the apparent root directory for a process, used here to write to the base image beneath the overlay. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**Code-scout** | Planned future role for automated code review and scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
+| <a id="core-grounding-tools"></a>**CORE_GROUNDING_TOOLS** | A fixed tuple of tools always injected into the matched set — inventory, file, repo, wiki, and RAG search — so the model never lacks grounding context. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="cosine-similarity"></a>**Cosine Similarity** | A distance metric measuring the angle between two vectors; values close to 1 mean high semantic similarity. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="css"></a>**CSS** | Cascading Style Sheets; drives the per-mode visual theming | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="cuda"></a>**CUDA** | Compute Unified Device Architecture — NVIDIA's parallel computing platform and API for GPU acceleration. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
@@ -43,13 +44,12 @@
 | <a id="ftl"></a>**FTL** | Fast Telemetry Layer — the core DNS engine inside Pi-hole that handles query resolution, blocking, and logging. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gguf"></a>**GGUF** | A model file format optimized for `llama.cpp` inference — quantized weights in a single (or sharded) file. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor used for parallel workloads like AI inference. `ai-master` has none. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="hot-reload"></a>**Hot-reload** | Automatically re-syncing or restarting services when watched files change. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="http"></a>**HTTP** | HyperText Transfer Protocol — the protocol used by web browsers and APIs to communicate. `raphael-web` serves on port 8090. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="hud"></a>**HUD** | Heads-Up Display; the persistent header bar showing status and controls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing and provisioning infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ina3221"></a>**INA3221** | A Texas Instruments I2C power monitor IC for measuring voltage/current on rails | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a temporary root filesystem loaded into memory during boot, used to prepare the real root filesystem or run early-stage setup. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="intent"></a>**Intent** | Classification of a prompt as `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools can help), or `ACTION_MISSING` (no tool exists). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="intent"></a>**Intent** | The capability gate's classification: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools matched), or `ACTION_MISSING` (no tool can fulfill the request). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="inventory"></a>**Inventory** | The structured record (`inventory.json`) of all nodes, their addresses, hardware specs, and runtime variables. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — disk throughput metric | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="iptables"></a>**IPTables** | A user-space utility for configuring the Linux kernel packet filtering ruleset (firewall). | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -65,13 +65,12 @@
 | <a id="moe"></a>**MoE** | Mixture of Experts — an architecture where only a subset of model parameters activate per token, giving large capacity with lower compute cost. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="msata-ssd"></a>**mSATA SSD** | A compact SATA-form-factor solid-state drive used for persistent storage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures how many data transfers a memory module performs per second. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
-| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set of tool names that modify cluster state (as opposed to read-only tools). | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="mutating-tools"></a>**MUTATING_TOOLS** | A set defined in `harness_policy` marking tools that change state (write, delete, deploy) and require user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can mount and access them remotely. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="nopasswd"></a>**NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver for Jetson/embedded platforms. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="nvpmodel"></a>**nvpmodel** | NVIDIA's power-mode management tool on Jetson devices; mode 0 = MAXN (maximum performance). | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="openai-compatible"></a>**OpenAI-compatible** | An API endpoint that mimics the OpenAI `/chat/completions` interface, allowing drop-in use with any OpenAI client. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="openrc"></a>**OpenRC** | A dependency-based init system used by Alpine Linux and other lightweight distributions. An alternative to `systemd`. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="overlayroot"></a>**overlayroot** | A Debian/Ubuntu package that layers a writable overlay on a read-only root filesystem, making the system immutable. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="payload"></a>**Payload** | In Qdrant, the metadata stored alongside a vector — here it includes source, path, chunk index, and raw text. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -84,7 +83,7 @@
 | <a id="qdrant"></a>**Qdrant** | An open-source vector database optimized for storing and searching high-dimensional embeddings. | [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="rag"></a>**RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, improving factual accuracy. | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`01-architecture/overview`](/01-architecture/overview), [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="ram"></a>**RAM** | Random Access Memory — volatile memory. A diskless node runs entirely from RAM; all data is lost on reboot. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="registry"></a>**REGISTRY** | A Python dict mapping tool names to metadata (description, etc.) used for matching. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
+| <a id="registry"></a>**REGISTRY** | The Python dict (in `tools/`) listing every tool lab-runner can invoke, with descriptions. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="rest-api"></a>**REST API** | Representational State Transfer API — a stateless HTTP interface for CRUD operations | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="s3"></a>**S3** | Simple Storage Service — Amazon's object storage API, widely adopted as a standard. SeaweedFS provides an S3-compatible layer. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="seaweedfs"></a>**SeaweedFS** | An open-source distributed object storage system designed for billions of files, offering S3-compatible APIs with horizontal scalability. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
@@ -101,8 +100,6 @@
 | <a id="ssh"></a>**SSH** | Secure Shell — a protocol for encrypted remote terminal access to a machine. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="ssh-sshd"></a>**SSH / SSHD** | Secure Shell — a protocol for secure remote login. `sshd` is the server daemon that accepts incoming SSH connections. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="staging-approval"></a>**Staging/Approval** | The safety mechanism requiring explicit confirmation before mutating tools execute | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
-| <a id="stem"></a>**Stem** | A truncated word form (first 5 chars) used for fuzzy matching in tool selection. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="stop-words"></a>**Stop words** | Common English words (`the`, `and`, `for`) excluded from matching to reduce noise. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="stt"></a>**STT** | Speech-to-Text—converting spoken audio into written text (handled by `faster-whisper`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="stt-tts"></a>**STT / TTS** | Speech-to-Text / Text-to-Speech — audio transcription and synthesis services. | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="sudoers"></a>**Sudoers** | The configuration file (`/etc/sudoers`) that defines which users may run which commands as superuser. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
