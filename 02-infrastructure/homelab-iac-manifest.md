@@ -28,74 +28,67 @@ The inventory is organized into Ansible groups mapping to node roles. Live addre
 | Sensory & RAG Hub | `orin-nano` (`192.168.1.41`) | STT `:8001`, TTS `:8880`, Qdrant `:6333` |
 | Tier-1 Fast Tactician | `z170n` (`192.168.1.40`) | `llama-server` `:8080` (14B Coder) |
 | Tier-2 Deep Strategist | `agx-orin` (`192.168.1.42`) | `llama-server` `:8080` (32B), Vision `:8082` |
-| Edge / DNS / Gateway | `pihole` (`192.168.1.2`) | Pi-hole, Caddy, Tailscale, PXE/TFTP |
+| Edge / DNS / PXE | `pihole` (`192.168.1.2`) | Pi-hole FTL, Caddy, Tailscale, TFTP |
 | CI / Staging Sandbox | `sandbox` (`192.168.1.22`) | `--check --diff` staging target |
 | Diskless PXE Workers | `appliance` (`192.168.1.21`) | Disposable Alpine Linux workers |
-| Diskless PXE Workers | `worker-01` (`192.168.1.70`) | Disposable Alpine Linux workers |
+| Diskless PXE Workers | `worker-01` (`192.168.1.70`) | Disposable PXE-booted workers |
 
 ### DNS & Reverse-Proxy Ownership
 
-`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **sole owners** of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add DNS host tasks to service playbooks like `pihole.yml` (`DIR-007`).
+[DNS](/glossary#dns) and [DHCP](/glossary#dhcp) are managed through a **strict single-owner pipeline**:
 
-Caddy configuration lives at `pihole:/opt/infra` and is owned exclusively by `deploy-cloudflare-https.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers so downstream playbooks (e.g., `deploy-ee-kanban.yml`) remain idempotent.
+- `inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`.
+- **Never** add `pihole-FTL --config dns.hosts` tasks to service playbooks like `pihole.yml`.
+- To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run `sync-network-truth.yml`.
+
+Caddy configuration is owned exclusively by `deploy-cloudflare-https.yml`, which manages `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers so downstream playbooks (e.g., `deploy-ee-kanban.yml`) remain idempotent.
 
 ### Tailscale & Remote Access
 
-`pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`. External clients connect through **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy without traversing the internet. Caddy runs in `network_mode: host` to avoid Docker `userland-proxy` stalls.
+- `pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
+- Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls.
+- External clients connect via **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy.
 
-### Platform-Specific Init Systems
+### Cluster Health Monitoring
 
-| Node | OS / Init | Package Mgr |
-|:--|:--|:--|
-| `appliance` | Alpine Linux / OpenRC | `apk` (no `systemd`) |
-| `sandbox-pi` | ARM64 Linux / systemd | `apt` |
-| `pihole` | Debian / systemd | `apt` |
-
-Always verify `ansible_connection` is `ssh` (never `local`) before running playbooks against remote nodes.
+The `cluster_health.py` tool in `lab-runner/tools/` runs concurrent health checks across all nodes (8-thread pool). It reads `inventory.json`, pings each node, and raises a push notification if `pihole`'s Tailscale subnet route drops or `tailscaled` becomes unhealthy.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Key Playbooks & Scripts
+### Key Playbooks
 
-| Playbook / Script | Target | Purpose |
+| Playbook | Target | Purpose |
 |:--|:--|:--|
-| `pihole.yml` | `pihole` | DNS, DHCP, PXE, autossh tunnels |
-| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP from inventory |
-| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile + Docker Compose |
-| `alpine-mba-desktop.yml` | `alpine-mba` | Desktop provisioning |
-| `render_network_truth.py` | local | Generate DNS truth from inventory |
+| `pihole.yml` | `pihole` | Pi-hole FTL, DHCP reservations, PXE/TFTP, autossh tunnels |
+| `sync-network-truth.yml` | `pihole` | Render and push DNS/DHCP/hosts from inventory |
+| `deploy-cloudflare-https.yml` | `pihole` | Caddyfile, Docker Compose, Cloudflare tunnel |
+| `alpine-mba-desktop.yml` | `alpine-mba` | Alpine Linux desktop provisioning |
 
-### Port Map
+### Pi-hole Playbook Highlights
 
-| Service | Port | Node |
-|:--|:--|:--|
-| Raphael Web UI | `:8090` | `ai-master` |
-| STT (faster-whisper) | `:8001` | `orin-nano` |
-| RAG API | `:8002` | `orin-nano` |
-| Qdrant Vector DB | `:6333` | `orin-nano` |
-| TTS (Kokoro-82M) | `:8880` | `orin-nano` |
-| LLM Inference | `:8080` | `z170n`, `agx-orin` |
-| Vision (on-demand) | `:8082` | `agx-orin` |
-| Pi-hole Web UI | `:8080`/`:8443` | `pihole` |
-| Caddy Reverse Proxy | `:80`/`:443` | `pihole` |
+`pihole.yml` configures:
 
-### Cluster Health Monitoring
+- **Static DHCP reservations** for all 10 nodes via `pihole-FTL --config dhcp.hosts`.
+- **Upstream DNS** set to Cloudflare (`1.1.1.1`, `1.0.0.1`).
+- **PXE/TFTP** via `dnsmasq.d` drop-in (`02-pxe.conf`) with `dhcp-boot` for BIOS and EFI x86_64 clients, serving `netboot.xyz` images from `/opt/infra/pxe`.
+- **Autossh tunnels** (e.g., `raphael-tunnel` forwarding `:8090` to `ai-master`).
+- **Pi-hole v6** enables `/etc/dnsmasq.d` loading via `misc.etc_dnsmasq_d true`.
 
-`lab-runner/tools/cluster_health.py` runs concurrent health checks (8-thread pool) across all nodes listed in `inventory.json`. If `pihole` Tailscale is unhealthy or the `192.168.1.0/24` subnet route is dropped, it fires a push notification alert.
+### Init System Differences
 
-### Storage & State Rules
+Not all nodes run `systemd`. The `appliance-pi` (`192.168.1.167`) runs **Alpine Linux with OpenRC** (no `systemd`, busybox userland). Use `community.general.apk` for packages and `ansible.builtin.service` for service management on these nodes. Always verify `ansible_connection` is SSH (never `local`) before running playbooks against sandbox targets.
 
-- **Stateful databases** (PostgreSQL for Immich, SQLite metadata) reside on dedicated persistent volumes—never inside disposable OS roots (`DIR-001`).
-- **Bulk media & objects** target the active bulk-storage/S3 role (SeaweedFS once active) (`DIR-002`).
+### Storage & Drift Rules
+
+- **Stateful databases** (PostgreSQL for Immich, SQLite metadata) reside on dedicated persistent storage volumes—never inside disposable OS roots (`DIR-001`).
+- **Bulk media & objects** target the SeaweedFS S3 role once active (`PRJ-002`, `DIR-002`).
 - **Worker nodes** boot via PXE/IaC and are fully disposable (`DIR-003`).
 
 ---
 
-## Learning Corner: Acronyms (TLAs) & Key Concepts
-
-| Term
+## Learning Corner: Acron
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-23 03:41 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-23 03:48 PM EST.*
