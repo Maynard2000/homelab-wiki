@@ -25,22 +25,22 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **DNS / Ad-Block** | `pihole` (`192.168.1.2`) | Pi-hole DNS sinkhole |
 | **Infra Pi** | `infra-pi-01` (`192.168.1.110`) | Infrastructure services |
 | **Appliance** | `appliance` (`192.168.1.167`) | Dedicated appliance workload |
-| **Sandbox** | `sandbox` (`192.168.1.99`) | Isolated testing environment |
+| **Sandbox** | `sandbox` (`192.168.1.99`) | Experimentation & testing |
 | **Worker** | `worker-01` (`192.168.1.196`) | General-purpose cluster worker |
 
 ### Hardware Specs (Probed)
 
-| Hostname | CPU | RAM / Storage | GPU |
-|:---|:---|:---|:---|
-| `ai-master` | i5-8500T 6C/6T @ 2.1 GHz | 16 GB DDR4 / 238 GB NVMe | Intel UHD 630 (iGPU) |
-| `orin-nano` | Cortex-A78AE 8C @ 1.98 GHz | 465 GB NVMe | Orin nvgpu |
-| `maynard-Z170N` | i7-6700K 4C/8T @ 4.0 GHz | 16 GB DDR4 / 3.6 TB HDD + 1.8 TB NVMe | GTX 1080 Ti 11 GB |
-| `agx-orin` | Cortex-A78AE 12C @ 2.2 GHz | 59 GB eMMC + 119 GB NVMe | Orin nvgpu |
-| `pihole` | Cortex-A72 4C @ 1.5 GHz | 30 GB eMMC | — |
-| `appliance` | 4C @ 1.5 GHz (Pi 4B) | — | — |
-| `infra-pi-01` | 4C @ 1.5 GHz (Pi 4B) | — | — |
-| `sandbox` | Cortex-A72 4C @ 1.8 GHz | 7.4 GB eMMC | — |
-| `worker-01` | 4C @ 1.5 GHz (Pi 4B) | — | — |
+| Hostname | CPU | RAM | GPU; Storage |
+| :--- | :--- | :--- | :--- |
+| `ai-master` | i5-8500T 6c/6t | 16 GB DDR4 | UHD 630 (iGPU); 238 GB NVMe |
+| `orin-nano` | Cortex-A78AE 8c | — | Orin nvgpu; 466 GB NVMe |
+| `maynard-Z170N` | i7-6700K 4c/8t | 16 GB DDR4 | GTX 1080 Ti 11 GB; 2 TB NVMe + 3×1.8 TB HDD |
+| `agx-orin` | Cortex-A78AE 12c | — | Orin nvgpu; 119 GB NVMe + 59 GB eMMC |
+| `pihole` | Cortex-A72 4c | — | —; 30 GB eMMC |
+| `infra-pi-01` | 4c @ 1.5 GHz | — | —; — |
+| `appliance` | 4c @ 1.5 GHz | — | —; — |
+| `sandbox` | Cortex-A72 4c | — | —; 7.4 GB eMMC |
+| `worker-01` | 4c @ 1.5 GHz | — | —; — |
 
 ### Services & Ports (from `profile_infra.yaml`)
 
@@ -51,35 +51,41 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
 | `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
 
-Loaded models: `agx-orin` runs `Qwen4-35B-A3B-UD-IQ4_XS` (GGUF split); `maynard-Z170N` runs `qwen2.5-coder-7b`.
-
-### Inventory Groups (`inventory.ini`)
+### Ansible Groups (`inventory.ini`)
 
 | Group | Members | Notes |
 |:---|:---|:---|
 | `[control]` | `ai-master` | `ansible_connection=local` |
-| `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
-| `[appliances]` | `appliance`, `sandbox` | Isolated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/accelerated nodes; `wol=true` on `z170n` and `thinkpad-p53` |
-| `[workers]` | `worker-01` | General worker |
-
-All hosts use `ansible_user=maynard` with a shared SSH private key and `StrictHostKeyChecking` disabled for automation.
+| `[infra]` | `pihole`, `infra-pi-01` | DNS & infra services |
+| `[appliances]` | `appliance`, `sandbox`, `alpine-mba` | Edge/experiment nodes |
+| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU & AI workloads |
+| `[workers]` | `worker-01` | General-purpose workers |
 
 ## Deployment & Wiring
 
 ### Discovery & Probing Pipeline
 
-1. **`discover_nodes`** — Populates `inventory.json` with live node addresses, specs, and metadata.
-2. **`hardware_inventory.py`** — Reads `inventory.json`, SSHes into each node, collects CPU/memory/storage/NIC/PCI data, and writes per-host YAML files (e.g., `ai-master.yaml`). Each file includes a `probed_utc` timestamp.
-3. **`telemetry_payload.py`** — Aggregates per-host YAML into a dashboard payload with `updated_utc`, per-node `bars`, `specs`, `hw_specs`, `services`, and a `headline_metric` string (Online / Offline / Tap Scan Nodes).
+1. **`discover_nodes`** — Scans the network (via MAC addresses listed in `inventory.ini`) and writes `inventory.json`.
+2. **`hardware_inventory.py`** — Reads `inventory.json`, SSHes into each node, collects CPU/memory/storage/NIC/PCI data, and writes per-host YAML files (e.g., `agx-orin.yaml`). Each file includes a `probed_utc` timestamp.
+3. **`telemetry_payload.py`** — Aggregates per-host YAML files into a unified JSON payload for the dashboard. Each node entry includes `role_badge`, `hardware_status`, `service_status`, `headline_metric`, `bars`, `specs`, `hw_specs`, and `services`.
 
 ### Drift Detection
 
-`profile_infra.yaml` compares `roles.defined` vs. `roles.detected` and `services.defined` vs. `services.detected` for each node. The `status.drift` field reports `none` when they match. Future roles/services are excluded from drift calculations.
+`profile_infra.yaml` compares three states per node:
 
-### Wake-on-LAN
+- **Defined** — Operator-authored intent (authoritative).
+- **Detected** — Machine-observed reality (read-only, refreshed by discovery).
+- **Future** — Planned work (excluded from drift calculations).
 
-Nodes `z170n` and `thinkpad-p53` have `wol=true` in `inventory.ini`, enabling Ansible to send magic packets to power them on before playbook execution.
+When `defined` and `detected` diverge, drift is flagged. Currently all registered nodes (`agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`) report `drift: none`.
+
+### IP Address Resolution
+
+IPs in `profile_infra.yaml` use `${INVENTORY.<hostname>.ip}` variable references that resolve from `inventory.json` at runtime. This means a single IP change in `inventory.json` propagates everywhere. The `inventory.ini` file also tracks `target_ip` and `mac` per host for Ansible connectivity and Wake-on-LAN (`wol=true` on `z170n` and `thinkpad-p53`).
+
+### SSH & Connectivity
+
+All hosts use `ansible_user=maynard` with a shared private key (`ansible_ssh
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 10:00 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-23 03:43 PM EST.*
