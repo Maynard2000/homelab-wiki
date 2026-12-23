@@ -28,63 +28,65 @@ Addresses in `profile_infra.yaml` use variable references like `${INVENTORY.agx-
 | **Sandbox** | `sandbox` (`192.168.1.99`) | Experimental / testing workloads |
 | **Worker** | `worker-01` (`192.168.1.196`) | General-purpose worker node |
 
-### Hardware Specs at a Glance
+### Hardware Specs (Probed)
 
-| Hostname | CPU | RAM | GPU / Accelerator |
+| Hostname | CPU | RAM | GPU; Storage |
+| :--- | :--- | :--- | :--- |
+| `ai-master` | i5-8500T 6C/6T | 16 GB DDR4 | UHD 630 (iGPU); 256 GB NVMe |
+| `orin-nano` | Cortex-A78AE 8C | — | Orin nvgpu; 466 GB NVMe |
+| `maynard-Z170N` | i7-6700K 4C/8T | 16 GB DDR4 | GTX 1080 Ti 11 GB; 2 TB NVMe + 3×1.8 TB HDD |
+| `agx-orin` | Cortex-A78AE 12C | — | Orin nvgpu; 119 GB NVMe + 59 GB eMMC |
+| `pihole` | Cortex-A72 4C | — | —; 30 GB eMMC |
+| `infra-pi-01` | Cortex-A72 4C | — | —; — |
+| `appliance` | Cortex-A72 4C | — | —; — |
+| `sandbox` | Cortex-A72 4C | — | —; 7.4 GB eMMC |
+| `worker-01` | Cortex-A72 4C | — | —; — |
+
+### Services & Ports
+
+| Hostname | Service | Port | Unit |
 |:---|:---|:---|:---|
-| `ai-master` | i5-8500T @ 2.1 GHz (6c) | 16 GB DDR4-3200 | Intel UHD 630 (iGPU) |
-| `maynard-Z170N-Gaming-5` | i7-6700K @ 4.0 GHz (8t) | 16 GB DDR4-2133 | GTX 1080 Ti 11 GB |
-| `orin-nano` | Cortex-A78AE (8c) | Soldered | Orin nvgpu |
-| `agx-orin` | Cortex-A78AE (12c) | Soldered | Orin nvgpu |
-| `pihole` | Cortex-A72 (4c) | Soldered | — |
-| `infra-pi-01` | Cortex-A72 (4c) | Soldered | — |
-| `appliance` | Cortex-A72 (4c) | Soldered | — |
-| `sandbox` | Cortex-A72 (4c) | Soldered | — |
-| `worker-01` | Cortex-A72 (4c) | Soldered | — |
+| `agx-orin` | `llama-server` | 8080 | `llama-server.service` |
+| `agx-orin` | `raphael-rag` | 8002 | `raphael-rag.service` |
+| `agx-orin` | `qdrant` | 6333 | `qdrant.service` |
+| `maynard-Z170N` | `llama-server` | 8080 | `llama-server.service` |
 
-### Storage Highlights
+### Drift Status
 
-- **`maynard-Z170N-Gaming-5`**: 3× 1.8 TB HDD (Hitachi), 1× 112 GB SSD (OCZ), 1× 2 TB NVMe (Samsung 970 EVO Plus).
-- **`agx-orin`**: 119 GB NVMe (Fanxiang S501) + 59 GB eMMC.
-- **`orin-nano`**: 466 GB NVMe (FLEXXON PCIe M.2).
-- **`ai-master`**: 239 GB NVMe (Lenovo 2280S).
-
-### Services & Ports (Inference Nodes)
-
-| Hostname | Service | Port | Model / Notes |
-|:---|:---|:---|:---|
-| `maynard-Z170N-Gaming-5` | `llama-server` | 8080 | qwen2.5-coder-7b |
-| `agx-orin` | `llama-server` | 8080 | Qwen4-35B-A3B-UD-IQ4_XS |
-| `agx-orin` | `qdrant` | 6333 | Vector DB |
-| `agx-orin` | `raphael-rag` | 8002 | RAG service |
-
-### Ansible Inventory Groups (`inventory.ini`)
-
-| Group | Hosts | Notes |
-|:---|:---|:---|
-| `[control]` | `ai-master` | Local connection, Ansible controller |
-| `[infra]` | `pihole`, `infra-pi-01` | DNS + infra services |
-| `[appliances]` | `appliance`, `sandbox` | Dedicated workloads |
-| `[compute]` | `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` | GPU/edge compute; WOL on `z170n` & `thinkpad-p53` |
-| `[workers]` | `worker-01` | General worker |
-
-All hosts use `ansible_user=maynard` with a shared SSH private key. Wake-on-LAN is enabled for `z170n` and `thinkpad-p53`.
+All registered nodes currently report **drift: none** — defined roles and detected roles are in alignment. `agx-orin` has future roles (`vision-inference`, `ml-offload`) excluded from drift calculations. `maynard-Z170N` has a future role (`code-scout`) also excluded.
 
 ## Deployment & Wiring
 
-### Discovery & Probing Pipeline
+### Ansible Inventory Groups
 
-1. **`discover_nodes`** — Populates `inventory.json` with live addresses and specs.
-2. **`hardware_inventory.py`** — Reads `inventory.json`, SSHes into each node, collects CPU/memory/storage/NIC/PCI data, and writes per-host YAML files (e.g., `ai-master.yaml`).
-3. **`telemetry_payload.py`** — Aggregates per-host YAML into a dashboard payload with role badges, hardware status, service status, and headline metrics.
+`inventory.ini` organizes hosts into five groups:
 
-### Drift Detection
+- **[control]** — `ai-master` (local connection, Ansible controller)
+- **[infra]** — `pihole`, `infra-pi-01`
+- **[appliances]** — `appliance`, `sandbox`
+- **[compute]** — `z170n`, `orin-nano`, `agx-orin`, `thinkpad-p53` (WoL-enabled)
+- **[workers]** — `worker-01`
 
-`profile_infra.yaml` compares **defined** roles/services against **detected** roles/services. When they diverge, drift is flagged. Currently all registered nodes report `drift: none`.
+All hosts use `ansible_user=maynard` with a shared SSH private key. `z170n` and `thinkpad-p53` have `wol=true` for Wake-on-LAN power management.
 
-### Network Topology
+### Hardware Discovery Pipeline
 
-All nodes connect via gigabit Ethernet on the `192.168.1.0/24` subnet. MAC addresses are tracked in `inventory.ini` for WOL and DHCP reservation. The Jetson nodes (`orin-nano`, `
+1. `hardware_inventory.py` reads `inventory.json` for the node list.
+2. It SSHes into each node and probes CPU (`lscpu`), memory (`dmidecode`), block devices (`lsblk`), NICs (`ip`), and PCI devices (`lspci`).
+3. Results are written as per-host YAML files (e.g., `agx-orin.yaml`, `orin-nano.yaml`) with a `probed_utc` timestamp.
+4. `telemetry_payload.py` loads these YAML files alongside `inventory.json` metadata to produce the dashboard payload with `hw_specs`, `services`, `bars`, and `headline_metric` fields.
+
+### IP Address Reconciliation
+
+`inventory.ini` and probed YAML files may show different IPs due to DHCP changes. The authoritative runtime addresses come from `inventory.json` (referenced via `${INVENTORY.*.ip}` variables in `profile_infra.yaml`). The `inventory.ini` static IPs should be updated to match after any DHCP lease change.
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term | Plain-English Definition |
+|:---|:---|
+| **Ansible** | Automation tool that SSHes into machines to configure and manage them using declarative playbooks. |
+| **DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. |
+| **Drift** | The difference between what you *defined* (intent) and what's *detected* (reality) on a node. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:10 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:47 PM EST.*
