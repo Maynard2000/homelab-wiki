@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 07:32 PM EST
+> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-22 07:34 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -65,6 +65,7 @@
 | <a id="mt-s"></a>**MT/s** | Mega Transfers per second — measures memory bandwidth; higher is faster | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="mutating"></a>**Mutating** | A flag indicating a tool will change state (write files, restart services) rather than just read data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing a machine to share directories over the network. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="nic"></a>**NIC** | Network Interface Card — the hardware port that connects a machine to the network. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) |
 | <a id="nopasswd"></a>**NOPASSWD** | A sudoers directive allowing a user to run commands as root without entering a password. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="nvgpu"></a>**nvgpu** | NVIDIA's kernel-mode GPU driver, referenced as the accelerator type. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="onnx"></a>**ONNX** | Open Neural Network Exchange — an open format for representing trained ML models that can run across multiple frameworks. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
