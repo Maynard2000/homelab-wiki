@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 116 Terms · Updated: 2026-12-23 03:25 PM EST
+> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-23 03:31 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -38,7 +38,7 @@
 | <a id="fastapi"></a>**FastAPI** | A modern Python web framework for building APIs quickly with automatic docs. | [`06-learning/how-rag-works`](/06-learning/how-rag-works), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="fastembed"></a>**FastEmbed** | A lightweight Python library for generating text embeddings locally without heavy dependencies. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="fqdn"></a>**FQDN** | Fully Qualified Domain Name — the complete domain name of a host (e.g., `worker-01.lab.local`), as opposed to a short hostname. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
-| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that processes inputs through defined states and transitions. Here, it governs each chat turn's lifecycle. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="fsm"></a>**FSM** | Finite State Machine — a computational model that moves through defined states based on inputs; here it governs each chat turn's lifecycle. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="fstab"></a>**fstab** | Filesystem Table (`/etc/fstab`) — lists devices and mount points the OS should mount at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Forked The Lighttpd — the core DNS engine inside Pi-hole that handles query filtering, caching, and forwarding. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gate"></a>**Gate** | A validation checkpoint that must pass before work proceeds to the next stage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -54,7 +54,7 @@
 | <a id="iops"></a>**IOPS** | Input/Output Operations Per Second — a measure of storage throughput | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="jetson-clocks"></a>**jetson_clocks** | A Jetson utility that locks CPU, GPU, and memory clocks at their maximum frequency. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="kanban"></a>**Kanban** | Visual workflow management method using boards and cards to track task states | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer models; "KV prompt prefixes" are structured prompt zones that prime the model's context window. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
+| <a id="kv"></a>**KV** | Key-Value — refers to the KV cache in transformer inference; "KV prompt bridge" applies structured prefixes that the model's attention mechanism reads. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="lbu"></a>**LBU** | Alpine Linux's `lbu` (lbu = "local backup utility") — manages diskless overlay persistence | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="llama-server"></a>**llama-server** | The inference server binary (from llama.cpp) that loads and serves GGUF-format models via an HTTP API. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="llm"></a>**LLM** | Large Language Model — the AI model (e.g., GPT, Claude) that generates text based on prompts. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
@@ -74,7 +74,6 @@
 | <a id="pi-hole"></a>**Pi-hole** | A network-level ad blocker that also acts as a DHCP server and DNS sinkhole. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="playbook"></a>**Playbook** | An Ansible file containing a list of tasks/roles to execute against target nodes. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="pvt"></a>**PVT** | Production Validation Test — final phase validating manufacturing readiness | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="pwa"></a>**PWA** | Progressive Web App — a web application that installs like a native app via a manifest and service worker. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="pxe"></a>**PXE** | Preboot Execution Environment — a protocol that lets a computer boot an operating system over the network instead of from a local disk, useful for provisioning bare-metal machines. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="q4-k-m"></a>**Q4_K_M** | A quantization level — 4-bit weights with K-means grouping and medium overhead, balancing size vs. quality. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="q4-k-m-iq4-xs"></a>**Q4_K_M / IQ4_XS** | Quantization schemes that compress model weights to ~4-bit precision, reducing memory usage at some quality cost. | [`01-architecture/overview`](/01-architecture/overview) |
@@ -106,7 +105,6 @@
 | <a id="tls"></a>**TLS** | Transport Layer Security — encrypts HTTP traffic (HTTPS) | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="tmpfs"></a>**tmpfs** | Temporary Filesystem — a RAM-backed filesystem; contents are lost on reboot or power loss. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="trim"></a>**TRIM** | A command that tells an SSD which data blocks are no longer in use, enabling internal garbage collection. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ttl"></a>**TTL** | Time-To-Live — not directly used here, but relevant to cache/session expiry concepts in the harness. | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="tts"></a>**TTS** | Text-to-Speech — converting written text into spoken audio (Kokoro does this). | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here for stability | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | An ultra-dense 4-bit quantization scheme that reduces model size while preserving quality. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
