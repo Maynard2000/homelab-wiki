@@ -45,69 +45,81 @@ All services are defined, enabled, and confirmed running with **zero drift**:
 
 ### Loaded Models
 
-The router service on port 8085 runs **Qwen2.5-3B-Instruct-Q4_K_M.gguf**, a quantized 3-billion-parameter model chosen for fast triage on edge hardware.
+| Port | Model |
+|---|---|
+| 8085 | Qwen2.5-3B-Instruct-Q4_K_M.gguf |
 
-### Key Software Stack
+### Key Application Stack
 
-The STT sidecar uses **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for domain-specific terms (Raphael, SeaweedFS, Tailscale, Proxmox, etc.).
+The STT sidecar runs **faster-whisper** with the `small.en` model at `int8` precision, served via FastAPI/Uvicorn. It includes a homelab vocabulary prompt to improve transcription accuracy for technical terms (Raphael, SeaweedFS, Qdrant, Tailscale, etc.).
 
-The [TTS](/glossary#tts) sidecar runs **Kokoro-82M** via [ONNX](/glossary#onnx) Runtime with custom [DSP](/glossary#dsp) parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the Raphael voice profile.
+The TTS sidecar uses **Kokoro-82M** in ONNX format with custom DSP parameters (pitch lift, pre-emphasis, multi-tap reverb) tuned for the Raphael voice profile. Model files (`kokoro-v1.0.onnx`, `voices-v1.0.bin`) are pre-staged and deployed via Ansible.
+
+The RAG service provides vector search against [Qdrant](/06-learning/how-rag-works), while the Mapper service handles AST-based repository and web contract mapping. The Router service runs the Qwen2.5-3B-Instruct model for fast intent classification and request triage.
 
 ## Deployment & Wiring
+
+### Directory Structure
+
+All Tier-0 services are rooted under `/opt/raphael-multimodal` and `/opt/raphael-rag`:
+
+| Path | Purpose |
+|---|---|
+| `/opt/raphael-multimodal/stt` | STT server code |
+| `/opt/raphael-multimodal/tts/kokoro` | TTS model & DSP |
+| `/opt/raphael-multimodal/venv` | Python virtualenv |
+| `/opt/raphael-rag/qdrant_storage` | Vector DB data |
+| `/opt/raphael-rag/cache` | RAG cache |
 
 ### Ansible Playbooks
 
 Two primary playbooks manage orin-nano:
 
-- **`migrate-tier0-to-orin-nano.yml`** — Deploys the full Tier-0 sensory stack: creates directory structure under `/opt/raphael-multimodal` and `/opt/raphael-rag`, sets up an isolated Python venv, installs faster-whisper/kokoro-onnx/FastAPI dependencies, copies the Kokoro-82M ONNX model and voice bundle, and writes the STT/TTS server scripts.
+- **`migrate-tier0-to-orin-nano.yml`** — Installs system dependencies (ffmpeg, libsndfile1, python3-venv), creates the directory tree, builds the Python venv, installs pip packages (faster-whisper, kokoro-onnx, FastAPI, uvicorn), copies Kokoro model files, and writes the DSP config and STT server code.
+- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service.
 
-- **`deploy_mapper.yml`** — Deploys the Raphael AST Repo & Web Contract Mapper service on orin-nano.
+Both playbooks target `hosts: orin-nano` with `become: true` for privilege escalation.
 
-### Directory Layout
+### System Dependencies
 
-| Path | Purpose |
-|---|---|
-| `/opt/raphael-multimodal/` | STT & TTS root |
-| `/opt/raphael-multimodal/stt/` | Whisper server |
-| `/opt/raphael-multimodal/tts/kokoro/` | Kokoro model + DSP |
-| `/opt/raphael-rag/` | RAG API root |
-| `/opt/raphael-rag/qdrant_storage/` | Vector DB data |
+Installed via apt: `python3-venv`, `python3-pip`, `ffmpeg`, `libsndfile1`, `curl`.
 
-### Port Map
+Installed via pip (in venv): `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `kokoro-onnx`, `onnxruntime`, `soundfile`, `numpy`.
+
+### Port Summary
 
 | Port | Service | Protocol |
 |---|---|---|
 | 2049 | NFS | TCP/UDP |
 | 6333 | Qdrant | HTTP |
-| 8001 | STT (Whisper) | HTTP |
-| 8002 | RAG API | HTTP |
-| 8003 | Mapper | HTTP |
+| 8001 | Raphael STT | HTTP |
+| 8002 | Raphael RAG | HTTP |
+| 8003 | Raphael Mapper | HTTP |
 | 8080 | OtterWiki | HTTP |
-| 8085 | Router (LLM) | HTTP |
-| 8880 | TTS (Kokoro) | HTTP |
+| 8085 | Raphael Router | HTTP |
+| 8880 | Raphael TTS | HTTP |
 
-All services run as systemd units owned by user `maynard`, with `become: true` in playbooks for privileged operations.
+All services are managed as systemd units, enabled at boot, and confirmed running with no drift between defined intent and detected state.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, reducing hallucination. |
-| **STT** | Speech-to-Text — converting audio input into written text (here, via Whisper). |
-| **TTS** | Text-to-Speech — converting written text into spoken audio (here, via Kokoro). |
-| **NFS** | Network File System — a protocol allowing remote filesystem access over the network. |
-| **aarch64** | The 64-bit ARM instruction set architecture, used by Jetson devices. |
-| **GPU** | Graphics Processing Unit — a parallel processor used for AI inference acceleration. |
-| **systemd** | The init system and service manager on modern Linux; manages unit lifecycle. |
-| **Docker** | A containerization platform for packaging applications in isolated environments. |
-| **SSH** | Secure Shell — encrypted protocol for remote terminal access. |
-| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host. |
-| **ONNX** | Open Neural Network Exchange — an open format for representing trained ML models, enabling cross-platform inference. |
-| **DSP** | Digital Signal Processing — algorithmic manipulation of audio signals (pitch, reverb, emphasis). |
-| **Q4_K_M** | A 4-bit quantization scheme for GGUF models — reduces memory/VRAM at slight quality cost. |
-| **GGUF** | A model file format optimized for llama.cpp inference, supporting quantized weights. |
-| **Drift** | The difference between defined (desired) state and detected (actual) state; zero drift means perfect alignment. |
-| **Tier-0** | The fastest, lowest-latency processing tier — handles routing and sensory I/O before heavier tiers engage. |
+| **RAG** | Retrieval-Augmented Generation — a technique where an LLM retrieves relevant documents from a vector database before generating a response, improving factual accuracy. |
+| **STT** | Speech-to-Text — converting audio input into written text using models like Whisper. |
+| **TTS** | Text-to-Speech — converting written text into spoken audio output. |
+| **NFS** | Network File System — a protocol allowing a machine to share folders over the network so other machines can mount and access them remotely. |
+| **AST** | Abstract Syntax Tree — a structured tree representation of source code used for program analysis and mapping. |
+| **DSP** | Digital Signal Processing — mathematical operations applied to audio (pitch, reverb, emphasis) to shape sound quality. |
+| **ONNX** | Open Neural Network Exchange — an open format for representing machine learning models, enabling cross-platform inference. |
+| **GGUF** | A binary model file format used by llama.cpp for efficient quantized LLM inference. |
+| **Q4_K_M** | A quantization level (4-bit K-quant Medium) that reduces model size and memory usage with minimal quality loss. |
+| **aarch64** | The 64-bit ARM processor architecture used by Jetson devices and many modern embedded systems. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific machine (e.g., `orin-nano.homelab.local`). |
+| **systemd** | The init system and service manager on Linux; handles starting, stopping, and monitoring services. |
+| **Drift** | The difference between what is configured (defined intent) and what is actually running (detected reality). Zero drift means perfect alignment. |
+| **Tier-0** | The fastest, lowest-latency layer of the Raphael pipeline — handles quick triage, voice I/O, and routing before escalating to heavier compute tiers. |
+| **Vector DB** |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 07:48 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 08:25 PM EST.*
