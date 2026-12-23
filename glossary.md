@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 07:30 PM EST
+> **Auto-Compiled by Raphael** · 113 Terms · Updated: 2026-12-22 07:32 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -113,7 +113,7 @@
 | <a id="upsert"></a>**Upsert** | Update-or-insert: if a point ID already exists, update it; otherwise create it. Makes indexing idempotent. | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="venv"></a>**venv** | Python Virtual Environment — an isolated directory containing a Python installation and packages, preventing dependency conflicts. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="visudo"></a>**Visudo** | A tool for validating and editing the sudoers file safely. `visudo -cf` checks syntax without applying changes. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="vram"></a>**VRAM** | Video RAM — dedicated memory on a GPU. The primary constraint for model size. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="vram"></a>**VRAM** | Video RAM — memory on a GPU used to hold model weights and inference state. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="yaml"></a>**YAML** | Yet Another Markup Language — a human-readable data serialization format widely used in configuration files and Ansible playbooks. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
