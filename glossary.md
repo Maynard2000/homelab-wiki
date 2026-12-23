@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-23 02:27 PM EST
+> **Auto-Compiled by Raphael** · 114 Terms · Updated: 2026-12-23 02:50 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -17,7 +17,7 @@
 | <a id="bios"></a>**BIOS** | Basic Input/Output System—firmware that initializes hardware before the OS boots. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="caddy"></a>**Caddy** | A web server that acts as a reverse proxy, routing incoming HTTP requests to the correct backend service based on the hostname. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="chroot"></a>**chroot** | Change Root — temporarily changing the apparent root directory for a process, used here to write to the read-only base image. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
-| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
+| <a id="ci-cd"></a>**CI/CD** | Continuous Integration / Continuous Delivery — automated pipelines that build, test, and deploy code changes. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="code-scout"></a>**code-scout** | A planned future role for automated code review or scouting workflows. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="control-plane"></a>**Control plane** | The management layer responsible for orchestrating, monitoring, and directing other systems — as opposed to doing the actual work. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="core-grounding-tools"></a>**Core grounding tools** | A fixed set of tools (`read_inventory`, `rag_search`, etc.) always included in matched tools to ensure the model can access live data. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
@@ -27,7 +27,7 @@
 | <a id="dhcp"></a>**DHCP** | Dynamic Host Configuration Protocol — automatically assigns IP addresses to devices on a network. `dnsmasq` can serve this role. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dimm"></a>**DIMM** | Dual In-line Memory Module—the physical RAM stick that plugs into a motherboard slot. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5) |
 | <a id="dmi"></a>**DMI** | Desktop Management Interface — hardware identification data exposed by the BIOS/UEFI | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
-| <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `pi.hole`) into IP addresses. `dnsmasq` provides lightweight DNS forwarding and resolution. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="dns"></a>**DNS** | Domain Name System — translates human-readable domain names (e.g., `pi.hole`) into IP addresses. `dnsmasq` provides lightweight DNS forwarding and resolution. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="dnsmasq"></a>**dnsmasq** | A lightweight DNS forwarder and DHCP server that Pi-hole embeds internally; drop-in config files in `/etc/dnsmasq.d` extend its behavior. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="docker"></a>**Docker** | A platform that packages software into containers so it runs consistently anywhere. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="drift"></a>**Drift** | The difference between the *defined* (intended) configuration and the *detected* (actual) state of a node. Zero drift means the node matches its declared configuration exactly. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
