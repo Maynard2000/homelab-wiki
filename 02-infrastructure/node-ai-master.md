@@ -39,7 +39,7 @@ Hardware model, RAM, OS, init system, and Docker availability are dynamically re
 | SSH port | `${INVENTORY.ai-master.ssh_port}` |
 | FQDN | `${INVENTORY.ai-master.fqdn}` |
 
-All endpoint values resolve at runtime from `inventory.json`. The node is reachable via SSH on its configured port and is registered in the homelab inventory with `registered: true`.
+All endpoint values resolve at runtime from `inventory.json`. The node is reachable via SSH on the configured port and is registered in the homelab inventory (`registered: true`).
 
 ### Services
 
@@ -49,57 +49,72 @@ All endpoint values resolve at runtime from `inventory.json`. The node is reacha
 |---|---|---|---|
 | `raphael-web` | `8090` | `raphael-web.service` | enabled & running |
 
-The `raphael-web` service is the operator-facing dashboard — the web UI through which the homelab owner interacts with the fleet. It is defined as `enabled` in `profile_infra.yaml` and confirmed `running` in the detected state. No future services are planned for this node.
+This is the **Raphael web UI** — the operator-facing dashboard for the homelab. It is defined as `enabled` in `profile_infra.yaml` and confirmed `running` by discovery. No other services are defined, detected, or planned for this node.
 
-### Model Workloads
+### Loaded Models
 
-`loaded_models: []` — this node hosts no LLM or inference models. All model serving is delegated to:
+```
+loaded_models: []
+```
 
-- **`agx-orin`** — runs `Qwen4-35B-A3B-UD-IQ4_XS` via `llama-server` on port `8080`
-- **`maynard-Z170N-Gaming-5`** — runs `qwen2.5-coder-7b` via `llama-server` on port `8080`
+Empty by design. `ai-master` does not host any LLM or inference model. Model workloads are assigned to:
+
+- **`agx-orin`** — `Qwen4-35B-A3B-UD-IQ4_XS` (tier-2 deep strategist)
+- **`maynard-Z170N-Gaming-5`** — `qwen2.5-coder-7b` (tier-1 fast tactician)
 
 ## Deployment & Wiring
 
 ### Systemd
 
-The sole service unit is `raphael-web.service`, managed by the system's init system (resolved dynamically from inventory). The unit is set to `enabled`, meaning it starts on boot. The service binds to port `8090`.
+The sole service unit is `raphael-web.service`, managed by the node's init system (resolved from inventory). The unit is set to `enabled`, meaning it starts on boot. There are no timer units, socket-activated services, or additional systemd drop-ins defined in the canonical profile.
+
+### Ports & Network
+
+| Port | Service | Direction |
+|---|---|---|
+| `8090` | `raphael-web` | Inbound (HTTP) |
+| `${INVENTORY.ai-master.ssh_port}` | SSH | Inbound (admin) |
+
+Port `8090` serves the Raphael dashboard. SSH access is used by the Ansible orchestrator role to push playbooks to downstream nodes. No outbound-only services are defined in the profile.
 
 ### Ansible Orchestration
 
-As the `ansible-orchestrator`, `ai-master` is the node from which Ansible playbooks are issued against the rest of the fleet. The IaC repository lives at `~/homelab-iac`, and the inventory source is `~/homelab-iac/inventory.json`. The `profile_infra.yaml` file serves as the declarative state document — it defines what each node *should* look like, and discovery refreshes the *detected* state for drift comparison.
+As the `ansible-orchestrator`, `ai-master` is the source of truth for:
 
-### Port Map
+- **`inventory.json`** — live host addresses, credentials, and variable definitions
+- **`profile_infra.yaml`** — declarative intent for all nodes (roles, services, drift tracking)
+- **Playbooks** — configuration management pushed to `agx-orin`, `maynard-Z170N-Gaming-5`, `orin-nano`, and `pihole`
 
-| Port | Service | Node |
-|---|---|---|
-| `8090` | `raphael-web` | `ai-master` |
-| `8080` | `llama-server` | `agx-orin` |
-| `8080` | `llama-server` | `maynard-Z170N-Gaming-5` |
-| `6333` | `qdrant` | `agx-orin` |
-| `8002` | `raphael-rag` | `agx-orin` |
+The IaC repo lives at `~/homelab-iac` on this node. The inventory snapshot timestamp (`2026-12-03T13:50:21Z`) reflects the last discovery refresh.
 
-### Inventory & Drift
+### Drift Detection
 
-The node's status across all three dimensions — `defined`, `detected`, and `future` — is `active`. Drift is `none`, meaning the operator's declared intent in `profile_infra.yaml` matches the machine-observed reality without discrepancy. The inventory snapshot timestamp is `2026-12-03T13:50:21Z`.
+Drift is computed by comparing `defined` (operator-authored intent) against `detected` (machine-observed reality). For `ai-master`, all three dimensions match:
 
----
+| Dimension | Defined | Detected | Drift |
+|---|---|---|---|
+| Status | active | active | none |
+| Roles | control-plane, ansible-orchestrator | control-plane, ansible-orchestrator | none |
+| Services | raphael-web:8090 | raphael-web:8090 | none |
+
+No remediation playbooks are needed. The `future` list is empty — no planned changes are tracked.
 
 ## Learning Corner: Acronyms (TLAs) & Key Concepts
 
 | Term | Definition |
 |---|---|
-| **IaC** | **Infrastructure as Code** — managing servers and services through declarative config files rather than manual setup. |
-| **SSH** | **Secure Shell** — encrypted protocol for remote terminal access to a machine. |
-| **FQDN** | **Fully Qualified Domain Name** — a domain name that specifies its exact position in the DNS tree (e.g., `ai-master.homelab.local`). |
-| **LLM** | **Large Language Model** — an AI model trained on text to generate, summarize, or reason about language. |
-| **GPU** | **Graphics Processing Unit** — a specialized processor optimized for parallel math, used here for AI inference. |
-| **Drift** | The gap between *defined* intent (what you declared) and *detected* reality (what the machine is actually doing). Zero drift means they match. |
-| **Ansible** | An automation tool that pushes configuration and commands to remote machines over SSH using YAML-based playbooks. |
-| **systemd** | The default init system on most modern Linux distributions; manages services (start, stop, enable-on-boot). |
-| **Raphael** | The custom web UI and RAG system built for this homelab, providing the operator dashboard and retrieval-augmented generation. |
-| **RAG** | **Retrieval-Augmented Generation** — an AI pattern where a model's response is grounded by fetching relevant documents from a vector database before generating. |
-| **Qdrant** | An open-source vector database used to store and search embeddings for the RAG pipeline. |
-| **gguf** | A binary file format for storing model weights, commonly used with `llama.cpp`-based inference servers. |
+| **Drift** | The difference between declared intent (`defined`) and observed reality (`detected`). Zero drift means the system matches its specification. |
+| **FQDN** | Fully Qualified Domain Name — the complete domain name resolving to a specific host (e.g., `ai-master.home.lan`). |
+| **IaC** | Infrastructure as Code — managing systems through declarative, version-controlled files rather than manual configuration. |
+| **LLM** | Large Language Model — a neural network trained on text, used here for inference workloads on GPU nodes. |
+| **Orchestrator** | A node or tool that automates the provisioning, configuration, and management of other machines. |
+| **RAM** | Random Access Memory — volatile working memory; capacity resolved from inventory. |
+| **RAG** | Retrieval-Augmented Generation — a technique combining a vector database with an LLM to ground responses in external knowledge. |
+| **SSH** | Secure Shell — encrypted protocol for remote command execution; used by Ansible to manage fleet nodes. |
+| **Systemd** | The init system and service manager on most modern Linux distributions; controls boot-time services and unit lifecycle. |
+| **TLA** | Three-Letter Acronym — an abbreviation formed from initial letters of a phrase (e.g., RAM, SSH). |
+| **Unit** | A systemd unit file — a configuration block defining a service, timer, socket, or other managed resource. |
+| **x86_64** | The 64-bit instruction set architecture used by most Intel/AMD desktop and server CPUs. |
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 09:04 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 09:41 PM EST.*
