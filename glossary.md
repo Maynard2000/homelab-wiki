@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 116 Terms · Updated: 2026-12-22 08:09 PM EST
+> **Auto-Compiled by Raphael** · 115 Terms · Updated: 2026-12-22 08:12 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -70,7 +70,6 @@
 | <a id="mutating-tools"></a>**MUTATING_TOOLS** | A curated list of tools that modify state (write files, run commands). Triggering one sets `mutating: True` and requires user confirmation. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
 | <a id="networkmanager"></a>**NetworkManager** | Linux daemon for controlling network connections (nmcli is its CLI) | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="nfs"></a>**NFS** | Network File System — a protocol allowing remote filesystem access over the network. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="nic"></a>**NIC** | Network Interface Card — the hardware port that connects a machine to the network. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory) |
 | <a id="nopasswd"></a>**NOPASSWD** | A sudoers directive that allows a user to run commands as root without being prompted for a password. Used here for automation convenience. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="nvgpu"></a>**nvgpu** | NVIDIA GPU kernel driver module for Jetson platforms | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="nvpmodel"></a>**nvpmodel** | NVIDIA power model CLI tool for setting Jetson power modes | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
