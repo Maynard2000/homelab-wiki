@@ -1,11 +1,12 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 115 Terms · Updated: 2026-12-22 08:07 PM EST
+> **Auto-Compiled by Raphael** · 116 Terms · Updated: 2026-12-22 08:09 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | 64-bit ARM architecture — the instruction set used by the Jetson AGX Orin | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface. A standard that allows the OS to manage power events (sleep, shutdown on button press). `acpid` is the daemon that listens for these events. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
+| <a id="agx"></a>**AGX** | NVIDIA's product line for high-performance embedded AI modules (Jetson AGX Orin). | [`01-architecture/overview`](/01-architecture/overview) |
 | <a id="agx-orin"></a>**AGX Orin** | NVIDIA embedded AI computer used as an edge inference device | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="alpine-linux"></a>**Alpine Linux** | A security-oriented, lightweight Linux distribution built on `musl libc` and `BusyBox`. Commonly used in containers and minimal-footprint appliances. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="ansible"></a>**Ansible** | An open-source automation tool that uses YAML playbooks to configure and manage systems over SSH. No agent is required on the target node. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
@@ -47,7 +48,7 @@
 | <a id="fstab"></a>**fstab** | Filesystem Table — `/etc/fstab` lists devices and mount points to be mounted at boot. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ftl"></a>**FTL** | Fast Tentative Layer — the core DNS engine inside Pi-hole that handles query filtering and forwarding. | [`02-infrastructure/node-pihole`](/02-infrastructure/node-pihole) |
 | <a id="gate"></a>**Gate** | A validation checkpoint that must pass before work proceeds | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
-| <a id="gguf"></a>**GGUF** | A model file format optimized for llama.cpp inference, supporting quantized weights. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="gguf"></a>**GGUF** | A file format for storing quantized language models, used by llama.cpp and llama-server. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a hardware accelerator optimized for parallel computation, commonly used for AI inference. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="iac"></a>**IaC** | Infrastructure as Code. The practice of managing and provisioning infrastructure through machine-readable definition files (like Ansible playbooks) rather than manual configuration. | [`02-infrastructure/node-maynard-z170n-gaming-5`](/02-infrastructure/node-maynard-z170n-gaming-5), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="ina3221"></a>**INA3221** | I²C power monitor chip used for hardware telemetry | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
@@ -116,6 +117,6 @@
 | <a id="uas"></a>**UAS** | USB Attached SCSI — a protocol enabling command queuing over USB; disabled here to avoid xHCI resets | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="ud-iq4-xs"></a>**UD-IQ4_XS** | Ultra-Dense 4-bit Importance Quantization (extra-small) — a quantization scheme that compresses model weights to ~4 bits while preserving quality | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="visudo"></a>**Visudo** | A tool that validates `/etc/sudoers` syntax before committing changes, preventing misconfigurations that could lock out administrative access. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode that allows concurrent readers and a single writer without blocking | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
