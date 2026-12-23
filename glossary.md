@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 125 Terms · Updated: 2026-12-22 09:58 PM EST
+> **Auto-Compiled by Raphael** · 125 Terms · Updated: 2026-12-22 10:00 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -124,7 +124,7 @@
 | <a id="upsert"></a>**Upsert** | A database operation that inserts a record if it doesn't exist, or updates it if it does | [`06-learning/how-rag-works`](/06-learning/how-rag-works) |
 | <a id="uvicorn"></a>**Uvicorn** | A fast ASGI web server for Python — serves FastAPI applications in production. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="venv"></a>**Venv** | Python virtual environment — an isolated directory with its own Python packages, preventing dependency conflicts between projects. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
-| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
+| <a id="vram"></a>**VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. | [`01-architecture/overview`](/01-architecture/overview), [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="wal"></a>**WAL** | Write-Ahead Logging — a SQLite journal mode allowing concurrent reads during writes without locking. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
 | <a id="x86-64"></a>**x86_64** | The 64-bit instruction set architecture used by most Intel/AMD desktop and server CPUs. | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="xhci"></a>**xHCI** | eXtensible Host Controller Interface — the USB 3.x host controller standard. | [`03-services/homelab-telemetry`](/03-services/homelab-telemetry) |
