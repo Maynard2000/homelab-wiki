@@ -28,48 +28,44 @@ The inventory is organized into Ansible groups mapping to node roles. Live addre
 | Sensory & RAG Hub | `orin-nano` (`192.168.1.41`) | STT `:8001`, TTS `:8880`, Qdrant `:6333` |
 | Tier-1 Fast Tactician | `z170n` (`192.168.1.40`) | `llama-server` `:8080` (14B Coder) |
 | Tier-2 Deep Strategist | `agx-orin` (`192.168.1.42`) | `llama-server` `:8080` (32B), Vision `:8082` |
-| Edge / DNS / Gateway | `pihole` (`192.168.1.2`) | Pi-hole FTL, Caddy, Tailscale, PXE/TFTP |
+| Edge / DNS / Gateway | `pihole` (`192.168.1.2`) | Pi-hole, Caddy, Tailscale, PXE/TFTP |
 | CI / Staging Sandbox | `sandbox` (`192.168.1.22`) | `--check --diff` staging target |
-| Diskless PXE Worker | `appliance` (`192.168.1.21`) | Disposable Alpine Linux worker |
-| Diskless PXE Worker | `worker-01` (`192.168.1.70`) | Disposable Alpine Linux worker |
-| Alpine MBA Desktop | `alpine-mba` (`192.168.1.23`) | Alpine Linux desktop node |
+| Diskless PXE Workers | `appliance` (`192.168.1.21`) | Disposable Alpine Linux workers |
+| Diskless PXE Workers | `worker-01` (`192.168.1.70`) | Disposable Alpine Linux workers |
 
 ### DNS & Reverse-Proxy Ownership
 
-[DNS](/glossary#dns) and [DHCP](/glossary#dhcp) are managed through a **strict single-owner pipeline**:
+`inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **sole owners** of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`. Never add DNS host tasks to service playbooks like `pihole.yml` (`DIR-007`).
 
-- `inventory.ini` + `scripts/render_network_truth.py` + `playbooks/sync-network-truth.yml` are the **only** owners of Pi-hole `dns.hosts`, `dhcp.hosts`, and `/etc/hosts`.
-- **Never** add `pihole-FTL --config dns.hosts` tasks to `playbooks/pihole.yml` or any service playbook.
-- To add a new subdomain, update `VHOSTS` in `render_network_truth.py` or `inventory.ini`, then run `sync-network-truth.yml`.
-
-Caddy configuration is owned exclusively by `deploy-cloudflare-https.yml`, which manages `/opt/infra/caddy/Caddyfile` and `/opt/infra/docker-compose.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers inside that playbook so `deploy-ee-kanban.yml` remains idempotent.
+Caddy configuration lives at `pihole:/opt/infra` and is owned exclusively by `deploy-cloudflare-https.yml`. Preserve `# BEGIN/END ANSIBLE MANAGED` markers so downstream playbooks (e.g., `deploy-ee-kanban.yml`) remain idempotent.
 
 ### Tailscale & Remote Access
 
-- `pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`.
-- Caddy runs in `network_mode: host` so Tailscale subnet clients route directly without Docker `userland-proxy` stalls.
-- External clients connect via **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy.
+`pihole` advertises `192.168.1.0/24` via `tailscale set --advertise-routes=192.168.1.0/24`. External clients connect through **Cloudflare Tunnel + Cloudflare Access**; local LAN clients resolve internal domains via split-DNS on `pihole` directly to Caddy without traversing the internet. Caddy runs in `network_mode: host` to avoid Docker `userland-proxy` stalls.
 
-### Cluster Health Monitoring
+### Platform-Specific Init Systems
 
-The `cluster_health.py` tool in `lab-runner/tools/` runs concurrent health checks across all inventory nodes using a thread pool (max 8 workers). It reads `inventory.json` for node addresses and flags issues such as Tailscale subnet route drops on `pihole`, triggering push notifications.
+| Node | OS / Init | Package Mgr |
+|:--|:--|:--|
+| `appliance` | Alpine Linux / OpenRC | `apk` (no `systemd`) |
+| `sandbox-pi` | ARM64 Linux / systemd | `apt` |
+| `pihole` | Debian / systemd | `apt` |
+
+Always verify `ansible_connection` is `ssh` (never `local`) before running playbooks against remote nodes.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### Key Playbooks
+### Key Playbooks & Scripts
 
-| Playbook | Target | Purpose |
+| Playbook / Script | Target | Purpose |
 |:--|:--|:--|
-| `pihole.yml` | `pihole` | DNS, DHCP, PXE/TFTP, autossh tunnels |
-| `sync-network-truth.yml` | `pihole` | Render and push DNS/DHCP truth |
+| `pihole.yml` | `pihole` | DNS, DHCP, PXE, autossh tunnels |
+| `sync-network-truth.yml` | `pihole` | Render DNS/DHCP from inventory |
 | `deploy-cloudflare-https.yml` | `pihole` | Caddyfile + Docker Compose |
-| `alpine-mba-desktop.yml` | `alpine-mba` | Alpine desktop provisioning |
-
-### Service Management Differences
-
-Not all nodes run `systemd`. The `appliance-pi` (`192.168.1.167`) runs **Alpine Linux with OpenRC** (no `systemd`, busybox userland). Use `community.general.apk` for packages and `ansible.builtin.service` for service management on that node. Always verify `ansible_connection` is SSH (never `local`) before running playbooks against sandbox nodes.
+| `alpine-mba-desktop.yml` | `alpine-mba` | Desktop provisioning |
+| `render_network_truth.py` | local | Generate DNS truth from inventory |
 
 ### Port Map
 
@@ -77,17 +73,29 @@ Not all nodes run `systemd`. The `appliance-pi` (`192.168.1.167`) runs **Alpine 
 |:--|:--|:--|
 | Raphael Web UI | `:8090` | `ai-master` |
 | STT (faster-whisper) | `:8001` | `orin-nano` |
-| RAG / FastEmbed | `:8002` | `orin-nano` |
-| TTS (Kokoro-82M) | `:8880` | `orin-nano` |
+| RAG API | `:8002` | `orin-nano` |
 | Qdrant Vector DB | `:6333` | `orin-nano` |
+| TTS (Kokoro-82M) | `:8880` | `orin-nano` |
 | LLM Inference | `:8080` | `z170n`, `agx-orin` |
 | Vision (on-demand) | `:8082` | `agx-orin` |
 | Pi-hole Web UI | `:8080`/`:8443` | `pihole` |
 | Caddy Reverse Proxy | `:80`/`:443` | `pihole` |
 
-### PXE Boot Configuration
+### Cluster Health Monitoring
 
-Pi-hole's dnsmasq handles PXE/TFTP netboot from `/opt/infra/pxe`. DHCP matches distinguish BIOS vs. EFI x86
+`lab-runner/tools/cluster_health.py` runs concurrent health checks (8-thread pool) across all nodes listed in `inventory.json`. If `pihole` Tailscale is unhealthy or the `192.168.1.0/24` subnet route is dropped, it fires a push notification alert.
+
+### Storage & State Rules
+
+- **Stateful databases** (PostgreSQL for Immich, SQLite metadata) reside on dedicated persistent volumes—never inside disposable OS roots (`DIR-001`).
+- **Bulk media & objects** target the active bulk-storage/S3 role (SeaweedFS once active) (`DIR-002`).
+- **Worker nodes** boot via PXE/IaC and are fully disposable (`DIR-003`).
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-23 03:31 PM EST.*
+
+## Learning Corner: Acronyms (TLAs) & Key Concepts
+
+| Term
+
+---
+*Curated by Raphael from Git + RAG on 2026-12-23 03:41 PM EST.*
