@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Architecture
 
-The **[Capability Gate](/glossary#capability-gate)** subsystem is the [Tier-0](/glossary#tier-0) intelligence layer of **lab-runner**. It ensures user prompts are routed to the correct model and tool set based on complexity, while achieving **[VRAM](/glossary#vram) isolation** — a small 3B model handles routing and triage so that larger models (14B, 32B+) are reserved for actual reasoning and task execution.
+The **[Capability Gate](/06-learning/how-rag-works)** subsystem is the [Tier-0](/glossary#tier-0) intelligence layer of **lab-runner**. It ensures user prompts are routed to the correct model and tool set based on complexity, while achieving **[VRAM](/glossary#vram) isolation** — a small 3B model handles routing and triage so that larger models (14B, 32B+) are reserved for actual reasoning and task execution.
 
 The pipeline flows through four sequential components:
 
@@ -27,11 +27,11 @@ Both `router_triage.py` and `capability_gate.py` share the `ROUTER_URL` endpoint
 
 ## 2. Configuration & Components
 
-### router_triage.py — Tier Classification
+### `router_triage.py` — Tier Classification
 
 The `classify_tier(prompt)` function uses a two-pass strategy:
 
-**Pass 1 — Explicit directives.** The user can override routing with `@`-prefixed tags:
+**Pass 1 — Explicit model overrides.** Users can force a tier by prefixing their prompt with a model tag:
 
 | Tag(s) | Tier |
 |--------|------|
@@ -39,67 +39,69 @@ The `classify_tier(prompt)` function uses a two-pass strategy:
 | `@14b`, `@7b`, `@tactician` | CODE |
 | `@32b`, `@35b`, `@strategist`, `@architect`, `@think` | STRATEGY |
 
-**Pass 2 — Heuristic fallback.** Trivial greetings (`hi`, `hello`, `thanks`, `ping`, `ok`) resolve to CHAT. All other substantive requests default to **STRATEGY**, ensuring grounded reasoning and tool accuracy via the AI Architect model on `agx-orin`.
+**Pass 2 — Heuristic fallback.** Trivial greetings (`hi`, `hello`, `thanks`, `ping`, `ok`) are classified as CHAT. All other substantive requests default to **STRATEGY**, ensuring grounded reasoning and tool accuracy via the AI Architect model.
 
-### capability_gate.py — Intent & Tool Matching
+### `capability_gate.py` — Intent & Tool Matching
 
-The `evaluate_capability_gate(prompt, prev_assistant, prev_user)` function returns a dict with four keys:
+The `evaluate_capability_gate()` function returns a structured dict with four fields:
 
-- **`intent`** — one of `REASONING`, `ACTION_AVAILABLE`, or `ACTION_MISSING`.
-- **`matched_tools`** — list of tool names from `REGISTRY` relevant to the prompt.
-- **`mutating`** — `True` if any matched tool is in `MUTATING_TOOLS` (from `harness_policy`).
-- **`missing_capability`** — a short phrase describing what's needed when no tool can fulfill the request.
+- **`intent`** — one of `REASONING`, `ACTION_AVAILABLE`, or `ACTION_MISSING`
+- **`matched_tools`** — list of tool names from the registry
+- **`mutating`** — boolean flag if any matched tool is in `MUTATING_TOOLS`
+- **`missing_capability`** — short phrase describing an unfulfillable request, or `None`
 
-The matching logic proceeds in stages:
+The matching logic proceeds in three stages:
 
-1. **Create-tool detection.** If the user says "make a tool", "build a tool", etc., or confirms a prior offer (`"via create_tool if you confirm"`), the gate immediately returns `ACTION_AVAILABLE` with `create_tool` matched and `mutating: True`.
-2. **Confirmation replay.** If the previous assistant offered a mutating action (`"ready to execute this task. please confirm"`) and the user replies with a confirmation cue (`yes`, `go ahead`, `proceed`, `do it`), the gate re-evaluates the *previous user prompt* and marks the result as mutating.
-3. **Exact name match.** Any tool name appearing verbatim in the prompt (word-boundary regex) is added to `matched`.
-4. **Stem-based fuzzy scoring.** Remaining tools are scored by comparing 5-character stems of prompt words against tool names and descriptions. Stop words (`the`, `and`, `for`, …) are excluded. The top 6 non-mutating candidates are appended.
-5. **Core grounding injection.** A fixed set of **CORE_GROUNDING_TOOLS** is always appended if present in the registry:
+1. **Create-tool detection.** If the prompt contains cues like `"make a tool"`, `"build a tool"`, or `"new tool"`, and `create_tool` exists in the registry, it is matched immediately with `mutating: True`. Confirmation follow-ups (`"yes"`, `"go ahead"`, `"proceed"`) are also caught by checking the previous assistant message for `"via create_tool if you confirm"`.
 
-```
-read_inventory, read_file, repo_map, grep_repo,
-rag_search, wiki_search, find_tool,
-search_output, read_output
-```
+2. **Stem-based fuzzy matching.** The prompt is tokenized, stop words are removed, and remaining words are stemmed to 5 characters. Each tool's name and description are scored against these stems (exact name match = 3 pts, description match = 2 pts). The top 6 scored tools are appended.
 
-This guarantees the model always has access to inventory, file, repo, wiki, and [RAG](/06-learning/how-rag-works) search capabilities regardless of prompt content.
+3. **Core grounding tools.** A fixed set of tools — `read_inventory`, `read_file`, `repo_map`, `grep_repo`, `rag_search`, `wiki_search`, `find_tool`, `search_output`, `read_output` — are always injected into `matched_tools` if they exist in the registry. This guarantees the model can always ground its answers in live data.
 
-### history_budget.py — Context Window Management
+The `MUTATING_TOOLS` set (imported from `harness_policy`) is checked to set the `mutating` flag, which downstream logic uses to require explicit user confirmation before executing destructive operations.
 
-`history_budget.py` trims conversation history to stay within the model's token limit. It is watched alongside the core pipeline files and participates in the wiki-planner's file set.
+### `history_budget.py` — Context Window Management
 
-### Tool Registry
+This module trims conversation history to stay within the model's token limit, preventing context overflow during multi-turn sessions.
 
-The `REGISTRY` (imported from `tools/`) is the single source of truth for all available tools. Each entry carries a `desc` field used by the stem-scoring algorithm. The wiki-planner references a `_tool_table()` helper to generate a complete tool listing for documentation sync.
+### `runner.py` — Dispatch
+
+The runner receives the triage tier and capability gate result, then routes the prompt to the appropriate model endpoint with the correct tool set attached.
 
 ---
 
 ## 3. Deployment & Wiring
 
-### File Watch Set
+### File Watch & Wiki Sync
 
-The wiki-planner (`_wiki_planner.py`) monitors these files for changes and triggers documentation sync:
+The `_wiki_planner.py` module defines file-watch groups for automated wiki regeneration. The core pipeline watches:
 
-| Watch Group | Files |
-|-------------|-------|
-| Core pipeline | `capability_gate.py`, `router_triage.py`, `history_budget.py`, `web.py`, `runner.py`, `sync_rag.py` |
-| Tool registry | `tools/` (directory) |
+```
+capability_gate.py, router_triage.py, history_budget.py,
+web.py, runner.py, sync_rag.py
+```
 
-### Wiki Page Sync
+When any watched file changes, the corresponding wiki page is regenerated via RAG queries. The tool registry page (`tools/03-tool-registry.md`) watches the entire `tools/` directory and injects a live `_tool_table()` into the generated documentation.
 
-The planner maps wiki slugs to source files and RAG queries. For example, `tools/03-tool-registry.md` pulls context from `router_triage.py` and injects the full tool table via `_tool_table()`. The `runbooks/04-operations-and-roadmap.md` page references operational runbooks and future roadmap content.
+### Key Imports & Dependencies
 
-### Configuration
+| Module | Imports From | Role |
+|--------|-------------|------|
+| `capability_gate.py` | `tools.REGISTRY`, `harness_policy.MUTATING_TOOLS` | Tool matching |
+| `router_triage.py` | `config.ROUTER_URL` | Model endpoint |
+| `capability_gate.py` | `urllib.request` | LLM API calls |
 
-- **`ROUTER_URL`** — imported from `config.py`; points to the OpenAI-compatible endpoint serving the 3B routing model.
-- **`MUTATING_TOOLS`** — imported from `harness_policy`; defines which tools require confirmation before execution.
-- **`REGISTRY`** — imported from `tools/`; the canonical tool manifest.
+The `ROUTER_URL` is configured in `config.py` and points to the OpenAI-compatible endpoint serving the 3B triage model. The `REGISTRY` dict in `tools/__init__.py` maps tool names to metadata including descriptions used for fuzzy matching.
 
-### RAG Pipeline
+### Data Flow Summary
 
-`sync_rag.py` indexes homelab documentation, wiki pages, and repo files into **Qdrant** (vector database). The `rag_search` tool queries this index at inference time, providing grounded answers. It is included in `CORE_GROUNDING_TOOLS`, ensuring it is always available.
+```
+User Prompt
+  → router_triage.py (tier: CHAT/CODE/STRATEGY)
+  → capability_gate.py (intent + matched_tools + mutating flag)
+  → history_budget.py (trim context)
+  → runner.py (dispatch to model + tools)
+```
 
 ---
 
@@ -108,14 +110,17 @@ The planner maps wiki slugs to source files and RAG queries. For example, `tools
 | Term | Definition |
 |------|------------|
 | **VRAM** | Video Random-Access Memory — GPU memory. "VRAM isolation" means keeping small models on separate GPU memory from large ones. |
-| **Tier-0** | The first processing stage; lightweight routing/triage before heavier models engage. |
+| **Tier-0** | The first processing layer; lightweight routing/triage before heavy inference. |
 | **RAG** | Retrieval-Augmented Generation — fetching relevant documents from a vector store to ground LLM answers in real data. |
-| **Qdrant** | An open-source vector database used to store and query embeddings for RAG. |
-| **REGISTRY** | The Python dict (in `tools/`) listing every tool lab-runner can invoke, with descriptions. |
-| **MUTATING_TOOLS** | A set defined in `harness_policy` marking tools that change state (write, delete, deploy) and require user confirmation. |
-| **CORE_GROUNDING_TOOLS** | A fixed tuple of tools always injected into the matched set — inventory, file, repo, wiki, and RAG search — so the model never lacks grounding context. |
+| **Qdrant** | An open-source vector database used to store and search document embeddings. |
+| **REGISTRY** | A Python dict mapping tool names to metadata (description, handler). Central catalog of all available tools. |
+| **MUTATING_TOOLS** | A set of tool names that perform write/destroy operations; triggers a confirmation gate before execution. |
+| **CORE_GROUNDING_TOOLS** | A fixed tuple of tools always injected into matched results so the model can always access live inventory, files, repos, and wiki. |
+| **Stem matching** | Truncating words to 5 characters to catch variations (e.g., `"audit"` matches `"auditing"`). |
+| **Stop words** | Common English words (`the`, `and`, `for`) filtered out before matching to reduce noise. |
 | **Intent** | The capability gate's classification: `REASONING` (no tools needed), `ACTION_AVAILABLE` (tools matched), or `ACTION_MISSING` (no tool can fulfill the request). |
-| **Stem scoring** |
+| **`ROUTER_URL`** | The OpenAI-compatible API endpoint for the lightweight triage model, configured in `config.py`. |
+| **`_wiki_planner.py`** | A module
 
 ---
-*Curated by Raphael from Git + RAG on 2026-12-22 08:53 PM EST.*
+*Curated by Raphael from Git + RAG on 2026-12-22 09:30 PM EST.*
