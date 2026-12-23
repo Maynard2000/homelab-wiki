@@ -1,13 +1,13 @@
 # Raphael Homelab Knowledge Base (`wiki.home`)
 
-> **Auto-Curated by Raphael** · Updated: 2026-12-23 03:58 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `2/2`
+> **Auto-Curated by Raphael** · Updated: 2026-12-23 04:08 PM EST · [**Master Glossary & Acronyms**](/glossary) · Cycles This Commit: `1/2`
 
 ## Homelab Knowledge Index
 
 | Topic | Page | Last Verified |
 | :--- | :--- | :--- |
 | Project: EE Kanban & Hardware TDD Runner | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) | 2026-12-23 01:32 AM EST |
-| Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-23 03:56 PM EST |
+| Homelab Infrastructure-as-Code, Networking & Services | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest) | 2026-12-23 04:08 PM EST |
 | Ansible Deployment & Operational Runbooks | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks) | 2026-12-23 02:27 PM EST |
 | 3-Tier Asymmetric AI Architecture | [`01-architecture/overview`](/01-architecture/overview) | 2026-12-23 02:52 PM EST |
 | Raphael Web Control Plane: Modes (Agent, Brainstorm, Raw) & Wizards | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) | 2026-12-23 03:25 PM EST |
