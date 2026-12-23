@@ -1,13 +1,13 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 128 Terms · Updated: 2026-12-22 09:19 PM EST
+> **Auto-Compiled by Raphael** · 128 Terms · Updated: 2026-12-22 09:21 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
 | <a id="aarch64"></a>**aarch64** | The 64-bit ARM processor architecture — used by Jetson devices, Raspberry Pi 4/5, and Apple Silicon. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="acpi"></a>**ACPI** | Advanced Configuration and Power Interface — a standard for power management and hardware event handling. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="agx-orin"></a>**AGX Orin** | NVIDIA Jetson AGX Orin — a developer kit with 30 GB unified memory and an integrated Ampere-architecture GPU. | [`01-architecture/overview`](/01-architecture/overview) |
-| <a id="ansible"></a>**Ansible** | An automation tool that pushes configuration and commands to remote machines over SSH using YAML-based playbooks. | [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="ansible"></a>**Ansible** | An automation tool that pushes configuration and commands to remote machines over SSH using YAML-based playbooks. | [`05-runbooks/operations-and-playbooks`](/05-runbooks/operations-and-playbooks), [`02-infrastructure/machine-inventory`](/02-infrastructure/machine-inventory), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="api"></a>**API** | Application Programming Interface; the REST endpoints the frontend calls | [`01-architecture/raphael-ui-and-modes`](/01-architecture/raphael-ui-and-modes) |
 | <a id="apk"></a>**APK** | Alpine Package Keeper — the package manager for Alpine Linux, analogous to `apt` or `dnf`. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="apkovl"></a>**apkovl** | Alpine Package Overlay archive — persists config/data across PXE reboots | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
