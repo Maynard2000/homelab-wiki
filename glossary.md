@@ -1,6 +1,6 @@
 # Homelab Glossary & Acronyms (`glossary`)
 
-> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-25 07:14 PM EST
+> **Auto-Compiled by Raphael** · 103 Terms · Updated: 2026-12-25 07:17 PM EST
 
 | Term / Acronym | Plain-English Definition | Referenced In |
 | :--- | :--- | :--- |
@@ -47,7 +47,7 @@
 | <a id="gate"></a>**Gate** | A validation checkpoint that must pass before work proceeds to the next stage | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner) |
 | <a id="gguf"></a>**GGUF** | A file format for storing large language models optimized for use with llama.cpp. | [`01-architecture/overview`](/01-architecture/overview), [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin) |
 | <a id="gpu"></a>**GPU** | Graphics Processing Unit — a specialized processor optimized for parallel workloads like AI inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
-| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
+| <a id="iac"></a>**IaC** | Infrastructure as Code — the practice of managing infrastructure through machine-readable definition files rather than manual processes. | [`04-projects/ee-kanban-runner`](/04-projects/ee-kanban-runner), [`03-services/homelab-telemetry`](/03-services/homelab-telemetry), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="init-system"></a>**Init system** | The process that starts and manages services on boot (e.g., systemd, SysVinit). | [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master) |
 | <a id="initramfs"></a>**initramfs** | Initial RAM Filesystem — a minimal filesystem loaded into memory during early boot to prepare the real root filesystem. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="int8"></a>**int8** | 8-bit integer quantization — reducing model precision to save memory and speed up inference. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
@@ -85,7 +85,7 @@
 | <a id="ssd"></a>**SSD** | Solid-State Drive — flash-based storage with no moving parts; faster and more durable than spinning disks. | [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="ssh"></a>**SSH** | Secure Shell — a cryptographic protocol for remote terminal access. `openssh` provides the server (`sshd`) and client components. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance), [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
 | <a id="stem-matching"></a>**Stem matching** | A fuzzy matching technique that truncates words to 5 characters and scores overlap against tool names/descriptions. | [`01-architecture/rag-and-triage`](/01-architecture/rag-and-triage) |
-| <a id="stt"></a>**STT** | Speech-to-Text—converting spoken audio into written text (handled by `faster-whisper` on `orin-nano`). | [`02-infrastructure/homelab-iac-manifest`](/02-infrastructure/homelab-iac-manifest), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
+| <a id="stt"></a>**STT** | Speech-to-Text — converting audio input into written text, typically via a transcription model. | [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano) |
 | <a id="sudoers"></a>**Sudoers** | The configuration file(s) that define which users can run commands as other users (typically root). Drop-in files in `/etc/sudoers.d/` modularize these rules. | [`02-infrastructure/node-appliance`](/02-infrastructure/node-appliance) |
 | <a id="systemd"></a>**systemd** | The init system and service manager used by most mainstream Linux distributions. The `appliance` node is one of the few in the cluster that does *not* use it. | [`02-infrastructure/node-agx-orin`](/02-infrastructure/node-agx-orin), [`02-infrastructure/node-orin-nano`](/02-infrastructure/node-orin-nano), [`02-infrastructure/node-ai-master`](/02-infrastructure/node-ai-master), [`02-infrastructure/node-sandbox`](/02-infrastructure/node-sandbox) |
 | <a id="telemetry"></a>**Telemetry** | Automated collection of measurements or status data from remote systems — in this case, node health, running services, and loaded models. | [`02-infrastructure/node-worker-01`](/02-infrastructure/node-worker-01) |
